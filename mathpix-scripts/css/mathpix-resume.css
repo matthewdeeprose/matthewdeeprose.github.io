@@ -2711,6 +2711,7 @@ mjx-container:active,
    controls still in the Tab order: hide it there and it is back on exit. */
 html.resume-fullscreen-active #resume-notes-panel,
 body.resume-fullscreen-active #resume-notes-panel,
+body.resume-focus-mode #resume-notes-panel,
 #resume-panel-mmd[hidden] + #resume-notes-panel,
 #resume-panel-mmd:not(:has(#resume-mmd-content-area[data-current-view="code"], #resume-mmd-content-area[data-current-view="split"]))
   + #resume-notes-panel {

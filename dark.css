@@ -2105,13 +2105,18 @@ div[data-latex-addition="true"] pre:focus-visible,
   border: 0.2rem solid #e1e8ec !important;
 }
 
-.mmd-confidence-toggle:hover,
+.mmd-confidence-toggle:hover {
+  background-color: #00131d;
+  color: #e1e8ec;
+  border: 0.2rem solid #e1e8ec !important;
+}
+
 .mmd-confidence-toggle:focus-visible {
-  background-color: #e1e8ec;
-  color: #00131d;
+  background-color: #231f20;
+  color: #e1e8ec;
   box-shadow: 0 0 0 0.3rem #c1d100 !important;
   outline: 0rem solid #161415 !important;
-  border: 0.2rem solid #231f20 !important;
+  border: 0.2rem solid #e1e8ec !important;
 }
 
 input#mmd-split-show-pdf:focus-visible,
@@ -2422,13 +2427,19 @@ body.resume-focus-mode .mathpix-tab-headers {
   border: 0.2rem solid #e1e8ec !important;
 }
 
-.mmd-split-pdf-toggle:hover,
+/* NP-1d: hover is the dark button hover tint (navy), as the global button rule above. */
+.mmd-split-pdf-toggle:hover {
+  background-color: #00131d;
+  color: #e1e8ec;
+  border: 0.2rem solid #e1e8ec !important;
+}
+
 .mmd-split-pdf-toggle:focus-visible {
-  background-color: #e1e8ec;
-  color: #00131d;
+  background-color: #231f20;
+  color: #e1e8ec;
   box-shadow: 0 0 0 0.3rem #c1d100 !important;
   outline: 0rem solid #161415 !important;
-  border: 0.2rem solid #231f20 !important;
+  border: 0.2rem solid #e1e8ec !important;
 }
 
 input#mmd-split-show-pdf:focus-visible,
@@ -2481,13 +2492,18 @@ input#resume-mmd-split-show-pdf:focus-visible {
   border: 0.2rem solid #e1e8ec !important;
 }
 
-.mmd-upload-label:hover,
+.mmd-upload-label:hover {
+  background-color: #00131d;
+  color: #e1e8ec;
+  border: 0.2rem solid #e1e8ec !important;
+}
+
 .mmd-upload-label:focus-visible {
-  background-color: #e1e8ec;
-  color: #00131d;
+  background-color: #231f20;
+  color: #e1e8ec;
   box-shadow: 0 0 0 0.3rem #c1d100 !important;
   outline: 0rem solid #161415 !important;
-  border: 0.2rem solid #231f20 !important;
+  border: 0.2rem solid #e1e8ec !important;
 }
 
 .task-list-item:not(.task-completed) {

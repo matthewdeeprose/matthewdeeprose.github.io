@@ -2086,19 +2086,18 @@ div[data-latex-addition="true"] pre:focus-visible,
 
 /* confidence toggle */
 
+/* NP-1d: grey like the other MMD toolbar buttons (see the split toggle above). */
 .mmd-confidence-toggle {
-  color: #fffff4;
+  color: #00131d;
   border: 0.2rem solid #00131d;
-
-  background-color: #00131d;
+  background-color: #eceef0;
 }
 
 .mmd-confidence-toggle:hover,
 .mmd-confidence-toggle:focus-visible {
-  background-color: #fffff4;
+  background-color: #d5e4dc;
   color: #00131d;
-  box-shadow: 0 0 0 0.4rem #005c84;
-  outline: 0.2rem solid #fffff4 !important;
+  box-shadow: 0 0 0 0.2rem #fffff4, 0 0 0 0.5rem #005c84;
   border: 0.2rem solid #00131d;
 }
 
@@ -2435,25 +2434,26 @@ body.resume-focus-mode .mathpix-tab-headers {
   color: #d5007f;
 }
 
+/* NP-1d: the three MMD toolbar controls take the same grey fill, text, border, hover tint and focus
+   ring as the global button rule above, so they sit with Code, Preview and Split. Labels cannot inherit
+   the button rule, so the values are copied here. */
 .mmd-split-pdf-toggle {
-  color: #fffff4;
+  color: #00131d;
   border: 0.2rem solid #00131d;
-
-  background-color: #00131d;
+  background-color: #eceef0;
 }
 
 .mmd-split-pdf-toggle:hover,
 .mmd-split-pdf-toggle:focus-visible {
-  background-color: #fffff4;
+  background-color: #d5e4dc;
   color: #00131d;
-  box-shadow: 0 0 0 0.4rem #005c84;
-  outline: 0.2rem solid #fffff4 !important;
+  box-shadow: 0 0 0 0.2rem #fffff4, 0 0 0 0.5rem #005c84;
   border: 0.2rem solid #00131d;
 }
 
 input#mmd-split-show-pdf:focus-visible,
 input#resume-mmd-split-show-pdf:focus-visible {
-  outline: 3px solid #fffff4;
+  outline: 3px solid #005c84;
 }
 
 .mmd-session-status[data-state="saved"] {
@@ -2485,18 +2485,18 @@ input#resume-mmd-split-show-pdf:focus-visible {
   background-color: #e1e8ec;
 }
 
+/* NP-1d: grey like the other MMD toolbar buttons. */
 .mmd-upload-label {
-  color: #fffff4;
+  color: #00131d;
   border: 0.2rem solid #00131d;
-  background-color: #00131d;
+  background-color: #eceef0;
 }
 
 .mmd-upload-label:hover,
 .mmd-upload-label:focus-visible {
-  background-color: #fffff4;
+  background-color: #d5e4dc;
   color: #00131d;
-  box-shadow: 0 0 0 0.4rem #005c84;
-  outline: 0.2rem solid #fffff4 !important;
+  box-shadow: 0 0 0 0.2rem #fffff4, 0 0 0 0.5rem #005c84;
   border: 0.2rem solid #00131d;
 }
 
