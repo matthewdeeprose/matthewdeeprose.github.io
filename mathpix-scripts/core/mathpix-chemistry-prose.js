@@ -246,6 +246,45 @@
     return helpers.formatList(parts);
   }
 
+  /**
+   * 29 Nov 2026 (Phase 17-F7, KD-40): the clause SHORT and STANDARD add to a ring
+   * noun that is only a size ("a five-membered ring") so the ring's own oxygen,
+   * nitrogen or sulphur is said, in the same words COMPREHENSIVE already uses.
+   * Empty when the ring has no heteroatom. No position is stated.
+   */
+  function _ringHeteroClause(ring) {
+    return ring.heteroatoms && ring.heteroatoms.length > 0
+      ? " containing " + _describeHeteroatoms(ring.heteroatoms)
+      : "";
+  }
+
+  /**
+   * 29 Nov 2026 (Phase 17-F7, KD-40): the fused ring list for SHORT and STANDARD.
+   * Each ring is "a six-membered ring" plus its heteroatom clause. Hold-back:
+   * when any heteroatom sits in more than one ring of the system (a fusion atom,
+   * as in indolizine) no ring gets a clause, because "a six-membered ring
+   * containing one nitrogen atom and a five-membered ring containing one
+   * nitrogen atom" would be heard as two nitrogens.
+   */
+  function _fusedRingDescs(rings, graphData) {
+    const elementOf = (id) => {
+      const v = graphData && graphData.graph && graphData.graph.vertices
+        ? graphData.graph.vertices.find(x => x.id === id)
+        : null;
+      return v && v.value ? v.value.element : null;
+    };
+    const ringCount = new Map();
+    for (const r of rings) {
+      for (const id of r.memberVertexIds) ringCount.set(id, (ringCount.get(id) || 0) + 1);
+    }
+    let sharedHetero = false;
+    for (const [id, n] of ringCount) {
+      const el = elementOf(id);
+      if (n > 1 && el && el !== "C") sharedHetero = true;
+    }
+    return rings.map(r => "a " + _numberWord(r.size) + "-membered ring" + (sharedHetero ? "" : _ringHeteroClause(r)));
+  }
+
   /** Build a ring composition clause, e.g. "one nitrogen atom, and five carbon atoms". */
   function _ringComposition(ring) {
     const heteroCount = ring.heteroatoms.length;
@@ -634,6 +673,189 @@
     return capitalised + " " + sample.type + " rings joined by " + bondPhrase;
   }
 
+  /**
+   * 30 Nov 2026 (Phase 17-J2, KD-46, KD-63, KD-80, KD-81 in the short tiers): the SHORT and
+   * STANDARD sentence for two or more non-fused rings joined by a bond or through atoms.
+   * Each ring is named by its own type (identical rings are counted: "Two benzene rings";
+   * different ones are listed in an order fixed by the ring's own name, never by SMILES order),
+   * the link is named, and the groups follow. No position is stated.
+   *
+   * Reads the engine's data and detects nothing new. Falls back to exactly the pre-J2 text
+   * (_describeJoinedRingScaffoldShort, which may be null) when the molecule is outside what
+   * this sentence can say truthfully: a ring of more than eight atoms, two rings sharing an
+   * atom, a ring the classifier mislabels (pyrimidine whose two nitrogens are not in the 1,3
+   * relation; cyclohexane with a ring double bond: KD-82, KD-48), or any digit in the result.
+   *
+   * @param {Object[]} rings - classified rings (length > 1)
+   * @param {Object} graphData - SmilesDrawer graph
+   * @param {Map} adjacency - precomputed adjacency map
+   * @param {Object[]} groups - the engine's functional groups
+   * @param {string} tier - "short" or "std"
+   * @returns {string|null} the sentence without its final full stop
+   * @private
+   */
+  function _describeJoinedRingsJ2(rings, graphData, adjacency, groups, tier) {
+    const fallback = () => _describeJoinedRingScaffoldShort(rings, graphData, adjacency);
+    const MAX_RING_SIZE = 8;
+    const elementOf = id => {
+      const v = (graphData.graph.vertices || []).find(x => x.id === id);
+      return v && v.value ? v.value.element : "C";
+    };
+    const nbOf = id => adjacency.get(id) || [];
+
+    // Fall-backs on the rings themselves.
+    const ringOf = new Map();
+    for (let i = 0; i < rings.length; i++) {
+      if (rings[i].size > MAX_RING_SIZE) return fallback();
+      for (const id of rings[i].memberVertexIds) {
+        if (ringOf.has(id)) return fallback();
+        ringOf.set(id, i);
+      }
+    }
+    for (const r of rings) {
+      const members = new Set(r.memberVertexIds);
+      if (r.type === "pyrimidine") {
+        const ns = r.memberVertexIds.filter(id => elementOf(id) === "N");
+        if (ns.length !== 2) return fallback();
+        const [n1, n2] = ns;
+        const oneAway = nbOf(n1).some(a => members.has(a.vertex.id) && nbOf(a.vertex.id).some(b => b.vertex.id === n2));
+        if (!oneAway) return fallback();
+      }
+      if (r.type === "cyclohexane") {
+        const hasDouble = r.memberVertexIds.some(id =>
+          nbOf(id).some(a => members.has(a.vertex.id) && a.edge.bondType === "="));
+        if (hasDouble) return fallback();
+      }
+    }
+
+    // Links: direct ring-to-ring bonds, and paths through non-ring atoms.
+    const direct = [];
+    const via = [];
+    for (let i = 0; i < rings.length; i++) {
+      for (const a of rings[i].memberVertexIds) {
+        for (const n of nbOf(a)) {
+          const nid = n.vertex.id;
+          if (ringOf.get(nid) === i) continue;
+          if (ringOf.has(nid)) { if (ringOf.get(nid) > i) direct.push({ bondType: n.edge.bondType }); continue; }
+          const walk = (cur, path, seen) => {
+            for (const m of nbOf(cur)) {
+              const mid = m.vertex.id;
+              if (seen.has(mid)) continue;
+              if (ringOf.has(mid)) { if (ringOf.get(mid) > i) via.push({ path: path.slice() }); continue; }
+              seen.add(mid); path.push(mid); walk(mid, path, seen); path.pop(); seen.delete(mid);
+            }
+          };
+          walk(nid, [nid], new Set([a, nid]));
+        }
+      }
+    }
+    const bondTypes = [...new Set(direct.map(b => b.bondType))];
+    let joinWord = "by";
+    let linkPhrase = "bonds";
+    if (direct.length === 1) linkPhrase = "a " + (BOND_NAMES[direct[0].bondType] || "single") + " bond";
+    else if (direct.length > 1 && bondTypes.length === 1) linkPhrase = _numberWord(direct.length) + " " + (BOND_NAMES[bondTypes[0]] || "single") + " bonds";
+
+    // 30 Nov 2026 (Phase 17-J2-2, KD-81 family): every atom lying on a ring-to-ring path, for any number of rings.
+    const bridgeAtoms = new Set();
+    for (const v of via) for (const id of v.path) bridgeAtoms.add(id);
+
+    let linkAtoms = null;
+    if (rings.length === 2 && direct.length === 0 && via.length === 1) {
+      const path = via[0].path;
+      linkAtoms = new Set(path);
+      joinWord = "through";
+      if (path.length === 1) {
+        const el = elementOf(path[0]);
+        const nb = nbOf(path[0]);
+        if (el === "C") {
+          const dblO = nb.some(m => m.edge.bondType === "=" && elementOf(m.vertex.id) === "O");
+          if (dblO) linkPhrase = "a carbonyl group";
+          else if (nb.length === 2 && nb.every(m => m.edge.bondType === "-")) linkPhrase = "a CH₂ group";
+          else linkPhrase = "a carbon atom";
+        } else {
+          const nm = _elementName(el);
+          linkPhrase = _aOrAnElement(nm) + " " + nm + " atom";
+        }
+      } else {
+        const els = [...new Set(path.map(elementOf))];
+        linkPhrase = els.length === 1
+          ? "a chain of " + _numberWord(path.length) + " " + _elementName(els[0]) + " atoms"
+          : "a chain of " + _numberWord(path.length) + " atoms";
+      }
+    }
+
+    // Ring names: counted when identical, ordered by the ring's own name.
+    const ringName = r => (/-membered$/.test(r.type) ? r.type + " ring" + _ringHeteroClause(r) : r.type + " ring");
+    const tally = new Map();
+    for (const r of rings) {
+      const key = ringName(r);
+      if (!tally.has(key)) tally.set(key, { ring: r, key, count: 0 });
+      tally.get(key).count++;
+    }
+    // Order: rings that need a heteroatom clause come last (so the clause ends the list), then by the ring's own name.
+    const hasHeteroClause = r => /-membered$/.test(r.type) && r.heteroatoms && r.heteroatoms.length > 0;
+    const entries = [...tally.values()].sort((a, b) => {
+      const ca = hasHeteroClause(a.ring) ? 1 : 0;
+      const cb = hasHeteroClause(b.ring) ? 1 : 0;
+      if (ca !== cb) return ca - cb;
+      return a.key < b.key ? -1 : a.key > b.key ? 1 : 0;
+    });
+    const phrase = e => {
+      if (e.count === 1) return _aOrAnWord(e.ring.type) + " " + e.key;
+      const clause = _ringHeteroClause(e.ring).replace(/^ containing/, " each containing");
+      return _numberWord(e.count) + " " + e.ring.type + " rings" + (/-membered$/.test(e.ring.type) ? clause : "");
+    };
+    const phrases = entries.map(phrase);
+    const cap = s => s.charAt(0).toUpperCase() + s.slice(1);
+    const hasClause = entries.some(e => hasHeteroClause(e.ring));
+    // Two or more phrases that hold their own comma ("one nitrogen atom, and one sulphur atom") cannot sit in a comma list.
+    const andList = items => {
+      if (items.filter(p => p.indexOf(",") >= 0).length > 1) return items.join("; and ");
+      return items.length === 2 ? items[0] + " and " + items[1] : _formatList(items);
+    };
+
+    let scaffold;
+    if (entries.length === 1 && !hasClause) {
+      scaffold = cap(phrases[0]) + " joined " + joinWord + " " + linkPhrase;
+    } else if (hasClause) {
+      scaffold = "Joined " + joinWord + " " + linkPhrase + ": " + andList(phrases);
+    } else if (rings.length === 2) {
+      scaffold = cap(phrases[0]) + " joined to " + phrases[1] + " " + joinWord + " " + linkPhrase;
+    } else {
+      scaffold = cap(andList(phrases)) + " joined " + joinWord + " " + linkPhrase;
+    }
+
+    // Groups: those the engine found, less the ones the link already says, hydrazine's "amines",
+    // and an acetal's oxygen (not an ether).
+    const isAcetalOxygen = g => g.shortName === "ether" && (g.atoms || []).every(id =>
+      elementOf(id) === "O" && nbOf(id).some(c => elementOf(c.vertex.id) === "C" &&
+        nbOf(c.vertex.id).some(o => o.vertex.id !== id && elementOf(o.vertex.id) === "O" && o.edge.bondType === "-")));
+    const isHydrazineAmine = g => /amine/.test(g.shortName) && (g.atoms || []).some(id =>
+      elementOf(id) === "N" && nbOf(id).some(m => elementOf(m.vertex.id) === "N"));
+    const sayable = (groups || []).filter(g => {
+      if (isAcetalOxygen(g) || isHydrazineAmine(g)) return false;
+      if (linkAtoms && linkAtoms.size === 1 && (g.atoms || []).some(id => linkAtoms.has(id))) return false;
+      // An alkyl "group" made only of the link's own atoms is the bridge itself, not a substituent.
+      if (linkAtoms && _isAlkylShortName(g.shortName) && (g.atoms || []).length > 0 && g.atoms.every(id => linkAtoms.has(id))) return false;
+      // A carbon that bridges rings is never an alkyl substituent, whatever the number of rings or the length of the path.
+      if (_isAlkylShortName(g.shortName) && (g.atoms || []).some(id => bridgeAtoms.has(id))) return false;
+      return true;
+    });
+    let sentence = scaffold;
+    if (sayable.length > 0) {
+      if (tier === "std") {
+        sentence += ". It carries " + _formatList(_collapseGroupList(_orderGroupsBySeniority(sayable)));
+      } else {
+        // 1 Dec 2026 (Phase 17-J2-3, KD-63): at most three KINDS of group are said, however many of each.
+        const names = _collapseGroupListShort(_orderGroupsBySeniority(sayable));
+        if (names.length <= 3) sentence += ", with " + (names.length === 2 ? names[0] + " and " + names[1] : _formatList(names));
+      }
+    }
+    // A number is spelled, never a digit.
+    if (/[0-9]/.test(sentence)) return fallback();
+    return sentence;
+  }
+
   // Phase 15-2a: L15 lexical-suppression stereo prefix derivation. Consumes
   // analysis.stereoEmission (from classifier _classifyStereoEmission) + the
   // PubChem display name. Suppresses prefix when name already lexically
@@ -754,17 +976,374 @@
     return displayName.charAt(0).toUpperCase() + displayName.slice(1);
   }
 
-  function _buildOpener(pubchemData, stereoEmission, chain, adjacency) {
-    const commonName = pubchemData?.commonNames?.[0];
-    const iupacName = pubchemData?.iupacName;
-    const name = commonName || iupacName || null;
-    const formula = pubchemData?.inchi ? utils.parseInChIFormula(pubchemData.inchi) : null;
-    const weight = pubchemData?.molecularWeight;
+  // Phase 17-S4b (29 November 2026), 17-F10a and 17-F10b (1 December 2026): the 20 proved forms of D-glucose, D-fructose,
+  // D-ribose and 2-deoxy-D-ribose, then 99 everyday names of molecules outside the 47 fixtures, then the everyday names
+  // of 40 of the 47 fixtures, are named from this table, keyed on the molecule's STANDARD InChI. Identity is an exact
+  // key match and nothing else
+  // (no substructure query, no stereo labels, no PubChem name). Every key is PubChem's InChI for the named compound
+  // and equals RDKit's for the SMILES; the check sugar-names (.claude/chemistry/checks) re-proves that at every run.
+  // An everyday name is PubChem's Title for that record in lower case (the letters D, L, N, S and O of a prefix keep
+  // their case), with every "sulf" written "sulph" (the engine's own words are "sulphur" and "sulphonamide").
+  // The check derives each name from the frozen Title, so a name typed any other way is a finding. The one listed
+  // exception is the record titled "Acetaminophen", named "paracetamol" (the name used in Britain, and a synonym that
+  // record holds); the check proves that against the record's own synonym list.
+  // To name another molecule, add a key and its name here and in that check's reference.json (build-names.mjs); no code changes.
+  // A molecule not in the table reads exactly as before, and so does any molecule whose InChI cannot be read.
+  // SUGAR-NAME-TABLE-BEGIN
+  const SUGAR_NAME_TABLE = Object.freeze({
+    "InChI=1S/C6H12O6/c7-1-3(9)5(11)6(12)4(10)2-8/h1,3-6,8-12H,2H2/t3-,4+,5+,6+/m0/s1":
+      "D-glucose, open-chain form",
+    "InChI=1S/C6H12O6/c7-1-2-3(8)4(9)5(10)6(11)12-2/h2-11H,1H2/t2-,3-,4+,5-,6-/m1/s1":
+      "beta-D-glucopyranose, a ring form of D-glucose",
+    "InChI=1S/C6H12O6/c7-1-2-3(8)4(9)5(10)6(11)12-2/h2-11H,1H2/t2-,3-,4+,5-,6+/m1/s1":
+      "alpha-D-glucopyranose, a ring form of D-glucose",
+    "InChI=1S/C6H12O6/c7-1-2(8)5-3(9)4(10)6(11)12-5/h2-11H,1H2/t2-,3-,4-,5-,6-/m1/s1":
+      "beta-D-glucofuranose, a ring form of D-glucose",
+    "InChI=1S/C6H12O6/c7-1-2(8)5-3(9)4(10)6(11)12-5/h2-11H,1H2/t2-,3-,4-,5-,6+/m1/s1":
+      "alpha-D-glucofuranose, a ring form of D-glucose",
+    "InChI=1S/C6H12O6/c7-1-3(9)5(11)6(12)4(10)2-8/h3,5-9,11-12H,1-2H2/t3-,5-,6-/m1/s1":
+      "D-fructose, open-chain form",
+    "InChI=1S/C6H12O6/c7-1-3-4(9)5(10)6(11,2-8)12-3/h3-5,7-11H,1-2H2/t3-,4-,5+,6+/m1/s1":
+      "alpha-D-fructofuranose, a ring form of D-fructose",
+    "InChI=1S/C6H12O6/c7-1-3-4(9)5(10)6(11,2-8)12-3/h3-5,7-11H,1-2H2/t3-,4-,5+,6-/m1/s1":
+      "beta-D-fructofuranose, a ring form of D-fructose",
+    "InChI=1S/C6H12O6/c7-2-6(11)5(10)4(9)3(8)1-12-6/h3-5,7-11H,1-2H2/t3-,4-,5+,6+/m1/s1":
+      "alpha-D-fructopyranose, a ring form of D-fructose",
+    "InChI=1S/C6H12O6/c7-2-6(11)5(10)4(9)3(8)1-12-6/h3-5,7-11H,1-2H2/t3-,4-,5+,6-/m1/s1":
+      "beta-D-fructopyranose, a ring form of D-fructose",
+    "InChI=1S/C5H10O5/c6-1-3(8)5(10)4(9)2-7/h1,3-5,7-10H,2H2/t3-,4+,5-/m0/s1":
+      "D-ribose, open-chain form",
+    "InChI=1S/C5H10O5/c6-1-2-3(7)4(8)5(9)10-2/h2-9H,1H2/t2-,3-,4-,5-/m1/s1":
+      "beta-D-ribofuranose, a ring form of D-ribose",
+    "InChI=1S/C5H10O5/c6-1-2-3(7)4(8)5(9)10-2/h2-9H,1H2/t2-,3-,4-,5+/m1/s1":
+      "alpha-D-ribofuranose, a ring form of D-ribose",
+    "InChI=1S/C5H10O5/c6-2-1-10-5(9)4(8)3(2)7/h2-9H,1H2/t2-,3-,4-,5-/m1/s1":
+      "beta-D-ribopyranose, a ring form of D-ribose",
+    "InChI=1S/C5H10O5/c6-2-1-10-5(9)4(8)3(2)7/h2-9H,1H2/t2-,3-,4-,5+/m1/s1":
+      "alpha-D-ribopyranose, a ring form of D-ribose",
+    "InChI=1S/C5H10O4/c6-2-1-4(8)5(9)3-7/h2,4-5,7-9H,1,3H2/t4-,5+/m0/s1":
+      "2-deoxy-D-ribose, open-chain form",
+    "InChI=1S/C5H10O4/c6-2-4-3(7)1-5(8)9-4/h3-8H,1-2H2/t3-,4+,5+/m0/s1":
+      "2-deoxy-beta-D-ribofuranose, a ring form of 2-deoxy-D-ribose",
+    "InChI=1S/C5H10O4/c6-2-4-3(7)1-5(8)9-4/h3-8H,1-2H2/t3-,4+,5-/m0/s1":
+      "2-deoxy-alpha-D-ribofuranose, a ring form of 2-deoxy-D-ribose",
+    "InChI=1S/C5H10O4/c6-3-1-5(8)9-2-4(3)7/h3-8H,1-2H2/t3-,4+,5+/m0/s1":
+      "2-deoxy-beta-D-ribopyranose, a ring form of 2-deoxy-D-ribose",
+    "InChI=1S/C5H10O4/c6-3-1-5(8)9-2-4(3)7/h3-8H,1-2H2/t3-,4+,5-/m0/s1":
+      "2-deoxy-alpha-D-ribopyranose, a ring form of 2-deoxy-D-ribose",
+    // 17-F10a: everyday names, in alphabetical order of the stored name.
+    "InChI=1S/C2H4O/c1-2-3/h2H,1H3":
+      "acetaldehyde",
+    "InChI=1S/C2H5NO/c1-2(3)4/h1H3,(H2,3,4)":
+      "acetamide",
+    "InChI=1S/C2H4O2/c1-2(3)4/h1H3,(H,3,4)":
+      "acetic acid",
+    "InChI=1S/C2H5NO2/c1-2(4)3-5/h5H,1H3,(H,3,4)":
+      "acetohydroxamic acid",
+    "InChI=1S/C3H6O/c1-3(2)4/h1-2H3":
+      "acetone",
+    "InChI=1S/C2H3N/c1-2-3/h1H3":
+      "acetonitrile",
+    "InChI=1S/C2H3BrO/c1-2(3)4/h1H3":
+      "acetyl bromide",
+    "InChI=1S/C2H3FO/c1-2(3)4/h1H3":
+      "acetyl fluoride",
+    "InChI=1S/C6H7N/c7-6-4-2-1-3-5-6/h1-5H,7H2":
+      "aniline",
+    "InChI=1S/C7H8O/c1-8-7-5-3-2-4-6-7/h2-6H,1H3":
+      "anisole",
+    "InChI=1S/C12H10N2/c1-3-7-11(8-4-1)13-14-12-9-5-2-6-10-12/h1-10H":
+      "azobenzene",
+    "InChI=1S/C7H7NO/c8-7(9)6-4-2-1-3-5-6/h1-5H,(H2,8,9)":
+      "benzamide",
+    "InChI=1S/C7H8N2/c8-7(9)6-4-2-1-3-5-6/h1-5H,(H3,8,9)":
+      "benzamidine",
+    "InChI=1S/C6H6/c1-2-4-6-5-3-1/h1-6H":
+      "benzene",
+    "InChI=1S/C7H6O2/c8-7(9)6-4-2-1-3-5-6/h1-5H,(H,8,9)":
+      "benzoic acid",
+    "InChI=1S/C7H8O/c8-6-7-4-2-1-3-5-7/h1-5,8H,6H2":
+      "benzyl alcohol",
+    "InChI=1S/CH3NO2/c2-1(3)4/h2H2,(H,3,4)":
+      "carbamic acid",
+    "InChI=1S/CH2O3/c2-1(3)4/h(H2,2,3,4)":
+      "carbonic acid",
+    "InChI=1S/C2H2Cl2O/c3-1-2(4)5/h1H2":
+      "chloroacetyl chloride",
+    "InChI=1S/C6H5Cl/c7-6-4-2-1-3-5-6/h1-5H":
+      "chlorobenzene",
+    "InChI=1S/C9H6O2/c10-9-6-5-7-3-1-2-4-8(7)11-9/h1-6H":
+      "coumarin",
+    "InChI=1S/C6H12/c1-2-4-6-5-3-1/h1-6H2":
+      "cyclohexane",
+    "InChI=1S/C6H10O/c7-6-4-2-1-3-5-6/h1-5H2":
+      "cyclohexanone",
+    "InChI=1S/C6H10/c1-2-4-6-5-3-1/h1-2H,3-6H2":
+      "cyclohexene",
+    "InChI=1S/C4H10O/c1-3-5-4-2/h3-4H2,1-2H3":
+      "diethyl ether",
+    "InChI=1S/C4H11N/c1-3-5-4-2/h5H,3-4H2,1-2H3":
+      "diethylamine",
+    "InChI=1S/C3H6O3/c4-1-3(6)2-5/h4-5H,1-2H2":
+      "dihydroxyacetone",
+    "InChI=1S/C3H8O2/c1-4-3-5-2/h3H2,1-2H3":
+      "dimethoxymethane",
+    "InChI=1S/C3H6O3/c1-5-3(4)6-2/h1-2H3":
+      "dimethyl carbonate",
+    "InChI=1S/C2H6S2/c1-3-4-2/h1-2H3":
+      "dimethyl disulphide",
+    "InChI=1S/C2H6S/c1-3-2/h1-2H3":
+      "dimethyl sulphide",
+    "InChI=1S/C2H6O2S/c1-5(2,3)4/h1-2H3":
+      "dimethyl sulphone",
+    "InChI=1S/C2H7N/c1-3-2/h3H,1-2H3":
+      "dimethylamine",
+    "InChI=1S/C2H6N2/c1-3-4-2/h1-2H3":
+      "dimethyldiazene",
+    "InChI=1S/C12H10O2S/c13-15(14,11-7-3-1-4-8-11)12-9-5-2-6-10-12/h1-10H":
+      "diphenyl sulphone",
+    "InChI=1S/C2H6S/c1-2-3/h3H,2H2,1H3":
+      "ethanethiol",
+    "InChI=1S/C4H8O2/c1-3-6-4(2)5/h3H2,1-2H3":
+      "ethyl acetate",
+    "InChI=1S/C2H5Br/c1-2-3/h2H2,1H3":
+      "ethyl bromide",
+    "InChI=1S/C5H12O/c1-3-5-6-4-2/h3-5H2,1-2H3":
+      "ethyl propyl ether",
+    "InChI=1S/C2H7N/c1-2-3/h2-3H2,1H3":
+      "ethylamine",
+    "InChI=1S/C2H4/c1-2/h1-2H2":
+      "ethylene",
+    "InChI=1S/C3H4O3/c4-3-5-1-2-6-3/h1-2H2":
+      "ethylene carbonate",
+    "InChI=1S/C2H6O2/c3-1-2-4/h3-4H,1-2H2":
+      "ethylene glycol",
+    "InChI=1S/C2H4O/c1-2-3-1/h1-2H2":
+      "ethylene oxide",
+    "InChI=1S/C3H8N2O/c1-2-5-3(4)6/h2H2,1H3,(H3,4,5,6)":
+      "ethylurea",
+    "InChI=1S/CH2O2/c2-1-3/h1H,(H,2,3)":
+      "formic acid",
+    "InChI=1S/C3H8O3/c4-1-3(6)2-5/h3-6H,1-2H2":
+      "glycerol",
+    "InChI=1S/C2H5NO2/c3-1-2(4)5/h1,3H2,(H,4,5)":
+      "glycine",
+    "InChI=1S/C6H14/c1-3-5-6-4-2/h3-6H2,1-2H3":
+      "hexane",
+    "InChI=1S/C12H12N2/c1-3-7-11(8-4-1)13-14-12-9-5-2-6-10-12/h1-10,13-14H":
+      "hydrazobenzene",
+    "InChI=1S/C4H10/c1-4(2)3/h4H,1-3H3":
+      "isobutane",
+    "InChI=1S/C3H8O/c1-3(2)4/h3-4H,1-2H3":
+      "isopropanol",
+    "InChI=1S/C3H6O3/c1-2(4)3(5)6/h2,4H,1H3,(H,5,6)":
+      "lactic acid",
+    "InChI=1S/CH4O/c1-2/h2H,1H3":
+      "methanol",
+    "InChI=1S/C3H8O/c1-3-4-2/h3H2,1-2H3":
+      "methoxyethane",
+    "InChI=1S/C3H6O2/c1-3(4)5-2/h1-2H3":
+      "methyl acetate",
+    "InChI=1S/C3H7NO/c1-3(4)5-2/h4H,1-2H3":
+      "methyl acetimidate",
+    "InChI=1S/C4H6O2/c1-3-4(5)6-2/h3H,1H2,2H3":
+      "methyl acrylate",
+    "InChI=1S/C8H8O2/c1-10-8(9)7-5-3-2-4-6-7/h2-6H,1H3":
+      "methyl benzoate",
+    "InChI=1S/C2H5NO2/c1-5-2(3)4/h1H3,(H2,3,4)":
+      "methyl carbamate",
+    "InChI=1S/C2H3ClO2/c1-5-2(3)4/h1H3":
+      "methyl chloroformate",
+    "InChI=1S/C4H8O/c1-3-4(2)5/h3H2,1-2H3":
+      "methyl ethyl ketone",
+    "InChI=1S/C2H3NO/c1-3-2-4/h1H3":
+      "methyl isocyanate",
+    "InChI=1S/C2H6O3S/c1-5-6(2,3)4/h1-2H3":
+      "methyl methanesulphonate",
+    "InChI=1S/C3H7NO2/c1-4-3(5)6-2/h1-2H3,(H,4,5)":
+      "methyl methylcarbamate",
+    "InChI=1S/CH3NO3/c1-5-2(3)4/h1H3":
+      "methyl nitrate",
+    "InChI=1S/C4H8O2/c1-3-4(5)6-2/h3H2,1-2H3":
+      "methyl propionate",
+    "InChI=1S/C3H6O/c1-3-4-2/h3H,1H2,2H3":
+      "methyl vinyl ether",
+    "InChI=1S/CH6N2/c1-3-2/h3H,2H2,1H3":
+      "methylhydrazine",
+    "InChI=1S/C2H6N2O/c1-4-2(3)5/h1H3,(H3,3,4,5)":
+      "methylurea",
+    "InChI=1S/C13H11N/c1-3-7-12(8-4-1)11-14-13-9-5-2-6-10-13/h1-11H":
+      "N-benzylideneaniline",
+    "InChI=1S/C3H7NO/c1-3(5)4-2/h1-2H3,(H,4,5)":
+      "N-methylacetamide",
+    "InChI=1S/C2H6N2O/c1-4(2)3-5/h1-2H3":
+      "N-nitrosodimethylamine",
+    "InChI=1S/C3H8N2O/c1-4-3(6)5-2/h1-2H3,(H2,4,5,6)":
+      "N,N'-dimethylurea",
+    "InChI=1S/C3H5N3O9/c7-4(8)13-1-3(15-6(11)12)2-14-5(9)10/h3H,1-2H2":
+      "nitroglycerin",
+    "InChI=1S/C6H6O/c7-6-4-2-1-3-5-6/h1-5,7H":
+      "phenol",
+    "InChI=1S/C8H4O3/c9-7-5-3-1-2-4-6(5)8(10)11-7/h1-4H":
+      "phthalic anhydride",
+    "InChI=1S/C5H11N/c1-2-4-6-5-3-1/h6H,1-5H2":
+      "piperidine",
+    "InChI=1S/C3H6O2/c1-2-3(4)5/h2H2,1H3,(H,4,5)":
+      "propionic acid",
+    "InChI=1S/C6H10O3/c1-3-5(7)9-6(8)4-2/h3-4H2,1-2H3":
+      "propionic anhydride",
+    "InChI=1S/C3H4/c1-3-2/h1H,2H3":
+      "propyne",
+    "InChI=1S/C5H5N/c1-2-4-6-5-3-1/h1-5H":
+      "pyridine",
+    "InChI=1S/C4H4N2/c1-2-5-4-6-3-1/h1-4H":
+      "pyrimidine",
+    "InChI=1S/C3H6OS/c1-3(4)5-2/h1-2H3":
+      "S-methyl thioacetate",
+    "InChI=1S/C4H4O3/c5-3-1-2-4(6)7-3/h1-2H2":
+      "succinic anhydride",
+    "InChI=1S/C4H5NO2/c6-3-1-2-4(7)5-3/h1-2H2,(H,5,6,7)":
+      "succinimide",
+    "InChI=1S/C12H22O11/c13-1-4-6(16)8(18)9(19)11(21-4)23-12(3-15)10(20)7(17)5(2-14)22-12/h4-11,13-20H,1-3H2/t4-,5-,6-,7-,8+,9-,10+,11-,12+/m1/s1":
+      "sucrose",
+    "InChI=1S/C6H8N2O2S/c7-5-1-3-6(4-2-5)11(8,9)10/h1-4H,7H2,(H2,8,9,10)":
+      "sulphanilamide",
+    "InChI=1S/C5H12O/c1-5(2,3)6-4/h1-4H3":
+      "tert-butyl methyl ether",
+    "InChI=1S/C4H8O/c1-2-4-5-3-1/h1-4H2":
+      "tetrahydrofuran",
+    "InChI=1S/C5H12N2O/c1-6(2)5(8)7(3)4/h1-4H3":
+      "tetramethylurea",
+    "InChI=1S/C2H4OS/c1-2(3)4/h1H3,(H,3,4)":
+      "thioacetic acid",
+    "InChI=1S/C7H8S/c1-8-7-5-3-2-4-6-7/h2-6H,1H3":
+      "thioanisole",
+    "InChI=1S/CH4N2S/c2-1(3)4/h(H4,2,3,4)":
+      "thiourea",
+    "InChI=1S/C7H8/c1-7-5-3-2-4-6-7/h2-6H,1H3":
+      "toluene",
+    "InChI=1S/C4H10O3/c1-5-4(6-2)7-3/h4H,1-3H3":
+      "trimethyl orthoformate",
+    "InChI=1S/C3H9N/c1-4(2)3/h1-3H3":
+      "trimethylamine",
+    "InChI=1S/C3H9NO/c1-4(2,3)5/h1-3H3":
+      "trimethylamine oxide",
+    "InChI=1S/C4H6O2/c1-3-6-4(2)5/h3H,1H2,2H3":
+      "vinyl acetate",
+    // 17-F10b: names of 40 of the 47 fixtures, in alphabetical order of the stored name.
+    "InChI=1S/C4H6O3/c1-3(5)7-4(2)6/h1-2H3":
+      "acetic anhydride",
+    "InChI=1S/C2H3ClO/c1-2(3)4/h1H3":
+      "acetyl chloride",
+    "InChI=1S/C13H9N/c1-3-7-12-10(5-1)9-11-6-2-4-8-13(11)14-12/h1-9H":
+      "acridine",
+    "InChI=1S/C5H5N5/c6-4-3-5(9-1-7-3)10-2-8-4/h1-2H,(H3,6,7,8,9,10)":
+      "adenine",
+    "InChI=1S/C14H10/c1-2-6-12-10-14-8-4-3-7-13(14)9-11(12)5-1/h1-10H":
+      "anthracene",
+    "InChI=1S/C9H8O4/c1-6(10)13-8-5-3-2-4-7(8)9(11)12/h2-5H,1H3,(H,11,12)":
+      "aspirin",
+    "InChI=1S/C4H4N2O3/c7-2-1-3(8)6-4(9)5-2/h1H2,(H2,5,6,7,8,9)":
+      "barbituric acid",
+    "InChI=1S/C7H6O/c8-6-7-4-2-1-3-5-7/h1-6H":
+      "benzaldehyde",
+    "InChI=1S/C12H10/c1-3-7-11(8-4-1)12-9-5-2-6-10-12/h1-10H":
+      "biphenyl",
+    "InChI=1S/C8H10N4O2/c1-10-4-9-6-5(10)7(13)12(3)8(14)11(6)2/h4H,1-3H3":
+      "caffeine",
+    "InChI=1S/C12H9N/c1-3-7-11-9(5-1)10-6-2-4-8-12(10)13-11/h1-8,13H":
+      "carbazole",
+    "InChI=1S/C2H7NS/c3-1-2-4/h4H,1-3H2":
+      "cysteamine",
+    "InChI=1S/C4H5N3O/c5-3-1-2-6-4(8)7-3/h1-2H,(H3,5,6,7,8)":
+      "cytosine",
+    "InChI=1S/CH2N2/c1-3-2/h1H2":
+      "diazomethane",
+    "InChI=1S/C2H6O/c1-2-3/h3H,2H2,1H3":
+      "ethanol",
+    "InChI=1S/C4H4O/c1-2-4-5-3-1/h1-4H":
+      "furan",
+    "InChI=1S/CH5N3/c2-1(3)4/h(H5,2,3,4)":
+      "guanidine",
+    "InChI=1S/C3H4N2/c1-2-5-3-4-1/h1-3H,(H,4,5)":
+      "imidazole",
+    "InChI=1S/C8H7N/c1-2-4-8-7(3-1)5-6-9-8/h1-6,9H":
+      "indole",
+    "InChI=1S/C8H7N/c1-2-4-8-6-9-5-7(8)3-1/h1-6,9H":
+      "isoindole",
+    "InChI=1S/C9H7N/c1-2-4-9-7-10-6-5-8(9)3-1/h1-7H":
+      "isoquinoline",
+    "InChI=1S/C3H3NS/c1-2-4-5-3-1/h1-3H":
+      "isothiazole",
+    "InChI=1S/C3H3NO/c1-2-4-5-3-1/h1-3H":
+      "isoxazole",
+    "InChI=1S/CH5NO2S/c1-5(2,3)4/h1H3,(H2,2,3,4)":
+      "methanesulphonamide",
+    "InChI=1S/C10H8/c1-2-6-10-8-4-3-7-9(10)5-1/h1-8H":
+      "naphthalene",
+    "InChI=1S/C6H5NO2/c8-7(9)6-4-2-1-3-5-6/h1-5H":
+      "nitrobenzene",
+    "InChI=1S/C3H3NO/c1-2-5-3-4-1/h1-3H":
+      "oxazole",
+    "InChI=1S/C8H9NO2/c1-6(10)9-7-2-4-8(11)5-3-7/h2-5,11H,1H3,(H,9,10)":
+      "paracetamol",
+    "InChI=1S/C7H8N4O2/c1-10-3-8-5-4(10)6(12)11(2)7(13)9-5/h3H,1-2H3,(H,9,13)":
+      "paraxanthine",
+    "InChI=1S/C14H10/c1-3-7-13-11(5-1)9-10-12-6-2-4-8-14(12)13/h1-10H":
+      "phenanthrene",
+    "InChI=1S/C3H4N2/c1-2-4-5-3-1/h1-3H,(H,4,5)":
+      "pyrazole",
+    "InChI=1S/C4H5N/c1-2-4-5-3-1/h1-5H":
+      "pyrrole",
+    "InChI=1S/C9H7N/c1-2-6-9-8(4-1)5-3-7-10-9/h1-7H":
+      "quinoline",
+    "InChI=1S/C7H8N4O2/c1-10-3-8-5-4(10)6(12)9-7(13)11(5)2/h3H,1-2H3,(H,9,12,13)":
+      "theobromine",
+    "InChI=1S/C7H8N4O2/c1-10-5-4(8-3-9-5)6(12)11(2)7(10)13/h3H,1-2H3,(H,8,9)":
+      "theophylline",
+    "InChI=1S/C3H3NS/c1-2-5-3-4-1/h1-3H":
+      "thiazole",
+    "InChI=1S/C4H4S/c1-2-4-5-3-1/h1-4H":
+      "thiophene",
+    "InChI=1S/C5H6N2O2/c1-3-2-6-5(9)7-4(3)8/h2H,1H3,(H2,6,7,8,9)":
+      "thymine",
+    "InChI=1S/C4H4N2O2/c7-3-1-2-5-4(8)6-3/h1-2H,(H2,5,6,7,8)":
+      "uracil",
+    "InChI=1S/CH4N2O/c2-1(3)4/h(H4,2,3,4)":
+      "urea",
+  });
+  // SUGAR-NAME-TABLE-END
+
+  /**
+   * Phase 17-S4b: the table's name for this molecule, or null. Null on every failure, so the caller falls back to
+   * the name it chose before the table existed.
+   */
+  function _sugarName(analysis) {
+    try {
+      const smiles = analysis && analysis._graphData && analysis._graphData._smiles;
+      const getInchi = utils._rdkitInternals && utils._rdkitInternals.getInchiSync;
+      if (!smiles || typeof getInchi !== "function") return null;
+      const inchi = getInchi(smiles);
+      if (typeof inchi !== "string" || inchi === "") return null;
+      return Object.prototype.hasOwnProperty.call(SUGAR_NAME_TABLE, inchi) ? SUGAR_NAME_TABLE[inchi] : null;
+    } catch (err) {
+      logDebug("_sugarName: lookup failed; using the ordinary name", err && err.message);
+      return null;
+    }
+  }
+
+  function _buildOpener(pubchemData, stereoEmission, chain, adjacency, sugarName) {
+    // Phase 17-F9-2 (KD-64): the name is the sugar table's entry or none, and PubChem's formula and weight are read only
+    // on a table hit (a table hit takes no computed stereo prefix).
+    const name = sugarName || null;
+    const pc = sugarName ? pubchemData : null;
+    const formula = pc?.inchi ? utils.parseInChIFormula(pc.inchi) : null;
+    const weight = pc?.molecularWeight;
     const formulaUnicode = formula ? _formatFormulaUnicode(formula.raw) : null;
     let opener = "";
     if (name) {
       // Phase 16-2a: chain + adjacency feed locant-prefixed stereo (KD-4/KD-7).
-      const stereoPrefix = _deriveStereoPrefix(stereoEmission, name, chain, adjacency);
+      const stereoPrefix = sugarName ? "" : _deriveStereoPrefix(stereoEmission, name, chain, adjacency);
       const displayName = stereoPrefix + name;
       opener = _capitaliseOpener(displayName); // P-14.5.2 affix-aware (16-2c)
     }
@@ -815,7 +1394,21 @@
    * unconditionally and the wording lives in exactly one place.
    */
   function _hydrogenAnnotation(step, adjacency) {
-    const implicitH = _implicitHydrogens(step.element, step.vertexId, adjacency);
+    // 27 Nov 2026 (KD-24): _implicitHydrogens is valence minus bond order and
+    // ignores formal charge, so a nitro [O-] was given "one hydrogen" and an
+    // [NH3+] "two". For a charged atom, use RDKit's own hydrogen count
+    // (bracket.hcount); the graph builder leaves bracket null when RDKit
+    // reports no hydrogens, so a charged atom with no bracket has none.
+    // The atom's own vertex is read from a neighbour's list.
+    let implicitH = _implicitHydrogens(step.element, step.vertexId, adjacency);
+    const firstNeighbour = (adjacency.get(step.vertexId) || [])[0];
+    const ownEntry = firstNeighbour
+      ? (adjacency.get(firstNeighbour.vertex.id) || []).find(n => n.vertex.id === step.vertexId)
+      : null;
+    const ownValue = ownEntry && ownEntry.vertex.value;
+    if (ownValue && ownValue._rdkit && ownValue._rdkit.formalCharge) {
+      implicitH = (ownValue.bracket && ownValue.bracket.hcount) || 0;
+    }
     if (implicitH === 0) return "";
     const count = implicitH === 1 ? "one hydrogen" : helpers.numberWord(implicitH) + " hydrogens";
     return " (bonded to " + count + ")";
@@ -917,6 +1510,7 @@
       for (const a of (g.atoms || [])) atomToGroup.set(a, g);
     }
     const visitedGlobal = new Set(ringMembers);
+    const ringMemberSet = new Set(ringMembers);
 
     for (let i = 0; i < branches.length; i++) {
       const br = branches[i];
@@ -996,9 +1590,33 @@
       const subDesc = _describeSubBranches(lastStep.vertexId, lastStep.element, graphData, adjacency, visited);
       if (subDesc) desc = desc.replace(/\.\s*$/, ". " + subDesc);
 
+      // 28 Nov 2026 (Phase 17-F5, KD-38): the walk stops at its first fork and
+      // names only the first group it meets, so a branch such as phenylalanine's
+      // (an amine and an acid either side of one carbon) lost the second.
+      // Name every non-alkyl group on the branch, in seniority order. A branch
+      // with one group reads as before, and a branch that holds another ring,
+      // or that bridges back to the ring system at a second branch root
+      // (hydrazobenzene's N–N between two rings, where the joined-rings route
+      // treats both rings as the ring set), is left as it was.
+      const branchAtomIds = _branchAtomIds(br.branchRootId, ringMemberSet, adjacency);
+      const branchIsBridge = branches.some(o => o !== br && branchAtomIds.has(o.branchRootId));
+      let branchGroupList = [];
+      if (!branchIsBridge && !_branchHoldsOtherRing(branchAtomIds, graphData) &&
+          !_branchHasHeldBackGroup(branchAtomIds, allGroups)) {
+        const onBranch = new Set((allGroups || []).filter(g =>
+          !_isAlkylShortName(g.shortName) && (g.atoms || []).length > 0 &&
+          !g.atoms.some(a => ringMemberSet.has(a)) && g.atoms.some(a => branchAtomIds.has(a))
+        ));
+        if (associatedGroup && !_isAlkylShortName(associatedGroup.shortName)) onBranch.add(associatedGroup);
+        branchGroupList = (allGroups || []).filter(g => onBranch.has(g));
+      }
+
       // Attach a group label. Prefer a detected functional group; fall back to
       // plain hydrocarbon / methoxy naming so substituents are never silent.
-      if (associatedGroup) {
+      if (branchGroupList.some(g => g !== associatedGroup)) {
+        const names = _collapseGroupList(_orderGroupsBySeniority(branchGroupList));
+        desc += " This forms " + _joinSideChainNames(names) + ".";
+      } else if (associatedGroup) {
         desc += " This forms " + helpers.groupDisplayName(associatedGroup) + ".";
       } else if (steps.length === 1 && steps[0].element === "C" && subNeighbours.length === 0) {
         desc += " This forms a methyl group (–CH₃).";
@@ -1191,6 +1809,47 @@
   }
 
   /**
+   * KD-33 (27 November 2026, F3-2): true only when EVERY carbon atom of the
+   * whole molecule carries at least one implicit hydrogen. The sentence
+   * "Each carbon carries implicit hydrogens." is written only then.
+   *
+   * @param {Object} graphData - _graphData (graph.vertices)
+   * @param {Map} adjacency - _adjacency (bond info)
+   * @returns {boolean}
+   * @private
+   */
+  function _everyCarbonHasImplicitH(graphData, adjacency) {
+    let carbonCount = 0;
+    for (const v of graphData.graph.vertices) {
+      if (_elem(v) !== "C") continue;
+      carbonCount++;
+      if (_implicitHydrogens("C", v.id, adjacency) === 0) return false;
+    }
+    return carbonCount > 0;
+  }
+
+  /**
+   * KD-52 (27 November 2026, F4): true only when EVERY carbon atom of the
+   * whole molecule carries exactly one implicit hydrogen. The sentence
+   * "Each carbon carries one implicit hydrogen atom." is written only then.
+   * Sits beside _everyCarbonHasImplicitH, whose meaning is unchanged.
+   *
+   * @param {Object} graphData - _graphData (graph.vertices)
+   * @param {Map} adjacency - _adjacency (bond info)
+   * @returns {boolean}
+   * @private
+   */
+  function _everyCarbonHasExactlyOneImplicitH(graphData, adjacency) {
+    let carbonCount = 0;
+    for (const v of graphData.graph.vertices) {
+      if (_elem(v) !== "C") continue;
+      carbonCount++;
+      if (_implicitHydrogens("C", v.id, adjacency) !== 1) return false;
+    }
+    return carbonCount > 0;
+  }
+
+  /**
    * Phase 8C-CT-3e: build the comprehensive description as an intermediate
    * structure so both the plain-text and HTML public APIs can consume it.
    *
@@ -1207,7 +1866,7 @@
     const { rings, functionalGroups, chain, heavyAtomCount, scaffoldType, stereoEmission,
             centralHeteroatom, bridgedAcyclic, _graphData, _adjacency } = analysis;
     const groups = functionalGroups || [];
-    const opener = _buildOpener(pubchemData, stereoEmission, chain, _adjacency); // Phase 15-2a: stereo-aware; 16-2a: locant-prefixed
+    const opener = _buildOpener(pubchemData, stereoEmission, chain, _adjacency, _sugarName(analysis)); // Phase 15-2a: stereo-aware; 16-2a: locant-prefixed
     const intro = [];
     if (opener) intro.push(opener);
 
@@ -1366,6 +2025,12 @@
       // For diethyl ether (#11): left=[C0,C1], right=[C3,C4] → "first"
       // (C0) → "second" (C1) → bridge → "third" (C3) → "fourth" (C4).
       if (bridgedAcyclic && bridgedAcyclic.leftSubstructure && bridgedAcyclic.rightSubstructure) {
+        // KD-41 (F13-2): unequal or unnamed ends are not "two <left> groups"; see _describeEtherEnds.
+        const etherEnds = _describeEtherEnds(analysis);
+        if (etherEnds.kind !== "equal") {
+          intro.push(...etherEnds.comp);
+          return { singleParagraph: intro };
+        }
         const left = bridgedAcyclic.leftSubstructure;
         const right = bridgedAcyclic.rightSubstructure;
         const leftLen = left.atomIds.length;
@@ -1401,7 +2066,9 @@
             _ordinal(rightStart + i + 1) + " carbon by a single bond."
           );
         }
-        intro.push("Each carbon carries implicit hydrogens.");
+        // KD-33 (27 November 2026): was unconditional. Written only when every
+        // carbon of the molecule carries a hydrogen.
+        if (_everyCarbonHasImplicitH(_graphData, _adjacency)) intro.push("Each carbon carries implicit hydrogens.");
         return { singleParagraph: intro };
       }
     }
@@ -1460,8 +2127,10 @@
         return { intro, branches: branchEntries, tail };
       }
       // No branches — unsubstituted ring (benzene, pyrrolidine, pyridine)
-      const carbonCount = ring.memberVertexIds.filter(id => _elem(_graphData.graph.vertices.find(v => v.id === id)) === "C").length;
-      if (carbonCount > 0) intro.push("Each carbon carries one implicit hydrogen atom.");
+      // KD-52 (27 November 2026, F4): the sentence is true only when every
+      // carbon carries exactly one hydrogen (benzene, pyridine, pyrrole);
+      // a saturated ring's carbons carry two, so the sentence is left out.
+      if (_everyCarbonHasExactlyOneImplicitH(_graphData, _adjacency)) intro.push("Each carbon carries one implicit hydrogen atom.");
       return { singleParagraph: intro };
     }
 
@@ -1670,11 +2339,10 @@
       // has implicit H. Urea, guanidine, phosgene, carbonic acid all have a
       // central C with no implicit H, so the unconditional claim was false.
       // chainAtomSet members are already filtered to element "C" at build time.
-      let anyImplicitH = false;
-      for (const cid of chainOrder) {
-        if (_implicitHydrogens("C", cid, _adjacency) > 0) { anyImplicitH = true; break; }
-      }
-      if (anyImplicitH) intro.push("Each carbon carries implicit hydrogens.");
+      // KD-33 (27 November 2026, F3-2): "at least one chain carbon" was too weak
+      // (acetone, alanine, tert-butanol, propionitrile each have a hydrogen-free
+      // carbon). Now every carbon of the whole molecule must carry one.
+      if (_everyCarbonHasImplicitH(_graphData, _adjacency)) intro.push("Each carbon carries implicit hydrogens.");
       return { singleParagraph: intro };
     }
 
@@ -2094,6 +2762,14 @@
     return items.slice(0, -1).join(", ") + ", and " + items[items.length - 1];
   }
 
+  // 1 Dec 2026 (Phase 17-F12-2): the key a group is counted under by the two
+  // collapse helpers below. Halogens of different elements are different
+  // groups, so a halogen is keyed by its shorthand ("–F", "–Cl"), which
+  // carries the element; every other group keeps its shortName.
+  function _collapseKey(g) {
+    return g.shortName === "halogen" ? "halogen" + (g.shorthand || "") : g.shortName;
+  }
+
   /**
    * Phase 10-6 (CT-4g-collapse): collapse a list of functional-group objects
    * into an Oxford-comma-ready array of display-name strings, pluralising
@@ -2118,14 +2794,14 @@
     if (!groups || groups.length === 0) return [];
     const countByShort = {};
     for (const g of groups) {
-      countByShort[g.shortName] = (countByShort[g.shortName] || 0) + 1;
+      countByShort[_collapseKey(g)] = (countByShort[_collapseKey(g)] || 0) + 1;
     }
     const out = [];
     const seen = new Set();
     for (const g of groups) {
-      const n = countByShort[g.shortName];
-      if (n > 1 && !seen.has(g.shortName)) {
-        seen.add(g.shortName);
+      const n = countByShort[_collapseKey(g)];
+      if (n > 1 && !seen.has(_collapseKey(g))) {
+        seen.add(_collapseKey(g));
         const base = _groupDisplayName(g).replace(/^an? /, "");
         const plural = base.includes(" (") ? base.replace(" (", "s (") : base + "s";
         out.push(_numberWord(n) + " " + plural);
@@ -2161,14 +2837,14 @@
     if (!groups || groups.length === 0) return [];
     const countByShort = {};
     for (const g of groups) {
-      countByShort[g.shortName] = (countByShort[g.shortName] || 0) + 1;
+      countByShort[_collapseKey(g)] = (countByShort[_collapseKey(g)] || 0) + 1;
     }
     const out = [];
     const seen = new Set();
     for (const g of groups) {
-      const n = countByShort[g.shortName];
-      if (n > 1 && !seen.has(g.shortName)) {
-        seen.add(g.shortName);
+      const n = countByShort[_collapseKey(g)];
+      if (n > 1 && !seen.has(_collapseKey(g))) {
+        seen.add(_collapseKey(g));
         const base = _shortGroupName(g).replace(/^an? /, "");
         const plural = base.includes(" (") ? base.replace(" (", "s (") : base + "s";
         out.push(_numberWord(n) + " " + plural);
@@ -2381,6 +3057,110 @@
     return { alkylGroups, otherGroups };
   }
 
+  // =========================================================================
+  // Phase 17-F5 (KD-38): groups on a side chain off a single ring.
+  //
+  // The single-ring SHORT and STANDARD sentences and the COMPREHENSIVE branch
+  // walker each asked only whether the FIRST atom off the ring belongs to a
+  // detected group, so a group one atom further out (phenylacetic acid's
+  // –COOH behind a CH₂, benzyl alcohol's –OH, a sugar's hydroxymethyl) was
+  // dropped from all three tiers. These helpers read the engine's own `groups`
+  // list and detect nothing new; every tier calls the same ones so the three
+  // cannot disagree on the set.
+  // =========================================================================
+
+  /** Every atom reachable from a ring branch's root without passing through the ring. */
+  function _branchAtomIds(rootId, ringMembers, adjacency) {
+    const seen = new Set([rootId]);
+    const stack = [rootId];
+    while (stack.length > 0) {
+      const id = stack.pop();
+      for (const n of (adjacency.get(id) || [])) {
+        const nid = n.vertex.id;
+        if (ringMembers.has(nid) || seen.has(nid)) continue;
+        seen.add(nid);
+        stack.push(nid);
+      }
+    }
+    return seen;
+  }
+
+  /** True when any of the atoms belongs to a ring (a "side chain" holding a ring would mislead). */
+  function _branchHoldsOtherRing(atomIds, graphData) {
+    for (const v of graphData.graph.vertices) {
+      if (atomIds.has(v.id) && v.value && v.value.rings && v.value.rings.length > 0) return true;
+    }
+    return false;
+  }
+
+  // 28 Nov 2026 (Phase 17-F5-2, ruling B): a branch carrying one of these groups
+  // gets no side-chain wording in any tier. The independent catalogue calls
+  // benzamidine's C(=N)N group an amidine, so naming "an amine and an imine"
+  // would say what the catalogue does not; staying silent says nothing false.
+  const SIDE_CHAIN_HELD_BACK_SHORT_NAMES = Object.freeze(["imine"]);
+
+  /** True when any group with an atom on the branch is one the side-chain wording holds back. */
+  function _branchHasHeldBackGroup(atomIds, groups) {
+    return (groups || []).some(g =>
+      SIDE_CHAIN_HELD_BACK_SHORT_NAMES.includes(g.shortName) &&
+      (g.atoms || []).some(a => atomIds.has(a))
+    );
+  }
+
+  /**
+   * The non-alkyl groups of a single ring that sit on a side chain: no atom in
+   * the ring, no atom that is a ring-branch root (those the ring sentences
+   * already name), and not on a branch that contains another ring. Returned in
+   * the engine's own `groups` order, with the number of ring branches that
+   * carry them.
+   * @returns {{groups: Object[], branchCount: number}}
+   */
+  function _findSideChainGroups(ringMembers, branchPoints, groups, graphData, adjacency) {
+    const rootIds = new Set(branchPoints.map(bp => bp.branchRootId));
+    const candidates = (groups || []).filter(g => {
+      const atoms = g.atoms || [];
+      return atoms.length > 0 && !_isAlkylShortName(g.shortName) &&
+        !atoms.some(a => ringMembers.has(a) || rootIds.has(a));
+    });
+    if (candidates.length === 0) return { groups: [], branchCount: 0 };
+    const found = new Set();
+    let branchCount = 0;
+    for (const bp of branchPoints) {
+      const atomIds = _branchAtomIds(bp.branchRootId, ringMembers, adjacency);
+      if (_branchHoldsOtherRing(atomIds, graphData)) continue;
+      if (_branchHasHeldBackGroup(atomIds, groups)) continue;
+      let carries = false;
+      for (const g of candidates) {
+        if (!found.has(g) && g.atoms.some(a => atomIds.has(a))) {
+          found.add(g);
+          carries = true;
+        }
+      }
+      if (carries) branchCount += 1;
+    }
+    return { groups: candidates.filter(g => found.has(g)), branchCount };
+  }
+
+  /** "a and b" for two names (the wording KD-38 settled on); three or more use the Oxford list. */
+  function _joinSideChainNames(items) {
+    return items.length === 2 ? items[0] + " and " + items[1] : _formatList(items);
+  }
+
+  /** STANDARD clause body: "a side chain with …" / "side chains with …", or "" when none. */
+  function _sideChainClauseStd(sideChain) {
+    if (sideChain.groups.length === 0) return "";
+    const names = _collapseGroupList(_orderGroupsBySeniority(sideChain.groups));
+    // Ruling C (F5-2): the tier's own list helper, so two read "X, and Y" like "Two substituents …: X, and Y."
+    return (sideChain.branchCount === 1 ? "a side chain with " : "side chains with ") + _formatList(names);
+  }
+
+  /** SHORT clause body: "a side chain bearing …" / "side chains bearing …", or "" when none. */
+  function _sideChainClauseShort(sideChain) {
+    if (sideChain.groups.length === 0) return "";
+    const names = _collapseGroupListShort(_orderGroupsBySeniority(sideChain.groups));
+    return (sideChain.branchCount === 1 ? "a side chain bearing " : "side chains bearing ") + _joinSideChainNames(names);
+  }
+
   /**
    * Phase 10-3: build the trailing "with three N-methyl groups" clause for a
    * scaffold sentence. Collapses multiple alkyls of the same shortName into a
@@ -2432,6 +3212,93 @@
   //   _assembleDescription (STD), _assembleShortDescription (SHORT)
   // =========================================================================
 
+  // KD-41 (F13-2, 1 December 2026): the ends of an open-chain molecule that the classifier files as "bridged by an oxygen".
+  // Two equal unbranched ends and nothing else keep today's sentence. Two unequal unbranched ends are each named. Anything
+  // else takes a sentence that states only the carbon count and the group list, and never calls an ester-type oxygen an ether.
+  // One end: the atoms reached from `rootId` without crossing the bridging oxygen, named only when they are an unbranched
+  // chain of single-bonded carbons.
+  function _etherEndOf(rootId, bridgeId, graphData, adjacency) {
+    const seen = new Set([bridgeId]);
+    const atoms = [];
+    const queue = [rootId];
+    let allCarbon = true;
+    let allSingle = true;
+    while (queue.length) {
+      const id = queue.shift();
+      if (seen.has(id)) continue;
+      seen.add(id);
+      atoms.push(id);
+      const v = graphData.graph.vertices.find((x) => x.id === id);
+      if (!v || (v.value?.element || "") !== "C") allCarbon = false;
+      for (const nb of adjacency.get(id) || []) {
+        if (nb.vertex.id === bridgeId) continue;
+        if (nb.edge.bondType !== "-") allSingle = false;
+        if (!seen.has(nb.vertex.id)) queue.push(nb.vertex.id);
+      }
+    }
+    const degree = (id) => (adjacency.get(id) || []).filter((nb) => nb.vertex.id !== bridgeId).length;
+    const maxInner = atoms.filter((a) => a !== rootId).reduce((m, a) => Math.max(m, degree(a)), 0);
+    const isChain = allCarbon && allSingle && degree(rootId) <= 1 && maxInner <= 2;
+    return { n: atoms.length, name: isChain ? ALKYL_NAMES[atoms.length] || null : null };
+  }
+
+  function _etherEndWords(end) {
+    return end.n === 1 ? "one carbon, bonded to the oxygen" : _numberWord(end.n) + " carbons in a row, the first bonded to the oxygen";
+  }
+
+  // An "ether" label whose oxygen sits on a carbon double-bonded to O, N or S is an ester-type oxygen: not said as an ether.
+  function _trueEtherGroups(groups, adjacency) {
+    return groups.filter((g) => {
+      if (g.shortName !== "ether" || !g.atoms || g.atoms.length === 0) return true;
+      const carbons = (adjacency.get(g.atoms[0]) || []).map((nb) => nb.vertex.id);
+      return !carbons.some((c) => (adjacency.get(c) || []).some((nb) => nb.edge.bondType === "=" && ["O", "N", "S"].includes(nb.vertex.value?.element || "")));
+    });
+  }
+
+  // The three tiers' sentences for a bridged-acyclic molecule. kind "equal": the caller keeps its own sentence.
+  function _describeEtherEnds(analysis) {
+    const b = analysis.bridgedAcyclic;
+    const g = analysis._graphData;
+    const adj = analysis._adjacency;
+    const heavy = analysis.heavyAtomCount;
+    const groups = analysis.functionalGroups || [];
+    const opener = _aOrAn(heavy) + " " + heavy + "-atom molecule. ";
+    let ends = null;
+    if (b && b.bridgeElement === "O") {
+      const nb = adj.get(b.bridgeAtomId) || [];
+      if (nb.length === 2) {
+        const e = nb.map((n) => _etherEndOf(n.vertex.id, b.bridgeAtomId, g, adj));
+        if (e[0].name && e[1].name && 1 + e[0].n + e[1].n === heavy) ends = e;
+      }
+    }
+    if (ends) {
+      const equal = ends[0].name === ends[1].name;
+      if (equal) return { kind: "equal" };
+      ends.sort((x, y) => y.n - x.n || (x.name < y.name ? -1 : 1));
+      const art = (w) => _aOrAnWord(w) + " " + w + " group";
+      const first = art(ends[0].name);
+      const pair = first.charAt(0).toUpperCase() + first.slice(1) + " and " + art(ends[1].name);
+      const comp = ["The structure is an ether.", pair + " are bridged by an oxygen atom."];
+      for (const e of ends) comp.push("The " + e.name + " group is " + _etherEndWords(e) + ".");
+      if (_everyCarbonHasImplicitH(g, adj)) comp.push("Each carbon carries implicit hydrogens.");
+      return { kind: "named", short: pair + " bridged by an oxygen.", std: opener + pair + " bridged by an oxygen (an ether linkage).", comp };
+    }
+    const carbons = g.graph.vertices.filter((v) => (v.value?.element || "") === "C").length;
+    const carbonPhrase = _numberWord(carbons) + " carbon atoms";
+    const said = _orderGroupsBySeniority(_trueEtherGroups(groups, adj));
+    const shortItems = [carbonPhrase, ..._collapseGroupListShort(said)];
+    const stdItems = [carbonPhrase, ..._collapseGroupList(said)];
+    const two = (items) => (items.length === 2 ? items[0] + " and " + items[1] : _formatList(items));
+    const comp = ["The structure is open-chain, with " + carbonPhrase + " that are not all joined in one carbon chain."];
+    if (stdItems.length > 1) comp.push("It contains " + _formatList(stdItems.slice(1)) + ".");
+    return {
+      kind: "fallback",
+      short: "An open-chain structure with " + two(shortItems) + ".",
+      std: opener + "An open-chain structure with " + two(stdItems) + ".",
+      comp,
+    };
+  }
+
   /**
    * Assemble a natural-language structural description from analysis data.
    *
@@ -2460,28 +3327,18 @@
     const parts = [];
 
     // --- 1. Compound name with formula/weight opener (Phase 8C-1) ---
-    const commonName = pubchemData?.commonNames?.[0];
-    const iupacName = pubchemData?.iupacName;
-    // Phase 12-5b-3: prefer engine-supplied named-system label over a
-    // parenthetical-locant-laden iupacName when commonNames is empty.
-    // looksLikeIupacSyntax requires BOTH parens AND a digit-hyphen
-    // cluster — this lets readable locant-prefixed names like
-    // "1-methylnaphthalene" through and only fires on genuinely-awkward
-    // parenthetical-locant cases like "pyridin-2(1H)-one".
-    const namedSystemLabel = _selectNamedSystemLabel(rings, _graphData, _adjacency);
-    const looksLikeIupacSyntax = !!iupacName
-      && /[(),]/.test(iupacName)
-      && /\d-|-\d/.test(iupacName);
-    const name = commonName
-      || (looksLikeIupacSyntax && namedSystemLabel ? namedSystemLabel : null)
-      || iupacName
-      || null;
+    // Phase 17-F9-2 (KD-64, rulings 29 and 30 November 2026): the opener's name is the sugar table's entry or there is
+    // none, and PubChem's answer (name, formula, weight, element list) is read only on a table hit. Off the table the
+    // text is exactly the text with no PubChem data. Same choice in all three tiers.
+    const sugarName = _sugarName(analysis);
+    const name = sugarName || null;
+    const pc = sugarName ? pubchemData : null;
 
-    // Parse formula and weight from pubchemData
-    const formula = pubchemData?.inchi
-      ? utils.parseInChIFormula(pubchemData.inchi)
+    // Parse formula and weight from the PubChem answer (table hit only)
+    const formula = pc?.inchi
+      ? utils.parseInChIFormula(pc.inchi)
       : null;
-    const weight = pubchemData?.molecularWeight;
+    const weight = pc?.molecularWeight;
 
     // Build opener: "Name (formula, molecular weight X)."
     const formulaUnicode = formula ? _formatFormulaUnicode(formula.raw) : null;
@@ -2490,7 +3347,7 @@
       // Phase 15-2a: stereo prefix injection (atom-CIP + bond-E/Z) with
       // L15 lexical suppression. Tier-consistent with SHORT + COMP openers.
       // Phase 16-2a: chain + adjacency feed locant-prefixed stereo (KD-4/KD-7).
-      const stereoPrefix = _deriveStereoPrefix(stereoEmission, name, chain, _adjacency);
+      const stereoPrefix = sugarName ? "" : _deriveStereoPrefix(stereoEmission, name, chain, _adjacency);
       const displayName = stereoPrefix + name;
       opener = _capitaliseOpener(displayName); // P-14.5.2 affix-aware (16-2c)
     }
@@ -2527,7 +3384,12 @@
     // --- 2. Scaffold sentence + substituents/decorations ---
 
     // Simple molecule shortcut: ≤2 heavy atoms, exactly 1 group, no rings
-    if (heavyAtomCount <= 2 && groups.length === 1 && rings.length === 0) {
+    // KD-51 (F13-2): "A methyl group bonded to ..." is said only where there is a methyl group: two heavy atoms,
+    // exactly one of them a carbon, joined by a single bond. Ethene, ethyne, formaldehyde, hydrogen cyanide and
+    // the hydrogen halides take the ordinary sentences below instead.
+    if (heavyAtomCount === 2 && groups.length === 1 && rings.length === 0 &&
+        _graphData.graph.vertices.filter((v) => (v.value?.element || "") === "C").length === 1 &&
+        _graphData.graph.edges.length === 1 && _graphData.graph.edges[0].bondType === "-") {
       // Phase 15-2c (LOCK 3): subtype-aware amine display for methylamine
       // (#12). Inline here rather than via _groupDisplayName so guanidine /
       // urea continue to read as plain "amine" in their collapsed-list paths.
@@ -2551,7 +3413,8 @@
       // form helper emits a scaffold sentence covering ring count + ring
       // type + junction; the atom-count opener matches the convention for
       // other STD entries.
-      const scaffoldSentence = _describeJoinedRingScaffoldShort(rings, _graphData, _adjacency);
+      // 30 Nov 2026 (Phase 17-J2): each ring by its own type, the link named, the groups said.
+      const scaffoldSentence = _describeJoinedRingsJ2(rings, _graphData, _adjacency, groups, "std");
       if (scaffoldSentence) {
         parts.push(_aOrAn(heavyAtomCount) + " " + heavyAtomCount + "-atom molecule. " + scaffoldSentence + ".");
       }
@@ -2596,11 +3459,16 @@
         const desc = bridgedAcyclic.leftSubstructure.descriptor || "alkyl";
         const bridgeElem = _elementName(bridgedAcyclic.bridgeElement);
         // § 7.4 STD: "A 5-atom molecule. Two ethyl groups bridged by an oxygen (an ether linkage)."
-        parts.push(
-          _aOrAn(heavyAtomCount) + " " + heavyAtomCount + "-atom molecule. " +
-          "Two " + desc + " groups bridged by " + _aOrAnElement(bridgeElem) + " " + bridgeElem +
-          " (an ether linkage)."
-        );
+        const etherEnds = _describeEtherEnds(analysis);
+        if (etherEnds.kind !== "equal") {
+          parts.push(etherEnds.std);
+        } else {
+          parts.push(
+            _aOrAn(heavyAtomCount) + " " + heavyAtomCount + "-atom molecule. " +
+            "Two " + desc + " groups bridged by " + _aOrAnElement(bridgeElem) + " " + bridgeElem +
+            " (an ether linkage)."
+          );
+        }
       }
     } else if (scaffoldType === "aromatic-ring" || scaffoldType === "ring") {
       // Single ring
@@ -2626,9 +3494,14 @@
       // parenthetical resolves to carry the ring's identity, so the noun is never
       // left bare. Cytosine / 2-pyridone (one carbonyl, taught-aromatic) and
       // barbituric acid (no pattern) keep ring.type.
-      const ringNoun = (namedRingPattern && !_isTaughtAromatic(ring, _graphData, _adjacency))
+      let ringNoun = (namedRingPattern && !_isTaughtAromatic(ring, _graphData, _adjacency))
         ? (SIZE_WORDS[ring.size] || String(ring.size)) + "-membered ring"
         : ring.type + " ring";
+      // 29 Nov 2026 (Phase 17-F7, KD-40): a ring the classifier only sized
+      // ("five-membered") says its heteroatoms, as COMPREHENSIVE does.
+      if (!namedRingPattern && /-membered$/.test(ring.type)) {
+        ringNoun += _ringHeteroClause(ring);
+      }
       const ringPhrase = namedRingPattern
         ? ringNoun + " (" + namedRingPattern + ")"
         : ringNoun;
@@ -2667,7 +3540,20 @@
         })
         .filter(s => s != null);
 
-      if (ringSubstituents.length === 0) {
+      // 28 Nov 2026 (Phase 17-F5, KD-38): the lookup above finds a group only
+      // when the first atom off the ring is one of its atoms, so a group one
+      // atom further out was dropped. Read those from the engine's own group
+      // list and say them after whatever the sentence already says.
+      const sideChainClause = _sideChainClauseStd(
+        _findSideChainGroups(ringMemberSet, sortedBranchPoints, groups, _graphData, _adjacency)
+      );
+
+      if (ringSubstituents.length === 0 && sideChainClause) {
+        parts.push(
+          _aOrAn(heavyAtomCount) + " " + heavyAtomCount + "-atom molecule built on " +
+          ringArticle + " " + ringPhrase + ". The ring carries " + sideChainClause + "."
+        );
+      } else if (ringSubstituents.length === 0) {
         parts.push(
           _aOrAn(heavyAtomCount) + " " + heavyAtomCount + "-atom molecule. " +
           ringArticleCapitalised + " " + ringPhrase + "."
@@ -2705,9 +3591,17 @@
           " substituents: " + _formatList(groupNames) + "."
         );
       }
+      // KD-38: when the sentence above already names ring substituents, the
+      // side-chain groups follow it as one more sentence (the zero-substituent
+      // case wrote its own above).
+      if (ringSubstituents.length > 0 && sideChainClause) {
+        parts[parts.length - 1] += " The ring also carries " + sideChainClause + ".";
+      }
     } else if (scaffoldType === "fused-rings") {
       // Fused ring system — describe each ring by size
-      const ringDescs = rings.map(r => "a " + _numberWord(r.size) + "-membered ring");
+      // 29 Nov 2026 (Phase 17-F7, KD-40): each ring says its heteroatoms
+      // (held back when a heteroatom is shared between rings).
+      const ringDescs = _fusedRingDescs(rings, _graphData);
       // Phase 9-1: ring-system atom count is the union of ring member vertex IDs
       // (m + n − k for two fused rings; generalises to arbitrary fusion counts).
       // heavyAtomCount would include exocyclic substituents and is therefore wrong.
@@ -2768,10 +3662,15 @@
       // the connectivity vocabulary the 8C-CT suite expects to find, and
       // still closes G4 by exposing the named label that the standard tier
       // previously discarded.
+      // 27 November 2026 (owner ruling, parcel W1b): the opener leads with the
+      // whole molecule's heavy-atom count, as every other STANDARD opener does,
+      // instead of the ring system's own atom count (which differed in 7 of 16
+      // fixtures). ringSystemAtomCount is still computed above; it is no longer
+      // spoken.
       const namedSystem = _identifyFusedSystemName(rings, _graphData, _adjacency);
       let scaffoldSentence =
-        _aOrAn(ringSystemAtomCount) + " " + ringSystemAtomCount +
-        "-atom fused ring system";
+        _aOrAn(heavyAtomCount) + " " + heavyAtomCount +
+        "-atom molecule built on a fused ring system";
       if (namedSystem) {
         const systematic = FUSED_SYSTEM_SYSTEMATIC[namedSystem];
         const parenLabel = systematic ? namedSystem + ", " + systematic : namedSystem;
@@ -2908,23 +3807,15 @@
     const parts = [];
 
     // --- 1. Name + formula opener (no molecular weight) ---
-    const commonName = pubchemData?.commonNames?.[0];
-    const iupacName = pubchemData?.iupacName;
-    // Phase 12-5b-3: prefer engine-supplied named-system label over a
-    // parenthetical-locant-laden iupacName when commonNames is empty.
-    // Same fallback shape as _assembleDescription's name-selection — both
-    // tiers must converge on the same opener-name to keep SHORT/STD
-    // alignment intact (description-engine tier consistency invariant).
-    const namedSystemLabel = _selectNamedSystemLabel(rings, _graphData, _adjacency);
-    const looksLikeIupacSyntax = !!iupacName
-      && /[(),]/.test(iupacName)
-      && /\d-|-\d/.test(iupacName);
-    const name = commonName
-      || (looksLikeIupacSyntax && namedSystemLabel ? namedSystemLabel : null)
-      || iupacName
-      || null;
-    const formula = pubchemData?.inchi
-      ? utils.parseInChIFormula(pubchemData.inchi)
+    // Phase 17-F9-2 (KD-64, owner's rulings 29 and 30 November 2026): the opener names a molecule only when it is on the
+    // programme's own name table, and a molecule off the table opens with nothing extra: no name, formula, weight or
+    // element list. So PubChem's answer is read only on a table hit; off the table the text is the text with none.
+    // Same choice in all three tiers (the description-engine tier consistency invariant).
+    const sugarName = _sugarName(analysis);
+    const name = sugarName || null;
+    const pc = sugarName ? pubchemData : null;
+    const formula = pc?.inchi
+      ? utils.parseInChIFormula(pc.inchi)
       : null;
     const formulaUnicode = formula ? _formatFormulaUnicode(formula.raw) : null;
 
@@ -2933,7 +3824,7 @@
       // Phase 15-2a: stereo prefix injection (atom-CIP + bond-E/Z) with
       // L15 lexical suppression. Tier-consistent with STD + COMP openers.
       // Phase 16-2a: chain + adjacency feed locant-prefixed stereo (KD-4/KD-7).
-      const stereoPrefix = _deriveStereoPrefix(stereoEmission, name, chain, _adjacency);
+      const stereoPrefix = sugarName ? "" : _deriveStereoPrefix(stereoEmission, name, chain, _adjacency);
       const displayName = stereoPrefix + name;
       opener = _capitaliseOpener(displayName); // P-14.5.2 affix-aware (16-2c)
       if (formulaUnicode) {
@@ -2953,7 +3844,8 @@
       // biphenyl, well under the 125-char cap). No atom-count opener —
       // matches SHORT-tier conventions (e.g. caffeine SHORT doesn't lead
       // with atom count either).
-      const scaffoldSentence = _describeJoinedRingScaffoldShort(rings, _graphData, _adjacency);
+      // 30 Nov 2026 (Phase 17-J2): as the STANDARD call; more than three groups are not named in SHORT.
+      const scaffoldSentence = _describeJoinedRingsJ2(rings, _graphData, _adjacency, groups, "short");
       if (scaffoldSentence) {
         parts.push(scaffoldSentence + ".");
       }
@@ -2983,7 +3875,12 @@
         const desc = bridgedAcyclic.leftSubstructure.descriptor || "alkyl";
         const bridgeElem = _elementName(bridgedAcyclic.bridgeElement);
         // § 7.4 SHORT: "Two ethyl groups bridged by an oxygen."
-        parts.push("Two " + desc + " groups bridged by " + _aOrAnElement(bridgeElem) + " " + bridgeElem + ".");
+        const etherEnds = _describeEtherEnds(analysis);
+        parts.push(
+          etherEnds.kind !== "equal"
+            ? etherEnds.short
+            : "Two " + desc + " groups bridged by " + _aOrAnElement(bridgeElem) + " " + bridgeElem + "."
+        );
       }
     } else if (scaffoldType === "aromatic-ring" || scaffoldType === "ring") {
       const ring = rings[0];
@@ -3035,11 +3932,24 @@
           ? "A benzene ring"
           : _aOrAnWordCapitalised(ring.type) + " " + ring.type + " ring";
       }
-      let scaffold = ringNoun;
+      // 29 Nov 2026 (Phase 17-F7, KD-40): a ring the classifier only sized says
+      // its heteroatoms. The clause is followed by ", with" so "with" is not stacked.
+      const shortHeteroClause = !pyrimidinePatternShort && /-membered$/.test(ring.type)
+        ? _ringHeteroClause(ring)
+        : "";
+      const shortWith = shortHeteroClause ? ", with " : " with ";
+      let scaffold = ringNoun + shortHeteroClause;
       if (pyrimidinePatternShort) scaffold += " (" + pyrimidinePatternShort + ")";
 
+      // 28 Nov 2026 (Phase 17-F5, KD-38): groups one atom further out than the
+      // ring-branch root were dropped by the lookup above; add them after the
+      // ring's own groups, from the same shared helper STD and COMP use.
+      const sideChainFoundShort = _findSideChainGroups(ringMemberSet, sortedBranchPoints, groups, _graphData, _adjacency);
+      const sideChainClauseShort = _sideChainClauseShort(sideChainFoundShort);
+      const sideChainTail = sideChainClauseShort ? ", and " + sideChainClauseShort : "";
+
       if (ringSubstituents.length === 0) {
-        parts.push(scaffold + ".");
+        parts.push(sideChainClauseShort ? scaffold + shortWith + sideChainClauseShort + "." : scaffold + ".");
       } else if (ringSubstituents.length <= 3) {
         // Phase 11-1c (N-post10-7): collapse duplicate short-form names via
         // the short-tier sibling of _collapseGroupList so barbituric acid's
@@ -3061,9 +3971,13 @@
           const pattern = _detectSubstitutionPattern(ring, ringSubstituents, _graphData);
           if (pattern) suffix = " " + pattern;
         }
-        parts.push(scaffold + " with " + groupList + suffix + ".");
+        parts.push(scaffold + shortWith + groupList + suffix + sideChainTail + ".");
       } else {
-        parts.push(scaffold + " with " + _numberWord(ringSubstituents.length) + " functional groups.");
+        // Ruling A (F5-2): the count is the molecule's total, so it includes the
+        // side-chain groups and no side-chain clause follows (a listener reads
+        // "four functional groups" as everything the molecule carries).
+        const totalGroups = ringSubstituents.length + sideChainFoundShort.groups.length;
+        parts.push(scaffold + shortWith + _numberWord(totalGroups) + " functional groups.");
       }
     } else if (scaffoldType === "fused-rings") {
       // Phase 10-3: surface alkyl substituents so caffeine (three N-methyls)
@@ -3113,7 +4027,8 @@
         const parenLabel = systematic ? namedSystem + ", " + systematic : namedSystem;
         scaffold = "A fused ring system (" + parenLabel + ")";
       } else {
-        const ringDescs = rings.map(r => "a " + _numberWord(r.size) + "-membered ring");
+        // 29 Nov 2026 (Phase 17-F7, KD-40): as STANDARD's fused list.
+        const ringDescs = _fusedRingDescs(rings, _graphData);
         let ringList;
         if (ringDescs.length === 2) {
           ringList = ringDescs[0] + " and " + ringDescs[1];
@@ -3245,9 +4160,11 @@
     if (!analysis) return "";
     const desc = _assembleDescription(analysis, pubchemData);
     if (!desc) return "";
-    // Replace Unicode subscript formula with screen-reader-friendly format
-    const formula = pubchemData?.inchi
-      ? utils.parseInChIFormula(pubchemData.inchi)
+    // Replace Unicode subscript formula with screen-reader-friendly format.
+    // Phase 17-F9-2 (KD-64): only a table hit prints PubChem's formula, so only a table hit has one to respell.
+    const spoken = _sugarName(analysis) ? pubchemData : null;
+    const formula = spoken?.inchi
+      ? utils.parseInChIFormula(spoken.inchi)
       : null;
     if (formula) {
       const unicodeFormula = _formatFormulaUnicode(formula.raw);
@@ -3306,8 +4223,10 @@
     if (!analysis) return "";
     const desc = _assembleDescription(analysis, pubchemData, { detail: "short" });
     if (!desc) return "";
-    const formula = pubchemData?.inchi
-      ? utils.parseInChIFormula(pubchemData.inchi)
+    // Phase 17-F9-2 (KD-64): only a table hit prints PubChem's formula, so only a table hit has one to respell.
+    const spoken = _sugarName(analysis) ? pubchemData : null;
+    const formula = spoken?.inchi
+      ? utils.parseInChIFormula(spoken.inchi)
       : null;
     if (formula) {
       const unicodeFormula = _formatFormulaUnicode(formula.raw);
@@ -3330,7 +4249,9 @@
     if (!analysis) return "";
     const desc = _assembleComprehensiveDescription(analysis, pubchemData, smiles);
     if (!desc) return "";
-    const formula = pubchemData?.inchi ? utils.parseInChIFormula(pubchemData.inchi) : null;
+    // Phase 17-F9-2 (KD-64): only a table hit prints PubChem's formula, so only a table hit has one to respell.
+    const spoken = _sugarName(analysis) ? pubchemData : null;
+    const formula = spoken?.inchi ? utils.parseInChIFormula(spoken.inchi) : null;
     if (formula) {
       const unicodeFormula = _formatFormulaUnicode(formula.raw);
       const srFormula = utils.formatFormulaForScreenReader(formula.raw);
@@ -3410,6 +4331,8 @@
         // block. Per transit-STAY pattern (cleave manifest § 2.3): publish
         // surface stays even when destructure-side trims at Step 4.
         buildOpener: _buildOpener,
+        // Phase 17-S4b: the sugar-name table, read by the sugar-names check.
+        sugarNameTable: SUGAR_NAME_TABLE,
         buildImplicitHydrogenTail: _buildImplicitHydrogenTail,
         describeRingTopology: _describeRingTopology,
         describeFusedRingSystem: _describeFusedRingSystem,

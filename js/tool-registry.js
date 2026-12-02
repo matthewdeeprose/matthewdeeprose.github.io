@@ -64,6 +64,18 @@ window.ToolRegistry = (function () {
   //                     function (e.g. showOpenRouter()) — it is just not
   //                     offered to visitors. Set back to false to restore it.
   //
+  //   linkOnly  Optional. true  the tool is left out of the picker, the
+  //                     "N of M" count and the Quick Start guide, exactly like
+  //                     `hidden`, but a link still opens it
+  //                     (tools.html?tool=<alias or name>). Leave it out, or
+  //                     set false, for an ordinary tool.
+  //                     Added 27 November 2026 (parcel V6) so a tool can be
+  //                     tried by chosen testers before it is offered to
+  //                     everyone; the SMILES viewer is its first intended
+  //                     user. No tool carries it yet. If a row has both
+  //                     `hidden: true` and `linkOnly: true`, `hidden` wins and
+  //                     the tool does NOT resolve: withdrawn means withdrawn.
+  //
   //   alias   Optional short form for a link such as tools.html?tool=tikz.
   //           The tool's own name always works too, ignoring case, spaces and
   //           hyphens ("image-describer"). See resolveTool() below.
@@ -120,6 +132,12 @@ window.ToolRegistry = (function () {
     // shipped (the radio, TOOL_CONFIG and the remembered tool all key on it).
     { value: "Word Forms", status: "alpha", hidden: false },
 
+    // SMILES (Phase 17, V5b, 29 November 2026): draws a molecule from a pasted SMILES
+    // code and writes three descriptions of it. In the picker from the start, marked
+    // Alpha, at the owner's ruling. Placed after Word Forms, the newest alpha tool.
+    // The value must match the radio in tools.html exactly.
+    { value: "SMILES", status: "alpha", hidden: false, alias: "smiles" },
+
     { value: "OpenRouter", status: null, hidden: true },
   ];
 
@@ -144,6 +162,28 @@ window.ToolRegistry = (function () {
    * corrected, not obeyed. Set to null to unpin.
    */
   const PINNED_FIRST = "Set Up";
+
+  /**
+   * True when the tool is kept out of the picker, the count and the Quick Start
+   * guide: withdrawn (`hidden`) or reachable only by link (`linkOnly`).
+   *
+   * @param {Object} tool - a TOOLS row
+   * @returns {boolean}
+   */
+  function isOffPicker(tool) {
+    return Boolean(tool.hidden || tool.linkOnly);
+  }
+
+  /**
+   * True when a ?tool= link may open the tool. Only `hidden` blocks it, so a
+   * `linkOnly` tool resolves and a withdrawn one does not, even if both are set.
+   *
+   * @param {Object} tool - a TOOLS row
+   * @returns {boolean}
+   */
+  function resolvesFromLink(tool) {
+    return !tool.hidden;
+  }
 
   const FIELDSET_ID = "toolSelection";
   const WRAPPER_SELECTOR = ".tool-option-wrapper";
@@ -309,9 +349,9 @@ window.ToolRegistry = (function () {
         return;
       }
 
-      // Hidden: one attribute removes it from layout, from the tab order,
-      // and from the accessibility tree.
-      if (tool.hidden) {
+      // Hidden (or link-only): one attribute removes it from layout, from the
+      // tab order, and from the accessibility tree.
+      if (isOffPicker(tool)) {
         wrapper.hidden = true;
       } else {
         wrapper.hidden = false;
@@ -364,6 +404,13 @@ window.ToolRegistry = (function () {
     const checkedWrapper = checked ? checked.closest(WRAPPER_SELECTOR) : null;
 
     if (checkedWrapper && !checkedWrapper.hidden) return;
+
+    // A link-only tool opened by its link has a checked radio inside a hidden
+    // wrapper on purpose. Leave it selected; no visible radio shows as checked.
+    const checkedTool = checked
+      ? TOOLS.find((tool) => tool.value === checked.value)
+      : null;
+    if (checkedTool && checkedTool.linkOnly && !checkedTool.hidden) return;
 
     const firstVisible = ordered.find((wrapper) => !wrapper.hidden);
     if (!firstVisible) {
@@ -437,7 +484,7 @@ window.ToolRegistry = (function () {
         // this line reported at DEBUG, below the default WARN level, so it
         // never announced itself. A person found it, not the code.
         // A HIDDEN tool with no entry is unremarkable, so it stays at DEBUG.
-        const report = tool.hidden ? logDebug : logWarn;
+        const report = isOffPicker(tool) ? logDebug : logWarn;
         report(
           `No Quick Start entry for "${name}" — add a <dt>${name}</dt> and ` +
             `its <dd> to .setup-quick-start-list in tools.html.`,
@@ -445,9 +492,9 @@ window.ToolRegistry = (function () {
         return;
       }
 
-      group.term.hidden = Boolean(tool.hidden);
+      group.term.hidden = isOffPicker(tool);
       group.details.forEach((dd) => {
-        dd.hidden = Boolean(tool.hidden);
+        dd.hidden = isOffPicker(tool);
       });
 
       clearExistingFlag(group.term);
@@ -547,10 +594,11 @@ window.ToolRegistry = (function () {
 
   /**
    * Turn text from a link (tools.html?tool=mathpix) into a radio value.
-   * Hidden tools are deliberately not reachable this way, matching the picker.
+   * Hidden tools are deliberately not reachable this way. A link-only tool is
+   * left out of the picker but does resolve (see resolvesFromLink).
    *
    * @param {string|null} text
-   * @returns {string|null} the radio value, or null if nothing visible matches
+   * @returns {string|null} the radio value, or null if nothing resolvable matches
    */
   function resolveTool(text) {
     const wanted = normalise(text == null ? "" : text);
@@ -558,7 +606,7 @@ window.ToolRegistry = (function () {
 
     const match = TOOLS.find(
       (tool) =>
-        !tool.hidden &&
+        resolvesFromLink(tool) &&
         (normalise(tool.value) === wanted ||
           (tool.alias && normalise(tool.alias) === wanted)),
     );

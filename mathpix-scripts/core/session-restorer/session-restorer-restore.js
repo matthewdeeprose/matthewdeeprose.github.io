@@ -239,6 +239,7 @@
       if (typeof window.notifyWarning === "function") {
         window.notifyWarning(
           "This session's document context couldn't be read — please check the Context tab before generating alt text.",
+          { duration: 0 },
         );
       } else {
         logWarn("notifyWarning unavailable — malformed-context notice logged only");
@@ -404,7 +405,33 @@
   const SELF_CONTAINED_REFERENCE = /^(data|blob):/i;
 
   /** Which single line the restore raised (RD-3; IMAGES added at CS-2). */
-  const RESTORE_OUTCOME = Object.freeze({ SUCCESS: "success", MERGED: "merged", IMAGES: "images" });
+  const RESTORE_OUTCOME = Object.freeze({ SUCCESS: "success", MERGED: "merged", IMAGES: "images", DAMAGED: "damaged" });
+
+  /** FI-29m: the count at which the damaged-ZIP line reads "was left out". */
+  const SINGLE_UNREADABLE_PICTURE = 1;
+
+  /**
+   * FI-29f: the ONE line spoken when the ZIP is damaged: some pictures could
+   * not be read (and were left out), or the list of pictures could not be read
+   * at all. It REPLACES the success and images lines on that path, so a damaged
+   * ZIP is never told "Session restored" alone. Exposed on the class and read
+   * at call time, as the other lines are.
+   * @param {{unreadableCount?: number, totalTried?: number, registryUnreadable?: boolean}} imageResult
+   * @returns {?string} the line, or null when the ZIP is not damaged
+   */
+  function damagedZipLine(imageResult) {
+    if (!imageResult) return null;
+    if (imageResult.registryUnreadable === true) {
+      return "Session restored, but the ZIP's list of pictures could not be read, so no pictures were restored. The ZIP may be damaged.";
+    }
+    const unreadable = Number(imageResult.unreadableCount) || 0;
+    if (unreadable <= 0) return null;
+    const total = Math.max(Number(imageResult.totalTried) || 0, unreadable);
+    // FI-29m: one picture "was" left out; two or more "were".
+    const leftOutVerb = unreadable === SINGLE_UNREADABLE_PICTURE ? "was" : "were";
+    return `Session restored, but ${unreadable} of ${total} pictures in the ZIP could not be read and ${leftOutVerb} left out. The ZIP may be damaged.`;
+  }
+  MathPixSessionRestorer.damagedZipLine = damagedZipLine;
 
   /**
    * CS-2: the ONE line spoken when the restore put image files from the
@@ -587,6 +614,24 @@
       this.showNotification(line, type);
     };
 
+    // FI-29f: a damaged ZIP says so, in the one line, as a warning that stays
+    // until dismissed. It wins over the images, success and figures lines.
+    const damagedLine = MathPixSessionRestorer.damagedZipLine(imageResult);
+    if (damagedLine) {
+      const composed = MathPixSessionRestorer.composeRestoreLine(damagedLine, versionLine);
+      if (quiet) {
+        this.lastRestoreOutcome = { line: composed, outcome: RESTORE_OUTCOME.DAMAGED, imageCount: imagesRestored };
+        return RESTORE_OUTCOME.DAMAGED;
+      }
+      if (typeof window.notifyWarning === "function") {
+        window.notifyWarning(composed, { duration: 0 });
+      } else {
+        logWarn("notifyWarning unavailable — damaged ZIP line sent through showNotification");
+        this.showNotification(composed, "warning");
+      }
+      return RESTORE_OUTCOME.DAMAGED;
+    }
+
     if ((!figuresOutcome || !figuresOutcome.message) && imagesRestored > 0) {
       logInfo(
         `Restore outcome: ${imagesRestored} image(s) restored — the images line replaces the success line`,
@@ -615,7 +660,7 @@
       return RESTORE_OUTCOME.MERGED;
     }
     if (typeof window.notifyWarning === "function") {
-      window.notifyWarning(mergedLine);
+      window.notifyWarning(mergedLine, { duration: 0 });
     } else {
       // Never silent: without notifyWarning the merged line still goes out,
       // through the restorer's own route.
@@ -638,6 +683,10 @@
    * @returns {Promise<{branch: "skipped"|"absent"|"held"|"refused"}>}
    */
   proto.extractAndRestoreQuiz = async function () {
+    // QZ-33b: the quiz the ZIP itself carries, as a comparable string ("" when
+    // none). The chooser reads it to tell a saved quiz that differs from the
+    // archive's, which counts as an edit.
+    this._archiveQuizKey = "";
     try {
       const store = window.MathPixQuizStore;
       const zip = this.restoredSession?.zip;
@@ -650,21 +699,238 @@
 
       let result;
       try {
-        result = await store.restoreSaved(JSON.parse(await file.async("text")));
+        const saved = JSON.parse(await file.async("text"));
+        this._archiveQuizKey = MathPixSessionRestorer.prototype._quizKeyOf.call(this, { quiz: saved });
+        result = await store.restoreSaved(saved);
       } catch (readError) {
         result = { ok: false, reason: `unreadable (${readError.message})` };
       }
       if (result.ok) return { branch: "held" };
 
-      logWarn(`${store.SAVED_PATH} present but not loaded: ${result.reason}`);
-      const line = "This session's saved practice quiz could not be loaded, so it has been left out.";
-      this.lastQuizRestoreLine = line;
-      if (this._restoreQuiet !== true && typeof window.notifyWarning === "function") {
-        window.notifyWarning(line, { duration: 0 });
-      }
-      return { branch: "refused" };
+      return MathPixSessionRestorer.prototype._quizRefusedLine.call(this, result);
     } catch (error) {
       logWarn("Saved quiz restore failed (non-fatal):", error);
+      return { branch: "skipped" };
+    }
+  };
+
+  /**
+   * QZ-11 / QZ-33b: the one existing warning for a saved quiz that was refused,
+   * from the ZIP or from the browser's copy. No new wording and no announce()
+   * beside the toast.
+   * @param {{reason: string}} result - the store's refusal
+   * @returns {{branch: "refused"}}
+   * @private
+   */
+  proto._quizRefusedLine = function (result) {
+    const store = window.MathPixQuizStore;
+    logWarn(`${store?.SAVED_PATH || "data/quiz.json"} present but not loaded: ${result.reason}`);
+    const line = "This session's saved practice quiz could not be loaded, so it has been left out.";
+    this.lastQuizRestoreLine = line;
+    if (this._restoreQuiet !== true && typeof window.notifyWarning === "function") {
+      window.notifyWarning(line, { duration: 0 });
+    }
+    return { branch: "refused" };
+  };
+
+  /**
+   * QZ-33b: a quiz wrapper ({ format, savedAt, quiz }) as a comparable string,
+   * or "" when it carries none. Only the quiz itself counts, never the time.
+   * @param {Object} data - a stored session record, or a { quiz } wrapper holder
+   * @returns {string}
+   * @private
+   */
+  proto._quizKeyOf = function (data) {
+    try {
+      const quiz = data?.quiz?.quiz;
+      return quiz && typeof quiz === "object" ? JSON.stringify(quiz) : "";
+    } catch (error) {
+      return "";
+    }
+  };
+
+  /**
+   * QZ-33b: does a stored session carry a practice quiz that differs from the
+   * archive's own? Such a copy is an edit even when its text and pictures match
+   * the archive, so the chooser must keep it and the clean-up must not remove it.
+   * A copy with no saved quiz is not different: absence is not a deletion here.
+   * QZ-33c: a deletion is written down (`quizDeleted: true`), so a copy that
+   * carries the mark is an edit when the archive has a quiz, and is not
+   * different when it has none.
+   * @param {Object} data - stored session data
+   * @returns {boolean}
+   * @private
+   */
+  proto._quizEditsDiffer = function (data) {
+    const stored = MathPixSessionRestorer.prototype._quizKeyOf.call(this, data);
+    if (stored === "" && data?.quizDeleted === true) return (this._archiveQuizKey || "") !== "";
+    return stored !== "" && stored !== (this._archiveQuizKey || "");
+  };
+
+  /**
+   * QZ-33b: the stored session's quiz goes into the store when that session is
+   * applied, through the same full check as a ZIP's quiz. The browser's copy
+   * wins over the ZIP's, as the chosen edit's text wins over the ZIP's. Absent
+   * field: nothing happens. Never throws.
+   * @param {Object} data - stored session data
+   * @returns {Promise<{branch: "skipped"|"absent"|"held"|"refused"}>}
+   * @private
+   */
+  proto.restoreQuizFromRecord = async function (data) {
+    try {
+      const store = window.MathPixQuizStore;
+      if (!store || typeof store.restoreSaved !== "function") return { branch: "skipped" };
+      if (data?.quiz === undefined || data?.quiz === null) {
+        // QZ-33c: the person deleted the quiz, so the ZIP's own is not held.
+        if (data?.quizDeleted === true && typeof store.discardDeleted === "function") {
+          store.discardDeleted();
+          return { branch: "deleted" };
+        }
+        return { branch: "absent" };
+      }
+      const result = await store.restoreSaved(data.quiz);
+      if (result.ok) return { branch: "held" };
+      return MathPixSessionRestorer.prototype._quizRefusedLine.call(this, result);
+    } catch (error) {
+      logWarn("Saved quiz restore from the browser failed (non-fatal):", error);
+      return { branch: "skipped" };
+    }
+  };
+
+  /**
+   * NS-1: restore the notes from the session ZIP's metadata/notes.json.
+   *
+   * ABSENT entry → nothing happens (a session without notes, and every older
+   * ZIP, restores exactly as before, with no warning). PRESENT → the store
+   * checks each note and holds the ones that pass. A file that is not JSON, or
+   * has no notes list, holds nothing and raises ONE warning toast
+   * (duration 0, the quiz's own shape); the session still loads. A quiet
+   * restore raises nothing and leaves the line on this.lastNotesRestoreLine.
+   * Never throws.
+   *
+   * @returns {Promise<{branch: "skipped"|"absent"|"held"|"refused"}>}
+   */
+  proto.extractAndRestoreNotes = async function () {
+    // The notes the ZIP itself carries, as a comparable string ("" when none).
+    // The chooser reads it to tell a stored copy whose notes differ from the
+    // archive's, which counts as an edit (the quiz's own QZ-33b rule).
+    this._archiveNotesKey = "";
+    try {
+      const store = window.MathPixNotesStore;
+      const zip = this.restoredSession?.zip;
+      if (!store || typeof store.restoreSaved !== "function" || !zip) {
+        return { branch: "skipped" };
+      }
+
+      const file = zip.file(store.SAVED_PATH);
+      if (!file) return { branch: "absent" };
+
+      let result;
+      try {
+        const saved = JSON.parse(await file.async("text"));
+        this._archiveNotesKey = MathPixSessionRestorer.prototype._notesKeyOf.call(this, { notes: saved });
+        result = store.restoreSaved(saved);
+      } catch (readError) {
+        result = { ok: false, reason: `unreadable (${readError.message})` };
+      }
+      if (result.ok) return { branch: "held" };
+
+      return MathPixSessionRestorer.prototype._notesRefusedLine.call(this, result);
+    } catch (error) {
+      logWarn("Saved notes restore failed (non-fatal):", error);
+      return { branch: "skipped" };
+    }
+  };
+
+  /**
+   * NS-1: the one warning for saved notes that were refused, from the ZIP or
+   * from the browser's copy. A warning a person has to read stays until
+   * dismissed (duration 0); the toast announces once, so nothing is announced
+   * beside it.
+   * @param {{reason: string}} result - the store's refusal
+   * @returns {{branch: "refused"}}
+   * @private
+   */
+  proto._notesRefusedLine = function (result) {
+    const store = window.MathPixNotesStore;
+    logWarn(`${store?.SAVED_PATH || "metadata/notes.json"} present but not loaded: ${result.reason}`);
+    const line = "This session's saved notes could not be loaded, so they have been left out.";
+    this.lastNotesRestoreLine = line;
+    if (this._restoreQuiet !== true && typeof window.notifyWarning === "function") {
+      window.notifyWarning(line, { duration: 0 });
+    }
+    return { branch: "refused" };
+  };
+
+  /**
+   * NS-1: a notes wrapper ({ format, savedAt, notes }) as a comparable string,
+   * or "" when it carries no notes. Only the fields a person can change count
+   * (id, kind, quote, words, state), sorted by id, never the time.
+   * @param {Object} data - a stored session record, or a { notes } wrapper holder
+   * @returns {string}
+   * @private
+   */
+  proto._notesKeyOf = function (data) {
+    try {
+      const list = data?.notes?.notes;
+      if (!Array.isArray(list) || list.length === 0) return "";
+      const slim = list
+        .filter((n) => n && typeof n === "object")
+        .map((n) => ({ id: n.id, kind: n.kind, quote: n.quote, words: n.words, state: n.state }))
+        .sort((a, b) => String(a.id).localeCompare(String(b.id)));
+      return JSON.stringify(slim);
+    } catch (error) {
+      return "";
+    }
+  };
+
+  /**
+   * NS-1: does a stored session carry notes that differ from the archive's own?
+   * Such a copy is an edit even when its text and pictures match the archive
+   * (a dismissed note is work), so the chooser must keep it and the clean-up
+   * must not remove it. A copy with no `notes` field is not different: absence
+   * is not a deletion here. A copy whose list is empty is different only when
+   * the archive has notes (they were all replaced).
+   * @param {Object} data - stored session data
+   * @returns {boolean}
+   * @private
+   */
+  proto._notesEditsDiffer = function (data) {
+    if (data?.notes === undefined || data?.notes === null) return false;
+    const stored = MathPixSessionRestorer.prototype._notesKeyOf.call(this, data);
+    return stored !== (this._archiveNotesKey || "");
+  };
+
+  /**
+   * NS-1: the stored session's notes go into the store when that session is
+   * applied. The browser's copy wins over the ZIP's, as the chosen edit's text
+   * does. A record with `notes` replaces the held list (an empty list too: the
+   * notes were all replaced). A record with no `notes` but an older
+   * `aiEnhanced.uncertaintyAnnotations` is read once as AI notes, only when
+   * nothing is held yet. Neither: nothing happens. Never throws.
+   * @param {Object} data - stored session data
+   * @returns {Promise<{branch: "skipped"|"absent"|"held"|"refused"|"legacy"}>}
+   * @private
+   */
+  proto.restoreNotesFromRecord = async function (data) {
+    try {
+      const store = window.MathPixNotesStore;
+      if (!store || typeof store.restoreSaved !== "function") return { branch: "skipped" };
+      if (data?.notes !== undefined && data?.notes !== null) {
+        const result = store.restoreSaved(data.notes);
+        if (result.ok) return { branch: "held" };
+        return MathPixSessionRestorer.prototype._notesRefusedLine.call(this, result);
+      }
+      const legacy = data?.aiEnhanced?.uncertaintyAnnotations;
+      if (Array.isArray(legacy) && legacy.length > 0 && typeof store.readLegacy === "function") {
+        const kindOf = (comment) =>
+          window.MathPixAIEnhancer?.noteKindOf?.(comment) || store.KINDS.aiNote;
+        const result = store.readLegacy(legacy, kindOf, data.current);
+        return { branch: result.ok ? "legacy" : "absent" };
+      }
+      return { branch: "absent" };
+    } catch (error) {
+      logWarn("Saved notes restore from the browser failed (non-fatal):", error);
       return { branch: "skipped" };
     }
   };
@@ -683,6 +949,12 @@
     // path, so the count has its own field. A new restore starts from 0.
     this.missingFigureCount = 0;
     this._restoreQuiet = quiet === true;
+
+    // QZ-33a: typing still waiting on the autosave delay goes to the document
+    // that is open now, before this restore replaces it. Every route that opens
+    // a ZIP (drop, file input, the Upload hand-over, the edit chooser) ends here.
+    // Guarded: some harnesses call restoreSession on a stub `this` without the helper.
+    this.flushPendingAutoSave?.();
 
     try {
       // Parcel 10c: a new session must not offer, or zip up, the previous
@@ -746,6 +1018,11 @@
       // object that lacks the method (the hydrate suite's fakes) still restores.
       await MathPixSessionRestorer.prototype.extractAndRestoreQuiz.call(this);
 
+      // NS-1: the notes saved with the session, if any. Non-fatal. Through the
+      // prototype for the same reason as the quiz step above.
+      this.lastNotesRestoreLine = null;
+      await MathPixSessionRestorer.prototype.extractAndRestoreNotes.call(this);
+
       // RD-3: set by the image step, read by the one outcome line at the end.
       let figuresOutcome = null;
       // CS-2: the image step's result when it restored images, likewise.
@@ -786,6 +1063,12 @@
           this.restoredSession.imageRegistry = this.imageRegistry;
 
           // CS-2: the count is SPOKEN once at the end, in place of the success line.
+          restoredImages = imageResult;
+        }
+
+        // FI-29f: a damaged ZIP (pictures or picture list unreadable) is told in
+        // the one closing line, even when no picture was restored at all.
+        if (MathPixSessionRestorer.damagedZipLine(imageResult)) {
           restoredImages = imageResult;
         }
 
@@ -964,6 +1247,10 @@
             s.data?.current || "",
           );
           if (normalisedStored !== normalisedZipContent) return true;
+          // QZ-33b: a saved quiz that differs from the archive's is an edit
+          if (this._quizEditsDiffer?.(s.data) === true) return true;
+          // NS-1: and so is a saved list of notes that differs from the archive's
+          if (this._notesEditsDiffer?.(s.data) === true) return true;
           // S6-1f (B-D1a): a registry difference is a version only when authored
           return this._registryEditsDiffer(s.data) === true;
         });

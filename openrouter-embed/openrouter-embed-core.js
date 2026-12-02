@@ -54,6 +54,33 @@ function logDebug(message, ...args) {
 }
 
 // ============================================================================
+// SHARED RENDERER (MarkdownRenderCore) SETTINGS
+// ============================================================================
+
+// Off switch: localStorage["embed-render-core"] === "0" keeps the embed's own
+// markdown-it route (the route that ran before MRC-117).
+const RENDER_CORE_SWITCH_KEY = "embed-render-core";
+const RENDER_CORE_OFF_VALUE = "0";
+
+// The core's named options set to what the embed's own markdown-it does, so the
+// HTML is the same as before (parity, not improvement). supSub stays false.
+const RENDER_CORE_OPTIONS = Object.freeze({
+  anchorStyle: "none",
+  html: true,
+  breaks: true,
+  linkify: true,
+  typographer: true,
+  highlight: false,
+  supSub: false,
+  taskListStyle: "plain",
+  tables: "plain",
+  diagrams: false,
+  images: "plain",
+  plugins: false,
+  attrs: false,
+});
+
+// ============================================================================
 // DEFAULT CONFIGURATION
 // ============================================================================
 
@@ -2701,8 +2728,11 @@ class OpenRouterEmbed {
       return m;
     });
 
-    function restore(html) {
-      let out = hasHelpers ? mathHelpers.markPrices(html) : html;
+    // options.pricesMarked: the shared core's own restore has already marked
+    // prices, and marking twice nests the mathjax-ignore spans (MRC-117).
+    function restore(html, options) {
+      const marked = options && options.pricesMarked === true;
+      let out = hasHelpers && !marked ? mathHelpers.markPrices(html) : html;
       for (let i = 0; i < placeholders.length; i++) {
         // HTML-escape < and > inside LaTeX so the browser does not parse them as tags.
         // MathJax reads decoded text nodes, so it still sees the correct characters.
@@ -2719,12 +2749,59 @@ class OpenRouterEmbed {
   }
 
   /**
-   * Process markdown with fallback to plain text
-   * Uses markdown-it directly for reliable HTML output
+   * Should the shared MarkdownRenderCore render this embed's markdown?
+   * Yes when the core is present and the off switch is not set. Resolved at
+   * call time, never cached.
+   * @returns {boolean}
+   * @private
+   */
+  _useRenderCore() {
+    const core = window.MarkdownRenderCore;
+    if (!core || typeof core.render !== "function") return false;
+
+    try {
+      return localStorage.getItem(RENDER_CORE_SWITCH_KEY) !== RENDER_CORE_OFF_VALUE;
+    } catch (error) {
+      // Storage blocked: no switch can be set, so the core route stands.
+      return true;
+    }
+  }
+
+  /**
+   * Process markdown with fallback to plain text.
+   *
+   * Which route runs, and why (MRC-117):
+   * 1. Shared core: when markdown-it and window.MarkdownRenderCore are present
+   *    and the off switch is not set. The embed stashes maths itself first
+   *    (_protectMathExpressions, which also rescues bare "[ \frac{a}{b} ]"
+   *    and "( \rho )", something the core does not do), hands the stashed text
+   *    to the core with RENDER_CORE_OPTIONS, then restores. A core failure or
+   *    an empty result falls through to route 2 below.
+   * 2. The embed's own markdown-it, unchanged (core absent or switched off).
+   * 3. MarkdownEditor's markdown-it, unchanged.
+   * 4. Escaped text in a pre element, unchanged.
+   * Sanitising stays in injectContent.
    * @private
    */
   processMarkdownWithFallback(text) {
     try {
+      // Priority 0: the shared core, behind the markdown-it guard so that
+      // routes 3 and 4 behave exactly as before when markdown-it is absent
+      if (window.markdownit && this._useRenderCore()) {
+        try {
+          const math = this._protectMathExpressions(text);
+          const html = window.MarkdownRenderCore.render(
+            math.text,
+            RENDER_CORE_OPTIONS,
+          );
+          if (html && typeof html === "string") {
+            return math.restore(html, { pricesMarked: true });
+          }
+        } catch (coreError) {
+          logWarn("Shared renderer failed, using the embed's own", coreError);
+        }
+      }
+
       // Priority 1: Use markdown-it directly (most reliable for returning HTML)
       if (window.markdownit) {
         // Create or reuse markdown-it instance

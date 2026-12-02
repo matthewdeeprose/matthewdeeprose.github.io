@@ -7824,9 +7824,10 @@ aria-label="Remove image ${this._escapeAttr(displayName)}">
      * _pendingAction or _pendingSwapId.
      * @param {string} imageId - Registry image ID
      * @param {File} file - The replacement picture
-     * @returns {Promise<{ok: boolean, error?: string}>}
+     * @param {Object} [options] - FI-32b: passed to swapImage; { typesetAfter } types text in after the picture
+     * @returns {Promise<{ok: boolean, error?: string, typesetOk?: boolean}>} typesetOk only with typesetAfter
      */
-    async swapFromFile(imageId, file) {
+    async swapFromFile(imageId, file, options) {
       try {
         const registry = this.restorer.imageRegistry;
         if (!registry || !registry.hasImage(imageId)) {
@@ -7847,10 +7848,11 @@ aria-label="Remove image ${this._escapeAttr(displayName)}">
         // _executeSwap reports its own failure line and does not rethrow, so
         // read the outcome off the registry: the swap took if the entry now
         // holds the new file's bytes.
-        await this._executeSwap(imageId, fileData);
+        const placed = await this._executeSwap(imageId, fileData, options);
         if (registry.getImage(imageId)?.dataUri !== fileData.dataUri) {
           return { ok: false, error: STATUS_SWAP_FAILED_TEXT };
         }
+        if (options && options.typesetAfter) return { ok: true, typesetOk: placed === true };
         return { ok: true };
       } catch (error) {
         logError("swapFromFile failed:", error);
@@ -7863,13 +7865,15 @@ aria-label="Remove image ${this._escapeAttr(displayName)}">
      * Execute the swap after file is processed.
      * @param {string} imageId - Registry image ID
      * @param {Object} fileData - Processed file data
+     * @param {Object} [options] - FI-32b: passed to swapImage
+     * @returns {Promise<boolean|undefined>} swapImage's result (false when typesetAfter could not be placed)
      * @private
      */
-    async _executeSwap(imageId, fileData) {
+    async _executeSwap(imageId, fileData, options) {
       logInfo(`Executing swap for ${imageId}`);
 
       try {
-        await this.restorer.swapImage(imageId, fileData);
+        const placed = await this.restorer.swapImage(imageId, fileData, options);
 
         // Update the filenameMap so the card shows the new file's name
         const filenameMap = this.restorer.imageFilenameMap || {};
@@ -7887,6 +7891,7 @@ aria-label="Remove image ${this._escapeAttr(displayName)}">
           "success",
         );
         this.refresh();
+        return placed;
       } catch (error) {
         logError("Swap failed:", error);
         this._showStatus(STATUS_SWAP_FAILED_TEXT, "error");

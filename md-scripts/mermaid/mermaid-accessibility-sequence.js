@@ -1088,6 +1088,28 @@
   }
 
   /**
+   * The start and step the PICTURE draws for one delivered autonumber
+   * directive (ruling SQA1, CD-101a S2-1).
+   *
+   * Mermaid's renderer (measured in mermaid@11.17.2, dist/mermaid.min.js, the
+   * AUTONUMBER case of the sequence draw function) runs
+   * `M = message.start || M, P = message.step || P`, with M and P both starting
+   * at 1. A start or step of 0 is falsy, so it keeps the running value, which
+   * at the first directive is 1: `autonumber 0` draws 1, 2, 3 and
+   * `autonumber 3 0` draws 3, 4. An undefined value does the same, so one rule
+   * covers an absent and a zero value. This is the ONLY place the module reads
+   * a directive's start or step.
+   *
+   * @param {{start: (number|null|undefined), step: (number|null|undefined)}} directive
+   * @returns {{start: number, step: number}} The numbers the picture draws from
+   */
+  function drawnNumbering(directive) {
+    const start = typeof directive.start === "number" ? directive.start : 0;
+    const step = typeof directive.step === "number" ? directive.step : 0;
+    return { start: start || 1, step: step || 1 };
+  }
+
+  /**
    * The numbering sentence (rule S12), or "".
    *
    * The AUTONUMBER entry with `visible` true is the ONLY honest signal:
@@ -1145,8 +1167,7 @@
       return "Only some messages are numbered in the diagram.";
     }
 
-    const start = typeof only.start === "number" ? only.start : 1;
-    const step = typeof only.step === "number" ? only.step : 1;
+    const { start, step } = drawnNumbering(only);
     const from = start === 1 ? "" : ` from ${countWord(start)}`;
     const steps = step === 1 ? "" : ` in steps of ${countWord(step)}`;
     return `Messages are numbered in the diagram${from}${steps}.`;

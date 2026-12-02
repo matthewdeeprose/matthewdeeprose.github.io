@@ -594,6 +594,22 @@
     const keys = periods.map((period) => dateSortKey(period.time));
     if (keys.some((key) => key === null)) return false;
 
+    // CD-100c N-T1, TL7: a MONTH LIST (every label a bare month name, no year
+    // anywhere) is a forward run only when each month is later in the year than
+    // the one before. compareDateKeys cannot order these: it stops at the first
+    // part either key leaves out, and a year-less key has no year. There is no
+    // year-wrap rule (TL7a): "Nov, Dec, Jan" cannot be proved to cross a year
+    // end without a year, so it reads in the order listed. A list that mixes
+    // month-only labels with anything else is not a month list (TL7b); it falls
+    // through to the pairwise rule below, which cannot order a year-less label
+    // against one that names a year.
+    const isMonthList = keys.every((key) => key[0] === null);
+    if (isMonthList) {
+      return keys.every(
+        (key, index) => index === 0 || key[1] > keys[index - 1][1]
+      );
+    }
+
     return keys.every((key, index) => {
       if (index === 0) return true;
       const order = compareDateKeys(keys[index - 1], key);

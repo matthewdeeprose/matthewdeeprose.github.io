@@ -235,6 +235,14 @@
      * @private
      */
     _renderMarkdown(md) {
+      // Stash LaTeX before markdown-it: its core escape rule deletes \( \) \[ \]
+      // and would show "\(x^2\)" as "(x^2)" (.claude/rules/markdown-latex.md).
+      // The panel is not typeset, so the maths is shown as the model wrote it.
+      const math =
+        typeof window.MathProtect?.protect === "function"
+          ? window.MathProtect.protect(md)
+          : { text: md, restore: (html) => html };
+
       try {
         // Priority 1: markdown-it directly (most reliable for returning HTML).
         // html:true mirrors core's main-answer rendering; the summary comes from
@@ -249,9 +257,9 @@
             });
             logDebug("Created markdown-it instance for reasoning disclosure");
           }
-          const html = this._mdInstance.render(md);
+          const html = this._mdInstance.render(math.text);
           if (html && typeof html === "string") {
-            return html;
+            return math.restore(html);
           }
         }
       } catch (error) {
@@ -264,9 +272,9 @@
           window.MarkdownEditor?.md &&
           typeof window.MarkdownEditor.md.render === "function"
         ) {
-          const html = window.MarkdownEditor.md.render(md);
+          const html = window.MarkdownEditor.md.render(math.text);
           if (html && typeof html === "string") {
-            return html;
+            return math.restore(html);
           }
         }
       } catch (error) {

@@ -90,7 +90,8 @@ body.resume-focus-mode .resume-storage-dashboard {
   border: 2px dashed currentColor;
   border-radius: 8px;
   padding: 2.5rem 2rem;
-  text-align: center;
+  /* LK-1: start-aligned, so wrapped text never centres (the block itself stays centred by justify-content) */
+  text-align: start;
   cursor: pointer;
   transition: all 0.2s ease;
   min-height: 160px;
@@ -115,7 +116,7 @@ body.resume-focus-mode .resume-storage-dashboard {
 .drop-zone-content {
   display: flex;
   flex-direction: column;
-  align-items: center;
+  align-items: flex-start;
   gap: 0.75rem;
 }
 
@@ -147,7 +148,7 @@ body.resume-focus-mode .resume-storage-dashboard {
 .drop-zone-help {
   margin: 0.75rem 0 0;
   font-size: 0.8rem;
-  text-align: center;
+  text-align: start;
 }
 
 /* ============================================================================
@@ -1606,6 +1607,43 @@ body.resume-fullscreen-active {
   min-height: 2rem;
 }
 
+/* QZ-19: the Resume screen's toolbar (the Focus button) takes a row of its own
+   ABOVE the tabs, at the right. It comes first in the markup, so reading order
+   and Tab order match what is seen. Scoped to the Resume container: the other
+   modes' .mathpix-tab-navigation blocks are not touched. At 1024px and under the
+   button is hidden, so the empty toolbar is ordered after the tabs, exactly
+   where it sat before, and nothing moves. */
+@media (min-width: 1025px) {
+  /* QZ-24: the row wraps upwards. The toolbar is ordered after the tabs and
+     pushed right, so when both fit on one line the button sits at the right of
+     the tabs; when they do not fit, the tabs keep the bottom line and the
+     button takes a line of its own above them. The browser's wrapping decides,
+     not a width query. The markup (toolbar first) is unchanged. */
+  #mathpix-resume-mode-container .mathpix-tab-navigation {
+    flex-wrap: wrap-reverse;
+  }
+
+  #mathpix-resume-mode-container .mathpix-tab-toolbar {
+    order: 1;
+    margin-left: auto;
+    /* The tabs sit at the bottom of their row, with spare room above. In a
+       wrap-reverse row the cross start is the bottom, so flex-start lines the
+       toolbar up with the tabs' own box and the button on their centre. */
+    align-self: flex-start;
+    justify-content: flex-end;
+    /* The row sits at the top of .mathpix-results-tabs, which clips (overflow:
+       hidden). The button's own margin leaves 8px above it and 4.8px to its
+       right; the focus glow is up to 6.4px, so add 4px on the right. */
+    padding: 0 0.25rem 0 0;
+  }
+}
+
+@media (max-width: 1024px) {
+  #mathpix-resume-mode-container .mathpix-tab-toolbar {
+    order: 1;
+  }
+}
+
 /* Keyboard shortcut hint on hover (desktop only) */
 .resume-focus-mode-btn::after {
   content: " (Ctrl+Shift+F)";
@@ -2656,6 +2694,27 @@ mjx-container:active,
 /* Also show based on view mode via JS-added class */
 #resume-mmd-file-controls.visible {
   display: flex;
+}
+
+/* NP-1b: the Notes disclosure is its own row below the whole MMD panel (#resume-panel-mmd), outside
+   its height-capped, overflow-hidden box, so it takes height from neither the code box nor the
+   preview beside it. Open, it grows and pushes the page. Padding keeps the summary's focus ring
+   (about 9px out) clear of the panel's own edge. Start-aligned (inherited from .notes-panel). */
+#resume-notes-panel {
+  margin-top: 1rem;
+  padding: 1.1rem;
+}
+
+/* Shown only while the MMD panel is showing and on the Code or Split view. The panel is a sibling of
+   the MMD panel, so the view is read off the content area inside it with :has(). */
+/* Fullscreen Edit draws the code box over the whole page, so the panel would sit behind it with its
+   controls still in the Tab order: hide it there and it is back on exit. */
+html.resume-fullscreen-active #resume-notes-panel,
+body.resume-fullscreen-active #resume-notes-panel,
+#resume-panel-mmd[hidden] + #resume-notes-panel,
+#resume-panel-mmd:not(:has(#resume-mmd-content-area[data-current-view="code"], #resume-mmd-content-area[data-current-view="split"]))
+  + #resume-notes-panel {
+  display: none;
 }
 
 /* Normalize button and label heights in file controls */

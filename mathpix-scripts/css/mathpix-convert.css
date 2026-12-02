@@ -228,6 +228,32 @@
   font-size: 0.85rem;
 }
 
+/* LK-3: at narrow widths a Convert progress row is a no-wrap flex line, so its icon shrank to nothing, its label
+   (centred by mathpix-main.css) wrapped to a word a line and its status ran past the card. Stack them instead: the icon
+   beside the label, the status under it, both starting at the label's edge. Source order is untouched, so the reading
+   order is too. Scoped to the Convert progress lists; the AI tab's queue and the Word forms rows are not matched. */
+@media (max-width: 480px) {
+  .mathpix-convert-progress-list .mathpix-progress-item {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: start;
+    column-gap: 0.75rem;
+    row-gap: 0.125rem;
+  }
+
+  .mathpix-convert-progress-list .mathpix-progress-icon {
+    grid-column: 1;
+  }
+
+  .mathpix-convert-progress-list .mathpix-progress-label,
+  .mathpix-convert-progress-list .mathpix-progress-status {
+    grid-column: 2;
+    min-width: 0;
+    overflow-wrap: anywhere;
+    text-align: start;
+  }
+}
+
 @keyframes spin {
   from {
     transform: rotate(0deg);

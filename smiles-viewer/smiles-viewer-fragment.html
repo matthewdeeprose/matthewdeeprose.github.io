@@ -1,0 +1,440 @@
+<!-- SMILES viewer: the tool's markup (Phase 17, parcel V5a). Loaded by no page yet: V5b places this
+     article in tools.html. The panel parts are the canonical chemistry panel's, every id prefixed "viewer-"
+     (built by .claude/measurements/chem-v5a-smiles-viewer-controller/build-fragment.mjs); the AI parts are left out. -->
+<article id="smiles-viewer-app" class="smiles-viewer" aria-labelledby="smiles-viewer-heading">
+  <h2 id="smiles-viewer-heading" class="smiles-viewer-heading">
+    SMILES <span class="smiles-viewer-alpha">Alpha</span>
+  </h2>
+
+  <form id="smiles-viewer-form" class="smiles-viewer-form" novalidate autocomplete="off">
+    <label for="smiles-viewer-input" class="smiles-viewer-label">Paste a SMILES code</label>
+    <div class="smiles-viewer-input-row">
+      <input
+        type="text"
+        id="smiles-viewer-input"
+        class="smiles-viewer-input"
+        autocapitalize="off"
+        autocorrect="off"
+        spellcheck="false"
+        aria-describedby="smiles-viewer-help smiles-viewer-message"
+      />
+      <div class="smiles-viewer-buttons">
+        <button type="submit" id="smiles-viewer-draw" class="chemistry-action-btn">Draw</button>
+        <button type="button" id="smiles-viewer-clear" class="chemistry-action-btn">Clear</button>
+      </div>
+    </div>
+    <p id="smiles-viewer-help" class="smiles-viewer-help">
+      A SMILES code is a line of text that describes a molecule, for example CCO for ethanol.
+    </p>
+    <p id="smiles-viewer-message" class="smiles-viewer-message" hidden></p>
+  </form>
+
+  <form id="smiles-viewer-result" class="smiles-viewer-result" hidden novalidate>
+    <figure
+        id="viewer-chemistry-structure-figure"
+        class="chemistry-structure"
+        role="img"
+        aria-label="Chemical structure diagram"
+      >
+        <svg
+          id="viewer-chemistry-structure-svg"
+          class="chemistry-svg"
+          aria-hidden="true"
+          xmlns="http://www.w3.org/2000/svg"
+        ></svg>
+        <canvas
+          id="viewer-chemistry-structure-canvas"
+          width="400"
+          height="300"
+          aria-hidden="true"
+          class="chemistry-canvas chemistry-canvas-export-only"
+        ></canvas>
+        <figcaption
+          id="viewer-chemistry-structure-caption"
+          class="visually-hidden"
+        >
+          2D structural diagram
+        </figcaption>
+      </figure>
+
+      <fieldset
+        id="viewer-chemistry-preset-selector"
+        class="chemistry-preset-selector"
+        style="display: none"
+      >
+        <legend class="chemistry-preset-legend">
+          Rendering style
+        </legend>
+        <div
+          class="chemistry-preset-options"
+          role="radiogroup"
+          aria-label="Chemistry rendering style"
+        >
+          <label class="chemistry-preset-label">
+            <input
+              type="radio"
+              name="chemistry-preset"
+              value="skeletal"
+              checked
+            />
+            <span class="chemistry-preset-text">Skeletal</span>
+          </label>
+          <label class="chemistry-preset-label">
+            <input
+              type="radio"
+              name="chemistry-preset"
+              value="textbook"
+            />
+            <span class="chemistry-preset-text">All hydrogens</span>
+          </label>
+          <label class="chemistry-preset-label">
+            <input
+              type="radio"
+              name="chemistry-preset"
+              value="monochrome"
+            />
+            <span class="chemistry-preset-text">Monochrome</span>
+          </label>
+          <label class="chemistry-preset-label">
+            <input
+              type="radio"
+              name="chemistry-preset"
+              value="high-contrast"
+            />
+            <span class="chemistry-preset-text">High Contrast</span>
+          </label>
+
+          <label class="chemistry-preset-label">
+            <input
+              type="radio"
+              name="chemistry-preset"
+              value="custom"
+            />
+            <span class="chemistry-preset-text">Custom</span>
+          </label>
+        </div>
+      </fieldset>
+
+      <details
+        id="viewer-chemistry-advanced-controls"
+        class="chemistry-advanced-controls"
+        style="display: none"
+      >
+        <summary class="chemistry-advanced-summary">
+          Advanced rendering controls
+        </summary>
+        <div class="chemistry-advanced-body">
+          <div class="chemistry-control-group">
+            <div class="chemistry-control-header">
+              <label
+                class="chemistry-control-label"
+                for="viewer-chem-bond-thickness"
+              >
+                Bond thickness
+              </label>
+              <output
+                id="viewer-chem-bond-thickness-value"
+                class="chemistry-control-value"
+                >2</output
+              >
+            </div>
+            <input
+              type="range"
+              id="viewer-chem-bond-thickness"
+              class="chemistry-control-range"
+              min="1"
+              max="5"
+              step="0.5"
+              value="2"
+            />
+          </div>
+
+          <div class="chemistry-control-group">
+            <div class="chemistry-control-header">
+              <label
+                class="chemistry-control-label"
+                for="viewer-chem-font-size-large"
+              >
+                Label font size
+              </label>
+              <output
+                id="viewer-chem-font-size-large-value"
+                class="chemistry-control-value"
+                >18</output
+              >
+            </div>
+            <input
+              type="range"
+              id="viewer-chem-font-size-large"
+              class="chemistry-control-range"
+              min="5"
+              max="30"
+              step="1"
+              value="18"
+            />
+          </div>
+
+          <div class="chemistry-control-group">
+            <div class="chemistry-control-header">
+              <label
+                class="chemistry-control-label"
+                for="viewer-chem-font-size-small"
+              >
+                Small font size
+              </label>
+              <output
+                id="viewer-chem-font-size-small-value"
+                class="chemistry-control-value"
+                >13</output
+              >
+            </div>
+            <input
+              type="range"
+              id="viewer-chem-font-size-small"
+              class="chemistry-control-range"
+              min="3"
+              max="20"
+              step="1"
+              value="13"
+            />
+          </div>
+
+          <div
+            class="chemistry-control-group chemistry-control-checkbox-group"
+          >
+            <label class="chemistry-control-checkbox-label">
+              <input
+                type="checkbox"
+                id="viewer-chem-explicit-hydrogens"
+                class="chemistry-control-checkbox"
+              />
+              Show explicit hydrogens
+            </label>
+          </div>
+
+          <div
+            class="chemistry-control-group chemistry-control-checkbox-group"
+          >
+            <label class="chemistry-control-checkbox-label">
+              <input
+                type="checkbox"
+                id="viewer-chem-coordgen-orientation"
+                class="chemistry-control-checkbox"
+                checked
+              />
+              CoordGen orientation
+            </label>
+            <span class="chemistry-control-help">
+              Use Schrödinger's CoordGen layout. Uncheck to use
+              RDKit's default 2D layout.
+            </span>
+          </div>
+
+          <div class="chemistry-control-group">
+            <label
+              class="chemistry-control-label"
+              for="viewer-chem-colour-scheme"
+            >
+              Atom colour scheme
+            </label>
+            <select
+              id="viewer-chem-colour-scheme"
+              class="chemistry-control-select"
+            >
+              <option value="element">Element colours</option>
+              <option value="monochrome">Monochrome</option>
+              <option value="high-contrast">High contrast</option>
+            </select>
+          </div>
+
+          <div class="chemistry-control-actions">
+            <button
+              type="button"
+              id="viewer-chem-reset-to-preset"
+              class="chemistry-action-btn"
+            >
+              <span aria-hidden="true" data-icon="undo"></span>
+              Reset to preset
+            </button>
+          </div>
+        </div>
+      </details>
+
+      <div class="chemistry-identifiers" id="viewer-chemistry-identifiers">
+        <h3 class="chemistry-section-heading">
+          Chemical Identifiers
+        </h3>
+        <dl class="chemistry-data-list">
+          <div class="chemistry-data-row" id="viewer-chemistry-row-formula">
+            <dt>Molecular Formula</dt>
+            <dd>
+              <span
+                id="viewer-chemistry-formula-display"
+                class="chemistry-value"
+                >—</span
+              >
+            </dd>
+          </div>
+          <div class="chemistry-data-row" id="viewer-chemistry-row-name">
+            <dt>Name</dt>
+            <dd>
+              <span
+                id="viewer-chemistry-name-display"
+                class="chemistry-value"
+                >—</span
+              >
+            </dd>
+          </div>
+          <div class="chemistry-data-row" id="viewer-chemistry-row-weight">
+            <dt>Molecular Weight</dt>
+            <dd>
+              <span
+                id="viewer-chemistry-weight-display"
+                class="chemistry-value"
+                >—</span
+              >
+            </dd>
+          </div>
+          <div class="chemistry-data-row" id="viewer-chemistry-row-smiles">
+            <dt>SMILES</dt>
+            <dd>
+              <code
+                id="viewer-chemistry-smiles-display"
+                class="chemistry-value chemistry-code"
+                >—</code
+              >
+            </dd>
+          </div>
+          <div class="chemistry-data-row" id="viewer-chemistry-row-inchi">
+            <dt>InChI</dt>
+            <dd>
+              <code
+                id="viewer-chemistry-inchi-display"
+                class="chemistry-value chemistry-code"
+                >—</code
+              >
+            </dd>
+          </div>
+          <div class="chemistry-data-row" id="viewer-chemistry-row-inchikey">
+            <dt>InChI Key</dt>
+            <dd>
+              <code
+                id="viewer-chemistry-inchikey-display"
+                class="chemistry-value chemistry-code"
+                >—</code
+              >
+            </dd>
+          </div>
+        </dl>
+      </div>
+
+      <div
+        id="viewer-chemistry-structural-description"
+        class="chemistry-structural-desc"
+        style="display: none"
+      >
+    <h3 class="chemistry-section-heading">Description</h3>
+        <span class="chemistry-preview-pill" aria-hidden="true"
+          >Preview</span
+        >
+        <p id="viewer-chemistry-structural-desc-text"></p>
+        <span
+          class="chemistry-preview-disclosure"
+          id="viewer-chemistry-structural-description-preview-disclosure"
+          >This description is generated automatically and is
+          currently being refined for accuracy and coverage.</span
+        >
+      </div>
+
+      <div
+        id="viewer-chemistry-comprehensive-description"
+        class="chemistry-comprehensive-desc"
+        style="display: none"
+      >
+        <details>
+          <summary>Detailed diagram description</summary>
+          <span class="chemistry-preview-pill" aria-hidden="true"
+            >Preview</span
+          >
+          <div id="viewer-chemistry-comprehensive-desc-text"></div>
+          <span
+            class="chemistry-preview-disclosure"
+            id="viewer-chemistry-comprehensive-description-preview-disclosure"
+            >This description is generated automatically and is
+            currently being refined for accuracy and coverage.</span
+          >
+        </details>
+      </div>
+
+      <div class="chemistry-actions" id="viewer-chemistry-actions">
+        <button
+          type="button"
+          class="chemistry-action-btn"
+          id="viewer-chemistry-copy-smiles-btn"
+          aria-label="Copy SMILES notation to clipboard"
+          disabled
+        >
+          <span aria-hidden="true" data-icon="clipboard"></span> Copy
+          SMILES
+        </button>
+        <button
+          type="button"
+          class="chemistry-action-btn"
+          id="viewer-chemistry-copy-inchi-btn"
+          aria-label="Copy InChI identifier to clipboard"
+          disabled
+        >
+          <span aria-hidden="true" data-icon="clipboard"></span> Copy
+          InChI
+        </button>
+        <button
+          type="button"
+          class="chemistry-action-btn"
+          id="viewer-chemistry-lookup-btn"
+          aria-label="Look up compound on PubChem"
+          disabled
+        >
+          <span aria-hidden="true" data-icon="search"></span> Look Up
+          Compound
+        </button>
+
+        <button
+          type="button"
+          class="chemistry-action-btn"
+          id="viewer-chemistry-save-image-btn"
+          disabled
+        >
+          <span aria-hidden="true" data-icon="download"></span>
+          Save as PNG
+          <span class="visually-hidden">
+            — saves the structure diagram as a PNG image
+          </span>
+        </button>
+
+        <button
+          type="button"
+          class="chemistry-action-btn"
+          id="viewer-chemistry-save-as-svg-btn"
+          disabled
+        >
+          <span aria-hidden="true" data-icon="download"></span>
+          Save as SVG
+          <span class="visually-hidden">
+            — saves the structure diagram as an SVG vector image
+          </span>
+        </button>
+      </div>
+
+      <div id="viewer-chemistry-legacy-raw" style="display: none">
+        <div class="code-block-wrapper">
+          <pre><code id="viewer-mathpix-content-smiles" class="language-markup"></code></pre>
+        </div>
+      </div>
+
+    <div class="smiles-viewer-report">
+      <button type="button" id="smiles-viewer-report-btn" class="chemistry-action-btn">
+        <span aria-hidden="true" data-icon="clipboard"></span> Copy a report for feedback
+      </button>
+    </div>
+  </form>
+</article>

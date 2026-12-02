@@ -142,6 +142,9 @@
     <!-- Word forms (alpha). Layout only, using the theme variables already in
          use; it carries its own `#word-forms-app [hidden]` rule. -->
     <link rel="stylesheet" href="word-forms/word-forms.css" />
+    <!-- SMILES (alpha, V5b). Layout only: it sets no colour, so both themes follow
+         the sheets above. The drawing's own look is mathpix-chemistry.css. -->
+    <link rel="stylesheet" href="smiles-viewer/smiles-viewer.css" />
     <!-- TikZ Studio (hidden Alpha). Layout only: the paper surface's colours
          are in light.css and dark.css, like every other tool's. -->
     <link rel="stylesheet" href="tikz-studio/tikz-studio.css" />
@@ -1078,6 +1081,24 @@
               ></span>
               <span class="radio">Make an image</span>
             </label>
+            <!-- SMILES (V5b, alpha). The value must match the
+                 js/tool-registry.js row exactly. -->
+            <label class="tool-option-wrapper" for="SmilesViewer">
+              <input
+                type="radio"
+                id="SmilesViewer"
+                name="presentation"
+                autocomplete="off"
+                value="SMILES"
+                onclick="showSmilesViewer()"
+              />
+              <span
+                class="tool-icon"
+                aria-hidden="true"
+                data-icon="molecule"
+              ></span>
+              <span class="radio">SMILES</span>
+            </label>
           </fieldset>
         </nav>
         <!-- Tool registry — controls which tools appear above, in what order,
@@ -1119,6 +1140,7 @@
               "showWordFormsTool",
               "showTikzStudio",
               "showImageMaker",
+              "showSmilesViewer",
             ];
             names.forEach(function (name) {
               window[name] = function () {
@@ -1536,6 +1558,13 @@
                   text, copy it, download the picture, or use it as the starting
                   point for the next. Alpha — expect rough edges. Needs a
                   Microsoft Foundry connection or an OpenRouter key.
+                </dd>
+
+                <dt>SMILES</dt>
+                <dd>
+                  Paste a SMILES code, a short text that describes a molecule,
+                  and see the drawing with three written descriptions. Alpha —
+                  expect rough edges. Needs no key.
                 </dd>
               </dl>
               <!-- Order the list to match the tool picker NOW, rather than at
@@ -7911,6 +7940,25 @@ Science,91</pre
               <!-- Results Tabs -->
               <div class="mathpix-results-tabs">
                 <div class="mathpix-tab-navigation">
+                  <!-- QZ-19: the toolbar comes BEFORE the tablist so the Focus button sits above the tabs and is reached first. -->
+                  <div
+                    class="mathpix-tab-toolbar"
+                    role="toolbar"
+                    aria-label="View options"
+                  >
+                    <button
+                      type="button"
+                      id="resume-focus-mode-btn"
+                      class="mathpix-btn mathpix-btn-secondary resume-focus-mode-btn"
+                      aria-pressed="false"
+                    >
+                      <span
+                        aria-hidden="true"
+                        data-icon="fullscreenEnter"
+                      ></span>
+                      Focus
+                    </button>
+                  </div>
                   <div class="mathpix-tab-headers" role="tablist">
                     <button
                       id="resume-tab-mmd"
@@ -7989,24 +8037,6 @@ Science,91</pre
                       AI
                     </button>
                   </div>
-                  <div
-                    class="mathpix-tab-toolbar"
-                    role="toolbar"
-                    aria-label="View options"
-                  >
-                    <button
-                      type="button"
-                      id="resume-focus-mode-btn"
-                      class="mathpix-btn mathpix-btn-secondary resume-focus-mode-btn"
-                      aria-pressed="false"
-                    >
-                      <span
-                        aria-hidden="true"
-                        data-icon="fullscreenEnter"
-                      ></span>
-                      Focus
-                    </button>
-                  </div>
                 </div>
 
                 <!-- MMD Panel -->
@@ -8078,6 +8108,27 @@ Science,91</pre
                         data-icon="fullscreenEnter"
                       ></span
                       >&nbsp; Fullscreen Edit
+                    </button>
+
+                    <!-- FI-29h: Undo and Redo for the resumed session, shown only while editing.
+                         aria-disabled, never disabled, so focus stays on the pressed button. -->
+                    <button
+                      type="button"
+                      id="resume-mmd-undo-btn"
+                      class="mmd-view-btn mmd-history-btn"
+                      aria-disabled="true"
+                      hidden
+                    >
+                      <span aria-hidden="true" data-icon="undo"></span> Undo
+                    </button>
+                    <button
+                      type="button"
+                      id="resume-mmd-redo-btn"
+                      class="mmd-view-btn mmd-history-btn"
+                      aria-disabled="true"
+                      hidden
+                    >
+                      <span aria-hidden="true" data-icon="redo"></span> Redo
                     </button>
 
                     <!-- PDF Toggle for Split View -->
@@ -8456,6 +8507,13 @@ Science,91</pre
                     </div>
                   </div>
                 </div>
+
+                <!-- NS-2, moved by NP-1 and again by NP-1b: the notes sit in their own row below the whole MMD panel, outside its
+                     height-capped box, so they take height from neither the code box nor the preview beside it. CSS shows it only
+                     while the MMD panel is on the Code or Split view. Empty and hidden until a session has held notes;
+                     mathpix-notes-resume-panel.js hands it to MathPixNotesStore.renderInto. A note is never in the text above.
+                     No live role. -->
+                <details id="resume-notes-panel" class="notes-panel" hidden></details>
 
                 <!-- Confidence Panel - PDF sources only -->
                 <div
@@ -9473,8 +9531,11 @@ Science,91</pre
                           value="introductory"
                         />
                         <label for="resume-quiz-difficulty-introductory"
-                          >Introductory: recall and recognition. One idea or
-                          one step, taken straight from the document.</label
+                          ><span class="quiz-difficulty-name">Introductory:</span>
+                          <span class="quiz-difficulty-description"
+                            >recall and recognition. One idea or one step,
+                            taken straight from the document.</span
+                          ></label
                         >
                       </div>
                       <div class="mathpix-context-field">
@@ -9486,8 +9547,11 @@ Science,91</pre
                           checked
                         />
                         <label for="resume-quiz-difficulty-intermediate"
-                          >Intermediate: apply an idea from the document to a
-                          new but similar case, or combine two steps.</label
+                          ><span class="quiz-difficulty-name">Intermediate:</span>
+                          <span class="quiz-difficulty-description"
+                            >apply an idea from the document to a new but
+                            similar case, or combine two steps.</span
+                          ></label
                         >
                       </div>
                       <div class="mathpix-context-field">
@@ -9498,9 +9562,12 @@ Science,91</pre
                           value="challenging"
                         />
                         <label for="resume-quiz-difficulty-challenging"
-                          >Challenging: several steps, or a case that needs a
-                          careful reading of the document and a check of the
-                          reasoning.</label
+                          ><span class="quiz-difficulty-name">Challenging:</span>
+                          <span class="quiz-difficulty-description"
+                            >several steps, or a case that needs a careful
+                            reading of the document and a check of the
+                            reasoning.</span
+                          ></label
                         >
                       </div>
                     </fieldset>
@@ -9615,6 +9682,9 @@ Science,91</pre
                         <summary>What MMD correction changed</summary>
                         <div id="resume-ai-correction-diff-body"></div>
                       </details>
+                      <!-- NS-2: the correction's notes. Empty and hidden until a session has held notes; mathpix-ai-tab.js hands it to
+                           MathPixNotesStore.renderInto, which fills it from the one store with textContent. No live role: nothing here speaks. -->
+                      <details id="resume-ai-notes" class="notes-panel" hidden></details>
                       <!-- AT-4 (AI-D5): dev-only. Hidden until a run has finished AND the page is in dev mode (?dev=1);
                            mathpix-ai-tab.js owns the gate and never shows it to an ordinary user. -->
                       <button type="button" id="resume-ai-save-log" hidden>
@@ -22096,6 +22166,20 @@ Science,91</pre
                   <summary>See the code</summary>
                   <pre><code id="tikz-studio-generate-code"></code></pre>
                 </details>
+                <div class="tikz-studio-change">
+                  <label for="tikz-studio-generate-change-words"
+                    >What should change?</label
+                  >
+                  <textarea
+                    id="tikz-studio-generate-change-words"
+                    rows="3"
+                  ></textarea>
+                  <div class="tikz-studio-actions">
+                    <button type="button" id="tikz-studio-generate-change">
+                      Change it
+                    </button>
+                  </div>
+                </div>
                 <div class="tikz-studio-actions">
                   <button type="button" id="tikz-studio-generate-use">
                     Use this drawing
@@ -22401,6 +22485,456 @@ Science,91</pre
               </div>
             </section>
           </div>
+        </article>
+
+        <!-- SMILES (V5b, ALPHA). The viewer's markup: the same article as smiles-viewer/smiles-viewer-fragment.html
+             (the panel lab's copy), with the tool-article attributes and an h1. The panel's parts are the canonical
+             chemistry panel's with every id prefixed "viewer-" (build-fragment.mjs). #smiles-viewer-result MUST STAY A
+             <form>: its radios named chemistry-preset form their own group only because of it, and as a <div> choosing
+             a style here would uncheck MathPix's. Every spoken line goes through the shared announcer
+             (smiles-viewer-controller.js); NO LIVE REGION IS CREATED HERE. -->
+        <article
+          id="smiles-viewer-app"
+          class="tool-container smiles-viewer"
+          aria-labelledby="smiles-viewer-heading"
+          aria-hidden="true"
+          style="display: none"
+        >
+          <h1 id="smiles-viewer-heading" class="smiles-viewer-heading">
+            SMILES <span class="smiles-viewer-alpha">Alpha</span>
+          </h1>
+
+          <form id="smiles-viewer-form" class="smiles-viewer-form" novalidate autocomplete="off">
+            <label for="smiles-viewer-input" class="smiles-viewer-label">Paste a SMILES code</label>
+            <div class="smiles-viewer-input-row">
+              <input
+                type="text"
+                id="smiles-viewer-input"
+                class="smiles-viewer-input"
+                autocapitalize="off"
+                autocorrect="off"
+                spellcheck="false"
+                aria-describedby="smiles-viewer-help smiles-viewer-message"
+              />
+              <div class="smiles-viewer-buttons">
+                <button type="submit" id="smiles-viewer-draw" class="chemistry-action-btn">Draw</button>
+                <button type="button" id="smiles-viewer-clear" class="chemistry-action-btn">Clear</button>
+              </div>
+            </div>
+            <p id="smiles-viewer-help" class="smiles-viewer-help">
+              A SMILES code is a line of text that describes a molecule, for example CCO for ethanol.
+            </p>
+            <p id="smiles-viewer-message" class="smiles-viewer-message" hidden></p>
+          </form>
+
+          <form id="smiles-viewer-result" class="smiles-viewer-result" hidden novalidate>
+            <figure
+                id="viewer-chemistry-structure-figure"
+                class="chemistry-structure"
+                role="img"
+                aria-label="Chemical structure diagram"
+              >
+                <svg
+                  id="viewer-chemistry-structure-svg"
+                  class="chemistry-svg"
+                  aria-hidden="true"
+                  xmlns="http://www.w3.org/2000/svg"
+                ></svg>
+                <canvas
+                  id="viewer-chemistry-structure-canvas"
+                  width="400"
+                  height="300"
+                  aria-hidden="true"
+                  class="chemistry-canvas chemistry-canvas-export-only"
+                ></canvas>
+                <figcaption
+                  id="viewer-chemistry-structure-caption"
+                  class="visually-hidden"
+                >
+                  2D structural diagram
+                </figcaption>
+              </figure>
+
+              <fieldset
+                id="viewer-chemistry-preset-selector"
+                class="chemistry-preset-selector"
+                style="display: none"
+              >
+                <legend class="chemistry-preset-legend">
+                  Rendering style
+                </legend>
+                <div
+                  class="chemistry-preset-options"
+                  role="radiogroup"
+                  aria-label="Chemistry rendering style"
+                >
+                  <label class="chemistry-preset-label">
+                    <input
+                      type="radio"
+                      name="chemistry-preset"
+                      value="skeletal"
+                      checked
+                    />
+                    <span class="chemistry-preset-text">Skeletal</span>
+                  </label>
+                  <label class="chemistry-preset-label">
+                    <input
+                      type="radio"
+                      name="chemistry-preset"
+                      value="textbook"
+                    />
+                    <span class="chemistry-preset-text">All hydrogens</span>
+                  </label>
+                  <label class="chemistry-preset-label">
+                    <input
+                      type="radio"
+                      name="chemistry-preset"
+                      value="monochrome"
+                    />
+                    <span class="chemistry-preset-text">Monochrome</span>
+                  </label>
+                  <label class="chemistry-preset-label">
+                    <input
+                      type="radio"
+                      name="chemistry-preset"
+                      value="high-contrast"
+                    />
+                    <span class="chemistry-preset-text">High Contrast</span>
+                  </label>
+
+                  <label class="chemistry-preset-label">
+                    <input
+                      type="radio"
+                      name="chemistry-preset"
+                      value="custom"
+                    />
+                    <span class="chemistry-preset-text">Custom</span>
+                  </label>
+                </div>
+              </fieldset>
+
+              <details
+                id="viewer-chemistry-advanced-controls"
+                class="chemistry-advanced-controls"
+                style="display: none"
+              >
+                <summary class="chemistry-advanced-summary">
+                  Advanced rendering controls
+                </summary>
+                <div class="chemistry-advanced-body">
+                  <div class="chemistry-control-group">
+                    <div class="chemistry-control-header">
+                      <label
+                        class="chemistry-control-label"
+                        for="viewer-chem-bond-thickness"
+                      >
+                        Bond thickness
+                      </label>
+                      <output
+                        id="viewer-chem-bond-thickness-value"
+                        class="chemistry-control-value"
+                        >2</output
+                      >
+                    </div>
+                    <input
+                      type="range"
+                      id="viewer-chem-bond-thickness"
+                      class="chemistry-control-range"
+                      min="1"
+                      max="5"
+                      step="0.5"
+                      value="2"
+                    />
+                  </div>
+
+                  <div class="chemistry-control-group">
+                    <div class="chemistry-control-header">
+                      <label
+                        class="chemistry-control-label"
+                        for="viewer-chem-font-size-large"
+                      >
+                        Label font size
+                      </label>
+                      <output
+                        id="viewer-chem-font-size-large-value"
+                        class="chemistry-control-value"
+                        >18</output
+                      >
+                    </div>
+                    <input
+                      type="range"
+                      id="viewer-chem-font-size-large"
+                      class="chemistry-control-range"
+                      min="5"
+                      max="30"
+                      step="1"
+                      value="18"
+                    />
+                  </div>
+
+                  <div class="chemistry-control-group">
+                    <div class="chemistry-control-header">
+                      <label
+                        class="chemistry-control-label"
+                        for="viewer-chem-font-size-small"
+                      >
+                        Small font size
+                      </label>
+                      <output
+                        id="viewer-chem-font-size-small-value"
+                        class="chemistry-control-value"
+                        >13</output
+                      >
+                    </div>
+                    <input
+                      type="range"
+                      id="viewer-chem-font-size-small"
+                      class="chemistry-control-range"
+                      min="3"
+                      max="20"
+                      step="1"
+                      value="13"
+                    />
+                  </div>
+
+                  <div
+                    class="chemistry-control-group chemistry-control-checkbox-group"
+                  >
+                    <label class="chemistry-control-checkbox-label">
+                      <input
+                        type="checkbox"
+                        id="viewer-chem-explicit-hydrogens"
+                        class="chemistry-control-checkbox"
+                      />
+                      Show explicit hydrogens
+                    </label>
+                  </div>
+
+                  <div
+                    class="chemistry-control-group chemistry-control-checkbox-group"
+                  >
+                    <label class="chemistry-control-checkbox-label">
+                      <input
+                        type="checkbox"
+                        id="viewer-chem-coordgen-orientation"
+                        class="chemistry-control-checkbox"
+                        checked
+                      />
+                      CoordGen orientation
+                    </label>
+                    <span class="chemistry-control-help">
+                      Use Schrödinger's CoordGen layout. Uncheck to use
+                      RDKit's default 2D layout.
+                    </span>
+                  </div>
+
+                  <div class="chemistry-control-group">
+                    <label
+                      class="chemistry-control-label"
+                      for="viewer-chem-colour-scheme"
+                    >
+                      Atom colour scheme
+                    </label>
+                    <select
+                      id="viewer-chem-colour-scheme"
+                      class="chemistry-control-select"
+                    >
+                      <option value="element">Element colours</option>
+                      <option value="monochrome">Monochrome</option>
+                      <option value="high-contrast">High contrast</option>
+                    </select>
+                  </div>
+
+                  <div class="chemistry-control-actions">
+                    <button
+                      type="button"
+                      id="viewer-chem-reset-to-preset"
+                      class="chemistry-action-btn"
+                    >
+                      <span aria-hidden="true" data-icon="undo"></span>
+                      Reset to preset
+                    </button>
+                  </div>
+                </div>
+              </details>
+
+              <div class="chemistry-identifiers" id="viewer-chemistry-identifiers">
+                <h3 class="chemistry-section-heading">
+                  Chemical Identifiers
+                </h3>
+                <dl class="chemistry-data-list">
+                  <div class="chemistry-data-row" id="viewer-chemistry-row-formula">
+                    <dt>Molecular Formula</dt>
+                    <dd>
+                      <span
+                        id="viewer-chemistry-formula-display"
+                        class="chemistry-value"
+                        >—</span
+                      >
+                    </dd>
+                  </div>
+                  <div class="chemistry-data-row" id="viewer-chemistry-row-name">
+                    <dt>Name</dt>
+                    <dd>
+                      <span
+                        id="viewer-chemistry-name-display"
+                        class="chemistry-value"
+                        >—</span
+                      >
+                    </dd>
+                  </div>
+                  <div class="chemistry-data-row" id="viewer-chemistry-row-weight">
+                    <dt>Molecular Weight</dt>
+                    <dd>
+                      <span
+                        id="viewer-chemistry-weight-display"
+                        class="chemistry-value"
+                        >—</span
+                      >
+                    </dd>
+                  </div>
+                  <div class="chemistry-data-row" id="viewer-chemistry-row-smiles">
+                    <dt>SMILES</dt>
+                    <dd>
+                      <code
+                        id="viewer-chemistry-smiles-display"
+                        class="chemistry-value chemistry-code"
+                        >—</code
+                      >
+                    </dd>
+                  </div>
+                  <div class="chemistry-data-row" id="viewer-chemistry-row-inchi">
+                    <dt>InChI</dt>
+                    <dd>
+                      <code
+                        id="viewer-chemistry-inchi-display"
+                        class="chemistry-value chemistry-code"
+                        >—</code
+                      >
+                    </dd>
+                  </div>
+                  <div class="chemistry-data-row" id="viewer-chemistry-row-inchikey">
+                    <dt>InChI Key</dt>
+                    <dd>
+                      <code
+                        id="viewer-chemistry-inchikey-display"
+                        class="chemistry-value chemistry-code"
+                        >—</code
+                      >
+                    </dd>
+                  </div>
+                </dl>
+              </div>
+
+              <div
+                id="viewer-chemistry-structural-description"
+                class="chemistry-structural-desc"
+                style="display: none"
+              >
+            <h3 class="chemistry-section-heading">Description</h3>
+                <span class="chemistry-preview-pill" aria-hidden="true"
+                  >Preview</span
+                >
+                <p id="viewer-chemistry-structural-desc-text"></p>
+                <span
+                  class="chemistry-preview-disclosure"
+                  id="viewer-chemistry-structural-description-preview-disclosure"
+                  >This description is generated automatically and is
+                  currently being refined for accuracy and coverage.</span
+                >
+              </div>
+
+              <div
+                id="viewer-chemistry-comprehensive-description"
+                class="chemistry-comprehensive-desc"
+                style="display: none"
+              >
+                <details>
+                  <summary>Detailed diagram description</summary>
+                  <span class="chemistry-preview-pill" aria-hidden="true"
+                    >Preview</span
+                  >
+                  <div id="viewer-chemistry-comprehensive-desc-text"></div>
+                  <span
+                    class="chemistry-preview-disclosure"
+                    id="viewer-chemistry-comprehensive-description-preview-disclosure"
+                    >This description is generated automatically and is
+                    currently being refined for accuracy and coverage.</span
+                  >
+                </details>
+              </div>
+
+              <div class="chemistry-actions" id="viewer-chemistry-actions">
+                <button
+                  type="button"
+                  class="chemistry-action-btn"
+                  id="viewer-chemistry-copy-smiles-btn"
+                  aria-label="Copy SMILES notation to clipboard"
+                  disabled
+                >
+                  <span aria-hidden="true" data-icon="clipboard"></span> Copy
+                  SMILES
+                </button>
+                <button
+                  type="button"
+                  class="chemistry-action-btn"
+                  id="viewer-chemistry-copy-inchi-btn"
+                  aria-label="Copy InChI identifier to clipboard"
+                  disabled
+                >
+                  <span aria-hidden="true" data-icon="clipboard"></span> Copy
+                  InChI
+                </button>
+                <button
+                  type="button"
+                  class="chemistry-action-btn"
+                  id="viewer-chemistry-lookup-btn"
+                  aria-label="Look up compound on PubChem"
+                  disabled
+                >
+                  <span aria-hidden="true" data-icon="search"></span> Look Up
+                  Compound
+                </button>
+
+                <button
+                  type="button"
+                  class="chemistry-action-btn"
+                  id="viewer-chemistry-save-image-btn"
+                  disabled
+                >
+                  <span aria-hidden="true" data-icon="download"></span>
+                  Save as PNG
+                  <span class="visually-hidden">
+                    — saves the structure diagram as a PNG image
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  class="chemistry-action-btn"
+                  id="viewer-chemistry-save-as-svg-btn"
+                  disabled
+                >
+                  <span aria-hidden="true" data-icon="download"></span>
+                  Save as SVG
+                  <span class="visually-hidden">
+                    — saves the structure diagram as an SVG vector image
+                  </span>
+                </button>
+              </div>
+
+              <div id="viewer-chemistry-legacy-raw" style="display: none">
+                <div class="code-block-wrapper">
+                  <pre><code id="viewer-mathpix-content-smiles" class="language-markup"></code></pre>
+                </div>
+              </div>
+
+            <div class="smiles-viewer-report">
+              <button type="button" id="smiles-viewer-report-btn" class="chemistry-action-btn">
+                <span aria-hidden="true" data-icon="clipboard"></span> Copy a report for feedback
+              </button>
+            </div>
+          </form>
         </article>
 
         <!-- Make an image (FI-6, ALPHA). Everything a person meets is written here:
@@ -23109,8 +23643,7 @@ Science,91</pre
     <script src="md-scripts/markdown-utils/markdown-it-sortable-tables-combined.js"></script>
 
     <!-- MRC-106: shared render core, loaded on every page. The Markdown Editor
-         renders through it by default; localStorage "md-editor-core" = "0" turns
-         that off and restores the editor's own pipeline. -->
+         renders through it and has no other render path (MRC-113). -->
     <script src="md-scripts/markdown-utils/markdown-render-core.js"></script>
 
     <!-- Load our markdown editor implementation -->
@@ -23180,6 +23713,13 @@ Science,91</pre
       type="module"
       src="mathpix-scripts/core/mathpix-strokes-api-client.js"
     ></script>
+    <script src="mathpix-scripts/core/mathpix-chemistry-panel.js"></script>
+    <!-- SMILES (alpha, V5b). Small and eager; nothing runs until
+         TOOL_CONFIG["SMILES"].init() calls window.SmilesViewer.init(). The
+         controller reads window.SmilesViewerFacts and
+         window.MathPixChemistryPanel, so both load before it. -->
+    <script src="smiles-viewer/smiles-viewer-facts.js"></script>
+    <script src="smiles-viewer/smiles-viewer-controller.js"></script>
     <script
       type="module"
       src="mathpix-scripts/ui/components/mathpix-mode-switcher.js"
@@ -23280,14 +23820,14 @@ Science,91</pre
     <script src="mathpix-scripts/core/mathpix-mmd-display-layer.js"></script>
     <!-- Session Restorer — modular files (load order is critical) -->
     <!-- Old monolith (mathpix-session-restorer.js) replaced by modular files below -->
-    <script src="mathpix-scripts/core/session-restorer/session-restorer-core.js?v=9.0"></script>
+    <script src="mathpix-scripts/core/session-restorer/session-restorer-core.js?v=9.1"></script>
     <script src="mathpix-scripts/core/session-restorer/session-restorer-init.js?v=9.0"></script>
     <script src="mathpix-scripts/core/session-restorer/session-restorer-sessions.js?v=9.0"></script>
     <script src="mathpix-scripts/core/session-restorer/session-restorer-session-manager.js"></script>
-    <script src="mathpix-scripts/core/session-restorer/session-restorer-file-handling.js?v=8.2"></script>
+    <script src="mathpix-scripts/core/session-restorer/session-restorer-file-handling.js?v=8.3"></script>
     <script src="mathpix-scripts/core/session-restorer/session-restorer-diff-preview.js?v=8.2"></script>
     <script src="mathpix-scripts/core/session-restorer/session-restorer-edit-dialog.js?v=8.2"></script>
-    <script src="mathpix-scripts/core/session-restorer/session-restorer-restore.js?v=8.5"></script>
+    <script src="mathpix-scripts/core/session-restorer/session-restorer-restore.js?v=8.6"></script>
     <script src="mathpix-scripts/core/session-restorer/session-restorer-images.js?v=8.2"></script>
     <script src="mathpix-scripts/core/session-restorer/session-restorer-display-layer.js?v=8.2"></script>
     <script src="mathpix-scripts/core/session-restorer/session-restorer-pdf.js?v=8.2"></script>
@@ -23301,8 +23841,13 @@ Science,91</pre
          window.MathPixQuizStore and window.MathPixQuizFormat at export time. -->
     <script src="mathpix-scripts/ai-enhancement/mathpix-quiz-format.js"></script>
     <script src="mathpix-scripts/ai-enhancement/mathpix-quiz-store.js"></script>
+    <!-- NS-1: the notes store (window.MathPixNotesStore). Holds the correction's notes beside the text, never in it. Every caller guards its absence. -->
+    <script src="mathpix-scripts/ai-enhancement/mathpix-notes-store.js"></script>
+    <script src="mathpix-scripts/ai-enhancement/mathpix-notes-resume-panel.js"></script>
     <!-- QZ-4: the practice quiz writer (window.MathPixQuizWriter). Reads the registry, the provider and the session at call time, so its place here only needs the format and store above it. Nothing calls it yet; part 3 builds the window. -->
     <script src="mathpix-scripts/ai-enhancement/mathpix-quiz-writer.js"></script>
+    <!-- NS-3: the slip check (window.MathPixSlipCheck). After a correction it lists possible slips in the author's maths as notes. Every caller guards its absence and resolves it at call time. -->
+    <script src="mathpix-scripts/ai-enhancement/mathpix-ai-slip-check.js"></script>
     <!-- SCORM/HTML export mixin. Must load AFTER session-restorer-core.js (it
          hard-errors on a missing window._SRShared) and BEFORE
          session-restorer-index.js (which counts the prototype methods). -->
@@ -23367,6 +23912,8 @@ Science,91</pre
       data-src="mathpix-scripts/testing/mathpix-alt-text-integrator-tests.js"
     ></script>
     <script src="mathpix-scripts/ui/components/mathpix-image-manager-ui.js"></script>
+    <script src="mathpix-scripts/ui/components/mathpix-image-recreate-box.js"></script>
+    <script src="mathpix-scripts/ui/components/mathpix-image-recreate-drawing.js"></script>
     <script src="mathpix-scripts/ui/components/mathpix-image-recreate.js"></script>
     <script
       type="application/dev-test"
@@ -23409,7 +23956,7 @@ Science,91</pre
       data-src="mathpix-scripts/ai-enhancement/mathpix-ai-test-harness.js"
     ></script>
     <script src="mathpix-scripts/ai-enhancement/mathpix-ai-data-provider.js"></script>
-    <script src="mathpix-scripts/ai-enhancement/mathpix-ai-enhancer.js"></script>
+    <script src="mathpix-scripts/ai-enhancement/mathpix-ai-enhancer.js?v=1.1"></script>
     <script
       type="application/dev-test"
       data-src="mathpix-scripts/testing/mathpix-session-restorer-refactor-tests.js"
@@ -23445,7 +23992,7 @@ Science,91</pre
     <script src="mathpix-scripts/ai-alt-text/alt-text-batch-runner.js?v=1.0"></script>
     <!-- S6-3a: the AI tab (window.MathPixAITab) — model lines and preconditions for the three steps. Reads the registry, the Context picker, the enhancer and the alt-text adapter at CALL time; placed after all of them. -->
     <script src="mathpix-scripts/ai-enhancement/mathpix-ai-quiz-step.js?v=1.0"></script>
-    <script src="mathpix-scripts/ai-enhancement/mathpix-ai-tab.js?v=1.1"></script>
+    <script src="mathpix-scripts/ai-enhancement/mathpix-ai-tab.js?v=1.2"></script>
     <!-- QZ-8: the in-place editor for one quiz question (window.MathPixQuizEditor). Builds and reads back the editor only; the Quiz tab below owns Save, Cancel, focus and the toasts. Placed before the tab. -->
     <script src="mathpix-scripts/ai-enhancement/mathpix-quiz-editor.js?v=1.1"></script>
     <!-- QZ-7: the Quiz tab (window.MathPixQuizTab) — the form, the write button, the read-only result. Reads the writer, the store, the registry and ProviderSwitcher at CALL time; placed after them. Sends nothing until the person presses Write. -->
@@ -23885,6 +24432,7 @@ Science,91</pre
     <script src="tikz-studio/tikz-studio-controller.js"></script>
     <script src="tikz-studio/tikz-studio-ui.js"></script>
     <script src="tikz-studio/tikz-studio-llm.js"></script>
+    <script src="tikz-studio/tikz-contrast-check.js"></script>
 
     <!-- DEV-ONLY fixture loader for the Transcribe tool. Replays a real 657-row
          captured transcript through the shipped render path at ZERO SPEND, so
@@ -26754,6 +27302,38 @@ Science,91</pre
           },
         },
 
+        SMILES: {
+          articleId: "smiles-viewer-app",
+          displayName: "SMILES",
+          announceText: "Switched to SMILES tool",
+          // init RETURNS FALSE ON A GENUINE FAILURE (the controller, the facts
+          // file or the chemistry panel did not load, or the markup is
+          // missing), so a broken tool refuses to open rather than opening with
+          // dead controls. SmilesViewer.init() is async and resolves false.
+          init: function () {
+            if (
+              !window.SmilesViewer ||
+              typeof window.SmilesViewer.init !== "function"
+            ) {
+              console.error(
+                "[SmilesViewer] smiles-viewer/smiles-viewer-controller.js did not load",
+              );
+              return false;
+            }
+            return window.SmilesViewer.init();
+          },
+          // Removes the controller's listeners and cancels any wait, so
+          // nothing outlives the tool.
+          cleanup: function () {
+            if (
+              window.SmilesViewer &&
+              typeof window.SmilesViewer.cleanup === "function"
+            ) {
+              window.SmilesViewer.cleanup();
+            }
+          },
+        },
+
         "Local Chat": {
           articleId: "local-chat-app",
           displayName: "Local Chat",
@@ -27086,6 +27666,10 @@ Science,91</pre
         switchToTool("Image Maker", isUserInitiated);
       }
 
+      function showSmilesViewer(isUserInitiated = true) {
+        switchToTool("SMILES", isUserInitiated);
+      }
+
       function showAllyReporting(isUserInitiated = true) {
         switchToTool("Ally Reporting", isUserInitiated);
       }
@@ -27119,6 +27703,7 @@ Science,91</pre
       window.showWordFormsTool = showWordFormsTool;
       window.showTikzStudio = showTikzStudio;
       window.showImageMaker = showImageMaker;
+      window.showSmilesViewer = showSmilesViewer;
 
       // Replay a tool selection made while the page was still loading. The stubs
       // near the tool fieldset queue the request; the declarations above have just
@@ -27224,6 +27809,7 @@ Science,91</pre
           "Word Forms": "Word Forms",
           "TikZ Studio": "TikZ Studio",
           "Image Maker": "Image Maker",
+          SMILES: "SMILES",
         };
 
         // MEASURED 2 September 2026, and the omission was NOT cosmetic: with

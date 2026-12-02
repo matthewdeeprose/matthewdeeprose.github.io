@@ -24241,6 +24241,11 @@ window.MermaidParseAdapter = (function () {
     // the two modules that read SOURCE (mindmap, state). Resolved off window
     // AT CALL TIME, as the two rules above are.
     readLabelWithLinks: readLabelWithLinks,
+    // Register item 113: the frontmatter title reader, for the state module,
+    // whose own reader kept a YAML comment and the escapes in the title. Pure
+    // (source text in, string or null out; no db, no queue slot). Resolved off
+    // window AT CALL TIME, as the rules above are.
+    readFrontmatterTitle: readFrontmatterTitle,
     // Register item 24: the global enableAllLog() cannot reach this module's
     // level, so the control is exported here as MermaidThemes and
     // MermaidControls already do. Without it the per-parse trace above is

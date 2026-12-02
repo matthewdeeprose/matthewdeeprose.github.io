@@ -443,23 +443,90 @@
   }
 
   // =========================================================================
+  // swapGreyPageBreaks (CV-2)
+  // =========================================================================
+
+  /**
+   * The API's own real page-break paragraph, byte for byte as it writes it
+   * (CV-1's kept Word files: 9 of 9 real breaks in the with-words exam).
+   */
+  const REAL_PAGE_BREAK_PARAGRAPH =
+    '<w:p><w:pPr><w:spacing w:lineRule="auto"/></w:pPr><w:r><w:br w:type="page"/></w:r></w:p>';
+
+  /** A paragraph element: opening tag (not self-closing) to the first close. */
+  const SWAP_PARAGRAPH_RE = /<w:p(?:\s[^>/]*)?>(?:(?!<\/w:p>)[\s\S])*<\/w:p>/g;
+
+  /**
+   * The grey paragraph's whole shape: a pPr, then ONE run holding an optional
+   * rPr and ONE w:t reading exactly "Page Break". Nothing else may be in it.
+   */
+  const GREY_PAGE_BREAK_RE =
+    /^<w:p(?:\s[^>/]*)?>(<w:pPr>(?:(?!<\/w:pPr>)[\s\S])*<\/w:pPr>)<w:r>(?:<w:rPr>(?:(?!<\/w:rPr>)[\s\S])*<\/w:rPr>)?<w:t(?:\s[^>]*)?>Page Break<\/w:t><\/w:r><\/w:p>$/;
+
+  /** How many invalid w:ind measure attributes sit in this XML fragment. */
+  function countInvalidIndAttributes(fragment) {
+    let count = 0;
+    for (const ind of fragment.matchAll(IND_RE)) {
+      for (const attr of ind[1].matchAll(IND_ATTR_RE)) {
+        if (IND_MEASURE_ATTRS.includes(attr[1]) && !VALID_MEASURE_RE.test(attr[2])) {
+          count++;
+        }
+      }
+    }
+    return count;
+  }
+
+  /**
+   * Replace each paragraph that is only the words "Page Break" AND carries an
+   * invalid indent attribute (the API's rendering of a \pagebreak after a
+   * quote) with the API's own real page-break paragraph. A paragraph that says
+   * "Page Break" with a valid indent or none is an author's, and is untouched.
+   * @param {string} documentXml - word/document.xml
+   * @returns {{documentXml:string, swapped:number, removed:number}} removed:
+   *   invalid indent attributes that went with the swapped paragraphs
+   */
+  function swapGreyPageBreaks(documentXml) {
+    let swapped = 0;
+    let removed = 0;
+    const out = documentXml.replace(SWAP_PARAGRAPH_RE, (paragraph) => {
+      const shape = GREY_PAGE_BREAK_RE.exec(paragraph);
+      if (!shape) return paragraph;
+      const invalid = countInvalidIndAttributes(shape[1]);
+      if (invalid === 0) return paragraph;
+      swapped++;
+      removed += invalid;
+      logWarn(`swapGreyPageBreaks: grey "Page Break" paragraph made a real page break`);
+      return REAL_PAGE_BREAK_PARAGRAPH;
+    });
+    return { documentXml: out, swapped, removed };
+  }
+
+  // =========================================================================
   // repairDocumentXml (WD-1)
   // =========================================================================
 
   /**
    * Remove w:ind measure attributes whose value is not a valid measure, e.g.
    * w:left="true", which Word rejects for the whole package. A w:ind left with
-   * no attributes is removed (self-closing form only). Every other byte is
-   * untouched. Never throws: on any error the input comes back, repaired 0.
+   * no attributes is removed (self-closing form only). CV-2: a paragraph that
+   * is only the words "Page Break" and carried such an attribute becomes a real
+   * page break. Every other byte is untouched. Never throws: on any error the
+   * input comes back, repaired 0.
    * @param {string} documentXml - word/document.xml
-   * @returns {{documentXml:string, repaired:number}} repaired: attributes removed
+   * @returns {{documentXml:string, repaired:number, swapped:number}} repaired:
+   *   attributes removed; swapped: grey paragraphs made real page breaks
    */
   function repairDocumentXml(documentXml) {
     try {
-      if (typeof documentXml !== "string") return { documentXml, repaired: 0 };
+      if (typeof documentXml !== "string") return { documentXml, repaired: 0, swapped: 0 };
 
-      let repaired = 0;
-      const out = documentXml.replace(IND_RE, (whole, attrs, slash, offset) => {
+      // CV-2: the grey "Page Break" paragraph the API writes after a quote
+      // becomes the API's own real page break, before the indent pass runs.
+      const swap = swapGreyPageBreaks(documentXml);
+      const source = swap.documentXml;
+
+      let repaired = swap.removed;
+      const out = source.replace(IND_RE, (whole, attrs, slash, offset) => {
         let removedHere = 0;
         let remaining = 0;
         const kept = attrs.replace(IND_ATTR_RE, (attr, name, value) => {
@@ -472,7 +539,7 @@
             return attr;
           }
           removedHere++;
-          const paragraph = (documentXml.slice(0, offset).match(/<w:p[\s/>]/g) || [])
+          const paragraph = (source.slice(0, offset).match(/<w:p[\s/>]/g) || [])
             .length;
           logWarn(`repairDocumentXml: removed ${name}="${value}" from paragraph ${paragraph}`);
           return "";
@@ -487,10 +554,10 @@
         return remaining === 0 ? "" : `<w:ind${kept}/>`;
       });
 
-      return { documentXml: out, repaired };
+      return { documentXml: out, repaired, swapped: swap.swapped };
     } catch (err) {
       logError("repairDocumentXml: failed, input kept", err);
-      return { documentXml, repaired: 0 };
+      return { documentXml, repaired: 0, swapped: 0 };
     }
   }
 

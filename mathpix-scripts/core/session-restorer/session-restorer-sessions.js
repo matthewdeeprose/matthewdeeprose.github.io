@@ -23,6 +23,224 @@ const { logError, logWarn, logInfo, logDebug, getIcon, RESTORER_CONFIG } =
   // Above this number, diffs are computed on demand when the user selects an option.
   const EAGER_DIFF_THRESHOLD = 6;
 
+  // FI-29i: key prefix every resumed-session entry carries, and the warning raised
+  // when another tab writes an entry for the same source as this tab's open session.
+  const SESSION_STORAGE_PREFIX = "mathpix-resume-session-";
+  // FI-29k: the presence entry; not a session key, so no session scan reads it.
+  const PRESENCE_STORAGE_KEY = "mathpix-resume-presence";
+  const PRESENCE_MIN_INTERVAL_MS = 5000;
+  // FI-29n: a presence entry is a HELLO (written by a tab after it restores, answered
+  // once) or a REPLY (never answered, so there is no ping loop). An entry with no
+  // kind, as FI-29k wrote, counts as a reply.
+  const PRESENCE_KIND = Object.freeze({ HELLO: "hello", REPLY: "reply" });
+  // FI-29l: the warning waits until the shared polite region has been quiet this long
+  // (the restore's own line sits 30 to 37 ms ahead of it), and never longer than the cap.
+  const SHARED_ANNOUNCE_REGION_ID = "a11y-sr-announce";
+  const ANNOUNCE_QUIET_MS = 1500;
+  const ANNOUNCE_MAX_WAIT_MS = 8000;
+  // FI-30: the two events that release a held other-tab warning.
+  const VISIBILITY_CHANGE_EVENT = "visibilitychange";
+  const WINDOW_FOCUS_EVENT = "focus";
+  // FI-30b: the two input events that also release a held warning (a person using this tab).
+  const KEYDOWN_EVENT = "keydown";
+  const POINTERDOWN_EVENT = "pointerdown";
+  // FI-30b: which tab this is. ACTED = the tab that just restored (it heard a REPLY, or
+  // an entry with no kind); OTHER = the tab that already held the session (it heard a
+  // HELLO or a session-key write).
+  const WARNING_ROLE = Object.freeze({ ACTED: "acted", OTHER: "other" });
+  const OTHER_TAB_WARNING =
+    "This session is also open in another browser tab. Changes made in the two tabs are not combined, and the tab that saves last is the one you get back when you reopen the ZIP. Close one tab, or download a ZIP from the tab you want to keep.";
+
+  /**
+   * FI-29i: a `storage` event fires only in OTHER tabs, never in the writer. When
+   * another tab writes a session entry for the same source as the session open in
+   * this tab, warn once per page load. The toast is the only voice (it announces
+   * through the shared announcer); a region write beside it would speak twice.
+   * @param {StorageEvent} event
+   * @private
+   */
+  proto.handleOtherTabSessionWrite = function (event) {
+    if (!event || typeof event.key !== "string" || !event.newValue) return;
+    const isSessionWrite = event.key.startsWith(SESSION_STORAGE_PREFIX);
+    const isPresenceWrite = event.key === PRESENCE_STORAGE_KEY;
+    if (!isSessionWrite && !isPresenceWrite) return;
+
+    // Only while a resumed session is open in this tab
+    const ownName = this.restoredSession?.source?.filename;
+    if (!ownName) return;
+    const ownBase = ownName.replace(/\.[^/.]+$/, "");
+    // No own-key skip: a storage event never fires for this tab's own writes, and a
+    // tab that reopened the session adopts the OTHER tab's key (FI-29i probe), so a
+    // write to this tab's key from elsewhere is exactly the case to warn about.
+
+    let stored;
+    try {
+      stored = JSON.parse(event.newValue);
+    } catch (e) {
+      return;
+    }
+
+    // Same comparison as checkForMatchingSessions: base name, extension dropped
+    const storedName = isPresenceWrite
+      ? stored?.base
+      : stored?.sourceFileName || stored?.sourceFilename;
+    const storedBase = String(storedName || "").replace(/\.[^/.]+$/, "");
+    if (!storedBase || storedBase !== ownBase) return;
+
+    // FI-29k: tell the tab that wrote, which is the one the person is looking at.
+    // FI-29n: a HELLO is answered once, the same way. A reply, or an entry with no
+    // kind, is never answered, so there is no ping loop.
+    const isHello = isPresenceWrite && stored?.kind === PRESENCE_KIND.HELLO;
+    if (isSessionWrite || isHello) this._announcePresence(ownBase);
+
+    // FI-30b: a REPLY (or an entry with no kind) means this tab just restored, so the
+    // person acted here. A HELLO or a session write means the other tab restored.
+    const role = isSessionWrite || isHello ? WARNING_ROLE.OTHER : WARNING_ROLE.ACTED;
+    this._raiseOtherTabWarning(role);
+  };
+
+  /**
+   * FI-29n: say hello after a restore that saved no session entry. A restore that
+   * auto-applies an edit stored on an earlier page load writes no session key, so
+   * the other tab never hears it. Sent once the shared polite region has been
+   * quiet, so the other tab's reply cannot beat this tab's own restore line.
+   * @private
+   */
+  proto._sendPresenceHello = function () {
+    const ownName = this.restoredSession?.source?.filename;
+    if (!ownName) return;
+    const base = ownName.replace(/\.[^/.]+$/, "");
+    this._whenAnnouncerQuiet(() => this._writePresence(base, PRESENCE_KIND.HELLO));
+  };
+
+  /**
+   * FI-29n: the one place the presence entry is written.
+   * @param {string} base - this tab's document base name
+   * @param {string} kind - a PRESENCE_KIND value
+   * @private
+   */
+  proto._writePresence = function (base, kind) {
+    try {
+      localStorage.setItem(PRESENCE_STORAGE_KEY, JSON.stringify({ base, ts: Date.now(), kind }));
+    } catch (e) {
+      logWarn("Could not write the tab presence entry:", e);
+    }
+  };
+
+  /**
+   * FI-29k: write one small presence entry so the tab that wrote the session hears
+   * that this tab holds the same document. Throttled so a run of saves makes one.
+   * @param {string} base - this tab's document base name
+   * @private
+   */
+  proto._announcePresence = function (base) {
+    const now = Date.now();
+    if (this._presenceWrittenAt && now - this._presenceWrittenAt < PRESENCE_MIN_INTERVAL_MS) return;
+    this._presenceWrittenAt = now;
+    this._writePresence(base, PRESENCE_KIND.REPLY);
+  };
+
+  /**
+   * FI-29l: run `callback` once the shared polite announcer region has had no write
+   * for ANNOUNCE_QUIET_MS, or after ANNOUNCE_MAX_WAIT_MS at the latest. Any write
+   * (the restore's own line, a clear) starts the quiet period again.
+   * @param {Function} callback
+   * @private
+   */
+  proto._whenAnnouncerQuiet = function (callback) {
+    const region = document.getElementById(SHARED_ANNOUNCE_REGION_ID);
+    let quietTimer = null;
+    let observer = null;
+    let done = false;
+
+    const finish = () => {
+      if (done) return;
+      done = true;
+      clearTimeout(quietTimer);
+      clearTimeout(capTimer);
+      if (observer) observer.disconnect();
+      callback();
+    };
+    const arm = () => {
+      clearTimeout(quietTimer);
+      quietTimer = setTimeout(finish, ANNOUNCE_QUIET_MS);
+    };
+
+    const capTimer = setTimeout(finish, ANNOUNCE_MAX_WAIT_MS);
+    if (region && typeof MutationObserver === "function") {
+      observer = new MutationObserver(arm);
+      observer.observe(region, { childList: true, characterData: true, subtree: true });
+    }
+    arm();
+  };
+
+  /**
+   * FI-29k: raise the other-tab warning once per page load, and not while this tab
+   * is hidden (a toast raised in a background tab is not read when the person
+   * returns): wait for the tab to become visible, then raise it.
+   * FI-30: and not while this tab's window lacks focus. Two visible tabs in two
+   * windows each raised it and it was spoken twice; only the tab the person is in
+   * (visible and focused) raises it, and the other holds until it gains focus.
+   * FI-30b: on a browser where every window reports focus, focus cannot tell the two
+   * tabs apart. The presence exchange can: the tab that heard a REPLY just restored
+   * (WARNING_ROLE.ACTED) and raises as above; the tab that heard a HELLO or a session
+   * write (WARNING_ROLE.OTHER) holds until the person uses it (a key or pointer press
+   * here, a window focus, or the tab becoming visible), then raises.
+   * @param {string} [role] - a WARNING_ROLE value; no value counts as ACTED
+   * @private
+   */
+  proto._raiseOtherTabWarning = function (role = WARNING_ROLE.ACTED) {
+    if (this._otherTabWarned) return;
+    this._otherTabWarned = true;
+
+    // FI-29l: the tab in front is told while its own restore line is being written,
+    // 30 to 37 ms behind it in the same polite region, and a listen heard only the
+    // restore line. Raise the warning only once the shared region has been quiet.
+    const raise = () =>
+      this._whenAnnouncerQuiet(() => {
+        if (typeof window.notifyWarning === "function") {
+          window.notifyWarning(OTHER_TAB_WARNING, { duration: 0 });
+        } else {
+          logWarn("notifyWarning unavailable: other-tab warning logged only");
+        }
+      });
+
+    // FI-30: ready means visible AND this window has focus.
+    const isReady = () => document.visibilityState !== "hidden" && document.hasFocus();
+
+    if (role === WARNING_ROLE.OTHER) {
+      // FI-30b: hold until the person uses this tab. Every listener is removed on release.
+      const release = () => {
+        document.removeEventListener(VISIBILITY_CHANGE_EVENT, onVisibility);
+        window.removeEventListener(WINDOW_FOCUS_EVENT, release);
+        document.removeEventListener(KEYDOWN_EVENT, release, true);
+        document.removeEventListener(POINTERDOWN_EVENT, release, true);
+        raise();
+      };
+      const onVisibility = () => {
+        if (document.visibilityState !== "hidden") release();
+      };
+      document.addEventListener(VISIBILITY_CHANGE_EVENT, onVisibility);
+      window.addEventListener(WINDOW_FOCUS_EVENT, release);
+      document.addEventListener(KEYDOWN_EVENT, release, true);
+      document.addEventListener(POINTERDOWN_EVENT, release, true);
+      return;
+    }
+
+    if (isReady()) {
+      raise();
+      return;
+    }
+    const onReady = () => {
+      if (!isReady()) return;
+      document.removeEventListener(VISIBILITY_CHANGE_EVENT, onReady);
+      window.removeEventListener(WINDOW_FOCUS_EVENT, onReady);
+      raise();
+    };
+    document.addEventListener(VISIBILITY_CHANGE_EVENT, onReady);
+    window.addEventListener(WINDOW_FOCUS_EVENT, onReady);
+  };
+
   // =========================================================================
   // MODE VISIBILITY
   // =========================================================================
@@ -139,6 +357,11 @@ const { logError, logWarn, logInfo, logDebug, getIcon, RESTORER_CONFIG } =
 
         // Filter out if current equals baseline (no user edits made)
         if (current !== baseline) return true;
+
+        // QZ-33b: unless only the practice quiz changed (a different saved quiz is an edit)
+        if (this._quizEditsDiffer?.(session.data) === true) return true;
+        // NS-1: and a saved list of notes that differs from the archive's
+        if (this._notesEditsDiffer?.(session.data) === true) return true;
 
         // VS-3d-2: unless the version changed only on the registry side (a
         // decorative tick, a description edit). Compared with the ARCHIVE's
@@ -360,6 +583,10 @@ const { logError, logWarn, logInfo, logDebug, getIcon, RESTORER_CONFIG } =
     const archive = this._normaliseMMDForComparison(this._archiveSavedMMD());
     if (!archive) return false;
     if (this._normaliseMMDForComparison(session?.data?.current || "") !== archive) return false;
+    // QZ-33b: a stored copy whose saved quiz differs from the archive's is not the ZIP as saved
+    if (this._quizEditsDiffer?.(session.data) === true) return false;
+    // NS-1: nor is one whose saved notes differ from the archive's
+    if (this._notesEditsDiffer?.(session.data) === true) return false;
     return this._registryEditsDiffer(session.data) === false;
   };
 
@@ -1261,6 +1488,9 @@ if (context.eagerDiff) {
     // Set up event listeners
     this.setupAutoRestoredBannerListeners(banner);
 
+    // FI-29n: this restore saved no session entry, so tell the other tab here.
+    this._sendPresenceHello();
+
     // VS-5: no announce here. The sentence is spoken once, inside the restore
     // line (MathPixSessionRestorer.autoRestoredBannerSentence).
 
@@ -1942,6 +2172,10 @@ if (context.eagerDiff) {
           if (!current || !baseline || current !== baseline) return;
           // S6-1f (B-D1a): a different picture set is not an edit
           if (this._registryEditsDiffer(data) !== false) return;
+          // QZ-33b: a saved quiz that differs from the archive's is work, not an empty copy
+          if (this._quizEditsDiffer?.(data) === true) return;
+          // NS-1: and saved notes that differ from the archive's are work too
+          if (this._notesEditsDiffer?.(data) === true) return;
           localStorage.removeItem(key);
           removed.push(key);
         } catch (e) {
@@ -2047,6 +2281,16 @@ if (context.eagerDiff) {
         originalMMD: this.restoredSession.results?.mmd,
         linesData: this.restoredSession.linesData,
       });
+
+      // QZ-33b: the version's practice quiz, through the full check. Absent
+      // field: nothing changes. Through the prototype so a restorer-shaped
+      // stand-in without the method still applies the version.
+      await MathPixSessionRestorer.prototype.restoreQuizFromRecord.call(this, data);
+
+      // NS-1: the version's notes. Absent field and no older notes: nothing
+      // changes (the ZIP's own notes stay). This also mends a gap measured at
+      // NS-0: applying a stored version never copied `aiEnhanced` back.
+      await MathPixSessionRestorer.prototype.restoreNotesFromRecord.call(this, data);
 
       // VS-3d: a version stored with a registry snapshot (VS-3c) restores the
       // registry, the pictures and the document from it, not from the mirror.

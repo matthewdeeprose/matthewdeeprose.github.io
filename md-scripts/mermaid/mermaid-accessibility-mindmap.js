@@ -487,16 +487,22 @@ const MermaidAccessibilityMindmap = (function () {
   // 2026-11-17.md): a frontmatter block, a `%%` comment and an accTitle or
   // accDescr line were each read as a concept, and a comment before the root
   // became the central concept. Mermaid's own mindmap db never receives them.
+  //
+  // ITEM 189, BUILD 2B (27 November 2026), MM1 AMENDED (R-M1): "an accTitle: or
+  // accDescr: line is a node, because the picture draws it as one." Build 2
+  // dropped these lines on the assumption that the mindmap grammar treats them
+  // as the timeline grammar does. It does not: Mermaid 11.17.2's mindmap lexer
+  // has no rule for either word, so each line is ordinary node text and the
+  // picture draws a box reading, for example, `accTitle: Author title`. Only a
+  // frontmatter block and a `%%` line are dropped. (The `accDescr { ... }` block
+  // form is a lexical error in Mermaid's own mindmap lexer: no picture is drawn,
+  // so there is nothing for the words to follow.)
   const FRONTMATTER_FENCE = /^---\s*$/;
   const COMMENT_LINE = /^\s*%%/;
-  const ACCESSIBLE_LINE = /^\s*acc(?:Title|Descr)\s*:/;
-  const ACCESSIBLE_BLOCK_OPEN = /^\s*accDescr\s*\{/;
-  const BLOCK_CLOSE = /\}/;
 
   /**
    * Drop the lines Mermaid does not draw: a YAML frontmatter block at the very
-   * start of the source, every `%%` line, every accTitle: and accDescr: line,
-   * and an accDescr { ... } block.
+   * start of the source, and every `%%` line.
    * @param {string} source - The source after the header and init removal
    * @returns {string[]} The remaining lines, in order
    */
@@ -514,12 +520,7 @@ const MermaidAccessibilityMindmap = (function () {
 
     for (; i < all.length; i++) {
       const line = all[i];
-      if (COMMENT_LINE.test(line) || ACCESSIBLE_LINE.test(line)) continue;
-      if (ACCESSIBLE_BLOCK_OPEN.test(line)) {
-        // Skip through the line that closes the block (it may be this one).
-        while (i < all.length && !BLOCK_CLOSE.test(all[i])) i++;
-        continue;
-      }
+      if (COMMENT_LINE.test(line)) continue;
       kept.push(line);
     }
     return kept;
@@ -529,8 +530,18 @@ const MermaidAccessibilityMindmap = (function () {
   // decoration is not a node, at any indent." It decorates the node before it,
   // and the words say nothing about it in this build (whether they should
   // mention an icon or a class is item 142, open).
-  const ICON_ONLY_LINE = /^\s*::\s*icon\(.*\)\s*$/;
-  const CLASS_ONLY_LINE = /^\s*(?:::: *[\w-]+(?: +[\w-]+)* *)+$/;
+  //
+  // ITEM 189, BUILD 2B (27 November 2026), MM7: "whether a line is a decoration
+  // and not a node follows Mermaid's own mindmap lexer." Its rules (Mermaid
+  // 11.17.2): the icon opener is `/^(?:::icon\()/i`, so it ignores case and
+  // allows no white space inside `::icon(` (N-M2); the class opener `:::` is
+  // followed, in the class state, by `/^(?:.+)/`, the rest of the line, so a
+  // comment after a class name is still part of the class line (N-M3). A line
+  // the lexer does NOT read as an icon is a node: `::icon (fa fa-book)` (N-M4)
+  // is a rounded node whose drawn text is the bracket's text.
+  const ICON_ONLY_LINE = /^\s*::icon\(.*\)\s*$/i;
+  const CLASS_ONLY_LINE = /^\s*(?:::: *[\w-]+(?: +[\w-]+)* *)+(?:%%.*)?$/;
+  const SPACED_ICON_NODE = /^::(?!icon\()\s*icon\s*\((.*)\)$/i;
 
   /**
    * @param {string} line - One source line
@@ -743,6 +754,17 @@ const MermaidAccessibilityMindmap = (function () {
       node.text = "Root Topic"; // Generic fallback
       node.hasThemeInit = true;
       logDebug("Node contained theme initialisation code");
+      return node;
+    }
+
+    // ITEM 189, BUILD 2B, MM7 (N-M4): white space between `::icon` and its
+    // bracket (or inside the colons) is not an icon to Mermaid's lexer; the
+    // picture draws a rounded node reading the bracket's text.
+    const spacedIconMatch = node.text.match(SPACED_ICON_NODE);
+    if (spacedIconMatch) {
+      node.text = spacedIconMatch[1];
+      node.shape = "rounded";
+      logDebug(`Detected a spaced icon token read as a rounded node`);
       return node;
     }
 
@@ -1125,8 +1147,7 @@ const MermaidAccessibilityMindmap = (function () {
       <ul class="mindmap-main-topics">`;
 
       rootNode.children.forEach((child) => {
-        let subTopics = 0;
-        if (child.children) subTopics = child.children.length;
+        const subTopics = countSubTopics(child);
 
         description += `<li><span class="mindmap-topic">${Common.escapeHtml(
           nodeLabelText(child, false)
@@ -1238,13 +1259,13 @@ const MermaidAccessibilityMindmap = (function () {
     } else if (branchBalanceInfo.largestUnlabelled) {
       // The label's quotation marks cannot hold the unlabelled phrase.
       insights += `The branches vary in size, with the branch from ${UNLABELLED_NODE_MID_SENTENCE} containing the most sub-topics (${
-        branchBalanceInfo.largestSize
+        branchBalanceInfo.largestSubTopics
       }).`;
     } else {
       insights += `The branches vary in size, with the "${Common.escapeHtml(
         branchBalanceInfo.largestBranch
       )}" branch containing the most sub-topics (${
-        branchBalanceInfo.largestSize
+        branchBalanceInfo.largestSubTopics
       }).`;
     }
     insights += `</li>`;
@@ -1313,6 +1334,7 @@ const MermaidAccessibilityMindmap = (function () {
         name: child.text,
         unlabelled: Boolean(child.unlabelled),
         size: countNodesInSubtree(child),
+        subTopics: countSubTopics(child),
       };
     });
 
@@ -1320,11 +1342,13 @@ const MermaidAccessibilityMindmap = (function () {
     let largestBranch = branchSizes[0].name;
     let largestUnlabelled = branchSizes[0].unlabelled;
     let largestSize = branchSizes[0].size;
+    let largestSubTopics = branchSizes[0].subTopics;
     let smallestSize = branchSizes[0].size;
 
     branchSizes.forEach((branch) => {
       if (branch.size > largestSize) {
         largestSize = branch.size;
+        largestSubTopics = branch.subTopics;
         largestBranch = branch.name;
         largestUnlabelled = branch.unlabelled;
       }
@@ -1346,7 +1370,19 @@ const MermaidAccessibilityMindmap = (function () {
       largestBranch,
       largestUnlabelled,
       largestSize,
+      // The sentence states sub-topics, not subtree size: one count, one function.
+      largestSubTopics,
     };
+  }
+
+  /**
+   * Count a branch's sub-topics: every concept below it at every depth, not
+   * the branch itself. The only count any sentence may state as "sub-topics".
+   * @param {Object} node - The branch
+   * @returns {number} Number of concepts below the branch
+   */
+  function countSubTopics(node) {
+    return Math.max(countNodesInSubtree(node) - 1, 0);
   }
 
   /**

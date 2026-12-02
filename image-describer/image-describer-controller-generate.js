@@ -4241,6 +4241,13 @@ ${ESCAPE_GUARD_INSTRUCTION}`;
             linkify: true,
           });
         }
+        // Stash LaTeX first: markdown-it's core escape rule deletes \( \) \[ \]
+        // and would show "\(x^2\)" as "(x^2)" (.claude/rules/markdown-latex.md).
+        // The local paths are not typeset, so maths shows as the model wrote it.
+        if (typeof window.MathProtect?.protect === "function") {
+          const math = window.MathProtect.protect(text);
+          return math.restore(this._markdownItInstance.render(math.text));
+        }
         return this._markdownItInstance.render(text);
       }
 

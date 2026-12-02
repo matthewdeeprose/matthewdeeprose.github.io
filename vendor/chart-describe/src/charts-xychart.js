@@ -329,6 +329,8 @@
   // Beside two typed ends, an average spoken more than this share of the range away from the mean is written to the ends' decimals. A
   // twentieth is also the furthest the ends' own decimals can leave it in a range ten last-place units wide (0.095 to 0.105).
   const MEAN_MISPLACED_BEYOND = 1 / 20;
+  // The same twentieth as a whole number, for a comparison made on exact digits.
+  const MEAN_MISPLACED_BEYOND_DENOMINATOR = 20n;
   // Below the smallest normal double a double keeps fewer than 53 bits, so a figure typed back through Number() is a different value.
   const SMALLEST_NORMAL_DOUBLE = 2.2250738585072014e-308;
   // Below this a double (spacing 4.9e-324) is under 200 steps from zero, so it has fewer than three reliable figures and a mean cannot be read from it.
@@ -1370,6 +1372,61 @@
   }
 
   /**
+   * A number written in digits (an optional minus sign, a whole part and an optional fraction) as exact units.
+   * @param {string} written - A number in digits
+   * @returns {{units: bigint, places: number}} The digits as a whole number, and how many of them are decimals
+   */
+  function digitsAsUnits(written) {
+    const [whole, fraction = ""] = written.replace(/^-/, "").split(".");
+    const units = BigInt(whole + fraction);
+    return { units: written.startsWith("-") ? -units : units, places: fraction.length };
+  }
+
+
+  /**
+   * Whether a spoken figure is more than MEAN_MISPLACED_BEYOND of the range from an exact value, judged on the digits of both. An exact tie
+   * is not "more than": a double cannot tell a tie from a hair either side of it, nor a median half way between two doubles from either.
+   * @param {string} spoken - The figure as it is spoken
+   * @param {{sum: {units: bigint, places: number}, count: number}} exact - The exact sum and count the value is the mean of
+   * @param {number} min - The lowest value
+   * @param {number} max - The highest value
+   * @returns {boolean} True when the figure is more than a twentieth of the range from the exact value
+   */
+  function isFarFromExact(spoken, exact, min, max) {
+    const width = exactSeriesSum([max, -min]);
+    if (width === null) return false;
+    const figure = digitsAsUnits(spoken);
+    const places = Math.max(figure.places, exact.sum.places, width.places);
+    const scaled = (units, own) => units * DECIMAL_BASE ** BigInt(places - own);
+    const count = BigInt(exact.count);
+    const away = scaled(figure.units, figure.places) * count - scaled(exact.sum.units, exact.sum.places);
+    return (away < 0n ? -away : away) * MEAN_MISPLACED_BEYOND_DENOMINATOR > scaled(width.units, width.places) * count;
+  }
+
+
+  /**
+   * The median where it is a whole number of 1e21 or more: the fewest figures from 15 to 17 that lie inside the range and are within a
+   * twentieth of it of the median, so a median that is a typed value is spoken as that value (the ends are).
+   * @param {Object} stats - Statistics from computeStatistics
+   * @returns {string} The median as it is spoken
+   */
+  function spokenHugeMedian(stats) {
+    // An odd count: the median is one typed value, and the ends are spoken as typed.
+    if (stats.medianExact.count === 1) return numberDigits(stats.median);
+    for (let figures = SPOKEN_SIGNIFICANT_FIGURES; figures <= MAX_SIGNIFICANT_FIGURES; figures += 1) {
+      const figure = Number(stats.median.toPrecision(figures));
+      // 15 figures of a median near the top of the doubles can round past the largest double.
+      if (!Number.isFinite(figure)) continue;
+      const text = numberDigits(figure);
+      const between = compareDecimalText(text, numberDigits(stats.min)) >= 0 && compareDecimalText(text, numberDigits(stats.max)) <= 0;
+      // The figure is also the double it names: that double must be within a twentieth too, since the ends are read the same way.
+      const named = String(BigInt(figure));
+      const near = !isFarFromExact(text, stats.medianExact, stats.min, stats.max) && !isFarFromExact(named, stats.medianExact, stats.min, stats.max);
+      if (between && (figure === stats.median || near)) return text;
+    }
+    return numberDigits(stats.median);
+  }
+  /**
    * The median as the detailed tier speaks it: the magnitude rule's decimals at the fewest (so the search for a figure inside the range
    * never settles on a coarser one), and more where the figure is more than MEAN_MISPLACED_BEYOND of the range from the median. The
    * search starts at the band, so the coarse figure that rounds to -0 is never reached.
@@ -1377,6 +1434,7 @@
    * @returns {string} The median as it is spoken
    */
   function spokenMedian(stats) {
+    if (Number.isInteger(stats.median) && Math.abs(stats.median) >= PADDED_DIGITS_FROM && stats.max > stats.min && stats.medianExact !== null) return spokenHugeMedian(stats);
     let spoken = formatMean(stats.median, stats.min, stats.max, stats.medianExact, magnitudeDecimals(stats.median));
     const width = stats.max - stats.min;
     if (stats.medianExact !== null && Number.isFinite(width) && width > 0) {
@@ -3386,7 +3444,7 @@
       // Where the takeaway is the range sentence, the bullet speaks the same average; elsewhere it is as it was.
       const averageText = takeaway.printsRangeSentence
         ? spokenAverage(stats, formatRangeEndsForTier(TIERS.DETAILED, stats.min, stats.max))
-        : formatMean(stats.mean, stats.min, stats.max, meanExactOf(stats));
+        : spokenAverage(stats, { min: formatAuthorValue(stats.min), max: formatAuthorValue(stats.max) });
       items.push(item([text(`Average value: ${averageText}.`)]));
 
       if (stats.count >= STATISTICS_MIN_POINTS) {

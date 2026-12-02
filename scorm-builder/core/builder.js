@@ -12,6 +12,7 @@ import { buildPackage } from "../scorm/package-builder.js";
 import { embedImages, createBrowserImageResolver } from "../enhancers/image-embedder.js";
 import { auditAccessibility } from "../enhancers/audit.js";
 import { DEFAULT_FEATURES } from "./defaults.js";
+import { renderPageFurniture, hasPageFurniture } from "../enhancers/page-furniture.js";
 
 // Resolve the document language (WCAG 3.1.1). Explicit option wins; otherwise
 // honour a `lang` on a source <html> element when the caller pasted a whole
@@ -53,6 +54,20 @@ export async function buildDocument(options = {}) {
   const features = { ...DEFAULT_FEATURES, ...(options.features || {}) };
 
   let content = await resolveContent(options);
+
+  // Register 65 (RA-174, the owner's rulings of 28 November 2026): turn mp-73's empty page-number span into the shown "Page N" and drop any
+  // furniture kind this library does not know. Content with no such element is untouched, and only then does the page-furniture CSS ship
+  // (the flag is set per document, never by default), so an export with no page number keeps the CSS it always had.
+  if (hasPageFurniture(content)) {
+    content = renderPageFurniture(content);
+    if (content.includes('data-page-furniture="page-number"')) features.pageFurniture = true;
+    // Register 65 (RA-175): marks have their own CSS file and flag, so a page-number-only export keeps the CSS it had at RA-174.
+    if (content.includes('data-page-furniture="marks"')) features.pageMarks = true;
+  }
+
+  // Register 65 (RA-178, the owner's ruling of 29 November 2026, look B): the answer-run line has its own CSS file and flag, set only when the
+  // content holds a <div data-answer-run> wrapper (the attribute, not the words, so prose that names it does not turn the CSS on).
+  if (/<div\b[^>]*\sdata-answer-run(?=[\s>=])/.test(content)) features.answerRun = true;
 
   if (features.imageBase64) {
     const resolver = pickImageResolver(options);

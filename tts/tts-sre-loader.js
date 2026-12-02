@@ -99,9 +99,14 @@ const TTSSreLoader = (function () {
   // Aloud does (scorm-builder read-aloud.js, SRE_STYLE_CLEARSPEAK). MathSpeak keeps
   // "default". Nothing else on the page sets up this engine, so no equation's accessible
   // name is affected.
+  //
+  // RA-182 (register 63, S3): a fraction is read in its long form, "the fraction with
+  // numerator ... and denominator ... end fraction", the student's Section 13 choice, by
+  // SRE's own preference Fraction_GeneralEndFrac added after a colon. The same string as
+  // the export's Read Aloud (scorm-builder read-aloud.js, SRE_STYLE_CLEARSPEAK).
   const SRE_STYLE = Object.freeze({
     DEFAULT: "default",
-    CLEARSPEAK: "SetMemberSymbol_Element",
+    CLEARSPEAK: "SetMemberSymbol_Element:Fraction_GeneralEndFrac",
   });
 
   // SRE's setupEngine HANGS rather than rejecting when its locale data is

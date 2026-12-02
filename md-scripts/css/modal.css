@@ -138,7 +138,9 @@
 .universal-modal-status {
   backdrop-filter: blur(8px);
   padding: 0.75rem 1.5rem;
-  text-align: center;
+  /* Start-aligned, not centred, at every length: centred text that wraps is harder to read,
+     especially for dyslexic readers (owner, 26 November 2026). */
+  text-align: start;
   font-size: 0.9rem;
   z-index: 10;
   transform: translateY(100%);
@@ -151,7 +153,7 @@
   min-height: 48px;
   display: flex;
   align-items: center;
-  justify-content: center;
+  justify-content: flex-start;
   gap: 0.5rem;
 
   /* Default positioning for normal viewports */

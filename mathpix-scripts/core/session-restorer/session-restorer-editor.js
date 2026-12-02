@@ -74,6 +74,14 @@
       this.elements.mmdFullscreenBtn.hidden = !enableEditing;
     }
 
+    // FI-29h: Undo and Redo show only where editing is
+    if (this.elements.mmdUndoBtn) {
+      this.elements.mmdUndoBtn.hidden = !enableEditing;
+    }
+    if (this.elements.mmdRedoBtn) {
+      this.elements.mmdRedoBtn.hidden = !enableEditing;
+    }
+
     // Exit fullscreen when stopping edit mode
     if (!enableEditing && this.isFullscreen) {
       this.exitFullscreen();
@@ -452,6 +460,13 @@
       this.displayLayer.hasActiveMappings()
     ) {
       workingContent = this.displayLayer.expand(rawContent);
+    }
+
+    // FI-29h: remember the text as it was before this burst of typing. The
+    // 300 ms preview write below moves currentMMD to the typed text before the
+    // 1 s auto-save runs, so the save would see no change and push no undo level.
+    if (this._typingBaseMMD === undefined) {
+      this._typingBaseMMD = this.restoredSession?.currentMMD;
     }
 
     // Always use session restorer's own auto-save in Resume Mode

@@ -1884,21 +1884,56 @@
   // back into the long description). This function is pure and not yet wired.
 
   /**
-   * Build the markdown image line used as an appendix copy. The alt is the
-   * registry alt text on one line, with square brackets escaped so it cannot
-   * close the image early; it is empty for a decorative or alt-less image.
+   * MB-15e: build the lines of an appendix copy, written exactly as a body
+   * picture is written (figure wrapper, `alt` then `max width`, same escaping
+   * through `_buildIncludegraphicsLine`) with the caption lines left off. A lone
+   * markdown picture got an empty outer Figure in the PDF and a lone `alt=`
+   * option lost the picture in the LaTeX PDF (MB-15b, MB-15c, MB-15d). The alt is
+   * empty for a decorative or alt-less image.
    *
    * @private
+   * @returns {string[]}
    */
-  function _buildAppendixCopyLine(url, altText) {
-    const flat = String(altText || "")
-      .split("\n")
-      .join(" ")
-      .split("[")
-      .join("\\[")
-      .split("]")
-      .join("\\]");
-    return `![${flat}](${url})`;
+  function _buildAppendixCopyBlock(url, altText) {
+    return [
+      FIGURE_BEGIN,
+      _buildIncludegraphicsLine(url, altText, { includeMaxWidth: true }),
+      FIGURE_END,
+    ];
+  }
+
+  /**
+   * MB-15e: write the first body `\section*{Title}` line as `# Title`, in the
+   * conversion copy only, so the converted PDF has one top-level heading.
+   * Rewrites only the first such line above the appendix, outside code fences,
+   * when the line is the whole command and the title holds no `$`, `{` or `}`.
+   * Any other document is returned unchanged. Pure.
+   *
+   * @param {string} mmd
+   * @returns {string}
+   */
+  function withFirstBodyHeadingAsTopLevel(mmd) {
+    if (typeof mmd !== "string") return mmd;
+    const lines = mmd.split("\n");
+    const range = _findAppendixRange(mmd);
+    const stop = range === null ? lines.length : range.startLine;
+    let fenced = false;
+    for (let i = 0; i < stop; i++) {
+      const line = lines[i];
+      if (/^\s*```/.test(line)) {
+        fenced = !fenced;
+        continue;
+      }
+      if (fenced) continue;
+      const m = /^\\section\*\{([^${}]*)\}\s*$/.exec(line);
+      if (m) {
+        lines[i] = `# ${m[1]}`;
+        return lines.join("\n");
+      }
+      // The first \section* line decides, even when it is not rewritable.
+      if (/^\\section\*\{/.test(line)) return mmd;
+    }
+    return mmd;
   }
 
   /**
@@ -1971,15 +2006,20 @@
       while (next < lines.length && lines[next].trim() === "") next++;
       const existing = next < lines.length ? _parseMarkdownImage(lines[next]) : null;
       if (existing && existing.url === parsed.url) continue;
+      // MB-15e: the copy is now a figure block; recognise one too.
+      const existingBlock =
+        next + 1 < lines.length &&
+        lines[next].trim() === FIGURE_BEGIN &&
+        _parseIncludegraphics(lines[next + 1]);
+      if (existingBlock && existingBlock.url === parsed.url) continue;
 
       const alt = reg.decorative === true ? "" : reg.altText;
       const at = entry.headingLine + 1;
       const blankFollows = at < lines.length && lines[at].trim() === "";
+      const block = _buildAppendixCopyBlock(parsed.url, alt);
       insertions.push({
         at,
-        add: blankFollows
-          ? [_buildAppendixCopyLine(parsed.url, alt)]
-          : [_buildAppendixCopyLine(parsed.url, alt), ""],
+        add: blankFollows ? block : [...block, ""],
       });
     }
 
@@ -2021,6 +2061,8 @@
     writeAppendix,
     // AP-1 — conversion-time only; not wired to any caller yet.
     withAppendixImageCopies,
+    // MB-15e — conversion copy only: the first body heading as a top-level `#`.
+    withFirstBodyHeadingAsTopLevel,
     parseAppendix,
     APPENDIX_ACTIONS,
     // TC-1 — the text-in-image marker, read by the chemistry writer's parse.

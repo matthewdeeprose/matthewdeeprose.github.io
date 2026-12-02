@@ -21,6 +21,14 @@
  * has been replaced or nulled, and the option hides. No file outside this lane
  * is edited to do it.
  *
+ * QZ-31 (26 November 2026): (1) a person's change (set, which the writer and the
+ * Quiz tab's save and question delete reach, and clear) marks the session unsaved
+ * through the restorer's setArchiveUnsaved and showUnsavedNotice; a restore from a
+ * ZIP holds through hold(), which does not, and a session change drops a quiz
+ * without marking. (2) restoreSaved keeps a refused format-1 quiz for the open
+ * session, and quizForSession writes it back untouched when none is held, so a
+ * resave does not erase it. It is never shown, counted or exported.
+ *
  * Load order: after mathpix-quiz-format.js, before session-restorer-scorm-export.js.
  *
  * @requires window.MathPixQuizFormat - checkQuizRules (mathpix-quiz-format.js)
@@ -124,8 +132,73 @@
     }
   }
 
+  /**
+   * QZ-31: a saved quiz that today's rules refused, kept so the next ZIP save
+   * writes it back untouched instead of erasing it. { quiz, session } or null.
+   * `quiz` is a private copy. Never shown, counted or exported.
+   */
+  let refused = null;
+
+  /**
+   * QZ-33c: the open session whose quiz the person deleted, or null. The
+   * restorer writes it into the browser's copy of the document (`quizDeleted`)
+   * so the ZIP's own quiz is not held again on reopen. Cleared by anything that
+   * holds a quiz (a new quiz, a restore) and by discard().
+   */
+  let deletedFor = null;
+
   const copyOf = (quiz) => JSON.parse(JSON.stringify(quiz));
   const byId = (id) => document.getElementById(id);
+
+  /**
+   * QZ-31: a person's quiz change is unsaved work. Same two calls as the
+   * storage-full path in session-restorer-confidence.js: the leave-page prompt
+   * and the visible notice. Raises nothing. Guarded: no restorer, no effect.
+   */
+  function markUnsaved() {
+    try {
+      if (typeof window.getMathPixSessionRestorer !== "function") return;
+      const restorer = window.getMathPixSessionRestorer();
+      if (!restorer) return;
+      if (typeof restorer.setArchiveUnsaved === "function") restorer.setArchiveUnsaved(true);
+      if (typeof restorer.showUnsavedNotice === "function") restorer.showUnsavedNotice();
+    } catch (e) {
+      logWarn("Could not mark the session as unsaved", e);
+    }
+  }
+
+  /**
+   * QZ-33b: the person's quiz change is saved in the browser with the open
+   * document, like an edit. Raises nothing itself; a full-storage failure goes
+   * through the restorer's one storage-full helper. Guarded: no restorer, no effect.
+   */
+  function saveInBrowser() {
+    try {
+      if (typeof window.getMathPixSessionRestorer !== "function") return;
+      const restorer = window.getMathPixSessionRestorer();
+      if (restorer && typeof restorer.saveQuizToStorage === "function") restorer.saveQuizToStorage();
+    } catch (e) {
+      logWarn("Could not save the practice quiz in the browser", e);
+    }
+  }
+
+  /** QZ-31: keep a refused saved quiz for the open session (a private copy), or drop it if it cannot be copied. */
+  function keepRefused(saved, session) {
+    refused = null;
+    try {
+      if (!session || session !== currentSession()) return;
+      if (!saved || typeof saved !== "object" || Array.isArray(saved)) return;
+      if (saved.format !== SAVED_FORMAT) return; // a format we cannot write back as ours
+      if (!saved.quiz || typeof saved.quiz !== "object") return;
+      refused = { quiz: copyOf(saved.quiz), session };
+    } catch (e) {
+      logWarn("A refused saved quiz could not be kept", e);
+    }
+  }
+
+  function dropRefusedIfStale() {
+    if (refused && refused.session !== currentSession()) refused = null;
+  }
 
   function emitChange() {
     document.dispatchEvent(
@@ -191,6 +264,16 @@
    * @returns {{ ok: boolean, errors: object[], warnings: object[], count: number }}
    */
   function set(quiz) {
+    const result = hold(quiz);
+    if (result.ok) {
+      markUnsaved(); // QZ-31: the person's change; a restore uses hold() and does not
+      saveInBrowser(); // QZ-33b: and it is saved with the document
+    }
+    return result;
+  }
+
+  /** The body of set(), without the unsaved mark: restoreSaved holds through this. */
+  function hold(quiz) {
     const format = window.MathPixQuizFormat;
     if (!format || typeof format.checkQuizRules !== "function") {
       return { ok: false, errors: [{ questionId: null, field: "", message: MESSAGES.noFormat }], warnings: [], count: 0 };
@@ -216,6 +299,8 @@
     }
 
     held = { quiz: copy, session, count: copy.questions.length };
+    refused = null; // a held quiz replaces any refused one
+    deletedFor = null; // QZ-33c: a held quiz ends a remembered deletion
     emitChange();
     render();
     logInfo(`Practice quiz held: ${quizNoun(held.count)}`);
@@ -232,8 +317,47 @@
   function clear() {
     const had = !!held;
     held = null;
+    if (had) {
+      deletedFor = currentSession(); // QZ-33c: remembered in the browser's copy
+      emitChange();
+      markUnsaved(); // QZ-31: deleting the quiz is the person's change
+      saveInBrowser(); // QZ-33b: the record loses it too (and QZ-33c marks the deletion)
+    }
+    render();
+  }
+
+  /**
+   * QZ-33b: forget the held and the refused quiz without calling it the
+   * person's change (no unsaved mark, no save). Clear Local Saves uses it before
+   * it puts the ZIP's own quiz back, so it also forgets a remembered deletion.
+   */
+  function discard() {
+    const had = !!held;
+    held = null;
+    refused = null;
+    deletedFor = null;
     if (had) emitChange();
     render();
+  }
+
+  /**
+   * QZ-33c: the browser's copy says the person deleted the quiz, so the ZIP's
+   * own quiz is not held. Like discard() it is not the person's change (no
+   * unsaved mark, no save), but the deletion stays remembered for the open
+   * session so a later text save keeps the mark.
+   */
+  function discardDeleted() {
+    const had = !!held;
+    held = null;
+    refused = null;
+    deletedFor = currentSession();
+    if (had) emitChange();
+    render();
+  }
+
+  /** QZ-33c: true when the person deleted the open session's quiz and has not made another. */
+  function wasDeleted() {
+    return !!deletedFor && deletedFor === currentSession();
   }
 
   /** Number of questions held for the open session (0 when none). */
@@ -261,7 +385,11 @@
    * work and is saved with the session.
    */
   function quizForSession() {
-    return get();
+    const quiz = get();
+    if (quiz) return quiz;
+    // QZ-31: no held quiz, so write back a refused saved one untouched.
+    dropRefusedIfStale();
+    return refused ? copyOf(refused.quiz) : null;
   }
 
   /**
@@ -280,7 +408,10 @@
     };
     try {
       const format = window.MathPixQuizFormat;
-      if (!format || typeof format.checkQuiz !== "function") return refuse(MESSAGES.noFormat);
+      if (!format || typeof format.checkQuiz !== "function") {
+        keepRefused(saved, currentSession());
+        return refuse(MESSAGES.noFormat);
+      }
       if (!saved || typeof saved !== "object" || Array.isArray(saved)) return refuse("not an object");
       if (saved.format !== SAVED_FORMAT) return refuse(`unknown format ${String(saved.format)}`);
       if (!saved.quiz || typeof saved.quiz !== "object") return refuse("no quiz in the file");
@@ -289,11 +420,16 @@
       if (!session) return refuse(MESSAGES.noSession);
 
       const verdict = await format.checkQuiz(saved.quiz);
-      if (!verdict.ok) return refuse("the quiz did not pass the check");
+      if (!verdict.ok) {
+        keepRefused(saved, session);
+        return refuse("the quiz did not pass the check");
+      }
       if (currentSession() !== session) return refuse("the open session changed during the check");
 
-      const result = set(saved.quiz);
-      return result.ok ? { ok: true, reason: "" } : refuse("the quiz did not pass the rules");
+      const result = hold(saved.quiz); // not set(): a restore is not the person's unsaved work
+      if (result.ok) return { ok: true, reason: "" };
+      keepRefused(saved, session);
+      return refuse("the quiz did not pass the rules");
     } catch (e) {
       logError("Saved quiz could not be restored", e);
       return { ok: false, reason: "unexpected error" };
@@ -334,6 +470,9 @@
     set,
     get,
     clear,
+    discard,
+    discardDeleted,
+    wasDeleted,
     count,
     quizForExport,
     quizForSession,

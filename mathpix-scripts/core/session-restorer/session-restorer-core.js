@@ -126,8 +126,8 @@
       SESSION_SAVED: "Saved",
       CONFIRM_NEW_SESSION:
         "You have unsaved changes. Start a new session anyway?",
-      DROP_HINT: "Drop ZIP file here or select to browse",
-      ACCEPTED_FILES: "Accepts ZIP archives from MathPix Download All feature",
+      DROP_HINT: "Drop ZIP file here",
+      BROWSE_HINT: "or select to browse",
     },
     VALID_ZIP_TYPES: ["application/zip", "application/x-zip-compressed"],
     SESSION_KEY_PREFIX: "resume-",

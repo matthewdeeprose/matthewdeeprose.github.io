@@ -639,9 +639,9 @@
         this._attachSessionManagerEvents(modal, currentKey);
 
         if (typeof populateIcons === "function") {
-          const dialogEl = document.querySelector(
-            "dialog[open].universal-modal",
-          );
+          // WN-1: the manager's own dialog, from the instance in hand, never
+          // the first open dialog in the document.
+          const dialogEl = modal.modal;
           if (dialogEl) populateIcons(dialogEl);
         }
 
@@ -662,9 +662,9 @@
         // returnFocusTo. Landing focus inside a dialog that is being torn down
         // would race that, and this contract must not fight it.
         if (!allDeleted) {
-          const dialogEl = document.querySelector(
-            "dialog[open].universal-modal",
-          );
+          // WN-1: the instance's own dialog (a closing confirm box can still be
+          // in the tree, and another open dialog can come first in the document).
+          const dialogEl = modal.modal;
           modal.restoreFocusAfterRebuild(
             focusContext,
             dialogEl ? dialogEl.querySelector("#sm-select-all") : null,

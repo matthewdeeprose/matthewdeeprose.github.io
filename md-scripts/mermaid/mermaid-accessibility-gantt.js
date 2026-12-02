@@ -283,11 +283,21 @@
   // A duration declaration is the author's own digits plus one of Mermaid's
   // units. Anchored at both ends: an unanchored test would match a number
   // inside some other end-slot form, such as `until b2`.
-  const DURATION_DECLARATION = /^(\d+(?:\.\d+)?)\s*(ms|[smhdw])?$/i;
+  //
+  // RULING GR15 (item 194 build 4): the unit is read CASE-SENSITIVELY, as
+  // Mermaid reads it (`/^(\d+(?:\.\d+)?)([Mdhmswy]|ms)$/`, measured in the
+  // bundle): `M` is months and `m` is minutes, `y` is years. The pattern used
+  // to carry the `i` flag and the unit was lower-cased, so `6M` was spoken as
+  // "6 minutes". A unit Mermaid does not read (`2D`, `3H`, `1W`) matches
+  // nothing here, so it falls to the derived calendar-day wording, which is
+  // what the drawn zero-length task occupies.
+  const DURATION_DECLARATION = /^(\d+(?:\.\d+)?)\s*(ms|[smhdwMy])?$/;
 
   // The noun each unit takes, and how many days one of it is worth. The days
   // figure is used only to rank tasks by length and to detect rule G16's
-  // stretch; the NOUN is what reaches the reader.
+  // stretch; the NOUN is what reaches the reader. A month and a year have no
+  // fixed length: `taskDuration` measures them from the task's own start, and
+  // the figures here are only the fallback for a task with no start.
   const DURATION_UNITS = Object.freeze({
     ms: { noun: "millisecond", days: 1 / 86400000 },
     s: { noun: "second", days: 1 / 86400 },
@@ -295,6 +305,8 @@
     h: { noun: "hour", days: 1 / 24 },
     d: { noun: "day", days: 1 },
     w: { noun: "week", days: 7 },
+    M: { noun: "month", days: 30 },
+    y: { noun: "year", days: 365 },
   });
   const DEFAULT_DURATION_UNIT = "d";
 
@@ -388,14 +400,523 @@
   }
 
   /**
-   * A time of day on the 24-hour clock, HH:mm, two digits each; seconds are
-   * never shown (ruling GR3).
+   * A time of day on the 24-hour clock, HH:mm, or HH:mm:ss when asked, two
+   * digits each (ruling GR3 as amended by item 194 build 2). Milliseconds are
+   * never shown and never rounded: a delivered millisecond is recorded as a
+   * residual, not read aloud.
    * @param {Date} date - The date
-   * @returns {string} The time, such as 09:00
+   * @param {boolean} withSeconds - True to add the seconds
+   * @returns {string} The time, such as 09:00 or 10:00:30
    */
-  function formatClockTime(date) {
+  function formatClockTime(date, withSeconds) {
     const pad = (n) => String(n).padStart(2, "0");
-    return `${pad(date.getHours())}:${pad(date.getMinutes())}`;
+    const hm = `${pad(date.getHours())}:${pad(date.getMinutes())}`;
+    return withSeconds ? `${hm}:${pad(date.getSeconds())}` : hm;
+  }
+
+  /**
+   * Whether any of these dates has non-zero seconds (GR3 as amended). One
+   * answer for a pair of ends, so a start and an end always take one form.
+   * @param {...(Date|null)} dates - The dates to test
+   * @returns {boolean} True when any has seconds other than zero
+   */
+  function anySeconds(...dates) {
+    return dates.some((d) => d && d.getSeconds() !== 0);
+  }
+
+  // ---------------------------------------------------------------------
+  // Whole-day starts (item 194 build 2, ruling GR8)
+  // ---------------------------------------------------------------------
+
+  // The characters that begin the time part of a dayjs-style dateFormat.
+  const TIME_TOKEN_PATTERN = /[HhmsSAaZXx]/;
+
+  /**
+   * The date part of a dateFormat that carries a time part: the format up to
+   * its first time token, minus the separator before it. "YYYY-MM-DD HH:mm"
+   * gives "YYYY-MM-DD". Null when the format has no time part, because then
+   * every start text is already a date and Mermaid reads it at local midnight.
+   * @param {string} pattern - The chart's dateFormat
+   * @returns {string|null} The date-only pattern, or null
+   */
+  function dateOnlyPattern(pattern) {
+    const text = String(pattern || "");
+    const at = text.search(TIME_TOKEN_PATTERN);
+    if (at === -1) return null;
+    const dateOnly = text.slice(0, at).replace(/[\sT:.,-]+$/, "");
+    return dateOnly === "" ? null : dateOnly;
+  }
+
+  /**
+   * The calendar-date part of a dateFormat, for the wall clock (item 194 build
+   * 4, ruling GR17): the date-only part of a format with a time ("YYYY-MM-DD
+   * HH:mm" gives "YYYY-MM-DD"), or the whole format when it has no time token
+   * at all ("YYYY-MM-DD" gives itself). Null for a format that is not a plain
+   * calendar date, such as a unix-time `X`, which this build does not touch.
+   * @param {string} pattern - The chart's dateFormat
+   * @returns {Object|null} { pattern, hasTime }, or null
+   */
+  function wallDayFormat(pattern) {
+    const text = String(pattern || "").trim();
+    const withTime = dateOnlyPattern(text);
+    if (withTime) return { pattern: withTime, hasTime: true };
+    if (text === "" || TIME_TOKEN_PATTERN.test(text)) return null;
+    return { pattern: text, hasTime: false };
+  }
+
+  /**
+   * A parsed calendar date as a wall-clock scale value at 00:00, from its own
+   * year, month and day fields and nothing else (ruling GR17).
+   * @param {Date} date - A Date from `parseByPattern`
+   * @returns {number} The wall-clock scale value at 00:00 on that date
+   */
+  function wallDayScale(date) {
+    return Date.UTC(date.getFullYear(), date.getMonth(), date.getDate());
+  }
+
+  // ---------------------------------------------------------------------
+  // The wall clock (item 194 build 3, ruling GR11)
+  // ---------------------------------------------------------------------
+
+  const WALL_DAY_MS = 86400000;
+  const WALL_HOUR_MS = 3600000;
+  const WALL_MINUTE_MS = 60000;
+  const WALL_SECOND_MS = 1000;
+  const DAYS_PER_WEEK = 7;
+  const MONTHS_PER_YEAR = 12;
+  const WALL_PUSH_LIMIT = 10000;
+
+  // Mermaid's own duration form: a number and a unit, both required, unit case
+  // as written ("M" is months, "m" minutes). Anything else is NaN to Mermaid,
+  // which then ends the task where it starts.
+  const MERMAID_DURATION = /^(\d+(?:\.\d+)?)([Mdhmswy]|ms)$/;
+  const MERMAID_AFTER = /^after\s+/;
+  const MERMAID_UNTIL = /^until\s+/;
+  const ISO_DAY_PATTERN = "YYYY-MM-DD";
+
+  /**
+   * A Date's local calendar and clock fields as one number in a zone-free scale
+   * (the milliseconds a UTC clock would show for the same fields). Two wall
+   * clocks compare and subtract on this scale with no clock change inside it.
+   * @param {Date} date - A Date whose LOCAL fields are the wall clock
+   * @returns {number} The wall-clock scale value
+   */
+  function wallScale(date) {
+    return Date.UTC(
+      date.getFullYear(),
+      date.getMonth(),
+      date.getDate(),
+      date.getHours(),
+      date.getMinutes(),
+      date.getSeconds(),
+      date.getMilliseconds()
+    );
+  }
+
+  /**
+   * A wall-clock moment held as NUMBERS (item 194 build 4, ruling GR17). It
+   * answers the same getters the rest of the module reads from a Date, but
+   * from the zone-free scale, so a wall time that does not exist on the page's
+   * clock (midnight on a clock-change day in Beirut or Cairo) is still that
+   * time. A local Date built for it would be moved to 01:00 by the Date
+   * constructor, which is what build 3 recorded as GR11b.
+   */
+  class WallDate {
+    /**
+     * @param {number} scale - A wall-clock scale value
+     */
+    constructor(scale) {
+      this.scale = scale;
+      this.utc = new Date(scale);
+    }
+
+    getFullYear() {
+      return this.utc.getUTCFullYear();
+    }
+
+    getMonth() {
+      return this.utc.getUTCMonth();
+    }
+
+    getDate() {
+      return this.utc.getUTCDate();
+    }
+
+    getDay() {
+      return this.utc.getUTCDay();
+    }
+
+    getHours() {
+      return this.utc.getUTCHours();
+    }
+
+    getMinutes() {
+      return this.utc.getUTCMinutes();
+    }
+
+    getSeconds() {
+      return this.utc.getUTCSeconds();
+    }
+
+    getMilliseconds() {
+      return this.utc.getUTCMilliseconds();
+    }
+
+    getTime() {
+      return this.scale;
+    }
+  }
+
+  /**
+   * The inverse of `wallScale`: a wall-clock value that answers the Date
+   * getters with the wall fields, whatever the page's zone does on that day
+   * (ruling GR17; build 3 returned a local Date here, which a clock-change gap
+   * moved).
+   * @param {number} scale - A wall-clock scale value
+   * @returns {WallDate} The wall-clock moment
+   */
+  function fromWallScale(scale) {
+    return new WallDate(scale);
+  }
+
+  /**
+   * Calendar months added to a wall-clock value, as dayjs adds them: the day
+   * of the month is kept, or clamped to the last day of the target month, and
+   * the time of day is kept. A fraction is dropped, as `Date#setMonth` drops it.
+   * @param {number} scale - A wall-clock scale value
+   * @param {number} months - Whole months to add (a year is twelve)
+   * @returns {number} The wall-clock scale value after the addition
+   */
+  function addWallMonths(scale, months) {
+    const u = new Date(scale);
+    const monthIndex = u.getUTCMonth() + Math.trunc(months);
+    const year = u.getUTCFullYear() + Math.floor(monthIndex / MONTHS_PER_YEAR);
+    const month = ((monthIndex % MONTHS_PER_YEAR) + MONTHS_PER_YEAR) % MONTHS_PER_YEAR;
+    const lastDay = new Date(Date.UTC(year, month + 1, 0)).getUTCDate();
+    return Date.UTC(
+      year,
+      month,
+      Math.min(u.getUTCDate(), lastDay),
+      u.getUTCHours(),
+      u.getUTCMinutes(),
+      u.getUTCSeconds(),
+      u.getUTCMilliseconds()
+    );
+  }
+
+  /**
+   * A wall-scale value rendered in the chart's dateFormat, for an excludes or
+   * includes entry. Handles the date and clock tokens a dayjs format carries;
+   * a literal in [brackets] is kept.
+   * @param {number} scale - A wall-clock scale value
+   * @param {string} pattern - The chart's dateFormat
+   * @returns {string} The formatted text
+   */
+  function formatWallScale(scale, pattern) {
+    const d = new Date(scale);
+    const pad = (n) => String(n).padStart(2, "0");
+    const tokens = {
+      YYYY: String(d.getUTCFullYear()),
+      YY: pad(d.getUTCFullYear() % 100),
+      MM: pad(d.getUTCMonth() + 1),
+      DD: pad(d.getUTCDate()),
+      HH: pad(d.getUTCHours()),
+      mm: pad(d.getUTCMinutes()),
+      ss: pad(d.getUTCSeconds()),
+      M: String(d.getUTCMonth() + 1),
+      D: String(d.getUTCDate()),
+      H: String(d.getUTCHours()),
+    };
+    return String(pattern || ISO_DAY_PATTERN).replace(
+      /\[([^\]]*)\]|YYYY|YY|MM|DD|HH|mm|ss|M|D|H/g,
+      (match, literal) => (literal !== undefined ? literal : tokens[match])
+    );
+  }
+
+  /**
+   * Whether Mermaid counts this wall-clock day as one it skips. Mirrors the
+   * bundle's own test (measured item 194 build 3, Part A1): an `includes` entry
+   * wins, then weekends, a weekday name, or an excludes entry, each matched
+   * against the day in the chart's dateFormat AND in YYYY-MM-DD.
+   * @param {number} scale - A wall-clock scale value
+   * @param {Object} chart - The adapter's normalised chart
+   * @returns {boolean} True when the day is skipped
+   */
+  function isSkippedWallDay(scale, chart) {
+    const full = formatWallScale(scale, chart.dateFormat);
+    const day = formatWallScale(scale, ISO_DAY_PATTERN);
+    const includes = Array.isArray(chart.includes) ? chart.includes : [];
+    if (includes.indexOf(full) !== -1 || includes.indexOf(day) !== -1) {
+      return false;
+    }
+    const excludes = Array.isArray(chart.excludes) ? chart.excludes : [];
+    const weekday = new Date(scale).getUTCDay();
+    if (
+      excludes.indexOf(EXCLUDE_WEEKENDS) !== -1 &&
+      weekendDefinition(chart).days.indexOf(weekday) !== -1
+    ) {
+      return true;
+    }
+    if (excludes.some((e) => String(e).toLowerCase() === DAY_NAMES[weekday].toLowerCase())) {
+      return true;
+    }
+    return excludes.indexOf(full) !== -1 || excludes.indexOf(day) !== -1;
+  }
+
+  /**
+   * Mermaid's `fixTaskDates`: with an excludes list, every skipped day from the
+   * day after the start to the end pushes the end one day later.
+   * @param {number} startScale - The wall-clock start
+   * @param {number} endScale - The wall-clock end before the push
+   * @param {Object} chart - The adapter's normalised chart
+   * @returns {number} The wall-clock end after the push
+   */
+  function pushPastSkippedDays(startScale, endScale, chart) {
+    if (!Array.isArray(chart.excludes) || chart.excludes.length === 0) {
+      return endScale;
+    }
+    let end = endScale;
+    let pushes = 0;
+    for (let day = startScale + WALL_DAY_MS; day <= end; day += WALL_DAY_MS) {
+      if (!isSkippedWallDay(day, chart)) continue;
+      end += WALL_DAY_MS;
+      pushes += 1;
+      if (pushes > WALL_PUSH_LIMIT) return endScale;
+    }
+    return end;
+  }
+
+  /**
+   * RULING GR20 (item 194 build 5, Matthew, 28 November 2026): an hour, minute,
+   * second or millisecond duration adds REAL elapsed time. The start is taken
+   * as a local time in the reader's zone (the Date constructor reads its wall
+   * fields), the duration in milliseconds is added to that instant, and the
+   * result is read back through the local fields. Build 4 added the duration in
+   * wall numbers, which is one hour short of the picture for any task whose
+   * interval crosses a clock change (CD-102i M1 and M2).
+   *
+   * @param {number} startScale - The wall-clock start
+   * @param {number} ms - The duration in milliseconds, real time
+   * @returns {number} The wall-clock end, read through the local fields
+   */
+  function elapsedWallScale(startScale, ms) {
+    const wall = new Date(startScale);
+    const localStart = new Date(
+      wall.getUTCFullYear(),
+      wall.getUTCMonth(),
+      wall.getUTCDate(),
+      wall.getUTCHours(),
+      wall.getUTCMinutes(),
+      wall.getUTCSeconds(),
+      wall.getUTCMilliseconds()
+    );
+    return wallScale(new Date(localStart.getTime() + ms));
+  }
+
+  /**
+   * The wall-clock end Mermaid reaches by adding a declared duration to a
+   * wall-clock start: calendar days for d and w (a fraction rounds to a whole
+   * day, as dayjs does), REAL elapsed time for h, m, s and ms (ruling GR20,
+   * item 194 build 5), and calendar months and years for M and y (ruling GR16,
+   * item 194 build 4).
+   * @param {number} startScale - The wall-clock start
+   * @param {string} text - The end declaration
+   * @returns {number|null} The wall-clock end, or null when not rebuilt
+   */
+  function addWallDuration(startScale, text) {
+    const match = MERMAID_DURATION.exec(text);
+    // Mermaid reads a declaration that is no duration as NaN and ends the task
+    // where it starts.
+    if (!match) return startScale;
+    const value = Number.parseFloat(match[1]);
+    switch (match[2]) {
+      case "ms":
+        return elapsedWallScale(startScale, value);
+      case "s":
+        return elapsedWallScale(startScale, value * WALL_SECOND_MS);
+      case "m":
+        return elapsedWallScale(startScale, value * WALL_MINUTE_MS);
+      case "h":
+        return elapsedWallScale(startScale, value * WALL_HOUR_MS);
+      case "d":
+        return startScale + Math.round(value) * WALL_DAY_MS;
+      case "w":
+        return startScale + Math.round(value * DAYS_PER_WEEK) * WALL_DAY_MS;
+      case "M":
+        return addWallMonths(startScale, value);
+      case "y":
+        // dayjs sets the year, which drops a fraction before it multiplies.
+        return addWallMonths(startScale, Math.trunc(value) * MONTHS_PER_YEAR);
+      default:
+        return null;
+    }
+  }
+
+  /**
+   * EVERY TASK'S WALL-CLOCK START AND END, in one place (item 194 build 3,
+   * ruling GR11). A description reads the same words in every time zone: the
+   * dates and times are the author's own wall clock, never an instant read
+   * through the page's zone.
+   *
+   * Why this is needed. Mermaid parses a start or end written in the chart's
+   * dateFormat as a LOCAL time, but a start written as a date alone, under a
+   * dateFormat that has a time, fails that parse and is read as midnight UTC
+   * (measured in item 194 build 2, Part A); every later date derived from it
+   * (a duration, `after`, `until`) is then local arithmetic on a UTC instant
+   * (build 3, Part A1). Reading such a task through the local getters gives
+   * 01:00 in British Summer Time; reading its end through the UTC getters
+   * (build 2) gave 23:00 on the day before a clock change.
+   *
+   * What it does. A task keeps its delivered dates unless its start is a date
+   * with no time. Such a task, and every task that starts after it or ends
+   * until it, is REBUILT from the author's declarations on the wall clock:
+   * a date alone is that date at 00:00; a duration adds days and weeks as
+   * calendar days, and hours, minutes and seconds as real elapsed time (GR20);
+   * `after` starts at the latest predecessor's wall end; `until` ends at the
+   * target's wall start; an excludes list pushes the end as Mermaid does. An
+   * explicit end written with a time is already local and is kept (F1). A declaration
+   * Mermaid cannot use (an end date with no time under a time format) ends the
+   * task at its start, as Mermaid does.
+   *
+   * Residuals by ruling GR11b: a timed start whose hours or minutes cross a
+   * clock change keeps its delivered times (already real elapsed time); a wall
+   * time that falls inside a clock-change gap is normalised by the Date
+   * constructor (M3). A rebuilt start's hours cross a clock change by GR20.
+   *
+   * @param {Object} chart - The adapter's normalised chart
+   * @returns {Array<Object>} One task per delivered task, in order: the task
+   *   itself, or a copy whose startDate and endDate are wall-clock Dates
+   */
+  function wallClockTasks(chart) {
+    const tasks = chart.tasks || [];
+    // RULING GR17 (item 194 build 4): a date written with no time is that date
+    // at 00:00 on the wall clock under ANY dateFormat that is a calendar date,
+    // the date-only format included. Build 3 returned the delivered tasks for
+    // a date-only format, where a clock-change gap at midnight (Beirut on 29
+    // March, Cairo on 24 April) had already moved the delivered local start to
+    // 01:00.
+    const dayFormat = wallDayFormat(chart.dateFormat);
+    if (!dayFormat) return tasks.slice();
+    const dateOnly = dayFormat.pattern;
+
+    // Last definition wins, as Mermaid resolves an id.
+    const indexById = new Map();
+    tasks.forEach((task, i) => {
+      if (task.id) indexById.set(task.id, i);
+    });
+
+    const done = new Array(tasks.length).fill(null);
+    const busy = new Set();
+
+    const delivered = (task) => ({
+      task,
+      start: task.startDate,
+      end: task.endDate,
+      startRebuilt: false,
+      endRebuilt: false,
+    });
+
+    const resolve = (i) => {
+      if (done[i]) return done[i];
+      const task = tasks[i];
+      if (busy.has(i) || !task.startDate || !task.endDate) return delivered(task);
+      busy.add(i);
+
+      const startText = String(task.startDeclaration || "").trim();
+      const endText = String(task.endDeclaration || "").trim();
+      const targetsOf = (text, clause) =>
+        text
+          .replace(clause, "")
+          .split(/\s+/)
+          .filter((id) => id !== "" && indexById.has(id) && indexById.get(id) !== i)
+          .map((id) => resolve(indexById.get(id)));
+
+      // The start.
+      let start = task.startDate;
+      let startRebuilt = false;
+      const dayOnly = parseByPattern(startText, dateOnly);
+      if (dayOnly !== null) {
+        // Taken from the date's own fields: the Date `parseByPattern` returns
+        // is moved to 01:00 on a day whose midnight the zone skips.
+        start = fromWallScale(wallDayScale(dayOnly));
+        startRebuilt = true;
+      } else if (MERMAID_AFTER.test(startText)) {
+        const found = targetsOf(startText, MERMAID_AFTER).filter((w) => w.end);
+        if (found.length > 0) {
+          const latest = found.reduce((a, b) =>
+            wallScale(b.end) > wallScale(a.end) ? b : a
+          );
+          start = latest.end;
+          startRebuilt = latest.endRebuilt;
+        }
+      } else if (startText === "" && i > 0) {
+        const previous = resolve(i - 1);
+        if (previous.end) {
+          start = previous.end;
+          startRebuilt = previous.endRebuilt;
+        }
+      }
+
+      // The end.
+      let end = task.endDate;
+      let endRebuilt = false;
+      if (MERMAID_UNTIL.test(endText)) {
+        const found = targetsOf(endText, MERMAID_UNTIL).filter((w) => w.start);
+        if (found.length > 0) {
+          const earliest = found.reduce((a, b) =>
+            wallScale(b.start) < wallScale(a.start) ? b : a
+          );
+          if (startRebuilt || earliest.startRebuilt) {
+            end = fromWallScale(
+              pushPastSkippedDays(
+                wallScale(start),
+                wallScale(earliest.start),
+                chart
+              )
+            );
+            endRebuilt = true;
+          }
+        }
+      } else if (!dayFormat.hasTime && parseByPattern(endText, dateOnly) !== null) {
+        // A date-only format with an end written as a date: that date at
+        // 00:00 on the wall clock. A `YYYY-MM-DD` end is manual and not pushed.
+        const endScale = wallDayScale(parseByPattern(endText, dateOnly));
+        const manual = parseByPattern(endText, ISO_DAY_PATTERN) !== null;
+        end = fromWallScale(
+          manual ? endScale : pushPastSkippedDays(wallScale(start), endScale, chart)
+        );
+        endRebuilt = true;
+      } else if (startRebuilt) {
+        const sameInstant = task.endDate.getTime() === task.startDate.getTime();
+        const duration = MERMAID_DURATION.test(endText);
+        if (duration || sameInstant) {
+          // A duration adds to the wall start. An end that equals the start
+          // (no usable declaration, such as a date with no time) stays there;
+          // a date written as YYYY-MM-DD is a manual end and is not pushed.
+          const added = duration
+            ? addWallDuration(wallScale(start), endText)
+            : wallScale(start);
+          if (added !== null) {
+            const manual = parseByPattern(endText, ISO_DAY_PATTERN) !== null;
+            end = fromWallScale(
+              manual ? added : pushPastSkippedDays(wallScale(start), added, chart)
+            );
+            endRebuilt = true;
+          }
+        }
+      }
+
+      busy.delete(i);
+      done[i] = { task, start, end, startRebuilt, endRebuilt };
+      return done[i];
+    };
+
+    return tasks.map((task, i) => {
+      const wall = resolve(i);
+      return wall.startRebuilt || wall.endRebuilt
+        ? { ...task, startDate: wall.start, endDate: wall.end }
+        : task;
+    });
   }
 
   /**
@@ -600,7 +1121,14 @@
         continue;
       }
 
-      const parsed = parseByPattern(text, chart.dateFormat);
+      // RULING GR9 (item 194 build 2): a date is read from the date as
+      // written, so under a dateFormat with a time the date-only pattern is
+      // tried too. Before this an entry such as 2026-01-06 failed the
+      // "YYYY-MM-DD HH:mm" match and was spoken in its ISO form.
+      const datePattern = dateOnlyPattern(chart.dateFormat);
+      const parsed =
+        parseByPattern(text, chart.dateFormat) ||
+        (datePattern ? parseByPattern(text, datePattern) : null);
       // A token that is neither a weekend, a weekday nor a parseable date is
       // the author's own string and is escaped as author text.
       dates.push(parsed ? formatBritishDate(parsed) : esc(text));
@@ -687,12 +1215,28 @@
     if (isLocalMidnight(task.startDate) && isLocalMidnight(task.endDate)) {
       return null;
     }
+    // GR3 as amended (item 194 build 2): seconds on BOTH ends when either end
+    // has them, HH:mm otherwise.
+    const withSeconds = anySeconds(task.startDate, task.endDate);
     return {
-      start: formatClockTime(task.startDate),
-      end: formatClockTime(task.endDate),
+      start: formatClockTime(task.startDate, withSeconds),
+      end: formatClockTime(task.endDate, withSeconds),
       startDay: task.startDate,
       endDay: task.endDate,
     };
+  }
+
+  /**
+   * The time a milestone's sentence names (ruling GR10), or null when it sits
+   * at midnight. Same HH:mm / HH:mm:ss rule as a task's clock.
+   *
+   * @param {Object} task - One delivered task (already the wall-clock view)
+   * @returns {string|null} The time, such as 14:00, or null
+   */
+  function milestoneClock(task) {
+    if (!task.isMilestone || !task.startDate || !task.endDate) return null;
+    if (isLocalMidnight(task.startDate)) return null;
+    return formatClockTime(task.startDate, anySeconds(task.startDate));
   }
 
   /**
@@ -734,13 +1278,28 @@
 
     if (match) {
       const value = Number(match[1]);
-      const unitKey = (match[2] || DEFAULT_DURATION_UNIT).toLowerCase();
+      // RULING GR15: the unit is used as written. `M` is months and `m` is
+      // minutes, so it is never lower-cased.
+      const unitKey = match[2] || DEFAULT_DURATION_UNIT;
       const unit = DURATION_UNITS[unitKey] || DURATION_UNITS.d;
       const noun = value === 1 ? unit.noun : `${unit.noun}s`;
+      // A month or a year is as long as the calendar says from this task's own
+      // start (a 31-day October, a 366-day 2028), so rule G16 does not read
+      // an ordinary month as a stretched one.
+      const calendarUnit = unitKey === "M" || unitKey === "y";
+      const days =
+        calendarUnit && start
+          ? (addWallMonths(
+              wallScale(start),
+              Math.trunc(value) * (unitKey === "y" ? MONTHS_PER_YEAR : 1)
+            ) -
+              wallScale(start)) /
+            WALL_DAY_MS
+          : value * unit.days;
       return {
         text: `${match[1]} ${noun}`,
         tableText: `${match[1]} ${noun}`,
-        days: value * unit.days,
+        days: days,
         declared: true,
       };
     }
@@ -788,15 +1347,22 @@
     }
     const positions = new Map();
 
-    return (chart.tasks || []).map((task) => {
-      const shared = (nameCounts.get(task.name) || 0) > 1;
-      const position = (positions.get(task.name) || 0) + 1;
-      positions.set(task.name, position);
+    // RULING GR11 (item 194 build 3, superseding GR8's per-task function): the
+    // one place a task's wall-clock start and end are decided, for the whole
+    // chart at once because `after` and `until` read other tasks. Everything
+    // below reads the wall-clock view; `source` keeps the delivered task.
+    const wallTasks = wallClockTasks(chart);
+
+    return (chart.tasks || []).map((delivered, index) => {
+      const shared = (nameCounts.get(delivered.name) || 0) > 1;
+      const position = (positions.get(delivered.name) || 0) + 1;
+      positions.set(delivered.name, position);
+      const task = wallTasks[index];
       const start = task.startDate || null;
       const end = narratedEndDate(task, chart);
       const duration = taskDuration(task, start, end);
       return {
-        source: task,
+        source: delivered,
         name: task.name,
         section: task.section || "",
         isMilestone: task.isMilestone === true,
@@ -809,6 +1375,8 @@
         // Rulings GR2 to GR5: clock times, only where a start or end is away
         // from local midnight.
         clock: taskClock(task),
+        // Ruling GR10: a milestone's own time, null at midnight.
+        milestoneTime: milestoneClock(task),
         // RULE G17 (30 August 2026, sweep finding F2). ONE flag, computed once,
         // read by every surface that could otherwise dereference a null date.
         // `narratedEndDate` already returns null when either delivered date is
@@ -1104,7 +1672,10 @@
     const list = predecessorClause(task.source, tasks, esc);
 
     if (task.isMilestone) {
-      let milestone = `${name} is a milestone on ${formatBritishDate(task.end)}`;
+      // RULING GR10 (item 194 build 2): a milestone away from midnight names
+      // its time.
+      const at = task.milestoneTime ? ` at ${task.milestoneTime}` : "";
+      let milestone = `${name} is a milestone${at} on ${formatBritishDate(task.end)}`;
       if (list) milestone += `, following ${list}`;
       return `${milestone}.`;
     }
@@ -1327,9 +1898,9 @@
     for (const task of tasks) {
       if (!task.isMilestone) continue;
       lines.push(
-        `<p>"${esc(task.name)}" is a milestone on ${formatBritishDate(
-          task.end
-        )}.</p>`
+        `<p>"${esc(task.name)}" is a milestone${
+          task.milestoneTime ? ` at ${task.milestoneTime}` : ""
+        } on ${formatBritishDate(task.end)}.</p>`
       );
     }
 
@@ -1415,11 +1986,16 @@
       // from a dropped value.
       // RULING GR5: a cell with a time reads "5 January 2026, 09:00".
       const clock = task.resolved ? task.clock : null;
+      // RULING GR12 (item 194 build 3): a milestone whose sentence names a
+      // time shows that time in both cells, in the GR5 form.
+      const pointTime = task.resolved ? task.milestoneTime : null;
       cells.push(
         !task.resolved
           ? NOT_RESOLVED
           : clock
           ? `${formatBritishDate(clock.startDay)}, ${clock.start}`
+          : pointTime
+          ? `${formatBritishDate(task.start)}, ${pointTime}`
           : formatBritishDate(task.start)
       );
       cells.push(
@@ -1427,6 +2003,8 @@
           ? NOT_RESOLVED
           : clock
           ? `${formatBritishDate(clock.endDay)}, ${clock.end}`
+          : pointTime
+          ? `${formatBritishDate(task.end)}, ${pointTime}`
           : formatBritishDate(task.end)
       );
       cells.push(task.resolved ? task.duration.tableText : NOT_RESOLVED);

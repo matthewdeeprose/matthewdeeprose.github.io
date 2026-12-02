@@ -579,6 +579,9 @@
   max-width: 100%;
 }
 
+/* QZ-21 / QZ-28: the provider's name sits under its "Provider:" label on NARROW screens only (the rule is in the
+   max-width: 25rem block at the end of this sheet); above that width the chip sits beside its label, as before QZ-21. */
+
 /* ---- the step cards: each takes its own height ---- */
 #resume-ai-form .ai-steps {
   list-style: none;
@@ -650,7 +653,10 @@
   white-space: pre;
 }
 
+/* QZ-26: "Model for …:" ends its line, so the model's name starts its own line in every card at every
+   width (a short step name let the quiz card's name sit beside it). Layout only: no text or colour changes. */
 #resume-ai-form .ai-model-lead {
+  display: block;
   font-size: 1rem;
 }
 
@@ -774,6 +780,37 @@
 /* The label inherits a centred alignment from the form; a queue reads from the start edge. */
 #resume-ai-form .ai-queue .mathpix-progress-label {
   text-align: start;
+}
+
+/* LK-2: at narrow widths a row is a no-wrap flex line, so its label, status and clock each shrank to a word wide and the
+   status ran past the card. Stack them instead: the icon beside the label, the status and the clock under it, all
+   starting at the label's edge. Source order is untouched, so the reading order and the hidden separator are too.
+   Scoped to the AI tab's queue; the same row classes elsewhere (Convert tab) are not matched. */
+@media (max-width: 480px) {
+  #resume-ai-form .ai-queue .mathpix-progress-item {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: start;
+    column-gap: 0.75rem;
+    row-gap: 0.125rem;
+  }
+
+  #resume-ai-form .ai-queue .mathpix-progress-icon {
+    grid-column: 1;
+  }
+
+  #resume-ai-form .ai-queue .mathpix-progress-label,
+  #resume-ai-form .ai-queue .mathpix-progress-status,
+  #resume-ai-form .ai-queue .ai-queue-clock {
+    grid-column: 2;
+    min-width: 0;
+    overflow-wrap: anywhere;
+    text-align: start;
+  }
+
+  #resume-ai-form .ai-queue-sublist {
+    margin-inline-start: 0.75rem;
+  }
 }
 
 #resume-ai-form .ai-queue-clock {
@@ -902,4 +939,164 @@
   font-family: inherit;
   font-size: 1rem;
   padding: 0.5rem 0.625rem;
+}
+
+/* ============================================================================
+   QUIZ TAB (QZ-20) — the form is tidied: each box beside its words, the
+   difficulty name bold and its description plain, plain group headings, a
+   short number box. EVERY rule is scoped to #resume-quiz-form, because the
+   form reuses the Context tab's classes and the Context tab must not move.
+   No colour is set here except `transparent` and `inherit`: the theme sheets
+   own every colour, so both themes read from one rule.
+   ============================================================================ */
+
+/* The two groups: a grid at every width (the Context rule switches at 768px).
+   Question types: as many columns as fit, never more than two, one when the
+   form is narrow. Difficulty: one column, three rows. */
+#resume-quiz-form fieldset {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 0.75rem 1.5rem;
+}
+
+#resume-quiz-form #resume-quiz-types {
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, max(14rem, 45%)), 1fr));
+}
+
+/* The group heading is a heading-weight label, not a full-width dark bar. */
+#resume-quiz-form legend {
+  width: auto;
+  margin: 0;
+  padding: 0 0.5rem;
+  background: transparent;
+  color: inherit;
+  border: 0;
+  font-size: 1.125rem;
+  font-weight: 700;
+}
+
+/* The group's error line spans the whole group. */
+#resume-quiz-types-error {
+  grid-column: 1 / -1;
+}
+
+/* Each tick box and radio sits to the left of its words, and the words wrap
+   under their first line. The 36px box keeps a target well past 24px. */
+#resume-quiz-form fieldset .mathpix-context-field {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap; /* the words drop under the box when the card is too narrow for both */
+  align-items: flex-start;
+  gap: 0.25rem 0.75rem;
+  border: 2px solid transparent;
+  border-radius: 4px;
+  padding: 0.25rem 0.5rem;
+}
+
+#resume-quiz-form fieldset .mathpix-context-field input {
+  flex: 0 0 auto;
+  margin: 0;
+}
+
+#resume-quiz-form fieldset .mathpix-context-field label {
+  flex: 1 1 9rem;
+  min-width: 0;
+  padding-top: 0.45rem;
+  overflow-wrap: anywhere;
+}
+
+/* Difficulty: the name is bold, the description plain. */
+#resume-quiz-difficulty .mathpix-context-field label {
+  font-weight: 400;
+}
+
+#resume-quiz-difficulty .quiz-difficulty-name {
+  font-weight: 700;
+}
+
+/* The chosen difficulty shows it by a border on the whole row as well as by
+   the radio's own colour; the border is a shape, so it survives greyscale and
+   a forced-colours palette. */
+#resume-quiz-difficulty .mathpix-context-field:has(input:checked) {
+  border-color: currentColor;
+}
+
+/* Forced colours draw a transparent border in the border colour, so every row
+   would look chosen. Hide the unchosen rows' border and mark the chosen one. */
+@media (forced-colors: active) {
+  #resume-quiz-form fieldset .mathpix-context-field {
+    border-color: Canvas;
+  }
+
+  #resume-quiz-difficulty .mathpix-context-field:has(input:checked) {
+    border-color: Highlight;
+  }
+}
+
+/* Number of questions: a short box with its hint straight under it. */
+#resume-quiz-count {
+  width: 6rem;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+
+#resume-quiz-form > .mathpix-context-field {
+  align-items: flex-start;
+  gap: 0.35rem;
+}
+
+/* The estimate and the Write button read as one group, evenly spaced. */
+#resume-quiz-estimate {
+  margin: 1.25rem 0 0.75rem;
+}
+
+#resume-quiz-write {
+  margin: 0;
+}
+
+/* ============================================================================
+   QZ-21: NARROW SCREENS ONLY — the Resume screen's boxes take narrower side
+   padding, so whole words fit. At a 320px screen (or 400% zoom on 1280px) the
+   AI tab's cards are 142px wide with 108px of words, and 19 words broke mid-word.
+   Condition: a MEDIA query on the viewport, because no ancestor of the Resume
+   panels is a size container and making one could move the layout. 25rem is
+   400px at the default size: 320px takes it, 480px and 1280px do not.
+   Scoped to #mathpix-resume-mode-container, because .mathpix-tab-panel is also
+   used by other MathPix views, which must not move. Placed after the .ai-step
+   rule so the equal-specificity rule below wins by order.
+   ============================================================================ */
+@media (max-width: 25rem) {
+  /* QZ-28 (moved here from the unconditional sheet, Matthew 26 Nov 2026: "only needed to happen on smaller
+     viewports"): the AI tab's provider name sits UNDER its "Provider:" label. The chip stays display: inline, so
+     AV-4's one-inline-run reading is untouched (row av4-1 pins it). tools.html already breaks the line after
+     "Provider:" (the chip is on the next source line); pre-line keeps that one break and collapses the other
+     spaces. The paragraph also OPENS with a newline in the source, which pre-line shows as a blank first line, so
+     the top margin takes one line back. If a formatter ever joins the source lines, row q21-1's narrow arm turns
+     red. The chip's own white-space stays normal (QZ-18 rule), so its name can still wrap. */
+  #resume-ai-form .ai-summary-chips > .ai-summary-provider {
+    white-space: pre-line;
+    margin-block-start: -1lh;
+  }
+
+  #mathpix-resume-mode-container .resume-working-area,
+  #mathpix-resume-mode-container .mathpix-tab-panel,
+  #resume-ai-form .ai-step {
+    padding-inline: 0.5rem;
+  }
+
+  /* The Quiz form's labels drop BELOW their tick box or radio on a narrow screen: beside it they left
+     under 9rem of room and "Introductory:", "Intermediate:" and "Challenging:" broke mid-word. */
+  #resume-quiz-form fieldset .mathpix-context-field label {
+    flex-basis: 100%;
+  }
+
+  /* The two groups' own side padding (24px) left the label 120px, and "Introductory:" in bold is 152px. */
+  #resume-quiz-form fieldset {
+    padding-inline: 0.5rem;
+  }
+
+  /* ...and "Intermediate:" is 157px, so each row gives up half of its own side padding too. */
+  #resume-quiz-form fieldset .mathpix-context-field {
+    padding-inline: 0.25rem;
+  }
 }

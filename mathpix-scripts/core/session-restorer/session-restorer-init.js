@@ -801,6 +801,15 @@
       }
     });
 
+    // FI-29i: another tab writing a session for the same source (storage events
+    // never fire in the writing tab). Bound once per page.
+    if (!this._storageListenerBound) {
+      this._storageListenerBound = true;
+      window.addEventListener("storage", (e) =>
+        this.handleOtherTabSessionWrite(e),
+      );
+    }
+
     logDebug("Event listeners attached");
   };
 

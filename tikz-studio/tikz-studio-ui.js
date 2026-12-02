@@ -115,12 +115,19 @@
     generatePictureUnreadable: "The picture could not be read, so nothing was sent.",
     generateUnavailable: "Draw with AI is not available on this page.",
     generateStale: "Your source has changed since this drawing was made. Using it will replace what is there now.",
+    // FI-28b: Recreate's own words for Change it (mathpix-image-recreate.js TEXT), copied exactly.
+    changeBusy: "Changing the drawing…",
+    changeEmpty: "Say what should change first.",
+    changeFailed: "The drawing could not be changed. The drawing you had is still here.",
     generateNoSummary: "The model gave no description of the drawing.",
     compareYourPicture: "Your picture",
     compareYourDiagram: "Your diagram now",
   });
   /** The one announcement a successful Fix with AI press makes. */
   const fixReadySentence = (changed) => "A fix is ready: " + changed + (changed === 1 ? " line" : " lines") + " changed. It is below the problems.";
+  /** FI-28b: how Recreate frames a change press (mathpix-image-recreate.js), copied exactly: the model's own code, then the one change. */
+  const CHANGE_WORDS_BEFORE_CODE = "This is the TikZ you wrote for this picture:\n\n";
+  const CHANGE_WORDS_BEFORE_CHANGE = "\n\nKeep the drawing as it is and change only this:\n";
   /** A picture sent to the model has its longer side scaled down to this many pixels at most (never scaled up). */
   const MAX_PICTURE_SIDE = 1024;
   const PICTURE_TYPES = Object.freeze(["image/png", "image/jpeg", "image/webp"]);
@@ -164,7 +171,7 @@
     "fix", "fix-status", "fix-result", "fix-heading", "fix-warning", "fix-change", "fix-diff", "fix-attempts", "fix-apply", "fix-discard",
     "generate-prompt", "generate-picture", "generate-picture-zone", "generate-picture-name", "generate-picture-remove", "generate-picture-status", "generate", "generate-status", "generate-result", "generate-stale",
     "compare-left-img", "compare-left-none", "compare-left-caption", "compare-right-img", "compare-right-caption",
-    "generate-summary", "generate-code", "generate-use", "generate-discard", "generate-attempts",
+    "generate-summary", "generate-code", "generate-use", "generate-discard", "generate-change-words", "generate-change", "generate-result-heading", "generate-attempts",
   ];
   const el = {};
   let bound = false;
@@ -232,6 +239,7 @@
     document.addEventListener("paste", onPaste);
     el["generate-use"].addEventListener("click", onGenerateUse);
     el["generate-discard"].addEventListener("click", onGenerateDiscard);
+    el["generate-change"].addEventListener("click", onGenerateChange);
     for (const id of ["alt", "caption", "longdesc", "decorative"]) {
       el[id].addEventListener("input", onFieldInput);
       el[id].addEventListener("change", onFieldInput);
@@ -1373,6 +1381,7 @@
       el[id].setAttribute("alt", "");
     }
     el["generate-summary"].textContent = "";
+    el["generate-change-words"].value = "";
     el["generate-code"].textContent = "";
     el["generate-attempts"].replaceChildren();
     el["generate-status"].hidden = true;
@@ -1464,7 +1473,10 @@
           return generateSay(MESSAGES.generatePictureUnreadable);
         }
       }
-      outcome = await llm.generate({ words, pictureDataUrl: prepared ? prepared.dataUrl : "", trialRender: C.trialRender });
+      // FI-28a: with a picture, the request also asks for the diagram only (the adapter places the sentence; it is never the person's words)
+      // FI-28c: with a picture, the first drawing is also checked once against it (the adapter keeps the first drawing if the check fails).
+      // No onReview: the Studio has no wording for it, so the button keeps its existing "Drawing…" text.
+      outcome = await llm.generate({ words, pictureDataUrl: prepared ? prepared.dataUrl : "", trialRender: C.trialRender, diagramOnly: Boolean(prepared), review: Boolean(prepared) });
     } finally {
       generating = false;
       el.generate.textContent = MESSAGES.generateIdle;
@@ -1483,6 +1495,72 @@
     el["generate-stale"].textContent = MESSAGES.generateStale;
     el["generate-result"].hidden = false;
     generateSay(MESSAGES.generateReady);
+  }
+
+  /**
+   * FI-28b: Change it. The proposed drawing's own code and one sentence go back to the model, framed as Recreate frames them, with the
+   * attached picture if there is one, no review round and no diagram-only sentence. Only a changed drawing replaces the proposal: a
+   * failure or a cancel leaves it exactly as it was. One line is spoken for the press (Recreate's), and focus follows Recreate's:
+   * the proposal's heading on success, the button on a failure or a cancel.
+   */
+  async function onGenerateChange() {
+    const llm = window.TikzStudioLLM;
+    const base = drawing;
+    if (generating || !base) return;
+    const sentence = el["generate-change-words"].value.trim();
+    if (!sentence) {
+      el["generate-change-words"].focus();
+      return generateSay(MESSAGES.changeEmpty);
+    }
+    if (!llm || typeof llm.generate !== "function") return generateSay(MESSAGES.generateUnavailable);
+
+    generating = true;
+    generateSilent = false;
+    el.generate.textContent = MESSAGES.generateBusy;
+    el["generate-change"].setAttribute("aria-busy", "true");
+    generateSay(MESSAGES.changeBusy);
+    const sourceAtStart = el.source.value;
+    let outcome = null;
+    let prepared = null;
+    try {
+      if (picture && !picture.invalid) {
+        try {
+          prepared = await picture.ready;
+        } catch (e) {
+          logWarn("The picture could not be prepared:", e && e.message);
+          return generateSay(MESSAGES.generatePictureUnreadable);
+        }
+      }
+      outcome = await llm.generate({
+        words: CHANGE_WORDS_BEFORE_CODE + base.source + CHANGE_WORDS_BEFORE_CHANGE + sentence,
+        pictureDataUrl: prepared ? prepared.dataUrl : "",
+        trialRender: C.trialRender,
+      });
+    } finally {
+      generating = false;
+      el.generate.textContent = MESSAGES.generateIdle;
+      el["generate-change"].removeAttribute("aria-busy");
+    }
+    if (generateSilent) return;
+    // The proposal was used or discarded while this ran: nothing is put back.
+    if (drawing !== base) return;
+    if (!outcome.ok) {
+      // Recreate's rule: the adapter's own message when it gave one (a cancel always does), otherwise the change-failed line.
+      generateSay(outcome.message || MESSAGES.changeFailed);
+      el["generate-change"].focus();
+      return;
+    }
+    showCompare(outcome, prepared);
+    el["generate-summary"].textContent = outcome.summary || MESSAGES.generateNoSummary;
+    el["generate-code"].textContent = outcome.source;
+    showDrawingAttempts(outcome.attempts || []);
+    drawing = { source: outcome.source, sourceAtStart };
+    el["generate-stale"].hidden = el.source.value === sourceAtStart;
+    el["generate-change-words"].value = "";
+    // The line for the press has been spoken once at the start; it comes down silently, as Recreate's does.
+    el["generate-status"].hidden = true;
+    el["generate-status"].textContent = "";
+    el["generate-result-heading"].focus();
   }
 
   /** Use this drawing: the source is replaced through the browser's own edit command (so Ctrl+Z undoes it), then the normal render runs. */

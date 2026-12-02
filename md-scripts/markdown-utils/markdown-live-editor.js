@@ -347,7 +347,8 @@
           if (window.UniversalNotifications) {
             window.UniversalNotifications.warning(
               `Live highlighting auto-disabled: content exceeds ${this.maxContentLength.toLocaleString()} characters. Reduce content below this limit to re-enable.`,
-              { duration: 8000, dismissible: true }
+              // Stays until dismissed, as the enable-time warning below.
+              { duration: 0 }
             );
           }
 
@@ -985,7 +986,10 @@
             `Cannot enable live highlighting: content is ${contentLength.toLocaleString()} characters (limit: ${this.maxContentLength.toLocaleString()}). Please reduce content by ${(
               contentLength - this.maxContentLength
             ).toLocaleString()} characters.`,
-            { duration: 8000, dismissible: true }
+            // Stays until dismissed: a warning a person has to read must not
+            // vanish (AGENTS.md § Notifications & Modals). Only duration 0
+            // shows the close button.
+            { duration: 0 }
           );
         }
 

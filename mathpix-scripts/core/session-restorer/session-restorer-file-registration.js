@@ -117,6 +117,10 @@
   proto.cleanup = function () {
     logDebug("Cleaning up session restorer resources");
 
+    // QZ-33a: save typing still waiting on the autosave delay before the
+    // session is dropped below (startNewSession reaches here).
+    this.flushPendingAutoSave?.();
+
     // Unsubscribe from MathJax recovery events
     if (this.mathJaxRecoveryUnsubscribe) {
       this.mathJaxRecoveryUnsubscribe();

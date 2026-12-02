@@ -2661,7 +2661,10 @@ window.ChartControls = (function () {
   }
 
   /**
-   * Announce message to screen readers
+   * Announce message to screen readers.
+   * Goes through the shared announcer (a live region present since page load),
+   * resolved at call time. A region created milliseconds before its text is not
+   * spoken, which is what silenced the first "Chart code copied" press.
    * @param {string} message - Message to announce
    */
   function announceToScreenReader(message) {
@@ -2671,7 +2674,21 @@ window.ChartControls = (function () {
       `Announcing to screen reader: ${message}`
     );
 
-    // Find or create screen reader announcer
+    const sharedAnnouncer = window.accessibilityHelpers;
+    if (sharedAnnouncer && typeof sharedAnnouncer.announce === "function") {
+      sharedAnnouncer.announce(message);
+      return;
+    }
+
+    // Fallback only where the shared announcer is missing
+    ensureFallbackAnnouncer().textContent = message;
+  }
+
+  /**
+   * Find or create the fallback live region (used only without the shared announcer).
+   * @returns {HTMLElement} the fallback announcer element
+   */
+  function ensureFallbackAnnouncer() {
     let announcer = document.getElementById("chart-sr-announcer");
 
     if (!announcer) {
@@ -2704,8 +2721,21 @@ window.ChartControls = (function () {
       }
     }
 
-    // Set the message to be announced
-    announcer.textContent = message;
+    return announcer;
+  }
+
+  /**
+   * Make the fallback region exist from load, and only where the shared
+   * announcer is missing, so it is never created at the moment of a message.
+   */
+  function prepareFallbackAnnouncer() {
+    if (!window.accessibilityHelpers) ensureFallbackAnnouncer();
+  }
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", prepareFallbackAnnouncer);
+  } else {
+    prepareFallbackAnnouncer();
   }
 
   /**

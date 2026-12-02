@@ -75,6 +75,13 @@ const FEATURE_CSS = {
   universalModal: ["components/universal-modal.css"],
   universalToggletip: ["components/universal-toggletip.css"],
   liteYoutube: ["components/lite-yt-embed.css"],
+  // Set per document by core/builder.js when the content holds a shown page number (register 65), never by default.
+  pageFurniture: ["features/page-furniture.css"],
+  // Same, for a shown marks element (register 65, RA-175): its own file, so a page-number-only export's style block does not change.
+  pageMarks: ["features/page-furniture-marks.css"],
+  // Register 65 (RA-178, the owner's ruling of 29 November 2026, look B): the line down the start edge of an answer run. Set per document by
+  // core/builder.js when the content holds a data-answer-run wrapper, so an export with no run keeps the CSS it always had.
+  answerRun: ["features/answer-run.css"],
 };
 
 // The set of every CSS key that is gated behind some feature flag. A key in this

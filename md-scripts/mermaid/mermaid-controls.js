@@ -2304,7 +2304,7 @@ window.MermaidControls = (function () {
         (originalWidth && originalHeight ? originalWidth / originalHeight : 1);
 
       // Validate input parameters
-      if (isNaN(widthPercent) || widthPercent < 0 || widthPercent > 200) {
+      if (widthPercent === null || isNaN(widthPercent) || widthPercent < 0 || widthPercent > 200) {
         Logger.warn(
           `Invalid width percentage for ${diagramId}: ${widthPercent}%. Using default.`
         );

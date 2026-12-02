@@ -268,6 +268,10 @@
    */
   const DEPLOYMENT_NODE_HAS_NO_KIND = null;
 
+  // The delivery's own diagram-type string for a deployment diagram: the
+  // disclosure sentence says "deployment node" where the diagram does (C4P9).
+  const DEPLOYMENT_DIAGRAM_TYPE = "C4Deployment";
+
   /**
    * The TEN BASE shape kinds and their English words - rule C4, as amended by
    * ruling CR6.
@@ -528,7 +532,8 @@
    * THE DELIVERY, never on the source: a capital `Global` and an element aliased
    * `global` never produce this entry, so they are not this case (ruling C4B3).
    *
-   * ONE FUNCTION, ONE TEST - `measure` asks it and nothing else does.
+   * This is the GLOBAL_ALIAS half of the blank-picture test; `findBlankPicture`
+   * below is the one function `measure` asks, and it calls this.
    *
    * @param {Array} boundaries - The delivered boundaries
    * @returns {boolean} Whether a boundary aliased `global` is re-parented
@@ -541,6 +546,273 @@
         typeof b.parentBoundary === "string" &&
         b.parentBoundary !== ""
     );
+  }
+
+  /** Why a picture is blank: the two causes C14 names. */
+  const BLANK_CAUSE = Object.freeze({
+    GLOBAL_ALIAS: "global-alias",
+    REUSED_ALIAS: "reused-alias",
+  });
+
+  /**
+   * Does a boundary sit on a parent cycle? Walks `parentBoundary` links and asks
+   * whether the walk comes back to the boundary it began at. Bounded by the
+   * boundary count, so a malformed delivery cannot loop.
+   *
+   * @param {Object} start - A delivered boundary
+   * @param {Map<string, Object>} byAlias - Boundaries keyed by alias
+   * @returns {boolean} Whether the walk returns to `start`
+   */
+  function isOnParentCycle(start, byAlias) {
+    let current = start;
+    for (let step = 0; step <= byAlias.size; step++) {
+      current = byAlias.get(current.parentBoundary);
+      if (!current) return false;
+      if (current.alias === start.alias) return true;
+    }
+    return false;
+  }
+
+  /**
+   * Does this diagram draw nothing, and why? - rule C14, item 195 build 1 and
+   * part 2 (21 and 29 November 2026).
+   *
+   * ONE FUNCTION, ONE TEST - `measure` asks it and nothing else does. Two causes
+   * share it, both read from the delivery alone:
+   *
+   * 1. GLOBAL_ALIAS (build 1): a boundary aliased `global` re-parented the root.
+   * 2. REUSED_ALIAS (part 2, CD-100b X-C2): a boundary reused the alias of a
+   *    boundary that holds it, so its entry's `parentBoundary` points back up the
+   *    chain and the entry is no longer reachable from the root. Mermaid's renderer
+   *    starts at the boundaries whose parent is `""` and follows `parentBoundary`
+   *    links downward; this walks the same links. Measured on 27 sources
+   *    (docs/mermaid-item-195-part-2-2026-11-29.md): "nothing" 14 of 14.
+   *
+   * "Draws nothing" means that something was WRITTEN (a shape or an author
+   * boundary) and NOTHING of it is reachable. A diagram with nothing written is
+   * CR9's zero-element form, not this. A diagram where only SOME of it is
+   * reachable draws part: it is not blank, and `drawnPicture` (item 195 part 3,
+   * C4P4) counts only what it draws.
+   *
+   * @param {Array} boundaries - The delivered boundaries
+   * @param {Array} shapes - The delivered shapes
+   * @returns {Object|null} `{ cause, alias }` when blank (`alias` only for
+   *   REUSED_ALIAS), otherwise null
+   */
+  function findBlankPicture(boundaries, shapes) {
+    if (drawsNothingBecauseOfGlobalAlias(boundaries)) {
+      return { cause: BLANK_CAUSE.GLOBAL_ALIAS, alias: SYNTHETIC_ROOT_ALIAS };
+    }
+
+    const author = boundaries.filter((b) => b && b.alias !== SYNTHETIC_ROOT_ALIAS);
+    if (author.length + shapes.length === 0) return null;
+
+    const reachable = reachableAliases(boundaries);
+    if (!reachable) return null;
+
+    const somethingDrawn =
+      author.some((b) => reachable.has(b.alias)) ||
+      shapes.some((s) => reachable.has(s.parentBoundary));
+    if (somethingDrawn) return null;
+
+    // Name the first-declared boundary on a parent cycle: it is the boundary
+    // whose alias a later boundary reused. Fall back to the first boundary.
+    const named = reusedBoundaryOf(author) || author[0];
+    if (!named) return null;
+    return { cause: BLANK_CAUSE.REUSED_ALIAS, alias: named.alias };
+  }
+
+  /**
+   * Which boundary aliases does the picture reach? - the walk `findBlankPicture`
+   * was built on (part 2), now ONE function so the blank test and the counts
+   * of part 3 (C4P4, item 195, 29 November 2026) read the same set.
+   *
+   * Mermaid's renderer starts at the boundaries whose parent is the empty string
+   * and follows `parentBoundary` links downward. A shape is drawn when its own
+   * parent is in the returned set.
+   *
+   * @param {Array} boundaries - The delivered boundaries
+   * @returns {Set<string>|null} The reachable aliases (the root's included), or
+   *   null when no root entry draws, which is not the delivery the walk was
+   *   measured on
+   */
+  function reachableAliases(boundaries) {
+    // The root draws only when its own parent is the empty string.
+    const rootDrawn = boundaries.some(
+      (b) => b && b.alias === SYNTHETIC_ROOT_ALIAS && b.parentBoundary === ""
+    );
+    if (!rootDrawn) return null;
+
+    const author = boundaries.filter((b) => b && b.alias !== SYNTHETIC_ROOT_ALIAS);
+    const reachable = new Set([SYNTHETIC_ROOT_ALIAS]);
+    let grew = true;
+    while (grew) {
+      grew = false;
+      for (const b of author) {
+        if (reachable.has(b.alias) || !reachable.has(b.parentBoundary)) continue;
+        reachable.add(b.alias);
+        grew = true;
+      }
+    }
+    return reachable;
+  }
+
+  /**
+   * The first-declared boundary on a parent cycle: the boundary whose alias a
+   * later boundary reused (C4P1's ALIAS, chosen the same way in part 3).
+   *
+   * @param {Array} author - The delivered boundaries, root excluded
+   * @returns {Object|undefined} The boundary, or undefined when none is on a cycle
+   */
+  function reusedBoundaryOf(author) {
+    const byAlias = new Map(author.map((b) => [b.alias, b]));
+    return author.find((b) => isOnParentCycle(b, byAlias));
+  }
+
+  /**
+   * What the picture draws, and what it leaves out - rulings C4P4 and C4P5
+   * (item 195 part 3, CD-102h finding 1).
+   *
+   * WHERE THE PICTURE DRAWS PART, the counts, the family sentence and the
+   * element list read only what the walk reaches; this is the one place that
+   * set is made. A picture that draws everything returns null, and so does a
+   * delivery with no root entry (the walk does not apply to it). A blank
+   * picture never comes here: `measure` asks `findBlankPicture` first.
+   *
+   * @param {Array} boundaries - The delivered boundaries
+   * @param {Array} shapes - The delivered shapes
+   * @returns {Object|null} `{ shapes, boundaries, omittedShapes,
+   *   omittedBoundaries, alias }` where something written is not drawn,
+   *   otherwise null. `alias` is undefined when no boundary can be named, and
+   *   then no disclosure sentence is built.
+   */
+  function drawnPicture(boundaries, shapes) {
+    const reachable = reachableAliases(boundaries);
+    if (!reachable) return null;
+
+    const author = boundaries.filter((b) => b && b.alias !== SYNTHETIC_ROOT_ALIAS);
+    const drawnShapes = shapes.filter((s) => reachable.has(s.parentBoundary));
+    const drawnAuthor = author.filter((b) => reachable.has(b.alias));
+    const omittedShapes = shapes.length - drawnShapes.length;
+    const omittedBoundaries = author.length - drawnAuthor.length;
+    if (omittedShapes === 0 && omittedBoundaries === 0) return null;
+
+    const named =
+      reusedBoundaryOf(author) || author.find((b) => !reachable.has(b.alias));
+    return {
+      shapes: drawnShapes,
+      boundaries: boundaries.filter(
+        (b) => b && (b.alias === SYNTHETIC_ROOT_ALIAS || reachable.has(b.alias))
+      ),
+      omittedShapes,
+      omittedBoundaries,
+      alias: named ? named.alias : undefined,
+    };
+  }
+
+  /**
+   * The disclosure sentence of C4P5, as replaced by C4P8 and C4P9 (item 195
+   * part 4, 29 November 2026): what is written in the code and not drawn, said
+   * once, after the overview's counts.
+   *
+   *   an element left out   One element written in the code is not drawn in the picture: REASON.
+   *                         Three elements written in the code are not drawn in the picture: REASON.
+   *   boundaries only       Some boundaries written in the code are not drawn in the picture: REASON.
+   *
+   * THE SENTENCE GIVES NO BOUNDARY NUMBER (C4P8, CD-102 fourth c4 review V-1).
+   * Mermaid keeps ONE entry per alias, so the delivery cannot count the boundary
+   * lines the code writes: where an alias is reused (a grandparent's, say) the
+   * delivery holds fewer boundary entries than the code has boundary lines, and a
+   * count of them said "two" where the code writes three. The element count is
+   * exact, because every shape keeps its own entry.
+   *
+   * REASON reads with the diagram's own word (C4P9, V-4): in a deployment
+   * diagram, "a deployment node reuses the alias "e" of the deployment node that
+   * holds it". The boundaries-only subject keeps the ruling's word "boundaries";
+   * no measured source is a deployment diagram that leaves out nodes only.
+   *
+   * @param {Object} facts - From `measure`
+   * @returns {string} The sentence, or "" where nothing is left out
+   */
+  function buildOmittedSentence(facts) {
+    const left = facts.omitted;
+    if (!left || left.alias === undefined) return "";
+    if (left.shapes === 0 && left.boundaries === 0) return "";
+
+    const holder =
+      facts.diagramType === DEPLOYMENT_DIAGRAM_TYPE ? "deployment node" : "boundary";
+    const reason = `a ${holder} reuses the alias "${escapeText(left.alias)}" of the ${holder} that holds it`;
+
+    if (left.shapes === 0) {
+      return `Some boundaries written in the code are not drawn in the picture: ${reason}.`;
+    }
+
+    const count = narrationCount(left.shapes);
+    const subject = `${count.charAt(0).toUpperCase()}${count.slice(1)} element${left.shapes === 1 ? "" : "s"}`;
+    const verb = left.shapes === 1 ? "is" : "are";
+    return `${subject} written in the code ${verb} not drawn in the picture: ${reason}.`;
+  }
+
+  /**
+   * What the picture draws where it draws a boundary and no element - C4P10
+   * (item 195 part 4, CD-102 fourth c4 review V-2).
+   *
+   *   The picture draws one boundary, "Alpha", with nothing in it.
+   *   The picture draws two boundaries, "A" and "B", with nothing in them.
+   *
+   * The short tier already reads CR9's "no elements" and is left as it is. A
+   * blank picture never comes here: it draws no boundary.
+   *
+   * @param {Object} facts - From `measure`
+   * @returns {string} The sentence, or "" where an element is drawn or no boundary is
+   */
+  function buildDrawnEmptySentence(facts) {
+    if (facts.blank || facts.N !== 0) return "";
+
+    const drawn = facts.boundaries.filter(
+      (b) => b && b.alias !== SYNTHETIC_ROOT_ALIAS
+    );
+    if (drawn.length === 0) return "";
+
+    const names = drawn.map(boundaryName);
+    const list =
+      names.length === 1
+        ? names[0]
+        : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
+    const one = drawn.length === 1;
+    return `The picture draws ${narrationCount(drawn.length)} ${
+      one ? "boundary" : "boundaries"
+    }, ${list}, with nothing in ${one ? "it" : "them"}.`;
+  }
+
+  /**
+   * The reason a blank picture gives, as a clause the short tier hangs after
+   * "draws nothing:". The alias passes through the caller's escaper because only
+   * the global alias is a constant.
+   *
+   * @param {Object} blank - The result of findBlankPicture
+   * @param {Function} escape - The tier's escaper
+   * @returns {string} The clause, with no capital and no final stop
+   */
+  function blankShortReason(blank, escape) {
+    if (blank.cause === BLANK_CAUSE.GLOBAL_ALIAS) {
+      return `a boundary uses the alias "${SYNTHETIC_ROOT_ALIAS}", which Mermaid keeps for its own outer boundary`;
+    }
+    return `a boundary reuses the alias "${escape(blank.alias)}" of the boundary that holds it`;
+  }
+
+  /**
+   * The reason sentence of the detailed tier. C4P2 (CD-100b X-C1): "no element",
+   * because a title is still drawn.
+   *
+   * @param {Object} blank - The result of findBlankPicture
+   * @returns {string} The sentence, capitalised, with its final stop
+   */
+  function blankDetailedReason(blank) {
+    if (blank.cause === BLANK_CAUSE.GLOBAL_ALIAS) {
+      return `A boundary uses the alias "${SYNTHETIC_ROOT_ALIAS}", which Mermaid keeps for its own outer boundary, so no element written in the code is drawn in the picture.`;
+    }
+    return `A boundary reuses the alias "${escapeText(blank.alias)}" of the boundary that holds it, so no element written in the code is drawn in the picture.`;
   }
 
   // ---------------------------------------------------------------------
@@ -564,11 +836,24 @@
    * @returns {Object} The measured facts
    */
   function measure(diagram) {
-    const shapes = Array.isArray(diagram.shapes) ? diagram.shapes : [];
-    const boundaries = Array.isArray(diagram.boundaries)
+    const allShapes = Array.isArray(diagram.shapes) ? diagram.shapes : [];
+    const allBoundaries = Array.isArray(diagram.boundaries)
       ? diagram.boundaries
       : [];
     const rels = Array.isArray(diagram.rels) ? diagram.rels : [];
+
+    // C14: the picture is blank, whatever else was delivered.
+    const blank = findBlankPicture(allBoundaries, allShapes);
+
+    // C4P4 (item 195 part 3): where the picture draws only PART, every count and
+    // list below reads what it draws. A blank picture and a full one read the
+    // delivery whole. Relationship ends are looked up in the whole delivery
+    // (`allShapes`, `allBoundaries`), and a relationship that ends in an element
+    // the picture does not draw is Mermaid's own render error (C4P6), left as it
+    // was.
+    const partial = blank ? null : drawnPicture(allBoundaries, allShapes);
+    const shapes = partial ? partial.shapes : allShapes;
+    const boundaries = partial ? partial.boundaries : allBoundaries;
 
     // C2's exclusion, by the named alias and never by a literal at a use site.
     const authorBoundaries = boundaries.filter(
@@ -625,6 +910,8 @@
       title: typeof diagram.title === "string" ? diagram.title : "",
       shapes,
       boundaries,
+      allShapes,
+      allBoundaries,
       rels,
       N: shapes.length,
       B: authorBoundaries.length,
@@ -634,8 +921,15 @@
       others: authorBoundaries.length - deploymentNodes.length,
       families,
       sharedLabels,
-      // C14: the picture is blank, whatever else was delivered.
-      blank: drawsNothingBecauseOfGlobalAlias(boundaries),
+      blank,
+      // C4P5: what is written and not drawn, or null.
+      omitted: partial
+        ? {
+            shapes: partial.omittedShapes,
+            boundaries: partial.omittedBoundaries,
+            alias: partial.alias,
+          }
+        : null,
     };
   }
 
@@ -716,7 +1010,7 @@
     // C14 (ruling C4B2): a picture that draws nothing says so, and why. The
     // title clause above has already placed the title after "diagram".
     if (facts.blank) {
-      return `${sentence} that draws nothing: a boundary uses the alias "${SYNTHETIC_ROOT_ALIAS}", which Mermaid keeps for its own outer boundary.`;
+      return `${sentence} that draws nothing: ${blankShortReason(facts.blank, escape)}.`;
     }
 
     if (facts.N === 0) {
@@ -830,7 +1124,13 @@
    * @returns {string} The sentence for the Overview paragraph
    */
   function buildOverviewSentence(facts) {
-    return buildShortText(facts, escapeText);
+    // C4P10: where the picture draws a boundary and no element, it says so
+    // after the counts. C4P5: where it draws only part, ONE sentence then says
+    // what is written and not drawn. The short tier gets neither.
+    const drawnEmpty = buildDrawnEmptySentence(facts);
+    const omitted = buildOmittedSentence(facts);
+    const sentence = buildShortText(facts, escapeText);
+    return [sentence, drawnEmpty, omitted].filter(Boolean).join(" ");
   }
 
   // ---------------------------------------------------------------------
@@ -940,10 +1240,17 @@
    * one of which is ever non-null, so this file reads two fields and never has
    * to know which sort it is holding.
    *
+   * C4P11 (item 195 part 4, V-3): a drawn boundary with NOTHING drawn inside it
+   * (the rest of its contents is not reached) ends instead at ", with nothing
+   * drawn inside." and takes no list.
+   *
    * @param {Object} boundary - A delivered boundary
-   * @returns {string} The line, ending at the colon
+   * @param {boolean} [nothingInside] - True where nothing is drawn inside it
+   * @returns {string} The line, ending at the colon (or at the full stop of C4P11)
    */
-  function renderBoundary(boundary) {
+  function renderBoundary(boundary, nothingInside = false) {
+    const ending = nothingInside ? ", with nothing drawn inside." : " containing:";
+
     // A deployment node is the one boundary sort with no kind and a technology.
     if (boundary.kind === null) {
       let line = `${boundaryName(boundary)}, a deployment node`;
@@ -955,7 +1262,7 @@
       // separately and the canvas draws separately, so quoting the whole
       // `TECHN (DESCR)` run would read as one field and undo that.
       if (has(boundary.descr)) line += ` (${escapeText(boundary.descr)})`;
-      return `${line} containing:`;
+      return `${line}${ending}`;
     }
 
     // CR8: the three upper-case tokens read as words; ANY other non-empty
@@ -964,7 +1271,7 @@
       BOUNDARY_KIND_WORD[boundary.kind] ||
       `boundary of kind "${escapeText(boundary.kind)}"`;
     // CR7: the article agrees with the word that follows it.
-    return `${boundaryName(boundary)}, ${article(phrase)} ${phrase} containing:`;
+    return `${boundaryName(boundary)}, ${article(phrase)} ${phrase}${ending}`;
   }
 
   /**
@@ -1042,8 +1349,14 @@
         lines.push(`<li>${renderShape(item.shape, subjects)}</li>`);
         return;
       }
+      const inside = renderLevel(facts, positions, item.boundary.alias, subjects);
+      // C4P11: nothing drawn inside, so no empty list under the line.
+      if (inside.length === 0) {
+        lines.push(`<li>${renderBoundary(item.boundary, true)}</li>`);
+        return;
+      }
       lines.push(`<li>${renderBoundary(item.boundary)}<ul>`);
-      lines.push(...renderLevel(facts, positions, item.boundary.alias, subjects));
+      lines.push(...inside);
       lines.push("</ul></li>");
     });
     return lines;
@@ -1176,12 +1489,12 @@
    */
   function makeSubjects(facts) {
     const shapeByAlias = new Map();
-    facts.shapes.forEach((s) => {
+    facts.allShapes.forEach((s) => {
       if (s && typeof s.alias === "string") shapeByAlias.set(s.alias, s);
     });
 
     const boundaryByAlias = new Map();
-    facts.boundaries.forEach((b) => {
+    facts.allBoundaries.forEach((b) => {
       if (!b || typeof b.alias !== "string") return;
       if (b.alias === SYNTHETIC_ROOT_ALIAS) return;
       boundaryByAlias.set(b.alias, b);
@@ -1356,7 +1669,7 @@
         );
       }
       const titled = has(facts.title) ? ` titled "${escapeText(facts.title)}"` : "";
-      return `<h4>Overview</h4>\n<p>This C4 ${kindWord} diagram${titled} draws nothing. A boundary uses the alias "${SYNTHETIC_ROOT_ALIAS}", which Mermaid keeps for its own outer boundary, so nothing written in the code is drawn in the picture.</p>`;
+      return `<h4>Overview</h4>\n<p>This C4 ${kindWord} diagram${titled} draws nothing. ${blankDetailedReason(facts.blank)}</p>`;
     }
 
     const parts = ["<h4>Overview</h4>", `<p>${buildOverviewSentence(facts)}</p>`];

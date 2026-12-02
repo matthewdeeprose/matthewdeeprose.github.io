@@ -17,6 +17,33 @@
     window._SRShared;
   const proto = MathPixSessionRestorer.prototype;
 
+  // FI-29p: each Undo or Redo step says how many are left on that side, so two
+  // presses in a row never carry the same line (the shared announcer drops an
+  // identical line inside its 5,000 ms repeat window).
+  const HISTORY_STEP_LINES = Object.freeze({
+    UNDONE: Object.freeze({
+      done: "Change undone.",
+      more: "more can be undone.",
+      none: "Nothing more to undo.",
+    }),
+    REDONE: Object.freeze({
+      done: "Change redone.",
+      more: "more can be redone.",
+      none: "Nothing more to redo.",
+    }),
+  });
+
+  /**
+   * The spoken line for one history step.
+   * @param {{done: string, more: string, none: string}} lines - One side's wording
+   * @param {number} remaining - Steps left on that side AFTER the step
+   * @returns {string}
+   */
+  const historyStepLine = (lines, remaining) =>
+    remaining > 0
+      ? `${lines.done} ${remaining} ${lines.more}`
+      : `${lines.done} ${lines.none}`;
+
   // ==========================================================================
   // PHASE 8.3.4: CONFIDENCE HIGHLIGHTING
   // ==========================================================================
@@ -938,13 +965,53 @@
   proto.scheduleAutoSave = function (content) {
     clearTimeout(this.autoSaveTimer);
 
-    this.autoSaveTimer = setTimeout(() => {
+    // QZ-33a: remember what is waiting and which timer holds it, so a replace
+    // can save it to this document first (flushPendingAutoSave).
+    const timer = setTimeout(() => {
+      this._pendingAutoSave = null;
       this.saveContentToStorage(content);
       // Refresh the convert-size indicator on the same debounce. Fire-and-
       // forget: the orchestrator is async and catches its own errors, so it
       // never blocks or breaks the synchronous save above.
       this._refreshConvertSizeIndicator?.();
     }, 1000); // 1 second debounce
+
+    this.autoSaveTimer = timer;
+    this._pendingAutoSave = { timer, content };
+  };
+
+  /**
+   * QZ-33a: save any typing still waiting on the autosave delay to the document
+   * that is open NOW, and stop both editor timers, so nothing fires after the
+   * session is replaced. Without it the one-second timer fired against the NEW
+   * session: the second document showed the first one's text and its local
+   * copy was overwritten (QZ-32-3, measured). Called before anything replaces
+   * the open session (restoreSession, cleanup). Nothing waiting: nothing is
+   * written. A save that throws is logged and never blocks the replace.
+   * @returns {boolean} true when a waiting save was written
+   * @private
+   */
+  proto.flushPendingAutoSave = function () {
+    const pending = this._pendingAutoSave;
+    // Only a save still held by the live timer is waiting; one cancelled by
+    // clearSession, cleanup or a Clear Local Saves null the timer and is not.
+    const isWaiting =
+      !!pending && pending.timer === this.autoSaveTimer && !!this.restoredSession;
+
+    clearTimeout(this.autoSaveTimer);
+    this.autoSaveTimer = null;
+    clearTimeout(this.previewDebounce); // its callback writes currentMMD too
+    this._pendingAutoSave = null;
+
+    if (!isWaiting) return false;
+
+    try {
+      this.saveContentToStorage(pending.content);
+      return true;
+    } catch (error) {
+      logWarn("Could not save pending typing before the replace:", error);
+      return false;
+    }
   };
 
   /**
@@ -963,6 +1030,156 @@
     } catch (error) {
       logWarn("Registry snapshot failed; saving without it:", error);
       return undefined;
+    }
+  };
+
+  /**
+   * QZ-33b: the practice quiz for the session store, wrapped as the ZIP's
+   * data/quiz.json is ({ format, savedAt, quiz }) so one shape is read in both
+   * places, or undefined when the open document has none. A refused quiz the
+   * store keeps (QZ-31) is written back untouched through the same call. A
+   * store that throws is logged and dropped: a lost quiz must never lose the
+   * document save.
+   * @returns {Object|undefined}
+   * @private
+   */
+  proto._quizForStore = function () {
+    try {
+      const store = window.MathPixQuizStore;
+      if (!store || typeof store.quizForSession !== "function") return undefined;
+      const quiz = store.quizForSession();
+      if (!quiz) return undefined;
+      return { format: store.SAVED_FORMAT, savedAt: new Date().toISOString(), quiz };
+    } catch (error) {
+      logWarn("Quiz for the session store failed; saving without it:", error);
+      return undefined;
+    }
+  };
+
+  /**
+   * QZ-33c: true when the person deleted the open document's quiz and holds no
+   * other, so the record must carry the `quizDeleted` mark. Never throws.
+   * @returns {boolean}
+   * @private
+   */
+  proto._quizDeletedForStore = function () {
+    try {
+      const store = window.MathPixQuizStore;
+      if (!store || typeof store.wasDeleted !== "function") return false;
+      return store.wasDeleted() === true;
+    } catch (error) {
+      logWarn("Quiz deletion mark failed; saving without it:", error);
+      return false;
+    }
+  };
+
+  /**
+   * QZ-33b: write the quiz into the open document's local session record when
+   * the person changes or deletes it. Narrow on purpose: it reads the record,
+   * sets or removes only the `quiz` field and the time, and writes it back, so
+   * the text, history and picture snapshot are exactly as the last save left
+   * them. No record yet means nothing to add to. A full-storage failure goes
+   * through the one storage-full helper (QF-1), which says nothing new.
+   * @returns {boolean} true when the record was written
+   */
+  proto.saveQuizToStorage = function () {
+    try {
+      const session = this.restoredSession;
+      if (!session) return false;
+      const storageKey =
+        session.storageKey ||
+        (session.sessionKey ? `mathpix-resume-session-${session.sessionKey}` : null);
+      if (!storageKey) return false;
+
+      const raw = localStorage.getItem(storageKey);
+      if (!raw) return false;
+      const record = JSON.parse(raw);
+
+      const quiz = this._quizForStore();
+      if (quiz) record.quiz = quiz;
+      else delete record.quiz;
+      // QZ-33c: a deletion is remembered beside where the quiz would be; any
+      // held quiz (or none ever deleted) leaves the field out.
+      if (!quiz && this._quizDeletedForStore()) record.quizDeleted = true;
+      else delete record.quizDeleted;
+      record.lastModified = Date.now();
+
+      localStorage.setItem(storageKey, JSON.stringify(record));
+      if (typeof this._noteSessionStoreWrite === "function") {
+        this._noteSessionStoreWrite();
+      }
+      return true;
+    } catch (error) {
+      logWarn("Could not save the practice quiz in the browser:", error);
+      if (typeof this._noteSessionStoreWrite === "function") {
+        this._noteSessionStoreWrite(error);
+      }
+      return false;
+    }
+  };
+
+  /**
+   * NS-1: the notes for the session store, wrapped as the ZIP's
+   * metadata/notes.json is ({ format, savedAt, notes }) so one shape is read in
+   * both places, or undefined when the open document has never held any (a
+   * no-notes document writes the same keys it always did). A held list that has
+   * since been replaced to nothing IS written (an empty array), so a reopen
+   * does not bring the ZIP's older notes back. A store that throws is logged and
+   * dropped: a lost note must never lose the document save.
+   * @returns {Object|undefined}
+   * @private
+   */
+  proto._notesForStore = function () {
+    try {
+      const store = window.MathPixNotesStore;
+      if (!store || typeof store.notesForSession !== "function") return undefined;
+      const notes = store.notesForSession();
+      if (!Array.isArray(notes)) return undefined;
+      return { format: store.SAVED_FORMAT, savedAt: new Date().toISOString(), notes };
+    } catch (error) {
+      logWarn("Notes for the session store failed; saving without them:", error);
+      return undefined;
+    }
+  };
+
+  /**
+   * NS-1: write the notes into the open document's local session record when
+   * the person dismisses or puts one back (or a correction records its notes).
+   * Narrow on purpose, like saveQuizToStorage: it reads the record, sets or
+   * removes only the `notes` field and the time, and writes it back, so the
+   * text, history and picture snapshot are exactly as the last save left them.
+   * No record yet means nothing to add to (the next text save carries them).
+   * @returns {boolean} true when the record was written
+   */
+  proto.saveNotesToStorage = function () {
+    try {
+      const session = this.restoredSession;
+      if (!session) return false;
+      const storageKey =
+        session.storageKey ||
+        (session.sessionKey ? `mathpix-resume-session-${session.sessionKey}` : null);
+      if (!storageKey) return false;
+
+      const raw = localStorage.getItem(storageKey);
+      if (!raw) return false;
+      const record = JSON.parse(raw);
+
+      const notes = this._notesForStore();
+      if (notes) record.notes = notes;
+      else delete record.notes;
+      record.lastModified = Date.now();
+
+      localStorage.setItem(storageKey, JSON.stringify(record));
+      if (typeof this._noteSessionStoreWrite === "function") {
+        this._noteSessionStoreWrite();
+      }
+      return true;
+    } catch (error) {
+      logWarn("Could not save the notes in the browser:", error);
+      if (typeof this._noteSessionStoreWrite === "function") {
+        this._noteSessionStoreWrite(error);
+      }
+      return false;
     }
   };
 
@@ -1035,12 +1252,13 @@
     this.updateSessionStatus("saving");
 
     try {
-      // Push to undo stack before saving
-      if (
-        this.restoredSession?.currentMMD &&
-        this.restoredSession.currentMMD !== content
-      ) {
-        this.pushToUndoStack(this.restoredSession.currentMMD);
+      // Push to undo stack before saving. FI-29h: for a typed edit the 300 ms
+      // preview write has already moved currentMMD to the typed text, so the
+      // pre-edit level is the one handleMmdInput recorded at the first key.
+      const preEdit = this._typingBaseMMD ?? this.restoredSession?.currentMMD;
+      this._typingBaseMMD = undefined;
+      if (preEdit && preEdit !== content) {
+        this.pushToUndoStack(preEdit);
       }
 
       // Update current content
@@ -1105,6 +1323,29 @@
             : undefined;
         if (registrySnapshot) sessionData.registrySnapshot = registrySnapshot;
 
+        // QZ-33b: the practice quiz rides the same record, so a text save does
+        // not drop it. Omitted when there is none: a no-quiz session writes the
+        // same keys it always did.
+        const quizRecord =
+          typeof this._quizForStore === "function"
+            ? this._quizForStore()
+            : undefined;
+        if (quizRecord) sessionData.quiz = quizRecord;
+        // QZ-33c: and a remembered deletion, so a text save keeps the mark.
+        else if (
+          typeof this._quizDeletedForStore === "function" &&
+          this._quizDeletedForStore()
+        )
+          sessionData.quizDeleted = true;
+
+        // NS-1: the notes ride the same record, so a text save does not drop
+        // them. Omitted when this document has never held any.
+        const notesRecord =
+          typeof this._notesForStore === "function"
+            ? this._notesForStore()
+            : undefined;
+        if (notesRecord) sessionData.notes = notesRecord;
+
         localStorage.setItem(storageKey, JSON.stringify(sessionData));
         // Guarded: some harnesses call this method on a stub without the helper
         if (typeof this._noteSessionStoreWrite === "function") {
@@ -1165,6 +1406,12 @@
    */
   proto._afterHistoryStep = function () {
     clearTimeout(this.autoSaveTimer);
+    this._pendingAutoSave = null; // cancelled, not waiting (QZ-33a)
+    // FI-29h: a step ends any typing burst, so its pre-edit level and its
+    // 300 ms preview write must not land on top of the step.
+    clearTimeout(this.previewDebounce);
+    this._typingBaseMMD = undefined;
+    this._syncPersistenceCurrent();
     /*FI9E_RECONCILE_BODY*/ this._reconcileSwapLedger?.();
     if (this.restoredSession?.currentMMD) {
       this.scheduleAutoSave(this.restoredSession.currentMMD);
@@ -1178,19 +1425,9 @@
   proto.undoEdit = function () {
     logDebug("Undo edit requested");
 
-    // Try persistence module first
-    const persistence = window.getMathPixMMDPersistence?.();
-    if (persistence && persistence.hasSession()) {
-      const result = persistence.undo();
-      if (result) {
-        // Sync our state with persistence
-        this.syncFromPersistence();
-        this._afterHistoryStep();
-        return;
-      }
-    }
-
-    // Fallback to our own stack
+    // FI-29h: the restorer's stack is the ONE history in Resume mode (it holds
+    // text edits and picture swaps alike). Persistence is kept in step below,
+    // never asked to step.
     if (this.undoStack.length === 0) {
       this.showNotification("Nothing to undo", "info");
       return;
@@ -1220,7 +1457,10 @@
     this.hasUnsavedChanges = false;
 
     this._afterHistoryStep();
-    this.showNotification("Change undone", "success");
+    this.showNotification(
+      historyStepLine(HISTORY_STEP_LINES.UNDONE, this.undoStack.length),
+      "success",
+    );
     logDebug("Undo applied, remaining:", this.undoStack.length);
   };
 
@@ -1231,19 +1471,7 @@
   proto.redoEdit = function () {
     logDebug("Redo edit requested");
 
-    // Try persistence module first
-    const persistence = window.getMathPixMMDPersistence?.();
-    if (persistence && persistence.hasSession()) {
-      const result = persistence.redo();
-      if (result) {
-        // Sync our state with persistence
-        this.syncFromPersistence();
-        this._afterHistoryStep();
-        return;
-      }
-    }
-
-    // Fallback to our own stack
+    // FI-29h: one history (see undoEdit).
     if (this.redoStack.length === 0) {
       this.showNotification("Nothing to redo", "info");
       return;
@@ -1273,7 +1501,10 @@
     this.hasUnsavedChanges = false;
 
     this._afterHistoryStep();
-    this.showNotification("Change redone", "success");
+    this.showNotification(
+      historyStepLine(HISTORY_STEP_LINES.REDONE, this.redoStack.length),
+      "success",
+    );
     logDebug("Redo applied, remaining:", this.redoStack.length);
   };
 
@@ -1282,25 +1513,46 @@
    * @private
    */
   proto.updateUndoRedoButtons = function () {
-    // Check persistence module first
-    const persistence = window.getMathPixMMDPersistence?.();
-
-    let canUndo = this.undoStack.length > 0;
-    let canRedo = this.redoStack.length > 0;
-
-    if (persistence && persistence.hasSession()) {
-      canUndo = canUndo || persistence.session?.undoStack?.length > 0;
-      canRedo = canRedo || persistence.session?.redoStack?.length > 0;
-    }
+    // FI-29h: the restorer's stacks are the one history. aria-disabled, never
+    // disabled: the button stays focusable, so pressing it on an empty stack
+    // says "Nothing to undo" and focus never drops to <body>.
+    const canUndo = this.undoStack.length > 0;
+    const canRedo = this.redoStack.length > 0;
 
     if (this.elements.mmdUndoBtn) {
-      this.elements.mmdUndoBtn.disabled = !canUndo;
+      this.elements.mmdUndoBtn.setAttribute("aria-disabled", String(!canUndo));
     }
     if (this.elements.mmdRedoBtn) {
-      this.elements.mmdRedoBtn.disabled = !canRedo;
+      this.elements.mmdRedoBtn.setAttribute("aria-disabled", String(!canRedo));
     }
 
     logDebug("Undo/redo buttons updated:", { canUndo, canRedo });
+  };
+
+  /**
+   * FI-29h: put persistence's text in step with the restorer's and empty its
+   * two stacks, so a download or collectMMDEdits reading persistence agrees
+   * and persistence can never offer a step of its own. CDN-translated, as
+   * integratePersistenceModule does. Persistence's own storage is rewritten
+   * as before; only the history push is gone.
+   * @private
+   */
+  proto._syncPersistenceCurrent = function () {
+    const persistence = window.getMathPixMMDPersistence?.();
+    const text = this.restoredSession?.currentMMD;
+    if (!persistence?.session || typeof text !== "string") return;
+
+    persistence.session.current = this._translateBlobUrlsToCdnForMMD
+      ? this._translateBlobUrlsToCdnForMMD(text)
+      : text;
+    persistence.session.undoStack = [];
+    persistence.session.redoStack = [];
+    persistence.session.lastModified = Date.now();
+    try {
+      persistence.saveToStorage?.();
+    } catch (error) {
+      logWarn("Persistence storage write failed after history sync:", error);
+    }
   };
 
   /**

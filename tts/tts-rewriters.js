@@ -600,6 +600,9 @@ const TTSRewriters = (function () {
   // The maths speech style used when the loader gives none (RA-89).
   const DEFAULT_SPEECH_DOMAIN = "clearspeak";
 
+  // The opt-in to the shared rules' second-review wordings (RA-161, register 63): this reader is a voice. Never passed for a name.
+  const READ_ALOUD_RULES = Object.freeze({ readAloud: true });
+
   // The contour-integral signs U+222E to U+2233 (∮ ∯ ∰ ∱ ∲ ∳). The Convert and
   // MathPix result preview is typeset by mathpix-markdown-it's own MathJax, whose
   // \oint macro draws the sign as text inside an OP mrow holding a VCENTER mrow,
@@ -661,19 +664,39 @@ const TTSRewriters = (function () {
         operator.replaceWith(sign);
       });
       const speechDomain = domain || DEFAULT_SPEECH_DOMAIN;
-      const prepared = rules.forSpeech(copy, speechDomain);
+      // RA-161: the tools page's reader is a voice, so it takes the second-review wordings (register 63), as Read Aloud does.
+      const prepared = rules.forSpeech(copy, speechDomain, READ_ALOUD_RULES);
       // The domain is passed so the rules file puts its ClearSpeak words right too
       // (brackets, equivalence; RA-94). MathSpeak gets the speech back as SRE wrote it.
       const speech = rules.restoreLabels(
         sre.toSpeech(prepared.mathml),
         prepared.labels,
         speechDomain,
+        READ_ALOUD_RULES,
       );
       return speech && typeof speech === "string" ? speech.trim() : null;
     } catch (err) {
       logWarn("Shared maths rules failed for formula — using plain SRE", err);
       return null;
     }
+  }
+
+  /**
+   * RA-186 (register 63, L20): an equation's speech with each lone letter a or A
+   * marked as a MATHS letter (MathsSpeechRules.LETTER_MARK straight after it).
+   * The controller says a marked letter "ay" only when the voice speaking is a
+   * Google English voice, and removes the mark for every other voice, so prose
+   * (the article "a", "Part a.") is never touched. The mark lives only in
+   * sections[].text; the lineariser's joined text and every non-Web-Speech
+   * path never carry it. Without the shared rules file the speech is unchanged.
+   *
+   * @param {string} speech - an equation's spoken words.
+   * @returns {string}
+   */
+  function markMathsLetters(speech) {
+    const rules = window.MathsSpeechRules;
+    if (!rules || typeof rules.markLoneLetters !== "function") return speech;
+    return rules.markLoneLetters(speech);
   }
 
   // ==========================================================================
@@ -741,7 +764,7 @@ const TTSRewriters = (function () {
             wrapper.getAttribute("aria-label");
           if (!speech || !speech.trim()) return;
           const placeholder = document.createElement("mjx-container");
-          placeholder.setAttribute("aria-label", speech);
+          placeholder.setAttribute("aria-label", markMathsLetters(speech));
           wrapper.replaceWith(placeholder);
         });
 
@@ -753,7 +776,7 @@ const TTSRewriters = (function () {
           if (mjx.getAttribute("data-mathpix-enhanced") === "duplicate") return;
           const speech = sreSpeechFor(mjx, sre, domain);
           if (!speech || !speech.trim()) return;
-          mjx.setAttribute("aria-label", speech);
+          mjx.setAttribute("aria-label", markMathsLetters(speech));
         });
 
         // Chemistry: replace `.smiles-inline[role="img"][aria-label]` with a

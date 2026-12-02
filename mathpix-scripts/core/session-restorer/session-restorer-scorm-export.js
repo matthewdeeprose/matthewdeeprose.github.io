@@ -798,7 +798,13 @@
     }
 
     // --- 3. strip the appendix --------------------------------------------
-    const stripped = this._stripLongDescriptionAppendix(workingMMD);
+    // PF-2: the correction's "%% AI:" notes come off the render copy first, so
+    // a note between two appendix lines cannot upset the appendix strip below.
+    // The stored text keeps them. A page marker's line is still there for the
+    // furniture placer, which runs later.
+    const stripped = this._stripLongDescriptionAppendix(
+      MathPixSessionRestorer.prototype._stripAiNotes.call(this, workingMMD),
+    );
     stats.appendixRemoved = stripped.removed;
 
     // --- 4. MMD → HTML -----------------------------------------------------
@@ -810,29 +816,109 @@
     // appendix strip. The copy has no markers; a placeholder token stands at
     // each page start and is swapped for the Read Aloud contract's element
     // LAST, after promoteParagraphs. Any failure falls back to a plain strip.
+    //
+    // PF-3: the printed marks boxes (a page's "out of 4" or "[8]", which the MMD
+    // never holds) are placed on the same render copy, as a paragraph after the
+    // block they follow, and declined when any test fails. Nothing is stored; the
+    // working text is only read. Any failure leaves the export as it was.
     let furniture = null;
+    let marksPlan = null;
     let renderMMD = stripped.mmd;
     if (typeof window.MathPixPageMarkers?.placePageFurniture === "function") {
       try {
-        furniture = window.MathPixPageMarkers.placePageFurniture(stripped.mmd);
+        if (typeof window.MathPixPageMarkers.planMarksBoxes === "function") {
+          try {
+            marksPlan = window.MathPixPageMarkers.planMarksBoxes({
+              linesData: this.restoredSession?.linesData,
+              originalMMD: this.restoredSession?.results?.mmd,
+              workingMMD: stripped.mmd,
+            });
+          } catch (marksErr) {
+            marksPlan = null;
+            logWarn("scorm export: marks boxes could not be placed; none sent", marksErr);
+          }
+        }
+        furniture = marksPlan?.text
+          ? window.MathPixPageMarkers.placePageFurniture(marksPlan.text, marksPlan.pages)
+          : window.MathPixPageMarkers.placePageFurniture(stripped.mmd);
         renderMMD = furniture.text;
       } catch (furnitureErr) {
         furniture = null;
+        marksPlan = null;
         renderMMD = MathPixSessionRestorer.prototype._stripPageMarkers.call(this, stripped.mmd);
         logWarn("scorm export: page furniture could not be placed; markers stripped", furnitureErr);
       }
     } else {
       renderMMD = MathPixSessionRestorer.prototype._stripPageMarkers.call(this, stripped.mmd);
     }
-    const renderedHTML = window.markdownToHTML(renderMMD, EXPORT_RENDER_OPTIONS);
+
+    // PF-6: each run of the student's handwritten answers is wrapped and labelled "Answer"
+    // on the same render copy, only on a paper that prints its question headings. The tokens
+    // are added AFTER the marks, so a mark beside a run's blocks sits inside it, and the copy
+    // is used only when taking the tokens out again gives exactly today's text. Any doubt, in
+    // the text or in the rendered page, and the export is what it was. Nothing is stored.
+    const baseRender = { furniture, marksPlan, renderMMD };
+    let answerRuns = null;
+    if (furniture && typeof window.MathPixPageMarkers?.planAnswerRuns === "function") {
+      try {
+        const PM = window.MathPixPageMarkers;
+        const plan = PM.planAnswerRuns({
+          linesData: this.restoredSession?.linesData,
+          originalMMD: this.restoredSession?.results?.mmd,
+          workingMMD: stripped.mmd,
+        });
+        if (plan.runs.length) {
+          const lf = String(stripped.mmd).replace(/\r\n/g, "\n");
+          const copy = marksPlan?.text
+            ? { text: marksPlan.text, pages: marksPlan.pages, inserts: marksPlan.inserts }
+            : { text: PM.stripMarkers(lf), pages: PM.readMarkers(lf).map((m) => ({ page: m.page, anchor: { line: m.startLine } })), inserts: [] };
+          const tokens = PM.addAnswerRunTokens(plan, copy);
+          if (tokens.text) {
+            const withRuns = PM.placePageFurniture(tokens.text, tokens.pages);
+            if (PM.stripAnswerRunTokens(withRuns.text, tokens.runs) === furniture.text) {
+              answerRuns = { plan, tokens, furniture: withRuns };
+              furniture = withRuns;
+              renderMMD = withRuns.text;
+            } else {
+              logWarn("scorm export: answer runs not wrapped; the tokens did not come out to today's text");
+            }
+          }
+          stats.answerRuns = { found: plan.runs.length, wrapped: 0, declined: [...plan.declined, ...tokens.declined].map((d) => d.reason) };
+        }
+      } catch (answerErr) {
+        answerRuns = null;
+        furniture = baseRender.furniture;
+        renderMMD = baseRender.renderMMD;
+        logWarn("scorm export: answer runs could not be planned; none wrapped", answerErr);
+      }
+    }
+    let renderedHTML = window.markdownToHTML(renderMMD, EXPORT_RENDER_OPTIONS);
 
     // --- 5. post-pass ------------------------------------------------------
     setStatus("Applying image descriptions…");
     const { index } = this._buildScormImageIndex();
-    const doc = new DOMParser().parseFromString(
-      `<!doctype html><html><body>${renderedHTML}</body></html>`,
-      "text/html",
-    );
+    const parseRendered = (html) =>
+      new DOMParser().parseFromString(`<!doctype html><html><body>${html}</body></html>`, "text/html");
+    let doc = parseRendered(renderedHTML);
+    if (answerRuns) {
+      let wrap = { ok: false, wrapped: 0 };
+      try {
+        wrap = window.MathPixPageMarkers.wrapAnswerRunsInDocument(doc.body, answerRuns.tokens.runs);
+      } catch (wrapErr) {
+        logWarn("scorm export: answer runs could not be wrapped", wrapErr);
+      }
+      if (wrap.ok) {
+        stats.answerRuns.wrapped = wrap.wrapped;
+      } else {
+        // The renderer did not keep the tokens as paragraphs of their own: render today's copy again.
+        furniture = baseRender.furniture;
+        marksPlan = baseRender.marksPlan;
+        renderMMD = baseRender.renderMMD;
+        renderedHTML = window.markdownToHTML(renderMMD, EXPORT_RENDER_OPTIONS);
+        doc = parseRendered(renderedHTML);
+        logWarn("scorm export: answer runs not wrapped; the rendered page did not hold the tokens as paragraphs");
+      }
+    }
     await this._applyRegistryToExportDom(doc, index, stats);
 
     // PN-2: bare text divs become paragraphs, by the preview's own function.
@@ -858,6 +944,20 @@
       if (furniture.unplaced.length || swapped.left.length) {
         logWarn("scorm export: page furniture not fully placed", stats.pageFurniture);
       }
+    }
+
+    // PF-3: the marks elements go in after the page numbers, by the same swap.
+    if (marksPlan && (marksPlan.placements.length || marksPlan.declined.length || marksPlan.skipped.length)) {
+      const marked = marksPlan.swap(content);
+      content = marked.html;
+      stats.marksBoxes = {
+        placed: marked.swapped,
+        placements: marksPlan.placements,
+        declined: marksPlan.declined.map((d) => ({ page: d.box.page, words: d.box.words, reason: d.reason })),
+        skipped: marksPlan.skipped.map((d) => ({ page: d.box.page, words: d.box.words, reason: d.reason })),
+        left: marked.left,
+      };
+      if (marked.left.length) logWarn("scorm export: marks boxes not fully placed", stats.marksBoxes);
     }
 
     if (stats.misses.length) {

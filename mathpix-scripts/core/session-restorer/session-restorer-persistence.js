@@ -831,14 +831,10 @@
     }
     if (session) session.currentMMD = newMmd;
 
-    const persistence = window.getMathPixMMDPersistence?.();
-    if (persistence && typeof persistence.saveContent === "function") {
-      persistence.saveContent(newMmd);
-    } else {
-      logDebug(
-        "writeMMDFromRegistry: persistence module not available; Ctrl-Z in editor will not revert",
-      );
-    }
+    // FI-29h: keep persistence's current text in step, but never feed its
+    // undo stack: the restorer's stack (pushed by saveContentToStorage above)
+    // is the one history in Resume mode.
+    this._syncPersistenceCurrent?.();
 
     // SR-1: the appendix copies change the projected Convert size, and this
     // path never reaches scheduleAutoSave. Update the figure silently; the save

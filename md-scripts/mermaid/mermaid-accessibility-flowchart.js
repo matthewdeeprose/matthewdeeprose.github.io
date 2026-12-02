@@ -175,6 +175,9 @@ const FlowchartModule = (function () {
     };
 
     const edges = [];
+    const emptyGroupLinks = [...(graph.emptyGroupLinks || [])];
+    // ITEM 187 round C2, FC6: links between two empty groups.
+    const emptyGroupBridges = [...(graph.emptyGroupBridges || [])];
     for (const edge of graph.edges) {
       const fromPhantom = phantomIds.has(edge.from);
       const toPhantom = phantomIds.has(edge.to);
@@ -186,8 +189,62 @@ const FlowchartModule = (function () {
       if (edge.from === edge.to) continue;
       const fromIds = fromPhantom ? stepsAt(edge.from, false) : [edge.from];
       const toIds = toPhantom ? stepsAt(edge.to, true) : [edge.to];
+      // ITEM 187 round B, FB1: THE TAG. Every expanded edge keeps the group id
+      // its written end named, so one predicate (linkEndsAtGroup) can say "this
+      // link ends at a group". The expansion itself is unchanged, so the starts,
+      // ends, loops and numbering read the steps as they did (FB3).
+      const groupEnd = {
+        from: fromPhantom ? edge.from : null,
+        to: toPhantom ? edge.to : null,
+      };
+      // FB2: a link INTO an empty group has no step to expand to. It is kept
+      // beside the graph, not in its edge list, so no numbering, ending or
+      // loop test ever reads a phantom vertex.
+      // An INVISIBLE link draws nothing, so it is never narrated (FA8): it is
+      // dropped from this list, as it is from every other narration site.
+      //
+      // ITEM 187 round C2, FC6: THE CHOKE POINT. A link with an empty group at
+      // either end is NEVER dropped, whatever sits at the other end: a step, a
+      // group that holds steps (kept once per step it leaves from or enters,
+      // with `viaGroup` naming that group so its words read as a group's exit
+      // or entry), or another empty group (kept as a bridge). Before FC6 only a
+      // step at the other end was kept, so a link between a group with steps
+      // and an empty group vanished and one chain read as two flows.
+      if (toPhantom && toIds.length === 0) {
+        if (isInvisibleLink(edge)) continue;
+        if (fromPhantom && fromIds.length === 0) {
+          emptyGroupBridges.push({ from: edge.from, to: edge.to, edge });
+          continue;
+        }
+        for (const step of fromIds) {
+          emptyGroupLinks.push({
+            step,
+            groupId: edge.to,
+            direction: EMPTY_LINK.IN,
+            edge,
+            viaGroup: fromPhantom ? edge.from : null,
+          });
+        }
+        continue;
+      }
+      // ITEM 187 round B3, FB6: the mirror case, a link OUT of an empty group.
+      // It is kept for the same reason, so the step it reaches is connected and
+      // is not a start. FC6: the other end may be a group that holds steps.
+      if (fromPhantom && fromIds.length === 0) {
+        if (isInvisibleLink(edge)) continue;
+        for (const step of toIds) {
+          emptyGroupLinks.push({
+            step,
+            groupId: edge.from,
+            direction: EMPTY_LINK.OUT,
+            edge,
+            viaGroup: toPhantom ? edge.to : null,
+          });
+        }
+        continue;
+      }
       for (const from of fromIds) {
-        for (const to of toIds) edges.push({ ...edge, from, to });
+        for (const to of toIds) edges.push({ ...edge, from, to, groupEnd });
       }
     }
 
@@ -195,11 +252,62 @@ const FlowchartModule = (function () {
       ...graph,
       nodes: graph.nodes.filter((node) => !phantomIds.has(node.id)),
       edges,
+      emptyGroupLinks,
+      emptyGroupBridges,
       subgraphs: graph.subgraphs.map((sub) => ({
         ...sub,
         nodeIds: sub.nodeIds.filter((id) => !phantomIds.has(id)),
       })),
     };
+  }
+
+  /**
+   * ITEM 187 round B, FB1: does this link end at a group? The ONE predicate
+   * every narration site reads. True for a link whose written start or end is
+   * a group's id (the tag resolveGroupEndpoints sets). Such a link is one link
+   * to or from the group: never a split, a merge, a rejoin or a "parallel" path.
+   *
+   * @param {Object} edge - A normalised edge, after resolveGroupEndpoints
+   * @returns {boolean} Whether the link's written end was a group
+   */
+  function linkEndsAtGroup(edge) {
+    return Boolean(edge.groupEnd && (edge.groupEnd.from || edge.groupEnd.to));
+  }
+
+  /**
+   * ITEM 187 round B3, FB6. The title of a group, for naming it where it is
+   * not a node (an empty group in a start or end list).
+   *
+   * @param {Object} t - The traversal result (carries groupSubById)
+   * @param {string} groupId - The group's id
+   * @returns {string} The group's title, or its id when it has none
+   */
+  function groupTitleOf(t, groupId) {
+    const sub = t.groupSubById.get(groupId);
+    return sub ? sub.title || sub.id : groupId;
+  }
+
+  /**
+   * ITEM 187 round B3, FA3 and FB7. Does a group hold at least one step, at any
+   * depth? The one predicate for "empty group": the detailed tier names the
+   * groups that hold none, and the short tier counts only the groups that hold
+   * one. A group holding only another group is not empty, because the inner
+   * one's steps are its own.
+   *
+   * @param {Object} graph - The parse adapter's normalised graph
+   * @param {Object} sub - The group to test
+   * @param {Set<string>} seen - Groups already visited (cycle guard)
+   * @returns {boolean} Whether a step sits in the group, at any depth
+   */
+  function groupHoldsAStep(graph, sub, seen = new Set()) {
+    if (seen.has(sub.id)) return false;
+    seen.add(sub.id);
+    const nodeIds = new Set(graph.nodes.map((node) => node.id));
+    if (sub.nodeIds.some((id) => nodeIds.has(id))) return true;
+    return (sub.childSubgraphIds || []).some((childId) => {
+      const child = graph.subgraphs.find((candidate) => candidate.id === childId);
+      return child ? groupHoldsAStep(graph, child, seen) : false;
+    });
   }
 
   /**
@@ -310,6 +418,11 @@ const FlowchartModule = (function () {
    * @returns {boolean} True when the author drew this link to be unseen
    */
   const isInvisibleLink = (edge) => edge.stroke === "invisible";
+
+  // ITEM 187 round B3, FB6. Which way a link to or from an EMPTY group runs.
+  // It is kept on graph.emptyGroupLinks, because an empty group expands to no
+  // step and so cannot be an edge.
+  const EMPTY_LINK = Object.freeze({ IN: "in", OUT: "out" });
 
   // R11 NUMBERS (gold targets, version 2): "Step totals in digits ("13
   // steps"); descriptive counts in words ("four decision points"); step
@@ -737,6 +850,11 @@ const FlowchartModule = (function () {
       if (totalSteps === 0) return "A flowchart with no steps.";
 
       const quoted = (id) => {
+        // ITEM 187 round B3, FB6: an empty group in a start or end list (not a node).
+        if (!t.nodeById.has(id)) {
+          const title = groupTitleOf(t, id);
+          return `"${asHtml ? Common.escapeHtml(title) : title}"`;
+        }
         const node = t.nodeById.get(id);
         const raw = node.label;
         // A label that draws nothing reads as the unlabelled phrase, whose
@@ -767,7 +885,12 @@ const FlowchartModule = (function () {
       // comma, because nothing follows it.
       const loneStep = totalSteps === 1 && t.isolated.length === 1;
 
-      const groupCount = graph.subgraphs.length;
+      // ITEM 187 round B3, FB7 (finding 4): the group clause counts only the
+      // groups that hold at least one step. With none, there is no clause.
+      // The detailed tier still names every group (FB8: no other wording moves).
+      const groupCount = graph.subgraphs.filter((sub) =>
+        groupHoldsAStep(graph, sub)
+      ).length;
       if (groupCount > 0) {
         sentence += ` in ${Common.narrationNumber(groupCount)} group${groupCount === 1 ? "" : "s"}${loneStep ? "" : ","}`;
       }
@@ -815,8 +938,10 @@ const FlowchartModule = (function () {
         // Gold exemplar 5: "a three-way parallel split". The way-count is kept
         // for a single split and dropped for several, which is R1's
         // name-it-or-count-it scaling reaching a feature rather than a label.
-        const ways = Common.narrationNumber(t.splits[0].targets.length);
-        features.push(`${countArticle(ways)} ${ways}-way parallel split`);
+        const ways = Common.narrationNumber(t.splits[0].wayCount);
+        features.push(
+          `${countArticle(ways)} ${ways}-way ${t.splits[0].mixed ? "" : "parallel "}split`
+        );
       } else if (t.splits.length > 1) {
         features.push(
           `${Common.narrationNumber(t.splits.length)} parallel splits`
@@ -829,7 +954,12 @@ const FlowchartModule = (function () {
           `${Common.narrationNumber(t.threads.length)} linked follow-on threads`
         );
       }
-      if (features.length > 0) sentence += `, with ${joinPlain(features)}`;
+      // FA10 (CD-100a FF-7): the group clause already ends in a comma when
+      // nothing was written after it, so the features clause adds its comma
+      // only where the sentence does not already end in one.
+      if (features.length > 0) {
+        sentence += `${sentence.endsWith(",") ? "" : ","} with ${joinPlain(features)}`;
+      }
 
       return `${sentence}.`;
     };
@@ -998,7 +1128,32 @@ const FlowchartModule = (function () {
     // thread apart from the flow it hangs off.
     const flowNeighbours = new Map(graph.nodes.map((n) => [n.id, new Set()]));
 
+    // ITEM 187 round A2, FA8 and FA8b. One predicate says whether a link is
+    // DRAWN: `!isInvisibleLink(edge)`. An invisible link keeps its place in the
+    // NUMBERING (it stays in `orderingOut`, so it still orders steps and still
+    // holds a flow together for the numbering) and is read by nothing else:
+    // not the starts, the ends, the outcomes, the loops, the splits, the
+    // decision points, the way-on lines or the rejoin. Those read `drawnOut`
+    // and `hasWayOut` below. FA8b: a step with no DRAWN link at all is
+    // unconnected, so it takes no number and an invisible link that reaches it
+    // is dropped here. Census of the sites that read links is in
+    // docs/mermaid-item-187-roundA2-2026-11-28.md.
+    const hasDrawnLink = new Set();
     for (const edge of graph.edges) {
+      if (isInvisibleLink(edge)) continue;
+      hasDrawnLink.add(edge.from);
+      hasDrawnLink.add(edge.to);
+    }
+
+    for (const edge of graph.edges) {
+      if (
+        isInvisibleLink(edge) &&
+        (edge.from === edge.to ||
+          !hasDrawnLink.has(edge.from) ||
+          !hasDrawnLink.has(edge.to))
+      ) {
+        continue;
+      }
       touched.add(edge.from);
       touched.add(edge.to);
       if (edge.from === edge.to) {
@@ -1016,12 +1171,121 @@ const FlowchartModule = (function () {
       }
     }
 
+    // ITEM 187 round B3, FB6. An EMPTY group is a vertex for the start, end and
+    // "not connected" tests, but it is never numbered and never counted as a
+    // step. A link into or out of one is a link of the step it touches, so that
+    // step is connected (it is not isolated), and the group itself is:
+    //   a start when a link leaves it and none enters it,
+    //   an end when a link enters it and none leaves it.
+    // The numbering reads graph.nodes and the expanded edges only, so none of
+    // this touches a number.
+    const emptyLinks = graph.emptyGroupLinks || [];
+    for (const link of emptyLinks) touched.add(link.step);
+    const stepsEnteringEmpty = new Set(
+      emptyLinks.filter((link) => link.direction === EMPTY_LINK.IN).map((link) => link.step)
+    );
+    const stepsLeavingEmpty = new Set(
+      emptyLinks.filter((link) => link.direction === EMPTY_LINK.OUT).map((link) => link.step)
+    );
+    // ITEM 187 round C2, FC6: a link between two empty groups (a bridge) is a
+    // way in to the one it reaches and a way out of the one it leaves.
+    const bridges = graph.emptyGroupBridges || [];
+    const emptyGroupIds = [
+      ...new Set([
+        ...emptyLinks.map((link) => link.groupId),
+        ...bridges.flatMap((bridge) => [bridge.from, bridge.to]),
+      ]),
+    ];
+    const groupHasIn = (groupId) =>
+      emptyLinks.some((link) => link.groupId === groupId && link.direction === EMPTY_LINK.IN) ||
+      bridges.some((bridge) => bridge.to === groupId);
+    const groupHasOut = (groupId) =>
+      emptyLinks.some((link) => link.groupId === groupId && link.direction === EMPTY_LINK.OUT) ||
+      bridges.some((bridge) => bridge.from === groupId);
+    const emptyGroupStarts = emptyGroupIds.filter(
+      (groupId) => groupHasOut(groupId) && !groupHasIn(groupId)
+    );
+    const emptyGroupEnds = emptyGroupIds.filter(
+      (groupId) => groupHasIn(groupId) && !groupHasOut(groupId)
+    );
+    // The empty groups a bridge chain reaches from one (itself included), and
+    // the cluster a bridge chain joins either way round.
+    const bridgeReach = (groupId, undirected) => {
+      const seen = new Set([groupId]);
+      const queue = [groupId];
+      while (queue.length) {
+        const at = queue.shift();
+        for (const bridge of bridges) {
+          const next =
+            bridge.from === at ? bridge.to : undirected && bridge.to === at ? bridge.from : null;
+          if (next && !seen.has(next)) {
+            seen.add(next);
+            queue.push(next);
+          }
+        }
+      }
+      return seen;
+    };
+
+    // ITEM 187 round C, FC1. An empty group is a vertex when the module finds
+    // flows too: every step that touches the same empty group is in the same
+    // flow, so A --> E --> B is one flow and not two. The join is made in BOTH
+    // adjacency maps, so the flow is one component AND one R15 partition (a
+    // partition split would make B an "open-link thread"). It orders: a step
+    // that enters the group comes before a step the group leads to, kept in
+    // `emptyOrderOut` and read by the Kahn loop alone, so no ordering edge,
+    // split, ending or loop test sees it. The group is still never numbered.
+    const emptyOrderOut = new Map();
+    const emptyOrderIn = new Map();
+    for (const groupId of emptyGroupIds) {
+      const cluster = bridgeReach(groupId, true);
+      const touching = [
+        ...new Set(
+          emptyLinks.filter((link) => cluster.has(link.groupId)).map((link) => link.step)
+        ),
+      ];
+      for (const a of touching) {
+        for (const b of touching) {
+          if (a === b) continue;
+          neighbours.get(a).add(b);
+          flowNeighbours.get(a).add(b);
+        }
+      }
+      const entering = emptyLinks
+        .filter((link) => link.groupId === groupId && link.direction === EMPTY_LINK.IN)
+        .map((link) => link.step);
+      // FC6: a step leaving any empty group this one reaches by bridges.
+      const reach = bridgeReach(groupId, false);
+      const leaving = emptyLinks
+        .filter((link) => reach.has(link.groupId) && link.direction === EMPTY_LINK.OUT)
+        .map((link) => link.step);
+      for (const from of entering) {
+        for (const to of leaving) {
+          if (from === to) continue;
+          const list = emptyOrderOut.get(from) || [];
+          if (list.includes(to)) continue;
+          list.push(to);
+          emptyOrderOut.set(from, list);
+          emptyOrderIn.set(to, (emptyOrderIn.get(to) || 0) + 1);
+        }
+      }
+    }
+
     // Isolated nodes: no incident edges at all. Excluded from the steps
     // list and declared in a paragraph after it.
     const isolated = graph.nodes
       .filter((node) => !touched.has(node.id))
       .map((node) => node.id);
     const isolatedSet = new Set(isolated);
+
+    // FA8: the ordering exits that are DRAWN, per step. Every narration site
+    // reads this, never `orderingOut`, which belongs to the numbering.
+    const drawnOut = new Map(
+      [...orderingOut].map(([id, edges]) => [
+        id,
+        edges.filter((edge) => !isInvisibleLink(edge)),
+      ])
+    );
 
     // In-degree and out-degree over ordering edges, self-loops ignored.
     //
@@ -1075,7 +1339,13 @@ const FlowchartModule = (function () {
      * @param {string} id - The node id
      * @returns {boolean} True when a reader can leave this step
      */
-    const hasWayOut = (id) => outDegree.get(id) > 0 || twoWayIn.get(id) > 0;
+    // FA8: reads the DRAWN exits, so an invisible link is never a way out.
+    // ITEM 187 round B3, FB6: a link INTO an empty group is a way out, so the
+    // step that makes it is connected and is not an ending (finding 5).
+    const hasWayOut = (id) =>
+      drawnOut.get(id).length > 0 ||
+      twoWayIn.get(id) > 0 ||
+      stepsEnteringEmpty.has(id);
 
     // Weakly-connected components among non-isolated nodes, over all edges.
     const componentOf = new Map();
@@ -1181,7 +1451,10 @@ const FlowchartModule = (function () {
       component.partitions = partitions;
       for (const partition of partitions) {
         const remaining = new Set(partition);
-        const localIn = new Map(partition.map((id) => [id, inDegree.get(id)]));
+        // FC1: a step an empty group leads to waits for the steps that enter it.
+        const localIn = new Map(
+          partition.map((id) => [id, inDegree.get(id) + (emptyOrderIn.get(id) || 0)])
+        );
         while (remaining.size) {
           let candidates = [...remaining].filter((id) => localIn.get(id) === 0);
           if (candidates.length === 0) {
@@ -1221,6 +1494,9 @@ const FlowchartModule = (function () {
             if (remaining.has(edge.to)) {
               localIn.set(edge.to, localIn.get(edge.to) - 1);
             }
+          }
+          for (const to of emptyOrderOut.get(id) || []) {
+            if (remaining.has(to)) localIn.set(to, localIn.get(to) - 1);
           }
         }
       }
@@ -1272,8 +1548,10 @@ const FlowchartModule = (function () {
     }
 
     // Cycle edges: ordering edges pointing at an already-numbered node.
+    // FA8 (cures FF-3): only a DRAWN link can be a loop, so an invisible link
+    // written backwards is not one.
     const cycleEdges = new Set();
-    for (const edges of orderingOut.values()) {
+    for (const edges of drawnOut.values()) {
       for (const edge of edges) {
         if (numberOf.get(edge.to) <= numberOf.get(edge.from)) {
           cycleEdges.add(edge);
@@ -1288,7 +1566,7 @@ const FlowchartModule = (function () {
     // node is a cycle edge by construction, so each component contributes
     // at least one start point.
     const nonCycleInDegree = new Map(graph.nodes.map((n) => [n.id, 0]));
-    for (const edges of orderingOut.values()) {
+    for (const edges of drawnOut.values()) {
       for (const edge of edges) {
         if (cycleEdges.has(edge)) continue;
         nonCycleInDegree.set(edge.to, nonCycleInDegree.get(edge.to) + 1);
@@ -1319,7 +1597,7 @@ const FlowchartModule = (function () {
     // the step a split names. One computation, three consumers.
     // ------------------------------------------------------------------
     const forwardSucc = new Map(graph.nodes.map((n) => [n.id, []]));
-    for (const [id, edges] of orderingOut) {
+    for (const [id, edges] of drawnOut) {
       for (const edge of edges) {
         if (!cycleEdges.has(edge)) forwardSucc.get(id).push(edge.to);
       }
@@ -1373,39 +1651,88 @@ const FlowchartModule = (function () {
     // decides between. An isolated diamond has no ordering exits and so is not
     // a decision point either, which is why this reads every node rather than
     // only the numbered ones.
+    //
+    // ITEM 210 round D, RD2: a direct way into an EMPTY group is a branch too.
+    // The resolver keeps such a link in `emptyGroupLinks`, never in `drawnOut`,
+    // so a diamond whose branches reach empty groups counted zero ways.
+    const emptyWayCount = new Map();
+    for (const link of graph.emptyGroupLinks || []) {
+      if (link.direction === EMPTY_LINK.IN && !link.viaGroup) {
+        emptyWayCount.set(link.step, (emptyWayCount.get(link.step) || 0) + 1);
+      }
+    }
     const decisionIds = new Set(
       graph.nodes
         .filter(
           (node) =>
-            node.shape === "diamond" && orderingOut.get(node.id).length >= 2
+            node.shape === "diamond" &&
+            drawnOut.get(node.id).length + (emptyWayCount.get(node.id) || 0) >= 2
         )
         .map((node) => node.id)
     );
 
+    // ITEM 187 round B3, FB5. Each way on to a group keeps its label and its
+    // segments, so a labelled one can read as a condition, exactly as a way on
+    // to a step does. Entries are one per group and label. (Moved above the
+    // split loop at round C2, FC7, which reads these ways.)
+    const groupIntoLines = new Map();
+    const addGroupInto = (stepId, groupId, edge) => {
+      const list = groupIntoLines.get(stepId) || [];
+      const label = edge.label || null;
+      if (!list.some((entry) => entry.groupId === groupId && entry.label === label)) {
+        list.push({ groupId, label, segments: edge.segments });
+      }
+      groupIntoLines.set(stepId, list);
+    };
+    for (const edge of graph.edges) {
+      if (isInvisibleLink(edge)) continue;
+      if (linkEndsAtGroup(edge) && edge.groupEnd.to && !edge.groupEnd.from) {
+        addGroupInto(edge.from, edge.groupEnd.to, edge);
+      }
+    }
+    // FB6: a link into an empty group is a way on to that group (its entry in
+    // the step's list), as it is for a group with members. FC6: a link that
+    // leaves a GROUP into an empty group is that group's exit, told on its
+    // last step, so it is not the step's own way on.
+    for (const link of graph.emptyGroupLinks || []) {
+      if (link.direction === EMPTY_LINK.IN && !link.viaGroup) {
+        addGroupInto(link.step, link.groupId, link.edge);
+      }
+    }
+
     const splits = [];
     const splitById = new Map();
     for (const id of stepsInOrder) {
-      const out = orderingOut.get(id);
+      // ITEM 187 round B, FB1: a link that ends at a group never counts towards
+      // a parallel split. The group's expanded steps still order and end the flow.
+      const out = drawnOut.get(id).filter((edge) => !linkEndsAtGroup(edge));
       // Deliberately the RAW shape test, not `decisionIds`: this guard is
       // about a diamond never being narrated as a parallel fork, whatever its
       // exit count, and the two populations cannot overlap anyway because a
       // split needs two exits and a non-decision diamond has fewer.
       if (nodeById.get(id).shape === "diamond") continue;
-      if (out.length < 2) continue;
-      const parallel = out.every(
+      // ITEM 210 round D, RD1: a step with ONE way to a step and a way to a
+      // group, one labelled and one not, is a mixed split too, so the early
+      // exit now waits for the mixed test below.
+      const groupWays = groupIntoLines.get(id) || [];
+      const labelledWays =
+        out.filter((edge) => edge.label).length +
+        groupWays.filter((entry) => entry.label).length;
+      const totalWays = out.length + groupWays.length;
+      const mixedByGroups =
+        out.length < 2 && totalWays >= 2 && labelledWays > 0 && labelledWays < totalWays;
+      if (out.length < 2 && !mixedByGroups) continue;
+      const plain = out.every(
         (edge) =>
-          !edge.label &&
           !cycleEdges.has(edge) &&
-          // R21: a fork the diagram does not draw is exactly the claim an
-          // invisible link must not produce, so an exit set containing one is
-          // not a parallel split. Same shape as the two exclusions beside it:
-          // any disqualifying exit kills the split rather than being dropped
-          // from its target list.
-          !isInvisibleLink(edge) &&
           // R22: any two-way link, not only `<-->`, disqualifies a fork.
           !isDoubleArrow(edge)
       );
-      if (!parallel) continue;
+      if (!plain) continue;
+      // ITEM 187 round C2, FC7: a step with more than one way on, at least one
+      // labelled and at least one not, is a split too (its conditions kept, so
+      // it is "mixed"). A step whose ways are ALL labelled reads as it did.
+      if (labelledWays === totalWays) continue;
       if (selfLoops.get(id).some((edge) => edge.label)) continue;
       const targets = out
         .map((edge) => edge.to)
@@ -1415,7 +1742,12 @@ const FlowchartModule = (function () {
       // paths meet — it is one path running through another — so R7's
       // rejoin clause and R14's acknowledgement both stay silent there.
       if (rejoin && targets.includes(rejoin)) rejoin = null;
-      const split = { id, targets, rejoin };
+      // FC7: a labelled way is not a parallel path, so no rejoin is spoken for
+      // it (it was silent here before, as the step read as a branch list).
+      const labelledOut = out.some((edge) => edge.label);
+      if (labelledOut || mixedByGroups) rejoin = null;
+      const outEdges = [...out].sort((a, b) => numberOf.get(a.to) - numberOf.get(b.to));
+      const split = { id, targets, rejoin, outEdges, mixed: labelledWays > 0 };
       splits.push(split);
       splitById.set(id, split);
     }
@@ -1502,19 +1834,224 @@ const FlowchartModule = (function () {
     // ends here", i.e. the diagram-wide count of two.
     const inMainFlow = (id) =>
       components.some((component) => component.mainIds.has(id));
-    const mainStartIds = stepsInOrder.filter(
-      (id) => nonCycleInDegree.get(id) === 0 && inMainFlow(id)
-    );
-    const mainEndIds = stepsInOrder.filter(
-      (id) => !hasWayOut(id) && inMainFlow(id)
-    );
+    // ITEM 187 round B3, FB6: a step a link leaves an empty group INTO is not a
+    // start (finding 2), and an empty group with a link out and none in is one
+    // (named after the steps, in the group's own quotes). The mirror holds for
+    // ends. A group id in these lists is named by groupSubById, not nodeById.
+    const mainStartIds = [
+      ...stepsInOrder.filter(
+        (id) =>
+          nonCycleInDegree.get(id) === 0 &&
+          inMainFlow(id) &&
+          !stepsLeavingEmpty.has(id)
+      ),
+      ...emptyGroupStarts,
+    ];
+    const mainEndIds = [
+      ...stepsInOrder.filter((id) => !hasWayOut(id) && inMainFlow(id)),
+      ...emptyGroupEnds,
+    ];
     const threadEndCount = nonIsolated.filter(
       (n) => !hasWayOut(n.id) && !inMainFlow(n.id)
     ).length;
 
+    // ITEM 187 round B, FB2. Three things the step item and the overview read:
+    // the group's display phrase, the groups a step's way on LEAVES for (into),
+    // and the sentence telling the way out of a group (exit). A link into an
+    // empty group is in graph.emptyGroupLinks, because it expands to no step.
+    const groupSubById = new Map(graph.subgraphs.map((sub) => [sub.id, sub]));
+    const groupPhrase = (groupId) => {
+      const sub = groupSubById.get(groupId);
+      const name = !sub
+        ? `"${Common.escapeHtml(groupId)}"`
+        : isUnlabelledGroup(sub)
+          ? `"${Common.escapeHtml(sub.id)}"`
+          : quoteAuthorLabel(sub.title || sub.id, "double");
+      return `the group ${name}`;
+    };
+    const membersOfGroup = (sub, seen = new Set()) => {
+      if (seen.has(sub.id)) return [];
+      seen.add(sub.id);
+      let ids = sub.nodeIds.filter((id) => numberOf.has(id));
+      for (const childId of sub.childSubgraphIds || []) {
+        const child = groupSubById.get(childId);
+        if (child) ids = ids.concat(membersOfGroup(child, seen));
+      }
+      return ids;
+    };
+
+    // ITEM 187 round C, FC4. A split counts EVERY drawn way on from the step,
+    // the ways into groups as well as the ways to steps. `mixed` is true when
+    // one of those ways carries a condition: that way is not a parallel path,
+    // so it cannot be spoken in the flat split sentence. (Round C2, FC7: the
+    // test now reads the ways to steps as well; see the split loop above.)
+    for (const split of splits) {
+      split.groupWays = groupIntoLines.get(split.id) || [];
+      split.wayCount = split.targets.length + split.groupWays.length;
+    }
+
+    // The exit targets of each group: a step, or another group. Told once, on
+    // the last listed step of the group, so the group's own members do not
+    // repeat it.
+    const exitTargetsOf = new Map();
+    for (const edge of graph.edges) {
+      if (isInvisibleLink(edge)) continue;
+      if (!linkEndsAtGroup(edge) || !edge.groupEnd.from) continue;
+      const targets = exitTargetsOf.get(edge.groupEnd.from) || [];
+      // ITEM 187 round C, FC3: a target is told once PER LABEL, so two ways to
+      // the same step that carry different conditions are both kept.
+      const label = edge.label || null;
+      const same = targets.some(
+        (target) =>
+          (edge.groupEnd.to
+            ? target.group === edge.groupEnd.to
+            : target.step === edge.to) && target.label === label
+      );
+      if (!same) {
+        const way = { label, segments: edge.segments, back: cycleEdges.has(edge) };
+        targets.push(
+          edge.groupEnd.to
+            ? { group: edge.groupEnd.to, ...way }
+            : { step: edge.to, ...way }
+        );
+      }
+      exitTargetsOf.set(edge.groupEnd.from, targets);
+    }
+    // ITEM 187 round C2, FC6/FC6a: a group's exit INTO an empty group is told
+    // as an exit to a group, by the same builder, and keeps its label.
+    for (const link of emptyLinks) {
+      if (link.direction !== EMPTY_LINK.IN || !link.viaGroup) continue;
+      const targets = exitTargetsOf.get(link.viaGroup) || [];
+      const label = link.edge.label || null;
+      if (!targets.some((target) => target.group === link.groupId && target.label === label)) {
+        targets.push({
+          group: link.groupId,
+          label,
+          segments: link.edge.segments,
+          back: false,
+        });
+      }
+      exitTargetsOf.set(link.viaGroup, targets);
+    }
+
+    // ITEM 187 round C, FC2 and FC3. THE one way-on builder for the way out of
+    // a group: the decision's own wording, "If approved, go to step three,
+    // "Publish".", so a condition is kept. (There was no single function for the
+    // step item's lines; those are written in renderStepItem and are not moved.)
+    // `entries` are { step | group, label, segments, back }, steps first by
+    // number, then groups.
+    const wayOnEntries = (entries) => {
+      const refs = { numberOf, nodeById };
+      const byStepNumber = (a, b) =>
+        (a.step ? numberOf.get(a.step) : Infinity) -
+        (b.step ? numberOf.get(b.step) : Infinity);
+      return [...entries].sort(byStepNumber).map((entry) => {
+        const where = entry.group
+          ? groupPhrase(entry.group)
+          : stepReference(entry.step, refs);
+        const go = entry.back ? "go back to" : "go to";
+        return entry.label
+          ? `If ${renderBranchLabel(entry.label, entry.segments)}, ${go} ${where}.`
+          : `${Common.capitalize(go)} ${where}.`;
+      });
+    };
+    // ITEM 210 round D, RD1: an exit whose ways mix labelled and unlabelled
+    // takes the split lead. The ways follow as sentences (this line is one
+    // appended string, so a nested list has nowhere to hang).
+    const groupWayOnSentence = (groupId, entries) => {
+      const mixed =
+        entries.some((entry) => entry.label) && entries.some((entry) => !entry.label);
+      const lead = mixed
+        ? `From ${groupPhrase(groupId)}, the flow splits ${Common.narrationNumber(entries.length)} ways. `
+        : `From ${groupPhrase(groupId)}: `;
+      return `${lead}${wayOnEntries(entries).join(" ")}`;
+    };
+
+    // FC2: an EMPTY group with a link out says where it leads, on its own line
+    // after "holds no steps". One unconditional way keeps round B's "proceed
+    // to" form; any other shape reads as the list above.
+    const emptyExitLines = new Map();
+    for (const groupId of emptyGroupIds) {
+      // FC6: the way out may lead into a group that holds steps (told once per
+      // group and label, not once per entry step) or into another empty group.
+      const entries = [];
+      const addGroupEntry = (group, edge) => {
+        const label = edge.label || null;
+        if (entries.some((entry) => entry.group === group && entry.label === label)) return;
+        entries.push({ group, label, segments: edge.segments, back: false });
+      };
+      for (const link of emptyLinks) {
+        if (link.groupId !== groupId || link.direction !== EMPTY_LINK.OUT) continue;
+        if (link.viaGroup) {
+          addGroupEntry(link.viaGroup, link.edge);
+          continue;
+        }
+        entries.push({
+          step: link.step,
+          label: link.edge.label || null,
+          segments: link.edge.segments,
+          back: false,
+        });
+      }
+      for (const bridge of bridges) {
+        if (bridge.from === groupId) addGroupEntry(bridge.to, bridge.edge);
+      }
+      if (entries.length === 0) continue;
+      const only = entries[0];
+      emptyExitLines.set(
+        groupId,
+        entries.length === 1 && !only.label
+          ? `From ${groupPhrase(groupId)}, proceed to ${
+              only.group
+                ? groupPhrase(only.group)
+                : stepReference(only.step, { numberOf, nodeById })
+            }.`
+          : groupWayOnSentence(groupId, entries)
+      );
+    }
+    const groupExitLines = new Map();
+    for (const [groupId, targets] of exitTargetsOf) {
+      const sub = groupSubById.get(groupId);
+      if (!sub) continue;
+      const members = membersOfGroup(sub);
+      if (members.length === 0) continue;
+      const last = members.reduce((a, b) =>
+        numberOf.get(a) >= numberOf.get(b) ? a : b
+      );
+      // FC3: any labelled exit takes the way-on form, so the label is kept.
+      // Every exit unlabelled keeps round B's sentence, byte for byte.
+      if (targets.some((target) => target.label)) {
+        groupExitLines.set(last, [
+          ...(groupExitLines.get(last) || []),
+          groupWayOnSentence(groupId, targets),
+        ]);
+        continue;
+      }
+      // ITEM 210 round D, RD4 (FC4d): an unlabelled exit names the step, as an
+      // empty group's does. One way reads "proceed to step four, "Name"."; two
+      // or more read as the way-on list.
+      const only = targets[0];
+      groupExitLines.set(last, [
+        ...(groupExitLines.get(last) || []),
+        targets.length === 1
+          ? `From ${groupPhrase(groupId)}, proceed to ${
+              only.group
+                ? groupPhrase(only.group)
+                : stepReference(only.step, { numberOf, nodeById })
+            }.`
+          : groupWayOnSentence(groupId, targets),
+      ]);
+    }
+
     return {
       nodeById,
       orderingOut,
+      drawnOut,
+      groupIntoLines,
+      groupSubById,
+      groupExitLines,
+      emptyExitLines,
+      groupPhrase,
       selfLoops,
       openFrom,
       isolated,
@@ -1542,7 +2079,11 @@ const FlowchartModule = (function () {
       // main-flow set R1 names, and it is the only start-side figure.
       // endCount survives because R5 chooses its ending sentence from the
       // diagram-wide count, threads included, which gold requires.
-      endCount: nonIsolated.filter((n) => !hasWayOut(n.id)).length,
+      // FB6: an empty group that is an end counts as one (its link in is the
+      // only way it is reached), so R5's sole-or-many choice agrees with the
+      // names listed in the end sentence.
+      endCount:
+        nonIsolated.filter((n) => !hasWayOut(n.id)).length + emptyGroupEnds.length,
       // R23: the step item's closing sentence reads THIS, not its own
       // out-edge count, so the overview and the step list cannot disagree.
       hasWayOut,
@@ -1587,13 +2128,17 @@ const FlowchartModule = (function () {
     // label draws nothing reads as the unlabelled phrase and that phrase is
     // capitalised only when nothing precedes it in the item.)
 
-    // FA2 (FC-2): an invisible link draws nothing, so it is not a way on to
-    // list beside a visible one. The traversal keeps it in `orderingOut` for
-    // ordering. A step whose ONLY exit is invisible keeps it, or it would
-    // read as an ending (flowchart-edges/invisible-link pins that).
-    const allOut = t.orderingOut.get(id);
-    const visibleOut = allOut.filter((edge) => !isInvisibleLink(edge));
-    const out = visibleOut.length > 0 ? visibleOut : allOut;
+    // FA2 and FA8 (CD-100a FF-2): an invisible link draws nothing, so it is
+    // never a way on. The traversal keeps it in `orderingOut` for numbering
+    // only; this item reads the drawn exits. A step whose only exit is
+    // invisible therefore reads as an ending (FA2's earlier exception, which
+    // kept it, is withdrawn).
+    // ITEM 187 round B, FB2: the way-on sentences read the step's own links.
+    // A link that ends at a group is NOT one of them: a link into a group is
+    // told on this step as `into`, and a link out of one is told on the
+    // group's last step (t.groupExitLines), so neither is in `out`.
+    const out = t.drawnOut.get(id).filter((edge) => !linkEndsAtGroup(edge));
+    const into = t.groupIntoLines.get(id) || [];
     const loops = t.selfLoops.get(id);
     const opens = t.openFrom.get(id);
     // A DECISION POINT, not merely a diamond: a diamond with fewer than two
@@ -1632,11 +2177,14 @@ const FlowchartModule = (function () {
     // A labelled self-loop is narrated as a nested item, so it forces the
     // nested form too. An R7 parallel split never takes it: its exits are
     // one sentence at the splitting step, not a branch list.
+    // ITEM 187 round B3, FB5: a labelled way on to a group is a branch, so it
+    // forces the nested form like a labelled way on to a step does.
     const nestedForm =
       !split &&
       (isDecisionPoint ||
-        out.length >= 2 ||
+        out.length + into.length >= 2 ||
         out.some((edge) => edge.label) ||
+        into.some((entry) => entry.label) ||
         loops.some((edge) => edge.label));
 
     // The reference phrase for one ordering edge, lowercase. Called only from
@@ -1674,6 +2222,15 @@ const FlowchartModule = (function () {
             : `<li>${Common.capitalize(referencePhrase(edge))}.</li>`
         );
       }
+      // FB2: each group this step leaves for, in the list's own "go to" form.
+      // FB5: a labelled one reads as the step's branch does, "If yes, go to …".
+      for (const entry of into) {
+        nestedItems.push(
+          entry.label
+            ? `<li>If ${renderBranchLabel(entry.label, entry.segments)}, go to ${t.groupPhrase(entry.groupId)}.</li>`
+            : `<li>${Common.capitalize(`go to ${t.groupPhrase(entry.groupId)}`)}.</li>`
+        );
+      }
       for (const edge of loops) {
         if (edge.label) {
           nestedItems.push(
@@ -1685,17 +2242,48 @@ const FlowchartModule = (function () {
       // R7 PARALLEL SPLITS, narrated at the splitting step, with the rejoin
       // named when one exists. The step numbers are R11's word-or-digit
       // forms and the list takes no Oxford comma, per gold exemplar 5.
-      const wayWord = Common.narrationNumber(split.targets.length);
+      // ITEM 187 round C, FC4: the split counts every way on, groups included.
+      const wayWord = Common.narrationNumber(split.wayCount);
       const targetWords = split.targets.map((target) =>
         Common.narrationNumber(t.numberOf.get(target))
       );
-      let sentence = `The flow splits ${wayWord} ways, to steps ${joinPlain(targetWords)}`;
-      if (split.rejoin) {
-        const allPaths =
-          split.targets.length === 2 ? "both paths" : `all ${wayWord} paths`;
-        sentence += `; ${allPaths} rejoin at step ${Common.narrationNumber(t.numberOf.get(split.rejoin))}`;
+      if (split.mixed) {
+        // DRAFT, awaiting the seat's ruling: a way into a group that carries a
+        // condition is not parallel, so the split is counted and the ways are
+        // listed in the nested form, each as a decision's are.
+        main = `${shapeLead}<span class="diagram-action">${safeLabel}</span>${labelStop} The flow splits ${wayWord} ways.`;
+        // FC7: a labelled way to a step keeps its condition, as a decision's does.
+        for (const edge of split.outEdges) {
+          nestedItems.push(
+            edge.label
+              ? `<li>If ${renderBranchLabel(edge.label, edge.segments)}, go to ${stepReference(edge.to, t)}.</li>`
+              : `<li>Go to ${stepReference(edge.to, t)}.</li>`
+          );
+        }
+        for (const entry of split.groupWays) {
+          nestedItems.push(
+            entry.label
+              ? `<li>If ${renderBranchLabel(entry.label, entry.segments)}, go to ${t.groupPhrase(entry.groupId)}.</li>`
+              : `<li>Go to ${t.groupPhrase(entry.groupId)}.</li>`
+          );
+        }
+      } else {
+        let sentence = `The flow splits ${wayWord} ways, to steps ${joinPlain(targetWords)}`;
+        for (const entry of split.groupWays) {
+          sentence += ` and to ${t.groupPhrase(entry.groupId)}`;
+        }
+        if (split.rejoin) {
+          const allPaths =
+            split.wayCount === 2 ? "both paths" : `all ${wayWord} paths`;
+          sentence += `; ${allPaths} rejoin at step ${Common.narrationNumber(t.numberOf.get(split.rejoin))}`;
+        }
+        main = `${shapeLead}<span class="diagram-action">${safeLabel}</span>${labelStop} ${sentence}.`;
       }
-      main = `${shapeLead}<span class="diagram-action">${safeLabel}</span>${labelStop} ${sentence}.`;
+    } else if (into.length === 1 && out.length === 0) {
+      // FB2: the only way on leaves for a group. It is not an ending, and
+      // the group is named, so the reader knows where the flow goes. (A
+      // labelled one is nested above, so this is always unconditional.)
+      main = `${shapeLead}<span class="diagram-action">${safeLabel}</span>${labelStop} Proceed to ${t.groupPhrase(into[0].groupId)}.`;
     } else if (out.length === 1) {
       const edge = out[0];
       const word = Common.narrationNumber(t.numberOf.get(edge.to));
@@ -1745,6 +2333,11 @@ const FlowchartModule = (function () {
           ? `${shapeLead}<span class="diagram-action">${safeLabel}</span>${labelStop}`
           : `${shapeLead}<span class="diagram-node">${safeLabel}</span>${labelStop} ${ending}`;
     }
+
+    // ITEM 187 round B, FB2: the way out of a group, told once after the
+    // group's last listed step, after the step's own sentence.
+    const exitLines = t.groupExitLines.get(id);
+    if (exitLines) main = `${main} ${exitLines.join(" ")}`;
 
     // R14 REJOIN ACKNOWLEDGEMENT. A generator-owned sentence naming the
     // paths this step gathers, before the step's own text — so it reads
@@ -1845,7 +2438,12 @@ const FlowchartModule = (function () {
     // markup and stay literal, and a second escaping pass would emit
     // "&amp;quot;" on a label carrying an author quote, which one fixture
     // forbids by name.
-    const quotedLabel = (id) => quotedStepName(t.nodeById.get(id));
+    // ITEM 187 round B3, FB6: an empty group in a start or end list is named by
+    // its own title, in the same quotes as a step (it is not a node).
+    const quotedLabel = (id) =>
+      t.nodeById.has(id)
+        ? quotedStepName(t.nodeById.get(id))
+        : quoteAuthorLabel(groupTitleOf(t, id), "double");
     // A zero start count is unreachable (stage 3.1 amendment A): every
     // edge into a component's first-numbered node is a cycle edge, so
     // each component contributes at least one start point. A diagram with
@@ -1909,7 +2507,7 @@ const FlowchartModule = (function () {
       const soleDecision = t.stepsInOrder.find((id) => t.decisionIds.has(id));
       const rejoin = soleDecision ? t.rejoinOf(soleDecision) : null;
       const branchCount = soleDecision
-        ? t.orderingOut
+        ? t.drawnOut
             .get(soleDecision)
             .filter((edge) => !t.cycleEdges.has(edge)).length
         : 0;
@@ -1952,7 +2550,38 @@ const FlowchartModule = (function () {
       const ungrouped = t.stepsInOrder
         .filter((id) => !t.groupOf(id))
         .map((id) => t.numberOf.get(id));
-      let clause = `The steps fall into ${Common.narrationNumber(groupCount)} group${groupCount === 1 ? "" : "s"}, whose names appear as headings in the list below`;
+      // FA9d (CD-102m m14, item 187 round B2): the heading test reads the step
+      // list's OWN headings, the segments it is built from, not a second
+      // computation. A group is HEADED when some segment carries it. When ANY
+      // group is unheaded, the clause names every group in FA9's form (no
+      // serial comma), because "whose names appear as headings" would promise
+      // a heading the list never gives. When EVERY group is headed, the clause
+      // stays as it was. FA9 (CD-100a FF-4, no heading at all) is the case
+      // where every group is unheaded, so it is unchanged.
+      const headedGroups = new Set(
+        t.components
+          .flatMap((component) => component.segments.map((segment) => segment.group))
+          .filter(Boolean)
+      );
+      const groupNameOf = (sub) =>
+        isUnlabelledGroup(sub)
+          ? `${UNLABELLED_GROUP_PHRASE} "${Common.escapeHtml(sub.id)}"`
+          : quoteAuthorLabel(sub.title || sub.id, "double");
+      const headedNames = graph.subgraphs
+        .filter((sub) => headedGroups.has(sub))
+        .map(groupNameOf);
+      const unheadedCount = groupCount - headedNames.length;
+      let clause;
+      if (unheadedCount === 0) {
+        // ITEM 210 round D, RD3: one group reads "whose name appears as a heading".
+        clause =
+          groupCount === 1
+            ? `The steps fall into one group, whose name appears as a heading in the list below`
+            : `The steps fall into ${Common.narrationNumber(groupCount)} groups, whose names appear as headings in the list below`;
+      } else {
+        const groupNames = graph.subgraphs.map(groupNameOf);
+        clause = `The steps fall into ${Common.narrationNumber(groupCount)} group${groupCount === 1 ? "" : "s"}${groupCount === 1 ? ", " : ": "}${joinPlain(groupNames)}`;
+      }
       if (ungrouped.length > 0) {
         const phrases = stepRunPhrases(ungrouped);
         const verb = ungrouped.length === 1 ? "sits" : "sit";
@@ -1960,6 +2589,16 @@ const FlowchartModule = (function () {
         clause += `; ${joinClauses(phrases)}${phrases.length > 1 ? "," : ""} ${verb} outside the ${noun}`;
       }
       sentences.push(`${clause}.`);
+      // FA9d: when some groups are headed AND some are not, one sentence says
+      // which ones the list heads. Singular and plural as the module's own
+      // noun logic.
+      if (unheadedCount > 0 && headedNames.length > 0) {
+        sentences.push(
+          headedNames.length === 1
+            ? `The group ${headedNames[0]} appears as a heading in the list below.`
+            : `The groups ${joinPlain(headedNames)} appear as headings in the list below.`
+        );
+      }
     }
 
     // R7's overview mention and R6's loop addresses share ONE sentence,
@@ -1969,7 +2608,8 @@ const FlowchartModule = (function () {
 
     for (const split of t.splits) {
       const at = `at step ${Common.narrationNumber(t.numberOf.get(split.id))}`;
-      const ways = `the flow splits into ${Common.narrationNumber(split.targets.length)} parallel paths`;
+      // FC4: counts every way, and a split with a conditional way is not "parallel".
+      const ways = `the flow splits into ${Common.narrationNumber(split.wayCount)} ${split.mixed ? "" : "parallel "}paths`;
       structureClauses.push(
         split.rejoin
           ? `${at} ${ways} that rejoin at step ${Common.narrationNumber(t.numberOf.get(split.rejoin))}`
@@ -2107,24 +2747,19 @@ const FlowchartModule = (function () {
     // as a box and counted in the overview, and it takes no step heading, so
     // it is named once here, after the step list. A group that holds only
     // another group is NOT empty: the steps inside the inner one are its own.
-    const nodeIdSet = new Set(graph.nodes.map((node) => node.id));
-    const subgraphById = new Map(graph.subgraphs.map((sub) => [sub.id, sub]));
-    const holdsAStep = (sub, seen = new Set()) => {
-      if (seen.has(sub.id)) return false;
-      seen.add(sub.id);
-      if (sub.nodeIds.some((id) => nodeIdSet.has(id))) return true;
-      return (sub.childSubgraphIds || []).some((childId) => {
-        const child = subgraphById.get(childId);
-        return child ? holdsAStep(child, seen) : false;
-      });
-    };
-    const emptyGroups = graph.subgraphs.filter((sub) => !holdsAStep(sub));
+    const emptyGroups = graph.subgraphs.filter(
+      (sub) => !groupHoldsAStep(graph, sub)
+    );
     if (emptyGroups.length > 0) {
       const sentencesForEmpty = emptyGroups.map((sub) =>
         isUnlabelledGroup(sub)
           ? `${UNLABELLED_GROUP_PHRASE} "${Common.escapeHtml(sub.id)}" holds no steps.`
           : `The group ${quoteAuthorLabel(sub.title || sub.id, "double")} holds no steps.`
-      );
+      ).map((holds, index) => {
+        // FC2: where an empty group leads, on its own line.
+        const exit = t.emptyExitLines.get(emptyGroups[index].id);
+        return exit ? `${holds} ${exit}` : holds;
+      });
       parts.push(`<p>${sentencesForEmpty.join(" ")}</p>`);
     }
 

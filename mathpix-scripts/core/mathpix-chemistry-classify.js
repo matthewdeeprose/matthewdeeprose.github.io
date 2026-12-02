@@ -2728,14 +2728,14 @@
    *   "central-heteroatom", "bridged-acyclic", or "chain"
    * @private
    */
-  function _classifyScaffold(rings, groups) {
+  function _classifyScaffold(rings, groups, graphData, adjacency) {
     if (rings.length === 0) {
       // Phase 15-2c (LOCK 5): acyclic central-heteroatom + bridged-acyclic
       // arms checked BEFORE the chain fallback. Arms gate on FG presence,
       // so pre-15-2c chain fixtures (acetone, ethanol, urea, guanidine, …)
       // still resolve to "chain" — no behaviour change for any existing
       // migration fixture (all 20 verified at the Commit B gate).
-      if (_hasCentralHeteroatomGroup(groups)) return "central-heteroatom";
+      if (_hasCentralHeteroatomGroup(groups, graphData, adjacency)) return "central-heteroatom";
       if (_hasBridgingGroup(groups)) return "bridged-acyclic";
       return "chain";
     }
@@ -2764,12 +2764,30 @@
    * @returns {boolean}
    * @private
    */
-  function _hasCentralHeteroatomGroup(groups) {
+  function _hasCentralHeteroatomGroup(groups, graphData, adjacency) {
     if (!groups || groups.length === 0) return false;
-    return groups.some(g =>
-      g.shortName === "sulphoxide" ||
-      (g.shortName === "amine" && typeof g.subtype === "number" && g.subtype >= 2),
-    );
+    // KD-37 (27 November 2026): the route's prose names every substituent
+    // "methyl" and describes the whole molecule, so it is true only when the
+    // molecule IS the centre plus methyl groups: one group, nothing else.
+    // Without the graph the predicate cannot show that, so it declines.
+    if (groups.length !== 1 || !graphData || !adjacency) return false;
+    const centre = groups[0];
+    const isCentre = centre.shortName === "sulphoxide" ||
+      (centre.shortName === "amine" && typeof centre.subtype === "number" && centre.subtype >= 2);
+    if (!isCentre || !centre.atoms || centre.atoms.length === 0) return false;
+    const centreId = centre.atoms[0];
+    const groupAtomSet = new Set(centre.atoms);
+    const vertices = graphData.graph.vertices;
+    const neighbours = adjacency.get(centreId) || [];
+    // Every heavy atom must be the centre or one of its neighbours.
+    if (vertices.length !== neighbours.length + 1) return false;
+    return neighbours.every(n => {
+      const element = n.vertex.value?.element || "";
+      if (groupAtomSet.has(n.vertex.id)) return element === "O"; // the sulphoxide oxygen
+      // A methyl: a carbon, single-bonded, with no neighbour but the centre.
+      return element === "C" && n.edge.bondType === "-" &&
+        (adjacency.get(n.vertex.id) || []).length === 1;
+    });
   }
 
   /**
@@ -3090,7 +3108,7 @@
     // scaffold arm is not taken — safe to add to the return shape (no
     // existing destructure consumer reads them; verified at the Commit B
     // read-side sweep).
-    const scaffoldType = _classifyScaffold(rings, groups);
+    const scaffoldType = _classifyScaffold(rings, groups, graphData, adjacency);
     const centralHeteroatom = scaffoldType === "central-heteroatom"
       ? _analyseCentralHeteroatom(groups, graphData, adjacency)
       : null;

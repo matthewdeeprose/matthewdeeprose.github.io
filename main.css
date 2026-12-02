@@ -4653,6 +4653,13 @@ body.tts-controls-bar-on::after {
   max-width: 95vw;
 }
 
+/* FI-27: the "large" size is a fixed 800px (`modal.css`, loaded after this sheet, so the extra class
+   is what wins), which left the two pictures in a 291px column on a wide window. Use up to 75rem of
+   a wide window; the 95vw cap keeps a narrow one inside the screen. */
+.image-recreate-dialog.universal-modal-large .universal-modal-container {
+  /* FI-27-WIDTH */ width: min(75rem, 95vw);
+}
+
 .image-recreate-columns {
   display: grid;
   gap: 1.5rem;
@@ -4665,6 +4672,14 @@ body.tts-controls-bar-on::after {
   }
 }
 
+/* FI-27: on a wide window the 3fr form column grew to 677px and its longest line to 82 characters.
+   Cap the form column at 38rem (about 73 characters) and give the pictures the rest. */
+@media (min-width: 70rem) {
+  .image-recreate-columns {
+    grid-template-columns: minmax(0, 38rem) minmax(0, 1fr);
+  }
+}
+
 .image-recreate-form,
 .image-recreate-pictures {
   min-width: 0;
@@ -4672,6 +4687,11 @@ body.tts-controls-bar-on::after {
 
 .image-recreate-pictures h2 {
   font-size: 1.1rem;
+  margin: 0 0 0.5rem;
+}
+
+.image-recreate-colours h3 {
+  font-size: 1rem;
   margin: 0 0 0.5rem;
 }
 
@@ -4692,6 +4712,23 @@ body.tts-controls-bar-on::after {
   margin-bottom: 0.4rem;
 }
 
+/* FI-32b2: the "Maths in this picture" section. The preview label gets the Prompt's gap, and each
+   tick row is a flex row so a long label hangs beside its box instead of wrapping under it. */
+.image-recreate-dialog label[for="image-recreate-maths-preview"] {
+  display: block;
+  margin-bottom: 0.4rem;
+}
+
+.image-recreate-dialog #image-recreate-maths > div {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.5rem;
+}
+
+.image-recreate-dialog #image-recreate-maths > div > input {
+  flex: none;
+}
+
 /* FI-19b: the offer to edit a picture that kept its TikZ code. The button fills the block's width
    so it is full width in the one-column layout; the block sits above "How to make it". */
 .image-recreate-dialog .image-recreate-offer {
@@ -4708,6 +4745,75 @@ body.tts-controls-bar-on::after {
 @media (max-width: 47.99rem) {
   .image-recreate-dialog .image-recreate-offer .image-manager-btn {
     width: 100%;
+  }
+}
+
+/* FI-32c2: "Draw a box round it". The panel opens under the tick list; the picture and its drawn box sit
+   in one relative frame so the box's percentages are the picture's. Text stays start-aligned. */
+.image-recreate-dialog .image-recreate-box-offer {
+  margin: 0.5rem 0 0;
+}
+
+.image-recreate-box-panel h2,
+.image-recreate-box-panel h3 {
+  font-size: 1rem;
+  margin: 0 0 0.5rem;
+}
+
+.image-recreate-box-stage {
+  position: relative;
+  display: inline-block;
+  max-width: 100%;
+  line-height: 0;
+  cursor: crosshair;
+  touch-action: none;
+  user-select: none;
+}
+
+.image-recreate-box-stage img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+}
+
+.image-recreate-box-rect {
+  position: absolute;
+  box-sizing: border-box;
+  border: 0.2rem solid #b00020;
+  box-shadow: 0 0 0 0.1rem #fff;
+  pointer-events: none;
+}
+
+.image-recreate-box-fields {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  margin: 0.75rem 0;
+}
+
+.image-recreate-box-fields .image-recreate-field {
+  margin: 0;
+}
+
+.image-recreate-box-fields input {
+  width: 6rem;
+}
+
+.image-recreate-dialog .image-recreate-box-panel label {
+  display: block;
+  margin-bottom: 0.4rem;
+}
+
+.image-recreate-box-warn {
+  margin: 0 0 0.75rem;
+  padding: 0.4rem 0.6rem;
+  border-inline-start: 0.3rem solid currentColor;
+}
+
+@media (forced-colors: active) {
+  .image-recreate-box-rect {
+    border-color: Highlight;
+    box-shadow: none;
   }
 }
 
@@ -4774,4 +4880,90 @@ body.tts-controls-bar-on::after {
   padding: 0 0.65rem 0.5rem;
   font-size: 0.75rem;
   line-height: 1.4;
+}
+
+/* NS-2: the Notes panels (AI tab and Resume editor), drawn by MathPixNotesStore.renderInto.
+   Colours are inherited from the surrounding theme, so no theme sheet needs a rule. A stale
+   note is told apart by its words and a dashed edge, never by colour alone. Start-aligned,
+   every part on its own line, so nothing is centred or squeezed at 320 px. */
+.notes-panel {
+  margin-top: 0.75rem;
+  text-align: start;
+}
+
+.notes-panel > summary,
+.notes-dismissed > summary {
+  min-height: 24px;
+  cursor: pointer;
+}
+
+.notes-intro,
+.notes-none {
+  margin: 0.5rem 0;
+}
+
+.notes-list {
+  margin: 0.5rem 0;
+  /* LK-1: wide enough for a two-digit marker ("10." to "99.") outside the item, so it is not clipped */
+  padding-inline-start: 2.25rem;
+}
+
+.notes-item {
+  margin: 0 0 0.75rem;
+  padding-inline-start: 0.5rem;
+  border-inline-start: 0.2rem solid transparent;
+  overflow-wrap: anywhere;
+}
+
+.notes-item-stale {
+  border-inline-start: 0.2rem dashed currentColor;
+}
+
+.notes-head,
+.notes-words,
+.notes-stale,
+.notes-button {
+  display: block;
+}
+
+.notes-kind {
+  font-weight: 700;
+}
+
+.notes-quote {
+  margin-inline-start: 0.35rem;
+}
+
+.notes-button {
+  margin-top: 0.35rem;
+  min-height: 24px;
+}
+
+/* LK-1: the Confidence tab at narrow widths (the visualiser's own sheet, pdf-visualiser.css, is untouched).
+   - The page picture sits in a centred flex row, so a picture wider than the column spilled equally at both
+     sides and the left part could not be scrolled to. Start-align the row and centre the picture with auto
+     margins, which collapse to zero when there is no room: the picture then scrolls from its left edge.
+   - The page controls could not wrap, so "Next" and "+ Zoom In" were pushed past the clipping edge. Let each
+     group wrap, and start-align the page indicator, which can itself wrap to two lines. */
+@media (max-width: 480px) {
+  .pdf-vis-container .pdf-vis-canvas-wrapper {
+    justify-content: flex-start;
+  }
+
+  .pdf-vis-container .pdf-vis-page-wrapper {
+    margin-inline: auto;
+  }
+
+  .pdf-vis-container .pdf-vis-control-group {
+    flex-wrap: wrap;
+  }
+
+  .pdf-vis-container .pdf-vis-page-indicator {
+    text-align: start;
+  }
+
+  /* LK-2: the statistics panel asks for at least 250px, wider than the clipped column at 320, so its right side was cut off */
+  .pdf-vis-container .pdf-vis-stats-panel {
+    min-width: 0;
+  }
 }

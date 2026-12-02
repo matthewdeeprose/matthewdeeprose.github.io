@@ -3762,6 +3762,37 @@ ${fileList}
   }
 
   /**
+   * NS-1 — save the open session's notes as metadata/notes.json:
+   * { format: 1, savedAt, notes }. Writes nothing when the list is empty or was
+   * never held, so a session without notes builds the same archive, entry for
+   * entry and byte for byte, as before. Notes go ONLY here: never into
+   * edits/, history/, the text, or any file a reader receives. Non-critical:
+   * a failure is logged and the archive is still made. Never throws.
+   *
+   * @param {JSZip} zip - The archive under construction
+   * @returns {void}
+   */
+  addNotesToArchive(zip) {
+    try {
+      const store = window.MathPixNotesStore;
+      if (!store || typeof store.notesForSession !== "function") return;
+      const notes = store.notesForSession();
+      if (!Array.isArray(notes) || notes.length === 0) return;
+      zip.file(
+        store.SAVED_PATH,
+        JSON.stringify(
+          { format: store.SAVED_FORMAT, savedAt: new Date().toISOString(), notes },
+          null,
+          2,
+        ),
+      );
+      logDebug("Notes written to metadata/notes.json");
+    } catch (error) {
+      logWarn("Failed to write the notes to the archive (non-critical)", error);
+    }
+  }
+
+  /**
    * S6-1b — build the session archive and stop: everything createArchive did up
    * to and including generateAsync and the DL-1 picture report. It does not
    * trigger a download and raises no tail toast. (The image-block error toasts
@@ -3802,6 +3833,9 @@ ${fileList}
 
       // QZ-11: the practice quiz, when one is held for the open session.
       this.addQuizToArchive(zip);
+
+      // NS-1: the notes saved beside the text, when the open session holds any.
+      this.addNotesToArchive(zip);
 
       // Collect source files (Phase 2)
       const sourceResult = await this.collectSourceFiles(

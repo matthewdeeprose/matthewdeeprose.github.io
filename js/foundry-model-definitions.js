@@ -1804,6 +1804,10 @@ const buildFoundryModels = () => [
     // capability superset, and the only Phi sibling carrying a measured
     // price rather than the unpriced 0/0 of item 89.
     fallbackTo: "azure-openai/Phi-4-multimodal-instruct",
+    // Catalogue: GenerallyAvailable, retirement inferred 17 January 2027
+    // (discover.mjs, 1 December 2026, MR-14F). Owner item 21: from this date
+    // the model registers disabled.
+    retiresOn: "2027-01-17",
     releaseDate: null, // not authoritatively known — null per factory unknown-date handling
     categoryDescription:
       "Small efficient general-purpose model (Microsoft format) routed via Microsoft Foundry — same upstream as microsoft/phi-4, different transport",
@@ -1856,6 +1860,10 @@ const buildFoundryModels = () => [
     ],
     maxContext: 128000, // conservative default pending verification
     fallbackTo: null,
+    // Catalogue: GenerallyAvailable, retirement inferred 17 January 2027
+    // (discover.mjs, 1 December 2026, MR-14F). Owner item 21: from this date
+    // the model registers disabled.
+    retiresOn: "2027-01-17",
     releaseDate: null, // not authoritatively known — null per factory unknown-date handling
     categoryDescription:
       "Small general-purpose model (Microsoft format) routed via Microsoft Foundry — no OpenRouter sibling, Foundry-only transport",
@@ -1915,6 +1923,10 @@ const buildFoundryModels = () => [
     // vision, so no same-vendor target satisfies the superset test; every
     // alternative is another vendor's model.
     fallbackTo: null,
+    // Catalogue: GenerallyAvailable, retirement inferred 17 January 2027
+    // (discover.mjs, 1 December 2026, MR-14F). Owner item 21: from this date
+    // the model registers disabled.
+    retiresOn: "2027-01-17",
     releaseDate: null, // not authoritatively known — null per factory unknown-date handling
     categoryDescription:
       "Small multimodal-by-spec model (Microsoft format) routed via Microsoft Foundry — same upstream as microsoft/phi-4-multimodal-instruct, registered text-only pending vision verification",
@@ -1969,6 +1981,10 @@ const buildFoundryModels = () => [
     ],
     maxContext: 128000, // conservative default pending verification
     fallbackTo: null,
+    // Catalogue: GenerallyAvailable, retirement inferred 17 January 2027
+    // (discover.mjs, 1 December 2026, MR-14F). Owner item 21: from this date
+    // the model registers disabled.
+    retiresOn: "2027-01-17",
     releaseDate: null, // not authoritatively known — null per factory unknown-date handling
     categoryDescription:
       "Small reasoning model (Microsoft format) routed via Microsoft Foundry — no OpenRouter sibling, Foundry-only transport",
@@ -2025,6 +2041,10 @@ const buildFoundryModels = () => [
     ],
     maxContext: 128000, // conservative default pending verification
     fallbackTo: null,
+    // Catalogue: GenerallyAvailable, retirement inferred 17 January 2027
+    // (discover.mjs, 1 December 2026, MR-14F). Owner item 21: from this date
+    // the model registers disabled.
+    retiresOn: "2027-01-17",
     releaseDate: null, // not authoritatively known — null per factory unknown-date handling
     categoryDescription:
       "Small reasoning model (Microsoft format) routed via Microsoft Foundry — no OpenRouter sibling, Foundry-only transport",

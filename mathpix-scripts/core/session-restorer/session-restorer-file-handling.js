@@ -397,7 +397,7 @@
           </svg>
           <p class="drop-zone-text">
             <strong>${RESTORER_CONFIG.MESSAGES.DROP_HINT}</strong>
-            <span>${RESTORER_CONFIG.MESSAGES.ACCEPTED_FILES}</span>
+            <span>${RESTORER_CONFIG.MESSAGES.BROWSE_HINT}</span>
           </p>
         </div>
       `;

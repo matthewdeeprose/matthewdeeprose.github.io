@@ -777,6 +777,986 @@
   }
 
   // ============================================================================
+  // MARKS BOXES (PF-3): the printed marks the page holds and the MMD does not
+  // ============================================================================
+
+  /** The two kinds of line a marks box can be (PF-1 census: 17 page_info, 2 equation_number). */
+  const MARKS_LINE_TYPES = Object.freeze(["page_info", "equation_number"]);
+  /** "out of 4". Marks are small whole numbers, so "[2021]" is not a box. */
+  const MARKS_OUT_OF_PATTERN = /^out of (\d{1,3})$/i;
+  /** "[8]" or "$[8]$". */
+  const MARKS_BRACKET_PATTERN = /^\$?\[\s*(\d{1,3})\s*\]\$?$/;
+  const MARKS_FORMS = Object.freeze({ OUT_OF: "out-of", BRACKET: "bracket" });
+  /** BAND: the share of the box's height a converted line must overlap to sit in its band. */
+  const BAND_OVERLAP_FRACTION = 0.5;
+  /** GUARD: how far above the box's top the next converted line may start. */
+  const GUARD_NEXT_FRACTION = 0.5;
+  const BOX_TOKEN_PATTERN = /PFBOX(\d+)PF/;
+  const boxToken = (n) => `PFBOX${n}PF`;
+  const KEY_STATUS_OK = Object.freeze(["unique", "resolved-by-context"]);
+  const TAG_PATTERN = /\\tag\*?\{\s*(\d{1,3})\s*\}/g;
+  /**
+   * PF-3d. A typed question heading that carries its own total: "(1) [10 marks]". One or
+   * two digits for the label, so "(2021) [3 marks]" is not a heading; "marks" is required,
+   * so "[3]" alone and "(a) [3 marks]" are not either.
+   */
+  const QUESTION_HEADING_PATTERN = /^\s*\(\s*(\d{1,2})\s*\)\s*\[\s*(\d{1,3})\s*marks?\s*\]/i;
+  /**
+   * PF-3d position veto: a box is not called a total when another box on its page starts
+   * this many pixels or more to its right (a box that far left of a neighbour is a part
+   * mark). The figure was chosen on one exam (PF-3c: 2.8% of its page width), so the test
+   * can only HOLD a skip back, never cause one.
+   */
+  const TOTAL_POSITION_MARGIN = 100;
+  /** The two table environments PF-3d can end safely; others stay declined. */
+  const TABLE_ENV_PATTERN = /^\\begin\{(tabular|array|table|longtable)\}/;
+  /** A line after a table that may carry on the table or its maths, so no mark goes between. */
+  const TABLE_RUN_ON_PATTERN = /^[\\&|$>]/;
+  const PIPE_DELIMITER_PATTERN = /^\|?[\s:|-]*-[\s:|-]*\|?$/;
+
+  /** Why a box was not sent. A decline means the export is what it was before. */
+  const MARKS_DECLINE = Object.freeze({
+    NO_GEOMETRY: "no-geometry",
+    NO_LINE_BEFORE: "no-placeable-line-before-it",
+    BAND_MANY: "more-than-one-line-in-band",
+    GUARD_PREVIOUS_BELOW: "guard-previous-line-starts-below-the-box",
+    GUARD_NEXT_ABOVE: "guard-next-line-starts-well-above-the-box",
+    KEY_PREFIX: "key-",
+    PICTURE: "picture",
+    TABLE: "table",
+    TABLE_UNCLOSED: "table-not-closed",
+    TABLE_RUNS_ON: "table-runs-on-into-text",
+    CODE: "code",
+    LIST: "list",
+    HEADING: "heading",
+    UNSUPPORTED: "unsupported-block",
+    APPENDIX: "appendix",
+    UNCLOSED_DISPLAY: "unclosed-display-block",
+    BLOCK_CONTINUES: "block-continues-into-the-next-line",
+    NO_DATA: "no-lines-data-or-original-text",
+  });
+  /** Not declined: the printed number is already in the block as its own equation tag. */
+  const MARKS_SKIP_TAG_DUPLICATE = "equation-number-duplicate";
+  /** Not declined: the question's heading already says this total ("(4) [12 marks]"). */
+  const MARKS_SKIP_QUESTION_TOTAL = "question-total-in-heading";
+
+  /**
+   * PF-3d. The typed question headings in lines.json, in file order, each with the flat
+   * index of its line (the same index findMarksBoxes uses).
+   *
+   * @returns {Array<{flat:number, label:string, total:number}>}
+   */
+  function findQuestionHeadings(linesData, { printedOnly = false } = {}) {
+    const headings = [];
+    if (!linesData || !Array.isArray(linesData.pages)) return headings;
+    let flat = 0;
+    linesData.pages.forEach((pg) => {
+      (pg.lines || []).forEach((ln) => {
+        const index = flat++;
+        if (!ln || !ln.conversion_output || ln.type !== "text") return;
+        // PF-6b: the answer rule counts a heading only when the page PRINTS it. A handwritten "(1) [10 marks]" is a student's own line.
+        if (printedOnly && !(ln.is_printed === true && ln.is_handwritten !== true)) return;
+        const found = QUESTION_HEADING_PATTERN.exec(String(ln.text ?? ""));
+        if (found) headings.push({ flat: index, label: found[1], total: Number(found[2]) });
+      });
+    });
+    return headings;
+  }
+
+  /**
+   * PF-3d. The boxes that are a question's total, which its heading already says. A box
+   * is one only when EVERY test holds (PF-3c's combined rule, with one addition):
+   * a typed heading precedes it and its number equals the heading's; it is the last box
+   * before the next heading (or the end); the boxes since the heading, whatever became of
+   * them, add up to the same number, or it is the only box since the heading; and no
+   * other box on its page starts TOTAL_POSITION_MARGIN or more to its right.
+   * The PF-3c rule left a lone box unsure; PF-3d calls it a total when it equals the heading.
+   *
+   * @param {Array} boxes - from findMarksBoxes
+   * @param {Array} headings - from findQuestionHeadings
+   * @returns {Set<Object>} the boxes (by identity)
+   */
+  function findQuestionTotals(boxes, headings) {
+    const totals = new Set();
+    boxes.forEach((box, i) => {
+      const head = headings.filter((h) => h.flat < box.flat).pop();
+      if (!head || box.number !== head.total) return;
+      const next = headings.find((h) => h.flat > box.flat);
+      const isLast = !boxes.slice(i + 1).some((o) => !next || o.flat < next.flat);
+      if (!isLast) return;
+      const since = boxes.slice(0, i).filter((o) => o.flat > head.flat);
+      if (since.length > 0 && since.reduce((sum, o) => sum + o.number, 0) !== box.number) return;
+      const left = box.region ? box.region.top_left_x : null;
+      const partBeside = left !== null && boxes.some((o) => o !== box && o.pageIndex === box.pageIndex && o.region && o.region.top_left_x - left >= TOTAL_POSITION_MARGIN);
+      if (partBeside) return;
+      totals.add(box);
+    });
+    return totals;
+  }
+
+  /**
+   * The marks boxes in lines.json: a `page_info` or `equation_number` line that is not
+   * in the MMD and reads exactly "out of N" or "[N]" (with or without the dollar
+   * signs MathPix wraps round it). Nothing wider (PF-1 step 1). Returned in file order,
+   * each with the flat index of its line, its page index and its geometry.
+   *
+   * @param {Object} linesData - parsed lines.json
+   * @returns {Array<{flat:number, pageIndex:number, page:*, words:string, form:string,
+   *   number:number, region:?Object, type:string}>}
+   */
+  function findMarksBoxes(linesData) {
+    const boxes = [];
+    if (!linesData || !Array.isArray(linesData.pages)) return boxes;
+    let flat = 0;
+    linesData.pages.forEach((pg, pageIndex) => {
+      (pg.lines || []).forEach((ln) => {
+        const index = flat++;
+        if (!ln || ln.conversion_output || !MARKS_LINE_TYPES.includes(ln.type)) return;
+        const printed = String(ln.text ?? "").trim().replace(/\s+/g, " ");
+        const outOf = MARKS_OUT_OF_PATTERN.exec(printed);
+        const bracket = outOf ? null : MARKS_BRACKET_PATTERN.exec(printed);
+        const found = outOf || bracket;
+        if (!found) return;
+        boxes.push({
+          flat: index,
+          pageIndex,
+          page: pg.page,
+          // The words as the page shows them: the dollar signs are MathPix's, not the page's.
+          words: printed.replace(/\$/g, ""),
+          form: outOf ? MARKS_FORMS.OUT_OF : MARKS_FORMS.BRACKET,
+          number: Number(found[1]),
+          region: ln.region || null,
+          type: ln.type,
+        });
+      });
+    });
+    return boxes;
+  }
+
+  /**
+   * The contract's marks element (RA-175): empty, kind `unknown`, the printed words
+   * escaped. `data-marks` is never sent: no real box holds an awarded number (PF-1).
+   */
+  function marksElementFor(box) {
+    return `<span data-page-furniture="marks" data-marks-kind="unknown" data-marks-text="${escapeAttr(box.words)}"></span>`;
+  }
+
+  /**
+   * lines.json order flattened, with each line's page index. The matcher below is the
+   * one inside derivePageStarts, forward-only: a picture by its coordinate pair, a text
+   * line by an 18-character normalised prefix. Kept as its own copy so derivePageStarts
+   * returns exactly what it did; the PF-3 rows pin that the two agree on the fixtures.
+   */
+  function matchContentLines(linesData, originalLines) {
+    const norm = originalLines.map(normLine);
+    const imgRe = /top_left_y=(\d+)&top_left_x=(\d+)/;
+    const imgAt = originalLines.map((s) => {
+      const m = imgRe.exec(s);
+      return m ? { y: Number(m[1]), x: Number(m[2]) } : null;
+    });
+    const flat = [];
+    linesData.pages.forEach((pg, pageIndex) =>
+      (pg.lines || []).forEach((ln) => flat.push({ ln, pageIndex })),
+    );
+    const matched = new Map();
+    let cursor = 0;
+    flat.forEach((f, fi) => {
+      const ln = f.ln;
+      if (!ln.conversion_output) return;
+      if ((ln.type === "diagram" || ln.type === "chart") && ln.region) {
+        for (let j = cursor; j < originalLines.length; j++) {
+          const im = imgAt[j];
+          if (
+            im &&
+            Math.abs(im.y - ln.region.top_left_y) <= COORD_TOLERANCE &&
+            Math.abs(im.x - ln.region.top_left_x) <= COORD_TOLERANCE
+          ) {
+            matched.set(fi, j + 1);
+            cursor = j + 1;
+            return;
+          }
+        }
+      }
+      const disp = ln.text_display || ln.text || "";
+      const first =
+        String(disp)
+          .split("\n")
+          .map((s) => s.trim())
+          .find((s) => normLine(s).length >= MATCH_MIN_PROBE) || disp;
+      const probe = normLine(first).slice(0, MATCH_PROBE_LENGTH);
+      if (probe.length < MATCH_MIN_PROBE) return;
+      for (let j = cursor; j < originalLines.length; j++) {
+        if (norm[j].includes(probe)) {
+          matched.set(fi, j + 1);
+          cursor = j;
+          return;
+        }
+      }
+    });
+    return { flat, matched };
+  }
+
+  /** The module's own key for original line `n`, resolved back against the original text. */
+  function originalKeyStatus(originalLines, n) {
+    return resolveAnchors(originalLines, [{ page: 1, anchor: makeKey(originalLines, n) }])[0].status;
+  }
+
+  /**
+   * Which line of the ORIGINAL text each box follows. BAND first: the one converted line
+   * whose vertical band the box shares, when its key resolves. Else ORDER: the nearest
+   * converted line before the box in file order on its page that the matcher placed,
+   * accepted only when GUARD agrees (it starts at or above the box's top, and the next
+   * converted line does not start more than half a box height above the box's top).
+   * Returns `{ line, how }` or `{ decline }`.
+   */
+  function originalLineFor(box, flat, matched, originalLines) {
+    const region = box.region;
+    if (!region) return { decline: MARKS_DECLINE.NO_GEOMETRY };
+    const top = region.top_left_y;
+    const height = region.height;
+    const sameCoverage = (f) => f.pageIndex === box.pageIndex && f.ln.conversion_output && f.ln.region;
+    const band = [];
+    flat.forEach((f, fi) => {
+      if (fi === box.flat || !sameCoverage(f)) return;
+      const overlap =
+        Math.min(top + height, f.ln.region.top_left_y + f.ln.region.height) -
+        Math.max(top, f.ln.region.top_left_y);
+      if (overlap >= BAND_OVERLAP_FRACTION * height) band.push(fi);
+    });
+    if (band.length === 1 && matched.get(band[0])) {
+      const n = matched.get(band[0]);
+      if (KEY_STATUS_OK.includes(originalKeyStatus(originalLines, n))) return { line: n, how: "band" };
+    }
+    if (band.length > 1) return { decline: MARKS_DECLINE.BAND_MANY };
+    let previous = -1;
+    for (let i = box.flat - 1; i >= 0; i--) {
+      if (flat[i].pageIndex === box.pageIndex && flat[i].ln.conversion_output && matched.get(i)) {
+        previous = i;
+        break;
+      }
+    }
+    if (previous < 0) return { decline: MARKS_DECLINE.NO_LINE_BEFORE };
+    const previousRegion = flat[previous].ln.region;
+    if (!previousRegion || previousRegion.top_left_y > top) return { decline: MARKS_DECLINE.GUARD_PREVIOUS_BELOW };
+    let next = -1;
+    for (let i = box.flat + 1; i < flat.length; i++) {
+      if (flat[i].pageIndex === box.pageIndex && flat[i].ln.conversion_output) {
+        next = i;
+        break;
+      }
+    }
+    const nextRegion = next >= 0 ? flat[next].ln.region : null;
+    if (nextRegion && nextRegion.top_left_y < top - GUARD_NEXT_FRACTION * height) {
+      return { decline: MARKS_DECLINE.GUARD_NEXT_ABOVE };
+    }
+    const n = matched.get(previous);
+    const status = originalKeyStatus(originalLines, n);
+    if (!KEY_STATUS_OK.includes(status)) return { decline: MARKS_DECLINE.KEY_PREFIX + status };
+    return { line: n, how: "order" };
+  }
+
+  /**
+   * PF-3d. What follows a table's own last line must be a break the renderer makes: the end
+   * of the text, a blank line, a page break, or a plain line of text. A line that starts with
+   * a backslash, ampersand, bar, dollar or angle bracket may carry the table on, so the box
+   * is declined rather than put between them.
+   */
+  function marksAfterTable(lines, last, stop) {
+    const after = last + 1 < stop ? lines[last + 1] : null;
+    const t = after === null ? "" : after.trim();
+    if (after !== null && t !== "" && !isPageBreak(t) && TABLE_RUN_ON_PATTERN.test(t)) {
+      return { decline: MARKS_DECLINE.TABLE_RUNS_ON };
+    }
+    return { end: last + 1, trailingBlank: after !== null && t !== "" };
+  }
+
+  /**
+   * PF-3d. A `\begin{tabular}` (or array, table, longtable) block starting on index `i`:
+   * its own end is the line holding the matching `\end{...}` with nothing after it. No blank
+   * line may sit inside it, and it must close before the appendix.
+   */
+  function marksTableEnd(lines, i, stop, name) {
+    const open = `\\begin{${name}}`;
+    const close = `\\end{${name}}`;
+    const count = (s, needle) => s.split(needle).length - 1;
+    let depth = 0;
+    for (let j = i; j < stop; j++) {
+      const line = lines[j];
+      if (j > i && line.trim() === "") return { decline: MARKS_DECLINE.TABLE_UNCLOSED };
+      depth += count(line, open) - count(line, close);
+      if (depth > 0) continue;
+      if (!line.trim().endsWith(close)) return { decline: MARKS_DECLINE.TABLE_RUNS_ON };
+      return marksAfterTable(lines, j, stop);
+    }
+    return { decline: MARKS_DECLINE.TABLE_UNCLOSED };
+  }
+
+  /**
+   * PF-3d. A pipe table starting on index `i`: its own end is its last `|` line, and it needs
+   * a delimiter row. Markdown takes a plain line straight after it as one more row, so only
+   * the end of the text, a blank line or a page break may follow.
+   */
+  function marksPipeTableEnd(lines, i, stop) {
+    let last = i;
+    while (last + 1 < stop && lines[last + 1].trim().startsWith("|")) last++;
+    const hasDelimiter = lines.slice(i, last + 1).some((l) => PIPE_DELIMITER_PATTERN.test(l.trim()));
+    if (!hasDelimiter) return { decline: MARKS_DECLINE.TABLE };
+    const after = last + 1 < stop ? lines[last + 1] : null;
+    if (after !== null && after.trim() !== "" && !isPageBreak(after)) return { decline: MARKS_DECLINE.TABLE_RUNS_ON };
+    return { end: last + 1, trailingBlank: after !== null && after.trim() !== "" };
+  }
+
+  /**
+   * Where the block that STARTS on `lineNo` (1-based) of `lines` ends, and whether a
+   * marks element may follow it. A picture, code, a list, a heading and any other
+   * environment are declined, as is a block the appendix holds or one that runs on
+   * into a line the renderer would keep in the same paragraph. A table that closes cleanly
+   * returns its own end (PF-3d); one that does not is declined. `appendixAt` is the
+   * 0-based index of the first `<!-- img-desc:` line, or -1.
+   *
+   * @returns {{ end:number, trailingBlank:boolean }|{ decline:string }} `end` is 1-based
+   */
+  function marksBlockEnd(lines, lineNo, appendixAt) {
+    const i = lineNo - 1;
+    const stop = appendixAt >= 0 ? appendixAt : lines.length;
+    if (i < 0 || i >= lines.length || i >= stop) return { decline: MARKS_DECLINE.APPENDIX };
+    const t = lines[i].trim();
+    if (PICTURE_START.test(t)) return { decline: MARKS_DECLINE.PICTURE };
+    const tableEnv = TABLE_ENV_PATTERN.exec(t);
+    if (tableEnv) return marksTableEnd(lines, i, stop, tableEnv[1]);
+    if (t.startsWith("|")) return marksPipeTableEnd(lines, i, stop);
+    if (/^\\begin\{(tabular|array|table|longtable)/.test(t)) return { decline: MARKS_DECLINE.TABLE };
+    if (/^(```|~~~)/.test(t)) return { decline: MARKS_DECLINE.CODE };
+    if (/^([-*+]|\d+[.)])\s/.test(t) || /^\\item\b/.test(t)) return { decline: MARKS_DECLINE.LIST };
+    if (/^(#{1,6}\s|\\(sub){0,2}section\*?\{)/.test(t)) return { decline: MARKS_DECLINE.HEADING };
+    if (/^\\begin\{/.test(t) || isPageBreak(t)) return { decline: MARKS_DECLINE.UNSUPPORTED };
+
+    // The block ends at the line the renderer closes it on; the line after must be a
+    // break the renderer already makes, unless the block is closed display maths.
+    let end = i;
+    let closed = false;
+    if (t.startsWith("$$")) {
+      if (t.length > 4 && t.endsWith("$$")) closed = true;
+      else {
+        let j = i + 1;
+        while (j < stop && lines[j].trim() !== "" && !lines[j].trim().endsWith("$$")) j++;
+        if (j >= stop || lines[j].trim() === "") return { decline: MARKS_DECLINE.UNCLOSED_DISPLAY };
+        end = j;
+        closed = true;
+      }
+    } else if (t.startsWith(">")) {
+      while (end + 1 < stop && lines[end + 1].trim().startsWith(">")) end++;
+    }
+    const after = end + 1 < stop ? lines[end + 1] : null;
+    const atBoundary = after === null || after.trim() === "" || isPageBreak(after);
+    if (!closed && !atBoundary) return { decline: MARKS_DECLINE.BLOCK_CONTINUES };
+    return { end: end + 1, trailingBlank: after !== null && after.trim() !== "" };
+  }
+
+  /**
+   * PF-3. Work out, for the render copy only, where each marks box goes: the end of the
+   * block it follows, as a paragraph of its own between blocks. Nothing is stored and the
+   * working text is never changed; the returned `text` is a copy with one placeholder
+   * paragraph per placed box. A box is placed only when EVERY test passes, else it is
+   * declined with a reason and the export is what it was: its line is found in the
+   * original text (BAND, else ORDER with GUARD), the module's own key finds that line in
+   * the current working text in exactly one place, and the block there is a plain
+   * paragraph, display equation or block quote that is not in a picture, a table, a list,
+   * a heading or the appendix. A box whose printed number is already the block's own
+   * `\tag{N}` is skipped, so a reader does not get the number twice, and so is a question
+   * total its typed heading already says (PF-3d). A table is not a block to decline when it
+   * closes cleanly: its box is placed straight after the table's own last line.
+   *
+   * `pages` carries the page-number starts the caller would have read from the markers,
+   * moved down by the lines inserted above them, so the page furniture lands where it
+   * would have without marks. Hand `text` and `pages` to `placePageFurniture`.
+   *
+   * @param {{ linesData:Object, originalMMD:string, workingMMD:string }} args
+   * @returns {{ text:?string, pages:Array, placements:Array, declined:Array, skipped:Array,
+   *   swap:Function }}
+   */
+  function planMarksBoxes({ linesData, originalMMD, workingMMD } = {}) {
+    const result = { text: null, pages: [], placements: [], declined: [], skipped: [], inserts: [], swap: (html) => ({ html: String(html), swapped: 0, left: [] }) };
+    if (!linesData || !Array.isArray(linesData.pages) || typeof originalMMD !== "string" || typeof workingMMD !== "string") {
+      return result;
+    }
+    const boxes = findMarksBoxes(linesData);
+    if (boxes.length === 0) return result;
+    const marked = toLf(workingMMD);
+    if (new RegExp(BOX_TOKEN_PATTERN.source).test(marked)) {
+      throw new Error("the MMD already contains a PFBOX<n>PF string; a placeholder would be ambiguous");
+    }
+    const workLines = stripMarkers(marked).split("\n");
+    const appendixAt = workLines.findIndex((l) => l.includes(APPENDIX_START));
+    const originalLines = toLf(originalMMD).split("\n");
+    const { flat, matched } = matchContentLines(linesData, originalLines);
+
+    // 1. The original line each box follows.
+    const decide = [];
+    boxes.forEach((box) => {
+      const found = originalLineFor(box, flat, matched, originalLines);
+      if (found.decline) result.declined.push({ box, reason: found.decline });
+      else decide.push({ box, originalLine: found.line, how: found.how });
+    });
+
+    // 2. That line in the working text. One search per distinct original line, in text
+    // order (the resolver moves forward only), so two boxes on one line cannot lose it.
+    const distinct = [...new Set(decide.map((d) => d.originalLine))].sort((a, b) => a - b);
+    const resolved = resolveAnchors(
+      workLines,
+      distinct.map((n) => ({ page: n, anchor: makeKey(originalLines, n) })),
+    );
+    const workingFor = new Map();
+    resolved.forEach((r) => workingFor.set(r.page, r));
+
+    // 3. The block there, the \tag skip, and the question-total skip.
+    const questionTotals = findQuestionTotals(boxes, findQuestionHeadings(linesData));
+    const placed = [];
+    decide.forEach((d) => {
+      const r = workingFor.get(d.originalLine);
+      if (!r || r.line == null || !KEY_STATUS_OK.includes(r.status)) {
+        result.declined.push({ box: d.box, reason: MARKS_DECLINE.KEY_PREFIX + (r ? r.status : "not found") });
+        return;
+      }
+      const block = marksBlockEnd(workLines, r.line, appendixAt);
+      if (block.decline) {
+        result.declined.push({ box: d.box, reason: block.decline });
+        return;
+      }
+      if (d.box.form === MARKS_FORMS.BRACKET) {
+        const text = workLines.slice(r.line - 1, block.end).join("\n");
+        const tags = [...text.matchAll(TAG_PATTERN)].map((m) => Number(m[1]));
+        if (tags.includes(d.box.number)) {
+          result.skipped.push({ box: d.box, reason: MARKS_SKIP_TAG_DUPLICATE, workingLine: r.line });
+          return;
+        }
+      }
+      if (questionTotals.has(d.box)) {
+        result.skipped.push({ box: d.box, reason: MARKS_SKIP_QUESTION_TOTAL, workingLine: r.line });
+        return;
+      }
+      placed.push({ ...d, workingLine: r.line, endLine: block.end, trailingBlank: block.trailingBlank, status: r.status });
+    });
+    if (placed.length === 0) return result;
+
+    // 4. Insert one paragraph per box after the end of its block, boxes on one block in
+    // file order, from the bottom up so the numbers above hold.
+    placed.sort((a, b) => a.endLine - b.endLine || a.box.flat - b.box.flat);
+    placed.forEach((p, n) => { p.token = boxToken(n); });
+    const groups = new Map();
+    placed.forEach((p) => {
+      if (!groups.has(p.endLine)) groups.set(p.endLine, []);
+      groups.get(p.endLine).push(p);
+    });
+    const out = workLines.slice();
+    const inserts = [];
+    [...groups.keys()].sort((a, b) => b - a).forEach((endLine) => {
+      const group = groups.get(endLine);
+      const lines = [];
+      group.forEach((p) => lines.push("", p.token));
+      if (group[0].trailingBlank) lines.push("");
+      out.splice(endLine, 0, ...lines);
+      inserts.push({ endLine, count: lines.length });
+    });
+
+    // 5. The page starts the markers carry, moved down by what went in above them.
+    result.pages = readMarkers(marked).map((m) => ({
+      page: m.page,
+      anchor: { line: m.startLine + inserts.filter((x) => x.endLine < m.startLine).reduce((s, x) => s + x.count, 0) },
+    }));
+    // PF-6: where the lines went in, so a later step can map a working line to a line of `text`.
+    result.inserts = inserts;
+    result.text = out.join("\n");
+    result.placements = placed.map((p) => ({
+      page: p.box.page,
+      words: p.box.words,
+      how: p.how,
+      originalLine: p.originalLine,
+      workingLine: p.workingLine,
+      endLine: p.endLine,
+      token: p.token,
+      status: p.status,
+    }));
+    const byToken = new Map(placed.map((p) => [p.token, p.box]));
+    result.swap = (html) => {
+      let swapped = 0;
+      const el = (n) => {
+        const box = byToken.get(boxToken(n));
+        if (!box) return null;
+        swapped++;
+        return marksElementFor(box);
+      };
+      // The token's paragraph renders as "<p>PFBOX<n>PF</p>" plus a newline; the element replaces all of it.
+      let s = String(html).replace(/<p>\s*PFBOX(\d+)PF\s*<\/p>\n?/g, (m, n) => el(n) ?? m);
+      s = s.replace(/PFBOX(\d+)PF/g, (m, n) => el(n) ?? m);
+      const left = [...s.matchAll(/PFBOX\d+PF/g)].map((m) => m[0]);
+      return { html: s, swapped, left };
+    };
+    logDebug("planMarksBoxes", { placed: placed.length, declined: result.declined.length, skipped: result.skipped.length });
+    return result;
+  }
+
+  /** PF-4: the words a reader of the export gets before a printed mark ("Marks: out of 4"). */
+  const MARKS_WORDS_LABEL = "Marks: ";
+
+  /**
+   * PF-4. Turn a plan from planMarksBoxes into the text the converter is sent: each box's
+   * own-paragraph token becomes the plain-words paragraph "Marks: " + the printed words
+   * (the same words the Read Aloud library shows, scorm-builder/enhancers/page-furniture.js),
+   * with no HTML. Nothing is stored. A declined or skipped box has no token, so it adds
+   * nothing. Returns `null` when the plan carries no text, when a token is missing or
+   * repeated, or when any token is left over, so the caller keeps the text it had.
+   *
+   * @param {{ text:?string, placements:Array }} plan
+   * @returns {?{ text:string, words:Array<{token:string, words:string, line:string}> }}
+   */
+  function planToPlainWords(plan) {
+    if (!plan || typeof plan.text !== "string" || !Array.isArray(plan.placements) || plan.placements.length === 0) return null;
+    const byToken = new Map(plan.placements.map((p) => [p.token, `${MARKS_WORDS_LABEL}${p.words}`]));
+    const used = [];
+    const lines = plan.text.split("\n").map((l) => {
+      const line = byToken.get(l);
+      if (line === undefined) return l;
+      used.push({ token: l, words: line.slice(MARKS_WORDS_LABEL.length), line });
+      return line;
+    });
+    const out = lines.join("\n");
+    if (used.length !== plan.placements.length || new Set(used.map((u) => u.token)).size !== used.length) return null;
+    if (/PFBOX\d+PF/.test(out)) return null;
+    return { text: out, words: used };
+  }
+
+  // ============================================================================
+  // ANSWER RUNS (PF-6): a run of handwritten answer blocks, wrapped and labelled in the export
+  // ============================================================================
+
+  /** The word above each answer run (Matthew, 29 November 2026). A plain visible paragraph: the Read Aloud library speaks it as its own utterance. */
+  const ANSWER_LABEL_TEXT = "Answer";
+  const ANSWER_LABEL_CLASS = "answer-label";
+  const ANSWER_RUN_ATTRIBUTE = "data-answer-run";
+  const RUN_TOKEN_PATTERN = /PFRUN(?:OPEN|CLOSE)\d+PF/;
+  const RUN_TOKEN_GLOBAL = /PFRUN(?:OPEN|CLOSE)\d+PF/g;
+  const RUN_TOKEN_EXACT = /^PFRUN(OPEN|CLOSE)(\d+)PF$/;
+  const runOpenToken = (n) => `PFRUNOPEN${n}PF`;
+  const runCloseToken = (n) => `PFRUNCLOSE${n}PF`;
+  const CODE_FENCE_PATTERN = /^(```|~~~)/;
+  const BLOCK_CLASS = Object.freeze({
+    QUESTION: "question",
+    ANSWER: "answer",
+    MIXED: "mixed",
+    UNKNOWN: "unknown",
+    OTHER: "other",
+  });
+  /** Why a run that was found is not wrapped. Nothing is ever wrapped on a doubt. */
+  const RUN_DECLINE = Object.freeze({
+    VOIDED: "an-unknown-block-sits-in-the-run",
+    PAGE_STARTS_BESIDE: "a-page-number-starts-beside-the-run",
+    NOT_IN_COPY: "the-run-is-not-in-the-render-copy",
+  });
+  /** PF-6b. Why a mixed paragraph is left whole. Nothing is ever cut on a doubt. */
+  const SPLIT_DECLINE = Object.freeze({
+    NOT_A_PLAIN_PARAGRAPH: "not-a-plain-paragraph",
+    LINE_NOT_PLACED: "a-line-is-not-placed-with-certainty",
+    NO_BOUNDARY: "no-printed-handwritten-boundary-between-two-lines",
+  });
+  /** PF-6b. A working line's ink: one of the two pure kinds, or anything else (never a side of a cut). */
+  const LINE_INK = Object.freeze({ PRINTED: "p", HANDWRITTEN: "h", OTHER: "x" });
+  /** A paragraph line that makes the block more than prose: a quote, a pipe row, display maths or a fence at its start, or a LaTeX environment anywhere in it. */
+  const NOT_PROSE_LINE = /^(>|\||\$\$|```|~~~)|\\begin\{/;
+  const alnumOnly = (s) => String(s ?? "").toLowerCase().replace(/[^a-z0-9]/g, "");
+
+  /**
+   * PF-6b. Where a mixed paragraph can be cut so every piece is printed only or handwritten only.
+   * A cut goes between two ADJACENT working lines when each is placed with certainty (the key
+   * resolves and the working line holds its own text, not merely the block), each carries one pure
+   * flag, and the two flags differ. Every line of the paragraph must be placed, so a line the
+   * matcher could not find, a line two MathPix lines of different ink share, a line flagged both,
+   * and a table, quote, display, code fence or pipe row all leave the paragraph whole.
+   *
+   * @param {{start:number,end:number}} block - 1-based working line numbers
+   * @param {Map<number,{flags:Array,sure:boolean}>} lineInk - per working line
+   * @param {Array<string>} workLines
+   * @returns {{ cuts:Array<number>, reason:?string }} `cuts` are the working lines each piece after the first starts at
+   */
+  function findInkBoundaries(block, lineInk, workLines) {
+    const kinds = [];
+    for (let n = block.start; n <= block.end; n++) {
+      if (NOT_PROSE_LINE.test(workLines[n - 1].trim())) return { cuts: [], reason: SPLIT_DECLINE.NOT_A_PLAIN_PARAGRAPH };
+      const ink = lineInk.get(n);
+      if (!ink || !ink.sure) return { cuts: [], reason: SPLIT_DECLINE.LINE_NOT_PLACED };
+      const printed = ink.flags.includes("printed");
+      const handwritten = ink.flags.includes("handwritten");
+      const both = ink.flags.includes("both");
+      kinds.push(both || printed === handwritten ? LINE_INK.OTHER : printed ? LINE_INK.PRINTED : LINE_INK.HANDWRITTEN);
+    }
+    const cuts = [];
+    for (let k = 1; k < kinds.length; k++) {
+      if (kinds[k] !== LINE_INK.OTHER && kinds[k - 1] !== LINE_INK.OTHER && kinds[k] !== kinds[k - 1]) cuts.push(block.start + k);
+    }
+    return { cuts, reason: cuts.length ? null : SPLIT_DECLINE.NO_BOUNDARY };
+  }
+
+  /**
+   * PF-6. The document guard: the rule applies only to a paper that PRINTS its question
+   * headings ("(2) [12 marks]", the PF-3d heading rule; PF-6b: a handwritten line of that
+   * shape is not a printed heading and does not count) and has at least one handwritten
+   * content line. Ink alone is not enough: handwritten lecture notes are flagged
+   * handwritten from first line to last and are not question papers (PF-5, step 5).
+   */
+  function answerRunGuard(linesData) {
+    const headings = findQuestionHeadings(linesData, { printedOnly: true }).length;
+    const handwritten =
+      !!linesData && Array.isArray(linesData.pages) &&
+      linesData.pages.some((pg) => (pg.lines || []).some((ln) => ln && ln.conversion_output && ln.is_handwritten === true));
+    return { pass: headings >= 1 && handwritten, headings, handwritten };
+  }
+
+  /**
+   * PF-6. The working lines as blocks the renderer makes: blank-separated paragraphs, whole
+   * tables, whole display maths, block quotes, code fences and picture lines (the last two are
+   * kind "other": never an answer, never a doubt). Lines are 0-based in, blocks 1-based out.
+   */
+  function splitContentBlocks(lines) {
+    const blocks = [];
+    let i = 0;
+    while (i < lines.length) {
+      const t = lines[i].trim();
+      if (t === "" || isPageBreak(t)) { i++; continue; }
+      let end = i;
+      let other = false;
+      const env = TABLE_ENV_PATTERN.exec(t);
+      if (CODE_FENCE_PATTERN.test(t)) {
+        other = true;
+        end = i + 1;
+        while (end < lines.length - 1 && !lines[end].trim().startsWith(t.slice(0, 3))) end++;
+        end = Math.min(end, lines.length - 1);
+      } else if (env) {
+        const endRe = new RegExp(`\\\\end\\{${env[1]}\\}`);
+        while (end < lines.length - 1 && !endRe.test(lines[end])) end++;
+      } else if (t.startsWith("$$")) {
+        // Display maths is its own element: a closed one-line display ends its block, an open one runs to the line that closes it.
+        if (!(t.length > 4 && t.endsWith("$$"))) while (end < lines.length - 1 && !lines[end].trim().endsWith("$$")) end++;
+      } else if (t.startsWith(">")) {
+        while (end + 1 < lines.length && lines[end + 1].trim().startsWith(">")) end++;
+      } else {
+        other = PICTURE_START.test(t);
+        while (
+          end + 1 < lines.length &&
+          lines[end + 1].trim() !== "" &&
+          !TABLE_ENV_PATTERN.test(lines[end + 1].trim()) &&
+          !isPageBreak(lines[end + 1]) &&
+          !lines[end + 1].trim().startsWith("$$")
+        ) end++;
+      }
+      blocks.push({ start: i + 1, end: end + 1, other });
+      i = end + 1;
+    }
+    return blocks;
+  }
+
+  const classOfFlags = (flags) => {
+    if (flags.length === 0) return BLOCK_CLASS.UNKNOWN;
+    const printed = flags.some((f) => f === "printed" || f === "both");
+    const handwritten = flags.some((f) => f === "handwritten" || f === "both");
+    if (printed && handwritten) return BLOCK_CLASS.MIXED;
+    return handwritten ? BLOCK_CLASS.ANSWER : BLOCK_CLASS.QUESTION;
+  };
+
+  /**
+   * PF-6. Work out, for the render copy only, which blocks of the working text are the
+   * student's handwritten answers, and where the wrapper goes round each run of them. MathPix
+   * flags every line printed or handwritten; the flag is carried to the block the matcher put
+   * the line in (the same matcher and key as the marks boxes). A block is an ANSWER only when
+   * every flagged line in it is handwritten only. A run is consecutive answer blocks on one
+   * page; a question, mixed, unknown, picture or code block ends it, and an unknown block
+   * inside it VOIDS it (no claim is made). A line whose text does not lie inside the block the
+   * matcher put it in is dropped, never trusted.
+   *
+   * Nothing is stored and the working text is never changed. The runs are given as line numbers
+   * of the working text (page markers not counted), as planMarksBoxes counts them; hand them to
+   * `addAnswerRunTokens` with the copy the marks step produced. A paper with no printed question
+   * heading, or no handwritten line, gets no runs.
+   *
+   * @param {{ linesData:Object, originalMMD:string, workingMMD:string }} args
+   * @returns {{ runs:Array, blocks:Array, guard:Object, declined:Array }}
+   */
+  function planAnswerRuns({ linesData, originalMMD, workingMMD } = {}) {
+    const result = { runs: [], blocks: [], guard: { pass: false, headings: 0, handwritten: false }, declined: [], splits: [], splitsDeclined: [] };
+    if (!linesData || !Array.isArray(linesData.pages) || typeof originalMMD !== "string" || typeof workingMMD !== "string") return result;
+    result.guard = answerRunGuard(linesData);
+    if (!result.guard.pass) return result;
+    const marked = toLf(workingMMD);
+    if (RUN_TOKEN_PATTERN.test(marked)) {
+      throw new Error("the MMD already contains a PFRUN<n>PF string; a placeholder would be ambiguous");
+    }
+    const workLines = stripMarkers(marked).split("\n");
+    const originalLines = toLf(originalMMD).split("\n");
+    const { flat, matched } = matchContentLines(linesData, originalLines);
+    const distinct = [...new Set(matched.values())].sort((a, b) => a - b);
+    const resolved = resolveAnchors(workLines, distinct.map((n) => ({ page: n, anchor: makeKey(originalLines, n) })));
+    const workingFor = new Map(resolved.map((r) => [r.page, r]));
+
+    const blocks = splitContentBlocks(workLines);
+    blocks.forEach((b) => {
+      b.flags = [];
+      b.lineInk = new Map();
+      b.firstPage = null;
+      b.norm = alnumOnly(workLines.slice(b.start - 1, b.end).join(" "));
+    });
+    flat.forEach((f, fi) => {
+      const ln = f.ln;
+      if (!ln || !ln.conversion_output) return;
+      const found = workingFor.get(matched.get(fi));
+      if (!found || found.line == null || !KEY_STATUS_OK.includes(found.status)) return;
+      const block = blocks.find((b) => found.line >= b.start && found.line <= b.end);
+      if (!block) return;
+      // MISPLACED: the matcher found this line's probe inside another line. Its own text must lie inside the block.
+      const own = String(ln.text_display || ln.text || "").split("\n").map(alnumOnly).find((s) => s.length >= 3) || "";
+      if (own && !block.norm.includes(own.slice(0, MATCH_PROBE_LENGTH))) return;
+      if (block.firstPage === null) block.firstPage = f.pageIndex + 1;
+      const flag = ln.is_printed && ln.is_handwritten ? "both" : ln.is_printed ? "printed" : ln.is_handwritten ? "handwritten" : null;
+      if (flag) block.flags.push(flag);
+      // PF-6b: the same line, seen as the split needs it: on its own working line, and only when that line holds its own text.
+      const ink = block.lineInk.get(found.line) || { flags: [], sure: true };
+      if (flag) ink.flags.push(flag);
+      if (!own || !alnumOnly(workLines[found.line - 1]).includes(own.slice(0, MATCH_PROBE_LENGTH)) || !flag) ink.sure = false;
+      block.lineInk.set(found.line, ink);
+    });
+    blocks.forEach((b) => { b.cls = b.other ? BLOCK_CLASS.OTHER : classOfFlags(b.flags); });
+
+    // PF-6b: a mixed paragraph is cut where printed meets handwritten, in the render copy only (the cut is
+    // made by the run tokens' own blank lines, so a cut that no run needs is never made). Declined: see SPLIT_DECLINE.
+    result.splits = [];
+    result.splitsDeclined = [];
+    const pieces = [];
+    blocks.forEach((b) => {
+      if (b.cls !== BLOCK_CLASS.MIXED) { pieces.push(b); return; }
+      const found = findInkBoundaries(b, b.lineInk, workLines);
+      if (found.reason) { result.splitsDeclined.push({ start: b.start, end: b.end, reason: found.reason }); pieces.push(b); return; }
+      const bounds = [b.start, ...found.cuts, b.end + 1];
+      for (let p = 0; p + 1 < bounds.length; p++) {
+        const start = bounds[p];
+        const end = bounds[p + 1] - 1;
+        const flags = [];
+        for (let n = start; n <= end; n++) flags.push(...b.lineInk.get(n).flags);
+        pieces.push({ start, end, other: false, flags, lineInk: b.lineInk, firstPage: b.firstPage, norm: alnumOnly(workLines.slice(start - 1, end).join(" ")), cls: classOfFlags(flags), split: true });
+      }
+      result.splits.push({ start: b.start, end: b.end, cuts: found.cuts });
+    });
+    blocks.splice(0, blocks.length, ...pieces);
+
+    const starts = readMarkers(marked).map((m) => ({ page: m.page, line: m.startLine }));
+    blocks.forEach((b, k) => {
+      if (starts.length) {
+        b.page = 0;
+        starts.forEach((s) => { if (s.line <= b.start) b.page = s.page; });
+      } else {
+        b.page = b.firstPage !== null ? b.firstPage : k ? blocks[k - 1].page : 1;
+      }
+    });
+
+    // Runs: consecutive answer blocks on one page. An unknown block between answers on that page voids the run.
+    const found = [];
+    let current = null;
+    const close = () => { if (current) found.push(current); current = null; };
+    blocks.forEach((b, k) => {
+      const continuing = current && blocks[current.blocks[current.blocks.length - 1]].page === b.page;
+      if (b.cls === BLOCK_CLASS.ANSWER || (b.cls === BLOCK_CLASS.UNKNOWN && continuing)) {
+        if (!continuing) close();
+        if (!current) current = { blocks: [], voided: false };
+        current.blocks.push(k);
+        if (b.cls === BLOCK_CLASS.UNKNOWN) current.voided = true;
+      } else close();
+    });
+    close();
+    found.forEach((r) => {
+      while (r.blocks.length && blocks[r.blocks[0]].cls === BLOCK_CLASS.UNKNOWN) r.blocks.shift();
+      while (r.blocks.length && blocks[r.blocks[r.blocks.length - 1]].cls === BLOCK_CLASS.UNKNOWN) r.blocks.pop();
+    });
+
+    const wrapped = [];
+    found.filter((r) => r.blocks.length).forEach((r) => {
+      const first = blocks[r.blocks[0]];
+      const last = blocks[r.blocks[r.blocks.length - 1]];
+      const run = { firstBlock: r.blocks[0], lastBlock: r.blocks[r.blocks.length - 1], startLine: first.start, endLine: last.end, page: first.page };
+      if (r.voided) { result.declined.push({ ...run, reason: RUN_DECLINE.VOIDED }); return; }
+      run.id = wrapped.length;
+      wrapped.push(run);
+      r.blocks.forEach((k) => { blocks[k].run = run.id; });
+    });
+    result.blocks = blocks.map((b, k) => ({ index: k, start: b.start, end: b.end, page: b.page, cls: b.cls, run: b.run ?? null, split: b.split === true }));
+    result.runs = wrapped;
+    logDebug("planAnswerRuns", { runs: wrapped.length, declined: result.declined.length });
+    return result;
+  }
+
+  /**
+   * PF-6. Add the open and close token to the render copy, round each run. The copy is the one
+   * the marks step produced (`text`, marker-free; `pages`, the page starts as line numbers of
+   * it; `inserts`, the lines the marks put in, as `planMarksBoxes` returns them), or, for a
+   * paper with no marks, the working text with its markers taken out and the page starts read
+   * from them. A token is a paragraph of its own: a blank line is added beside it only where
+   * the line there is not blank, and the plan records which, so the tokens come out again
+   * exactly. A mark that follows any block of a run lands inside it, because the close token
+   * goes after the marks the marks step put straight after the run's last block. A run is not
+   * wrapped when a page number starts beside it or its lines cannot be found in the copy. Nothing is stored.
+   *
+   * @param {{ runs:Array }} plan - from planAnswerRuns
+   * @param {{ text:string, pages:Array, inserts:Array }} copy
+   * @returns {{ text:?string, pages:Array, runs:Array, declined:Array }} `text` is `null` when no run was placed
+   */
+  function addAnswerRunTokens(plan, copy) {
+    const out = { text: null, pages: (copy && copy.pages) || [], runs: [], declined: [] };
+    if (!plan || !Array.isArray(plan.runs) || plan.runs.length === 0 || !copy || typeof copy.text !== "string") return out;
+    if (RUN_TOKEN_PATTERN.test(copy.text)) {
+      throw new Error("the MMD already contains a PFRUN<n>PF string; a placeholder would be ambiguous");
+    }
+    const lines = copy.text.split("\n");
+    const inserts = Array.isArray(copy.inserts) ? copy.inserts : [];
+    const pageLines = (copy.pages || []).map((p) => (p && p.anchor ? p.anchor.line : null)).filter((n) => Number.isInteger(n));
+    // Working-text line number to copy line number: the marks step put `count` lines after each `endLine`.
+    const toCopy = (lineNo) => lineNo + inserts.filter((x) => x.endLine < lineNo).reduce((sum, x) => sum + x.count, 0);
+    const blankAt = (n) => n < 1 || n > lines.length || lines[n - 1].trim() === "";
+
+    const placed = [];
+    plan.runs.forEach((run) => {
+      const first = toCopy(run.startLine);
+      // The marks put straight after the run's last block sit inside it, so the run ends after them.
+      const last = toCopy(run.endLine) + inserts.filter((x) => x.endLine === run.endLine).reduce((sum, x) => sum + x.count, 0);
+      const why =
+        first < 1 || last > lines.length ? RUN_DECLINE.NOT_IN_COPY :
+        pageLines.some((a) => a >= first - 1 && a <= last + 1) ? RUN_DECLINE.PAGE_STARTS_BESIDE :
+        null;
+      if (why) { out.declined.push({ ...run, reason: why }); return; }
+      placed.push({ ...run, first, last });
+    });
+    if (placed.length === 0) return out;
+
+    // Insertions, each as "before copy line n" (n = lines.length + 1 is the end). Padding is recorded.
+    const events = [];
+    placed.forEach((run) => {
+      run.openPadBefore = !blankAt(run.first - 1) && run.first > 1;
+      run.openPadAfter = true;
+      run.closePadBefore = !blankAt(run.last);
+      run.closePadAfter = run.last < lines.length && !blankAt(run.last + 1);
+      events.push({ at: run.first, lines: [...(run.openPadBefore ? [""] : []), runOpenToken(run.id), ""] });
+      events.push({ at: run.last + 1, lines: [...(run.closePadBefore ? [""] : []), runCloseToken(run.id), ...(run.closePadAfter ? [""] : [])] });
+    });
+    // Two events at one position cannot happen: a run's last line is never the line before another run's first
+    // unless one blank line separates them, and then the close lines come before the open lines in file order.
+    events.sort((a, b) => a.at - b.at);
+    const result = [];
+    let next = 0;
+    for (let n = 1; n <= lines.length + 1; n++) {
+      while (next < events.length && events[next].at === n) { result.push(...events[next].lines); next++; }
+      if (n <= lines.length) result.push(lines[n - 1]);
+    }
+    out.text = result.join("\n");
+    out.pages = (copy.pages || []).map((p) => {
+      if (!p || !p.anchor || !Number.isInteger(p.anchor.line)) return p;
+      const shift = events.filter((e) => e.at <= p.anchor.line).reduce((sum, e) => sum + e.lines.length, 0);
+      return { ...p, anchor: { ...p.anchor, line: p.anchor.line + shift } };
+    });
+    out.runs = placed.map(({ first, last, ...run }) => ({ ...run, copyStart: first, copyEnd: last }));
+    return out;
+  }
+
+  /**
+   * PF-6. The text a plan's tokens were added to: each token comes out with the blank lines the
+   * plan recorded beside it. Returns `null` when a token is not shaped as addAnswerRunTokens
+   * wrote it or any token is left, so the caller keeps what it had.
+   *
+   * @param {string} text
+   * @param {Array} runs - `runs` from addAnswerRunTokens
+   */
+  function stripAnswerRunTokens(text, runs) {
+    if (!Array.isArray(runs)) return null;
+    const byOpen = new Map(runs.map((r) => [runOpenToken(r.id), r]));
+    const byClose = new Map(runs.map((r) => [runCloseToken(r.id), r]));
+    const lines = String(text ?? "").split("\n");
+    const out = [];
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i];
+      const open = byOpen.get(line);
+      const close = byClose.get(line);
+      if (!open && !close) { out.push(line); continue; }
+      const padBefore = open ? open.openPadBefore : close.closePadBefore;
+      const padAfter = open ? open.openPadAfter : close.closePadAfter;
+      // Every token is its own paragraph: a blank line before and after it, either one possibly added by us.
+      if (padBefore) {
+        if (out[out.length - 1] !== "") return null;
+        out.pop();
+      } else if (out.length > 0 && out[out.length - 1] !== "") return null;
+      if (padAfter) {
+        if (lines[i + 1] !== "") return null;
+        i++;
+      }
+    }
+    const joined = out.join("\n");
+    return RUN_TOKEN_PATTERN.test(joined) ? null : joined;
+  }
+
+  /**
+   * PF-6. In a rendered document, find each run's open and close token paragraphs. All or
+   * nothing: every token must be a paragraph of its own, once, with the open before the close
+   * under the same parent, and no token anywhere else. Returns `null` otherwise.
+   */
+  function findAnswerRunPairs(root, runs) {
+    if (!root || !Array.isArray(runs)) return null;
+    const lone = new Map();
+    // The renderer writes a lone paragraph as a bare div; the export turns it into a p later (promoteParagraphs).
+    Array.from(root.querySelectorAll("p, div")).forEach((p) => {
+      const text = p.textContent.trim();
+      if (p.children.length === 0 && p.attributes.length === 0 && RUN_TOKEN_EXACT.test(text)) lone.set(text, [...(lone.get(text) || []), p]);
+    });
+    const everywhere = (root.innerHTML.match(RUN_TOKEN_GLOBAL) || []).length;
+    if (everywhere !== runs.length * 2) return null;
+    const pairs = [];
+    for (const run of runs) {
+      const open = lone.get(runOpenToken(run.id));
+      const close = lone.get(runCloseToken(run.id));
+      if (!open || !close || open.length !== 1 || close.length !== 1) return null;
+      if (open[0].parentNode !== close[0].parentNode) return null;
+      if (!(open[0].compareDocumentPosition(close[0]) & 4)) return null;
+      pairs.push({ open: open[0], close: close[0] });
+    }
+    return pairs;
+  }
+
+  /**
+   * PF-6. Wrap each run in rendered HTML: the open token's paragraph becomes
+   * `<div data-answer-run><p class="answer-label">Answer</p>`, the blocks up to the close token
+   * move inside it, and the close token goes. No role, no name, no id, no style: the Read Aloud
+   * library passes the wrapper through whole and speaks the label as its own short utterance.
+   *
+   * @param {Element} root - the body of the rendered document
+   * @param {Array} runs - from planAnswerRuns
+   * @returns {{ ok:boolean, wrapped:number }} `ok` false means nothing was changed
+   */
+  function wrapAnswerRunsInDocument(root, runs) {
+    const pairs = findAnswerRunPairs(root, runs);
+    if (!pairs) return { ok: false, wrapped: 0 };
+    const doc = root.ownerDocument;
+    pairs.forEach(({ open, close }) => {
+      const wrapper = doc.createElement("div");
+      wrapper.setAttribute(ANSWER_RUN_ATTRIBUTE, "");
+      const label = doc.createElement("p");
+      label.className = ANSWER_LABEL_CLASS;
+      label.textContent = ANSWER_LABEL_TEXT;
+      wrapper.appendChild(label);
+      let node = open.nextSibling;
+      while (node && node !== close) {
+        const next = node.nextSibling;
+        wrapper.appendChild(node);
+        node = next;
+      }
+      open.replaceWith(wrapper);
+      close.remove();
+    });
+    return { ok: true, wrapped: pairs.length };
+  }
+
+  // ============================================================================
   // PUBLIC API
   // ============================================================================
 
@@ -796,6 +1776,18 @@
     makeKey,
     resolveAnchors,
     elementFor,
+    findMarksBoxes,
+    findQuestionHeadings,
+    planMarksBoxes,
+    planToPlainWords,
+    marksElementFor,
+    MARKS_DECLINE,
+    answerRunGuard,
+    planAnswerRuns,
+    addAnswerRunTokens,
+    stripAnswerRunTokens,
+    wrapAnswerRunsInDocument,
+    ANSWER_LABEL_TEXT,
   });
 
   logInfo("MathPixPageMarkers ready");

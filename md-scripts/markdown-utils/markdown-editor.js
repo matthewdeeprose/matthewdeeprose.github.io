@@ -1254,60 +1254,6 @@ const MarkdownEditor = (function () {
     }
   }
 
-  // Post-processing for figure images - adds aspect-ratio on load
-  function enhanceFigureImages(container) {
-    const figures = container.querySelectorAll("figure.demoImage");
-
-    figures.forEach((figure) => {
-      const img = figure.querySelector("img.demoImg");
-      if (!img) return;
-
-      // Handle successful image load
-      img.addEventListener(
-        "load",
-        function () {
-          const width = this.naturalWidth;
-          const height = this.naturalHeight;
-
-          if (width && height) {
-            figure.style.aspectRatio = `${width} / ${height}`;
-            Logger.debug(`Image loaded: ${width}x${height}, aspect-ratio set`);
-          }
-        },
-        { once: true }
-      );
-
-      // Handle image load failure
-      img.addEventListener(
-        "error",
-        function () {
-          // Remove aspect-ratio for minimal error display
-          figure.style.aspectRatio = "auto";
-
-          // Replace image with minimal error message
-          const errorMessage = document.createElement("span");
-          errorMessage.className = "demoImg-error";
-          errorMessage.setAttribute("role", "img");
-          errorMessage.setAttribute(
-            "aria-label",
-            this.alt || "Image failed to load"
-          );
-          errorMessage.textContent = "⚠ Image not found";
-
-          this.replaceWith(errorMessage);
-          Logger.warn(`Image failed to load: ${this.src}`);
-        },
-        { once: true }
-      );
-
-      // Check if image is already loaded (cached)
-      if (img.complete && img.naturalWidth) {
-        figure.style.aspectRatio = `${img.naturalWidth} / ${img.naturalHeight}`;
-        Logger.debug("Image already cached, aspect-ratio set immediately");
-      }
-    });
-  }
-
   // Debounce utility
   const debounce = (func, wait) => {
     let timeout;
@@ -1418,23 +1364,6 @@ const MarkdownEditor = (function () {
   }
 
   /**
-   * Run md.render with the render's maths map visible to the heading slug, then clear it.
-   * @param {Object} md - markdown-it instance
-   * @param {string} protectedText - Text with maths swapped for placeholders
-   * @param {Map} mathMap - Placeholders to original maths
-   * @returns {string} HTML
-   */
-  function renderWithHeadingMaths(md, protectedText, mathMap) {
-    headingMathMap = mathMap;
-    try {
-      // mathMap goes in as env so the fence renderer can restore maths in charts and diagrams
-      return md.render(protectedText, { mathMap });
-    } finally {
-      headingMathMap = null;
-    }
-  }
-
-  /**
    * Protect math blocks from markdown-it processing
    * Prevents plugins like markdown-it-sup from corrupting LaTeX syntax
    * @param {string} text - Raw markdown text
@@ -1514,12 +1443,8 @@ const MarkdownEditor = (function () {
     return restoredHtml;
   }
 
-  // MRC-30: the editor renders through MarkdownRenderCore by default (MRC-106).
-  // localStorage "md-editor-core" = "0" is the off switch and restores the
-  // editor's own pipeline; any other value, or none, means the core.
-  const CORE_FLAG_KEY = "md-editor-core";
-  const CORE_FLAG_OFF = "0";
-
+  // MRC-113 (E5): the editor renders only through MarkdownRenderCore. The old
+  // pipeline and its localStorage "md-editor-core" off switch are gone.
   // Editor option set, as recorded by MRC-28 (EDITOR_OPTIONS in its report).
   const CORE_EDITOR_OPTIONS = Object.freeze({
     anchorStyle: "inside",
@@ -1530,43 +1455,37 @@ const MarkdownEditor = (function () {
     mermaidDefaults: { width: 70, height: 100, lockAspectRatio: false },
   });
 
-  let coreMissingWarned = false;
-
-  /**
-   * Decide, per render, whether to use MarkdownRenderCore. The flag is read at
-   * call time (never at load) because the core script loads after this file.
-   * Core absent runs the editor's own path and warns once.
-   * @returns {boolean} true when the core path should run
-   */
-  function shouldUseRenderCore() {
-    let flagOn = true;
-    try {
-      flagOn = localStorage.getItem(CORE_FLAG_KEY) !== CORE_FLAG_OFF;
-    } catch (error) {
-      flagOn = true; // storage blocked: take the default, which is now the core path
-    }
-    if (!flagOn) return false;
-
-    if (!window.MarkdownRenderCore) {
-      if (!coreMissingWarned) {
-        coreMissingWarned = true;
-        Logger.warn(
-          "MarkdownRenderCore is not loaded; using the editor's own render path"
-        );
-      }
-      return false;
-    }
-    return true;
-  }
+  const CORE_MISSING_MESSAGE =
+    "The preview could not load. Reload the page to try again.";
+  const CORE_MISSING_BOUNDARY_HTML =
+    '<div class="error-boundary">The preview could not load. Reload the page to try again.</div>';
+  let coreMissingReported = false;
 
   /**
    * Render markdown into #output through MarkdownRenderCore and run its
-   * post-processing. Errors from the core reach the editor's toast only through
-   * report.error; warnings go to the log alone (MRC-28 A5).
+   * post-processing. The core script loads before this file, so it is read at
+   * call time only to survive a failed load: that shows one error per page load
+   * and the error-boundary text, never a blank preview or a toast per keystroke.
+   * Errors from the core reach the editor's toast only through report.error;
+   * warnings go to the log alone (MRC-28 A5).
    * @param {string} markdownText
-   * @returns {Promise<void>}
+   * @returns {Promise<boolean>} true when the preview was rendered
    */
   async function renderThroughCore(markdownText) {
+    if (!window.MarkdownRenderCore) {
+      // showError shows nothing while another mode is selected, so the one
+      // report is spent only when the toast can actually be seen.
+      if (
+        !coreMissingReported &&
+        NotificationHandler.isMarkdownEditorSelected()
+      ) {
+        coreMissingReported = true;
+        NotificationHandler.showError(CORE_MISSING_MESSAGE);
+      }
+      elements.output.innerHTML = CORE_MISSING_BOUNDARY_HTML;
+      return false;
+    }
+
     const options = Object.assign({}, CORE_EDITOR_OPTIONS, {
       report: {
         debug: (message, ...args) => Logger.debug(message, ...args),
@@ -1579,6 +1498,7 @@ const MarkdownEditor = (function () {
       options
     );
     await window.MarkdownRenderCore.postProcess(elements.output, options);
+    return true;
   }
 
   // Main render function
@@ -1596,83 +1516,9 @@ const MarkdownEditor = (function () {
 
     try {
       const markdownText = elements.markdownInput.value;
-      if (shouldUseRenderCore()) {
-        await renderThroughCore(markdownText);
-      } else {
-        const md = initializeMarkdownIt();
+      const rendered = await renderThroughCore(markdownText);
 
-        // Protect math blocks from markdown-it plugins (especially sup)
-        const { text: protectedText, mathMap } =
-          protectMathBlocks(markdownText);
-        let htmlResult = renderWithHeadingMaths(md, protectedText, mathMap);
-
-        // Restore math blocks after markdown processing
-        htmlResult = restoreMathBlocks(htmlResult, mathMap);
-
-        // Enhance header anchors for accessibility
-        htmlResult = enhanceHeaderAnchors(htmlResult);
-        elements.output.innerHTML = htmlResult;
-
-        // Post-processing
-        if (window.Prism) {
-          Prism.highlightAllUnder(elements.output);
-        }
-
-        if (
-          window.MathJax &&
-          typeof window.MathJax.typesetPromise === "function"
-        ) {
-          // Try queue system first for race condition prevention
-          if (window.mathJaxManager) {
-            const managerStatus = window.mathJaxManager.getStatus();
-
-            if (managerStatus.isHealthy) {
-              try {
-                await window.mathJaxManager.queueTypeset(elements.output);
-                Logger.debug("MathJax rendering via queue system");
-              } catch (error) {
-                Logger.warn(
-                  "Queue rendering failed, using direct fallback:",
-                  error
-                );
-                // Fallback to direct rendering if queue fails
-                await window.MathJax.typesetPromise([elements.output]);
-              }
-            } else {
-              // Manager exists but unhealthy, use direct rendering
-              Logger.debug("MathJax Manager unhealthy, using direct rendering");
-              await window.MathJax.typesetPromise([elements.output]);
-            }
-          } else {
-            // Manager not available, use direct rendering
-            Logger.debug(
-              "MathJax Manager not available, using direct rendering"
-            );
-            await window.MathJax.typesetPromise([elements.output]);
-          }
-
-          // Apply MathPix enhancements if available (for cross-mode compatibility)
-          if (typeof window.mathPixEnhanceMathJax === "function") {
-            Logger.debug(
-              "Applying MathPix enhancements to markdown editor output"
-            );
-            window.mathPixEnhanceMathJax();
-          }
-
-          // Fix WCAG 4.1.2: Remove focusability from aria-hidden MathJax elements
-          fixMathJaxAccessibility(elements.output);
-        }
-
-        // Enhance figure images with aspect-ratio
-        enhanceFigureImages(elements.output);
-
-        // Initialize sortable tables
-        if (typeof window.initSortableTables === "function") {
-          window.initSortableTables();
-        }
-      }
-
-      if (state.notifyNextRender) {
+      if (rendered && state.notifyNextRender) {
         // T-76b: diagrams and charts finish after this line, so it must not claim success; a failed one says so after it.
         NotificationHandler.showSuccess("Preview updated");
       }
@@ -1741,29 +1587,6 @@ const MarkdownEditor = (function () {
         NotificationHandler.showInfo(`Live highlighting ${status}`);
       }
     }
-  }
-
-  /**
-   * Add accessibility attributes to header anchor links
-   */
-  function enhanceHeaderAnchors(html) {
-    const parser = new DOMParser();
-    const doc = parser.parseFromString(html, "text/html");
-    const anchors = doc.querySelectorAll(".header-anchor");
-
-    anchors.forEach((anchor) => {
-      const heading = anchor.closest("h1, h2, h3, h4, h5, h6");
-      if (heading) {
-        let headingText = heading.textContent || "";
-        headingText = headingText.replace(/[\s\u200B]*$/g, "");
-        anchor.setAttribute(
-          "aria-label",
-          `Direct link to "${headingText}" section`
-        );
-      }
-    });
-
-    return doc.body.innerHTML;
   }
 
   /**

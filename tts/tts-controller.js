@@ -87,6 +87,62 @@ const TTSController = (function () {
   // Silence gap (seconds) inserted between neural chunks in WAV export.
   var NEURAL_CHUNK_GAP_SEC = 0.3;
 
+  // RA-186 (register 63, L20): the second private-use mark, U+E002 (MathsSpeechRules.LETTER_MARK; the same constant is in
+  // tts-semantic.js). TTSRewriters leaves it after each lone a or A in an equation's speech. It is kept only for a Web Speech
+  // utterance on a Google English voice, where _speakChunk() says the marked letter "ay"; everywhere else it is removed before
+  // any chunk is cut, so a voice, a file or an event never sees it.
+  var LETTER_MARK = String.fromCharCode(0xe002);
+
+  /**
+   * Remove the maths-letter mark from a text.
+   * @param {string} text
+   * @returns {string}
+   */
+  function _stripLetterMarks(text) {
+    return typeof text === 'string' ? text.split(LETTER_MARK).join('') : text;
+  }
+
+  /**
+   * The voice a Web Speech utterance is handed: the option override, else the
+   * saved selection (null when neither is set, so the browser's default speaks).
+   * @param {object} options
+   * @returns {SpeechSynthesisVoice|null}
+   */
+  function _voiceToSpeak(options) {
+    var voice = null;
+    if (options && options.voiceURI) {
+      voice = findVoiceByURI(options.voiceURI);
+    }
+    return voice || _selectedVoice;
+  }
+
+  /**
+   * True when `voice` is a Google English voice, which says a maths letter "ay".
+   * The test is the shared helper's (maths-speech-rules.js); without that file
+   * no voice is one, so nothing changes.
+   * @param {object} options
+   * @returns {boolean}
+   */
+  function _voiceSaysLettersAy(options) {
+    var rules = window.MathsSpeechRules;
+    return !!(rules && typeof rules.isLetterAyVoice === 'function' && rules.isLetterAyVoice(_voiceToSpeak(options)));
+  }
+
+  /**
+   * The words for one chunk: each marked maths letter becomes "ay" on a Google
+   * English voice, and the marks are removed on any other. A chunk with no mark
+   * is returned as it came.
+   * @param {string} chunkText
+   * @param {SpeechSynthesisVoice|null} voice
+   * @returns {string}
+   */
+  function _wordsForVoice(chunkText, voice) {
+    if (typeof chunkText !== 'string' || chunkText.indexOf(LETTER_MARK) < 0) return chunkText;
+    var rules = window.MathsSpeechRules;
+    if (rules && typeof rules.speakLetterMarks === 'function') return rules.speakLetterMarks(chunkText, voice);
+    return _stripLetterMarks(chunkText);
+  }
+
   // RA-125: the private-use mark TTSSemantic leaves after each "Part x. " (the same constant is in tts-semantic.js); the chunker
   // cuts at it and removes it.
   var PART_SPLIT_MARK = '';
@@ -503,7 +559,8 @@ const TTSController = (function () {
     // Route to neural engine if active
     if (_engine !== 'webspeech' && window.TTSNeuralGateway) {
       if (_isNeuralEngineActive()) {
-        _speakNeural(text.trim(), options, sections);
+        // RA-186: the maths-letter mark is for a Web Speech utterance only; a neural voice is sent the words as they were.
+        _speakNeural(_stripLetterMarks(text).trim(), options, sections);
         return true;
       }
       // Neural engine selected but not loaded — auto-fallback
@@ -590,7 +647,7 @@ const TTSController = (function () {
    * @param {number} [maxLength] — optional override, defaults to CHUNK_MAX_LENGTH
    * @returns {string[]}
    */
-  function splitIntoSemanticChunks(sections, maxLength) {
+  function splitIntoSemanticChunks(sections, maxLength, keepLetterMarks) {
     maxLength = maxLength || CHUNK_MAX_LENGTH;
 
     if (!sections || !sections.length) {
@@ -606,7 +663,10 @@ const TTSController = (function () {
     // is one piece and chunks exactly as before.
     var pieces = [];
     for (var s = 0; s < sections.length; s++) {
-      var parts = (sections[s].text || '').split(PART_SPLIT_MARK);
+      // RA-186: the maths-letter mark is removed here unless the caller is a Google-voice Web Speech utterance (keepLetterMarks), so
+      // with any other voice or engine the chunks, and where they are cut, are exactly what they were without the mark.
+      var rawSectionText = sections[s].text || '';
+      var parts = (keepLetterMarks ? rawSectionText : _stripLetterMarks(rawSectionText)).split(PART_SPLIT_MARK);
       for (var k = 0; k < parts.length; k++) {
         pieces.push({ text: parts[k].trim(), closesChunk: k < parts.length - 1 });
       }
@@ -705,7 +765,10 @@ const TTSController = (function () {
 
     var chunks;
     if (sections && sections.length > 0) {
-      chunks = splitIntoSemanticChunks(sections, CHUNK_MAX_LENGTH);
+      // RA-186 (register 63, L20): the maths-letter marks are kept only when the voice about to speak says the letter "ay"
+      // (a Google English voice). With any other voice they are removed here, before the chunks are cut, so the text and
+      // its chunks are exactly what they were. _speakChunk() decides again per chunk, from the voice it is then given.
+      chunks = splitIntoSemanticChunks(sections, CHUNK_MAX_LENGTH, _voiceSaysLettersAy(options));
     } else {
       chunks = splitIntoChunks(trimmedText);
     }
@@ -743,16 +806,13 @@ const TTSController = (function () {
   function _speakChunk(chunkText, isFirst, isLast) {
     var options = _chunkOptions || {};
 
-    var utterance = new SpeechSynthesisUtterance(chunkText);
-
     // Voice selection — option override > saved selection > default
-    var voice = null;
-    if (options.voiceURI) {
-      voice = findVoiceByURI(options.voiceURI);
-    }
-    if (!voice) {
-      voice = _selectedVoice;
-    }
+    var voice = _voiceToSpeak(options);
+
+    // RA-186 (register 63, L20): a maths letter (marked by TTSRewriters) is said "ay" on a Google English voice and left as it
+    // was on any other. A chunk with no mark is handed over unchanged. `chunkText` keeps its marks for _currentText (a resume
+    // re-speaks it); the utterance, and every event, get the words without them.
+    var utterance = new SpeechSynthesisUtterance(_wordsForVoice(chunkText, voice));
     if (voice) {
       utterance.voice = voice;
     }
@@ -766,7 +826,7 @@ const TTSController = (function () {
     utterance.onstart = function () {
       setStatus(STATUS.SPEAKING);
       if (isFirst) {
-        emit('tts:start', { engine: 'webspeech', text: chunkText });
+        emit('tts:start', { engine: 'webspeech', text: _stripLetterMarks(chunkText) });
       }
       logDebug('Chunk started' + (isFirst ? ' (first)' : '') + (isLast ? ' (last)' : ''));
     };

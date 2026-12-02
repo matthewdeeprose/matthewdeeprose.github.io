@@ -577,8 +577,71 @@ const MathPixChemistryUtils = (function () {
     return smilesElements.length;
   }
 
-  // Track current rendering for theme-change re-render
-  let currentRenderState = null;
+  // Phase 17-F11: every canvas renderStructure has drawn is redrawn on a theme change, each with the per-image
+  // options it was last drawn with (it was one variable: only the last canvas, and without its options).
+  // Canvases are held by WeakRef, so a removed canvas is never kept alive; an entry whose canvas has left the
+  // document is dropped at the next draw or theme change.
+  /** @type {WeakMap<HTMLCanvasElement, {smiles: string, perImageOptions: (Object|null), everConnected: boolean}>} */
+  const _themeRedrawState = new WeakMap();
+  /** @type {WeakRef<HTMLCanvasElement>[]} */
+  let _themeRedrawRefs = [];
+
+  /**
+   * Drop entries whose canvas is gone, or has left the document after having been in it.
+   * A canvas not yet attached (drawn, then appended) is kept until it has been seen connected.
+   * @returns {HTMLCanvasElement[]} the canvases still to redraw
+   * @private
+   */
+  function _pruneThemeRedrawRecord() {
+    const live = [];
+    _themeRedrawRefs = _themeRedrawRefs.filter((ref) => {
+      const canvas = ref.deref();
+      if (!canvas) return false;
+      const state = _themeRedrawState.get(canvas);
+      if (!state) return false;
+      if (canvas.isConnected) state.everConnected = true;
+      else if (state.everConnected) {
+        _themeRedrawState.delete(canvas);
+        return false;
+      }
+      live.push(canvas);
+      return true;
+    });
+    return live;
+  }
+
+  /**
+   * Remember what a canvas was drawn with, so a theme change can redraw it.
+   * @private
+   */
+  function _recordThemeRedraw(smiles, canvasElement, perImageOptions) {
+    _pruneThemeRedrawRecord();
+    const known = _themeRedrawState.has(canvasElement);
+    _themeRedrawState.set(canvasElement, {
+      smiles,
+      perImageOptions:
+        perImageOptions && typeof perImageOptions === "object"
+          ? { ...perImageOptions }
+          : null,
+      everConnected: canvasElement.isConnected,
+    });
+    if (!known) _themeRedrawRefs.push(new WeakRef(canvasElement));
+  }
+
+  /** Redraw every canvas still in the document, each with its own options. @private */
+  function _redrawEveryDrawnCanvas() {
+    const targets = _pruneThemeRedrawRecord().map((canvas) => [
+      canvas,
+      _themeRedrawState.get(canvas),
+    ]);
+    targets.forEach(([canvas, state]) => {
+      renderStructure(
+        state.smiles,
+        canvas,
+        state.perImageOptions ? { perImageOptions: state.perImageOptions } : {}
+      );
+    });
+  }
 
   // Phase 8C-CT-3c: monotonically-increasing counter for auto-assigned canvas ids.
   // SmiDrawer.draw() takes a CSS selector, so the canvas must have an id; if the
@@ -648,8 +711,11 @@ const MathPixChemistryUtils = (function () {
     // Phase 12-5c-2 (D2 = C, closure-note 5): canonicalise once at the
     // chokepoint so surface-form variants (e.g. paraxanthine aromatic vs
     // Kekulé) collapse to one cache entry. Cold-start defensive null →
-    // falls back to input form (`|| smiles`); warmup path then writes the
-    // input-form key, acceptable per gate 4.
+    // falls back to input form (`|| smiles`) for this call only. 27 Nov 2026
+    // (K2): the warmup path no longer writes the input-form key; it
+    // canonicalises once RDKit has loaded and caches under the canonical key
+    // (the earlier "acceptable per gate 4" decision is overturned by K1's
+    // measurement of empty first-molecule descriptions).
     const canonical = _canonicaliseSmiles(smiles) || smiles;
     if (_graphCache.has(canonical)) return; // Already cached, skip.
 
@@ -693,8 +759,16 @@ const MathPixChemistryUtils = (function () {
       .then((rdkit) => {
         if (!rdkit) return;
         try {
-          const graphData = _extractGraphFromRdkitSync(smiles);
-          if (graphData) _cacheGraph(smiles, graphData);
+          // 27 Nov 2026 (K2): RDKit is loaded by now, so do what the warm path
+          // of `_populateGraphCache` does: canonicalise, extract from the
+          // canonical spelling and cache under the canonical key, which is the
+          // key `_getCachedGraph` reads. Before this, the input spelling was
+          // used for both, so a non-canonical first molecule missed the cache
+          // and got empty descriptions (K1 measurement).
+          const canonical = _canonicaliseSmiles(smiles) || smiles;
+          if (_graphCache.has(canonical)) return;
+          const graphData = _extractGraphFromRdkitSync(canonical);
+          if (graphData) _cacheGraph(canonical, graphData);
         } catch (err) {
           logWarn("_ensureRdkitWarming: post-warm extract failed", {
             smiles,
@@ -1607,7 +1681,8 @@ const MathPixChemistryUtils = (function () {
     if (canvasElement?.id === "resume-chemistry-structure-canvas") {
       return "resume-chemistry-structure-svg";
     }
-    return "chemistry-structure-svg";
+    const canvasId = String(canvasElement?.id || "");
+    return /chemistry-structure-canvas$/.test(canvasId) ? canvasId.replace(/chemistry-structure-canvas$/, "chemistry-structure-svg") : "chemistry-structure-svg";
   }
 
   /**
@@ -1917,9 +1992,9 @@ const MathPixChemistryUtils = (function () {
    *   is populated AND the visible draw completes (existing contract).
    * @returns {boolean} true if a draw was initiated, false otherwise
    *
-   * Theme observer hook: `currentRenderState = { smiles, canvasElement }`
-   * is set at the top so the dark-stylesheet swap re-render path keeps
-   * working. (12-1b will wire CSS-derived colours; at 12-1a the static
+   * Theme observer hook: the canvas, its SMILES and its per-image options
+   * are recorded at the top (`_recordThemeRedraw`) so the dark-stylesheet
+   * swap re-render path keeps working for every canvas drawn. (12-1b will wire CSS-derived colours; at 12-1a the static
    * preset palette is used.)
    */
   function renderStructure(smiles, canvasElement, options = {}) {
@@ -1928,8 +2003,8 @@ const MathPixChemistryUtils = (function () {
       return false;
     }
 
-    // Save state so theme observer can re-render with new colours.
-    currentRenderState = { smiles, canvasElement };
+    // Save state so theme observer can re-render with new colours (F11: per canvas, with its options).
+    _recordThemeRedraw(smiles, canvasElement, options.perImageOptions);
 
     // Auto-assign id for parity with prior behaviour. Several test paths
     // and ad-hoc consumers rely on it; not strictly required by the RDKit
@@ -2189,17 +2264,35 @@ const MathPixChemistryUtils = (function () {
       return;
     }
 
+    // Phase 17-F6: redraw when the new stylesheet has loaded, not after a fixed wait. The old
+    // sheet stays applied until the new one arrives (and no sheet at all applies if a second
+    // change aborts the first load), so a fixed 100 ms redraw read stale colours on a slow load.
+    // Each theme change takes a sequence number; a redraw armed by an older change does nothing.
+    const REDRAW_FALLBACK_MS = 2000; // a sheet that fires neither load nor error (href unchanged)
+    let redrawSeq = 0;
+    let cancelPending = null;
+
     const observer = new MutationObserver(() => {
-      if (currentRenderState) {
-        logInfo("Theme change detected — re-rendering chemistry structure");
-        // Small delay to let new stylesheet load and apply
-        setTimeout(() => {
-          renderStructure(
-            currentRenderState.smiles,
-            currentRenderState.canvasElement
-          );
-        }, 100);
-      }
+      if (!_themeRedrawRefs.length) return;
+      logInfo("Theme change detected — re-rendering chemistry structures");
+      if (cancelPending) cancelPending();
+      const seq = ++redrawSeq;
+      const redraw = () => {
+        if (seq !== redrawSeq) return;
+        _redrawEveryDrawnCanvas();
+      };
+      const fallbackTimer = setTimeout(redraw, REDRAW_FALLBACK_MS);
+      const onSettled = () => {
+        clearTimeout(fallbackTimer);
+        redraw();
+      };
+      darkLink.addEventListener("load", onSettled, { once: true });
+      darkLink.addEventListener("error", onSettled, { once: true });
+      cancelPending = () => {
+        clearTimeout(fallbackTimer);
+        darkLink.removeEventListener("load", onSettled);
+        darkLink.removeEventListener("error", onSettled);
+      };
     });
 
     observer.observe(darkLink, { attributes: true, attributeFilter: ["href"] });
@@ -2459,8 +2552,11 @@ const MathPixChemistryUtils = (function () {
    * Defensive null-fallthrough preserved per 12-5b-4 pattern: returns null
    * when `_rdkitModule` is null (cold-start) or when `mol.get_smiles` is
    * missing on the pinned MinimalLib build. Callers fall through to using
-   * the input SMILES verbatim per gate-4 design ("input-form cache keys
-   * acceptable in cold-start; canonical alignment after warmup").
+   * the input SMILES verbatim for that call. 27 Nov 2026 (K2): the old gate-4
+   * wording ("input-form cache keys acceptable in cold-start") no longer
+   * holds for the cache write; `_ensureRdkitWarming` now canonicalises after
+   * RDKit loads and writes the canonical key, so the first molecule matches
+   * what a later one gets (K1 measured the mismatch).
    *
    * @param {string} smiles - SMILES to canonicalise.
    * @returns {string|null} Canonical SMILES, or null if RDKit unavailable.
@@ -3426,6 +3522,33 @@ const MathPixChemistryUtils = (function () {
   }
 
   /**
+   * Phase 17-S4b (29 November 2026): the molecule's standard InChI, synchronously.
+   *
+   * The prose file's sugar-name table is keyed on this string (an exact match of
+   * the standard InChI is the only identity proof used). Owns its own mol scope via
+   * `_withRdkitMolSync`. Returns null on every failure (RDKit not warm, an invalid
+   * SMILES, `mol.get_inchi` missing, the call throwing): the caller then reads the
+   * molecule exactly as it did before the table existed.
+   *
+   * @param {string} smiles
+   * @returns {string | null}
+   * @private
+   */
+  function _getInchiSync(smiles) {
+    if (!smiles || typeof smiles !== "string") return null;
+    try {
+      return _withRdkitMolSync(smiles, (mol) =>
+        typeof mol.get_inchi === "function" ? mol.get_inchi("") : null,
+      );
+    } catch (err) {
+      logDebug("_getInchiSync: RDKit not warm or the InChI read failed", {
+        error: err && err.message,
+      });
+      return null;
+    }
+  }
+
+  /**
    * Console probe — verifies the RDKit script tag is wired and the WASM
    * bundle resolves. Returns true after the first successful _getRdkit()
    * call; subsequent calls hit the warm cache.
@@ -3514,6 +3637,7 @@ const MathPixChemistryUtils = (function () {
     matchSmarts, // Phase 17-1 — SMARTS substructure-match primitive (wire P); dead code until 17-2 catalogue consumes it
     awaitGraphCached, // Phase 12-2b — populated-cache guarantee for cold-start
     getLastRenderedSvgString, // Phase 12-1d
+    _themeRedrawRecordSize: function () { return _themeRedrawRefs.length; }, // Phase 17-F11 (testing): entries in the theme-redraw record
     lookupPubChem, // Phase 5D-1
     lookupPubChemBySmiles, // Phase 6A
     buildPubChemUrl, // Phase 5D-1
@@ -3568,6 +3692,8 @@ const MathPixChemistryUtils = (function () {
       // module's _buildLocantMapFromInchi, which is itself sync).
       getInchiAtomMap: _getInchiAtomMap,
       getInchiAtomMapSync: _getInchiAtomMapSync,
+      // Phase 17-S4b: the standard InChI as a string, for the sugar-name table.
+      getInchiSync: _getInchiSync,
     },
   };
 })();

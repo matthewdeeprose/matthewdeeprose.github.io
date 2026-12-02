@@ -111,7 +111,12 @@ const TTSSemantic = (function () {
   // A comma F1 has just put in carries the mark, so two breaks in a row do not give two commas.
   const LINE_END_PUNCTUATION = new RegExp('[.!?:;,]' + LINE_BREAK_MARK + '?$');
   const LINE_BREAK_MARK_PATTERN = new RegExp(LINE_BREAK_MARK, 'g');
-  const PART_LABEL_PATTERN = new RegExp('(^|[.!?:;\\])]\\s|,' + LINE_BREAK_MARK + '\\s)\\(([a-z])\\)\\s+(?=[A-Z])', 'g');
+  // RA-179 (register 65, PF-6m): a label may also be followed by F1's OWN comma (the marked one, never one the author typed) and then a
+  // capital, so "(d)<br>Twelve." gives "(d),<mark> Twelve." and the label stands as its own utterance. The same rule as the export's.
+  const PART_LABEL_PATTERN = new RegExp('(^|[.!?:;\\])]\\s|,' + LINE_BREAK_MARK + '\\s)\\(([a-z])\\)(?:\\s+|,' + LINE_BREAK_MARK + '\\s+)(?=[A-Z])', 'g');
+  // RA-179: a label that is the WHOLE text of its section ("(d)" on its own, as the MathPix split leaves it) is said "Part d.".
+  // ensureFullStop() has already put its full stop on a paragraph, so "(d)." is the same lone label here.
+  const LONE_PART_LABEL_PATTERN = /^\(([a-z])\)\.?$/;
 
   // The last thing before a break, looking inside wrappers: { maths: true } for an equation, { node, text } for text, null for nothing.
   function lastLeafBefore(node) {
@@ -160,8 +165,15 @@ const TTSSemantic = (function () {
   // the joined `text`, so no mark reaches a voice, a file, the screen or a name. The same constant is in the controller.
   const PART_SPLIT_MARK = '';
 
+  // RA-186 (register 63, L20): the SECOND private-use mark, U+E002 (MathsSpeechRules.LETTER_MARK in the shared maths-speech-rules.js):
+  // straight after a lone a or A inside an equation's speech, written by tts-rewriters.js. Like the split mark it lives in
+  // sections[].text only. The controller says a marked letter "ay" on a Google English voice and removes the mark otherwise.
+  const LETTER_MARK = String.fromCharCode(0xe002);
+
   // F2 on a section's finished text; also strips F1's mark. Leaves the split mark after each label.
   function speakPartLabels(text) {
+    const lone = LONE_PART_LABEL_PATTERN.exec(text.replace(LINE_BREAK_MARK_PATTERN, '').trim());
+    if (lone) return 'Part ' + lone[1] + '.';
     return text.replace(PART_LABEL_PATTERN, function (match, lead, letter) {
       return lead + 'Part ' + letter + '. ' + PART_SPLIT_MARK;
     }).replace(LINE_BREAK_MARK_PATTERN, '');
@@ -545,8 +557,10 @@ const TTSSemantic = (function () {
     const sections = walkDOM(walkRoot, opts.skipSelectors || null, cues);
     sections.forEach(function (s) { s.text = speakPartLabels(s.text); });
     // The joined `text` never carries RA-125's split mark; only sections[].text does, for the chunker.
+    // RA-186: nor does it carry the maths-letter mark TTSRewriters leaves after a lone a or A in an equation's speech; the controller
+    // reads that mark from sections[].text when the voice is a Google voice, and removes it for every other voice and engine.
     const text = sections
-      .map(function (s) { return s.text.split(PART_SPLIT_MARK).join(''); })
+      .map(function (s) { return s.text.split(PART_SPLIT_MARK).join('').split(LETTER_MARK).join(''); })
       .join(' ')
       .replace(/\s+/g, ' ')
       .trim();

@@ -374,15 +374,29 @@ window.MermaidAccessibilityCommon = (function () {
   ]);
 
   /**
-   * A number as narration: a word for one to nine, digits from 10.
+   * A number as narration: a word for zero to nine, digits from 10. A number
+   * between 0 and 9 that is not whole (2.5, an autonumber step of 0.5) has no
+   * word, so it reads as its positional digits as written, never in exponent
+   * form (1e-7 reads "0.0000001"). Self-contained on purpose: the chart
+   * describer copies this function byte for byte into its own text.js, which
+   * has no other helper to call (item 137).
    * @param {number} value - The number to express
    * @returns {string} The narration form
    */
   function narrationNumber(value) {
     logDebug("Narration number for:", value);
-    return value >= 0 && value <= 9
-      ? NARRATION_NUMBER_WORDS[value]
-      : String(value);
+    if (!(value >= 0 && value <= 9)) return String(value);
+    // A whole number, or a value that is not a number at all ("5", null).
+    if (typeof value !== "number" || Number.isInteger(value)) {
+      return NARRATION_NUMBER_WORDS[value];
+    }
+    const digits = String(value);
+    const markAt = digits.indexOf("e");
+    if (markAt < 0) return digits;
+    // Below 1e-6 String() switches to exponent form; move the point back.
+    const mantissa = digits.slice(0, markAt).replace(".", "");
+    const zeros = -Number(digits.slice(markAt + 1)) - 1;
+    return `0.${"0".repeat(zeros)}${mantissa}`;
   }
 
   /** The letter String(number) puts between the digits and the exponent. */

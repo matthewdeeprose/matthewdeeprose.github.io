@@ -27,6 +27,19 @@
  * "<" or ">" inside maths into "&lt;" or "&gt;" (and back, for the editor). The
  * writer and the editor call it before the checker; no rule of the checker changed.
  *
+ * QZ-23 (25 November 2026): an option of a multiple-choice or multiple-answer
+ * question may be only maths when written \( \) or \[ \] (the export names it);
+ * maths in dollars in any answer label is refused (it gets no name). A true/false
+ * label of only maths was still refused then: the export gave that radio no name.
+ *
+ * QZ-25 (26 November 2026): the export now names a true/false radio too (RA-164,
+ * measured: "x squared" and "y cubed" for \(x^2\) and \[y^3\]), so a true/false
+ * label may be only maths in \( \) or \[ \]. Dollar maths in one stays refused.
+ *
+ * QZ-27 (26 November 2026): the unused hasWordsOutsideMaths (QZ-3b's check that a
+ * label held words outside its maths, uncalled since QZ-25) is removed. No rule
+ * changed; MATHS_SPANS stays, escapeAnglesInMaths uses it.
+ *
  * @requires scorm-builder/enhancers/quiz.js - processQuiz (vendored, never edited)
  * @requires scorm-builder/render/quiz-from-json.js - wrapQuestion, quizContentFromQuestions
  *
@@ -108,6 +121,9 @@
   const VOID_TAGS = Object.freeze(["br"]);
   /** Tags that cannot sit inside a legend or label (inline fields). */
   const BLOCK_TAGS = Object.freeze(["p", "ul", "ol", "li"]);
+  // QZ-29: plain-words reasons for a block tag inside a question or option line.
+  const INLINE_PARAGRAPH_MESSAGE = "has more than one paragraph, which a question or option line cannot hold. Keep it to one paragraph: a blank line starts a new one.";
+  const INLINE_LIST_MESSAGE = "has a list, which a question or option line cannot hold. Write the items in one sentence.";
 
   /** Where a field is written: inline = inside a legend/label, block = a div. */
   const CONTEXT = Object.freeze({ INLINE: "inline", BLOCK: "block" });
@@ -206,13 +222,15 @@
   /** QZ-3b: every maths span, in the three delimiter forms the library typesets. */
   const MATHS_SPANS = /\\\([\s\S]*?\\\)|\\\[[\s\S]*?\\\]|\$\$[\s\S]*?\$\$|\$[^$]*\$/g;
 
+  /** QZ-23: maths in the two forms the export names (\( \) and \[ \]). */
+  const NAMED_MATHS_SPANS = /\\\([\s\S]*?\\\)|\\\[[\s\S]*?\\\]/g;
+
   /**
-   * QZ-3b: with maths and tags taken out, does a letter or digit remain?
-   * A digit is readable ("6"); a label of maths alone is not.
+   * QZ-23: is there maths in single or double dollars? Spans written \( \) or
+   * \[ \] are taken out first, so a dollar sign inside one (\(\$5\)) does not count.
    */
-  function hasWordsOutsideMaths(html) {
-    const text = String(html).replace(MATHS_SPANS, " ").replace(/<[^>]*>/g, " ");
-    return /[\p{L}\p{N}]/u.test(text);
+  function hasDollarMaths(html) {
+    return /\$\$[\s\S]*?\$\$|\$[^$]*\$/.test(String(html).replace(NAMED_MATHS_SPANS, " "));
   }
 
   // QZ-10: an allow-listed tag written whole (no attributes), as htmlProblems reads one.
@@ -294,7 +312,9 @@
         if (!ALLOWED_TAGS.includes(name)) {
           problems.push(`uses the <${name}> tag, which is not allowed (allowed: ${ALLOWED_TAGS.join(", ")})`);
         } else if (context === CONTEXT.INLINE && BLOCK_TAGS.includes(name)) {
-          problems.push(`uses the <${name}> tag, which cannot sit inside a question or option line (use a single paragraph, or plain inline text)`);
+          // QZ-29: say it in plain words (no tag names), and once per field however many tags there are.
+          const plain = name === "p" ? INLINE_PARAGRAPH_MESSAGE : INLINE_LIST_MESSAGE;
+          if (!problems.includes(plain)) problems.push(plain);
         } else if (VOID_TAGS.includes(name)) {
           if (closing) problems.push(`has a closing </${name}> tag, which is not allowed`);
         } else if (selfClose) {
@@ -335,11 +355,13 @@
     htmlProblems(value.html, opts.context).forEach((p) => res.error(qid, where, p));
     // QZ-3b: an answer label must carry words. A label of only maths has an
     // empty accessible name in the export (mjx-math is aria-hidden).
-    if (opts.requireWords && !hasWordsOutsideMaths(value.html)) {
+    // QZ-23: an answer label may be only maths when it is written \( \). Maths in
+    // dollars is typeset but gets no accessible name in the export, so it is refused.
+    if (opts.requireWords && hasDollarMaths(value.html)) {
       res.error(
         qid,
         where,
-        "is only maths, which a screen reader cannot name inside an answer; add the words, for example \\(\\tfrac12 CV^2\\) (half C V squared)"
+        "uses dollar signs for maths, which a screen reader cannot name inside an answer; write it with \\( \\), for example \\(x^2\\)"
       );
     }
     if (opts.noMaths && MATHS_PATTERN.test(value.html)) {
@@ -526,6 +548,8 @@
       res.error(qid, "body.correctAnswer", "must be true or false");
     }
     ["trueLabel", "falseLabel"].forEach((k) =>
+      // QZ-25: the export names a true/false radio made of maths (RA-164, measured), so
+      // these labels follow the same rule as an option: maths in \( \) only, never dollars.
       checkRich(res, qid, `body.${k}`, body[k], { context: CONTEXT.INLINE, requireWords: true })
     );
   }

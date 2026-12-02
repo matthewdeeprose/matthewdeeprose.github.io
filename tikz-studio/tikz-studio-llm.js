@@ -880,12 +880,21 @@
     return null;
   }
 
-  /** The user turn: the person's words, or a request to redraw the picture above, or both. */
-  function generateRequestParts(words, dataUrl) {
+  /**
+   * FI-28a: the instruction the Studio adds when a picture is attached (opt-in, `diagramOnly`). It is the adapter's own sentence, set before
+   * the person's words and never inside the "The person also wrote:" part, so it cannot read as something the person typed. Recreate sends
+   * its own wording of this and does not pass the option, so its requests are unchanged. The Studio draws on its own white sheet, so there
+   * is no colour clause.
+   */
+  const DIAGRAM_ONLY_SENTENCE =
+    "Draw the diagram only. Leave out the paper it was drawn on (its lines, squares and colour) and anything that is cut off at the edge of the picture.";
+
+  /** The user turn: the person's words, or a request to redraw the picture above, or both. `diagramOnly` counts only with a picture. */
+  function generateRequestParts(words, dataUrl, diagramOnly) {
     const trimmed = String(words || "").trim();
     let text;
     if (dataUrl) {
-      text = "Redraw the picture above as TikZ." + (trimmed ? "\n\nThe person also wrote:\n" + trimmed : "");
+      text = "Redraw the picture above as TikZ." + (diagramOnly ? "\n\n" + DIAGRAM_ONLY_SENTENCE : "") + (trimmed ? "\n\nThe person also wrote:\n" + trimmed : "");
     } else {
       text = "Draw this diagram as TikZ.\n\nThe person wrote:\n" + trimmed;
     }
@@ -959,7 +968,8 @@
    * or written here: the adapter returns a drawing and the page decides what to do with it. Never rejects.
    * FI-12: with options.review true and a picture sent, the first drawing that renders is checked once against the original (one
    * more send, counted in the cap); options.onReview is called once as that send starts. Off by default; the result then has no `review`.
-   * @param {{words?: string, pictureDataUrl?: string, trialRender: Function, signal?: AbortSignal, review?: boolean, onReview?: Function}} options
+   * FI-28a: with options.diagramOnly true and a picture sent, the request also asks for the diagram only (no paper, nothing cut off). Off by default.
+   * @param {{words?: string, pictureDataUrl?: string, trialRender: Function, signal?: AbortSignal, review?: boolean, onReview?: Function, diagramOnly?: boolean}} options
    * @returns {Promise<{ok: true, source: string, summary: string, svg: string, model: string, escalated: boolean, sends: number, attempts: object[], usage: object, raw: string, review?: {status: string, reason: string}}
    *   | {ok: false, reason: string, message: string, sends?: number, attempts?: object[], usage?: object}>}
    * FI-18: `usage` is `{ promptTokens, completionTokens, cost }`, each a number only when every send of the press reported it, else null.
@@ -1112,7 +1122,7 @@
       const prompt = await Promise.race([loadPrompt(GENERATE_PROMPT_FILE, GENERATE_PROMPT_GLOBAL), cancellation]);
       if (!prompt) return fail(REASONS.NO_PROMPT, "The drawing prompt could not be loaded, so nothing was sent.");
       instance.setSystemPrompt(prompt);
-      const request = generateRequestParts(words, dataUrl);
+      const request = generateRequestParts(words, dataUrl, opts.diagramOnly === true);
       let messages = [{ role: "user", content: request.content }];
       let modelIndex = 0;
       let refreshedFor = null;

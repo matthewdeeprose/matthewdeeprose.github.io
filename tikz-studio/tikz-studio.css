@@ -183,6 +183,18 @@
   margin-block-end: 1rem;
 }
 
+/* FI-28b: the change box under a proposed drawing, set out like the other fields. */
+#tikz-studio-app .tikz-studio-change {
+  margin-block: 1rem;
+}
+
+#tikz-studio-app .tikz-studio-change textarea {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 100%;
+}
+
 #tikz-studio-app .tikz-studio-field:has(> input[type="checkbox"]) {
   display: flex;
   align-items: center;

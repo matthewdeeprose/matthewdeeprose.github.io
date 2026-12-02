@@ -69,32 +69,13 @@
   const FRONTMATTER_PATTERN =
     /^\s*---[ \t]*\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/;
 
-  // A top-level `title:` inside that block. Anchored at column 0 on purpose: a
-  // `title:` indented under another key belongs to that key, and Mermaid draws
-  // no caption for it (measured 28 August 2026 on `config:` / `  title:`).
-  const FRONTMATTER_TITLE_PATTERN = /^title[ \t]*:[ \t]*(.*)$/m;
-
-  // YAML strips one layer of matching quotes and the drawing follows YAML:
-  // `title: "Quoted caption"` renders as Quoted caption (measured 28 August
-  // 2026). The inner classes exclude the delimiter, so a value carrying its own
-  // quotes is left alone rather than mis-stripped.
-  const DOUBLE_QUOTED_PATTERN = /^"([^"]*)"$/;
-  const SINGLE_QUOTED_PATTERN = /^'([^']*)'$/;
-
-  /**
-   * Strip one layer of matching YAML quotes from a frontmatter scalar
-   * @param {string} value - The raw text after `title:`
-   * @returns {string} The value with a single matching quote pair removed
-   */
-  function stripMatchingQuotes(value) {
-    const doubled = DOUBLE_QUOTED_PATTERN.exec(value);
-    if (doubled) return doubled[1];
-
-    const singled = SINGLE_QUOTED_PATTERN.exec(value);
-    if (singled) return singled[1];
-
-    return value;
-  }
+  // Item 113: the title read itself now lives in the parse adapter
+  // (`readFrontmatterTitle`), which reads the scalar the way YAML, and so the
+  // picture, does. This module's own reader kept a ` #` comment, read a block
+  // title as `|-` and left the escapes in a quoted one. It is not copied back
+  // here: the adapter loads before this module, but the function is resolved
+  // off window AT CALL TIME, never captured in a module-scope const.
+  let titleReaderMissingWarned = false;
 
   /**
    * Extract the diagram's caption title from the SOURCE, and only from there.
@@ -129,14 +110,27 @@
   function extractTitleFromSource(code) {
     if (!code) return null;
 
-    const frontmatter = FRONTMATTER_PATTERN.exec(code);
-    if (!frontmatter) return null;
+    // Item 113: read through the adapter's shared reader. If the adapter or the
+    // function is absent, warn once and read no title; never throw, and never
+    // fall back to a reader of this module's own.
+    const adapter = window.MermaidParseAdapter;
+    const reader = adapter && adapter.readFrontmatterTitle;
+    if (typeof reader !== "function") {
+      if (!titleReaderMissingWarned) {
+        titleReaderMissingWarned = true;
+        logWarn(
+          "[Mermaid Accessibility] MermaidParseAdapter.readFrontmatterTitle is not available; a state diagram's frontmatter title is not narrated"
+        );
+      }
+      return null;
+    }
 
-    const titleLine = FRONTMATTER_TITLE_PATTERN.exec(frontmatter[1]);
-    if (!titleLine) return null;
-
-    const title = stripMatchingQuotes(titleLine[1].trim()).trim();
-    return title || null;
+    // A title that draws nothing (null, a comment, "" or only white space and
+    // format characters) reads as if none was written. The text is tested, never
+    // trimmed into the narrated bytes (R8).
+    const title = reader(code);
+    if (typeof title !== "string" || EMPTY_NAME_PATTERN.test(title)) return null;
+    return title;
   }
 
   /**
@@ -173,18 +167,30 @@
       regularStates.length !== 1 ? "s" : ""
     }`;
 
+    // Item 188 round A2, SA9, amended by round A3, SA12: when the only start and
+    // the only end are the same state (a composite entered by a start marker and
+    // left by an end marker, or a loop that ends where it began), the start
+    // clause says both, "starting from and ending at the X state", and the end
+    // clause below is not written a second time.
+    const onlyStartIsOnlyEnd =
+      new Set(parsedData.initialStates).size === 1 &&
+      new Set(parsedData.finalStates).size === 1 &&
+      parsedData.initialStates[0] === parsedData.finalStates[0];
+
     if (parsedData.initialStates.length > 0) {
       // Ledger entry 10, measured 13 August 2026: the article was a ternary
       // that emitted "" on the plural arm, so two initial states read
       // "starting from  Draft and Imported states" — a double space and no
       // article at all. The article is invariant; only the noun takes the
       // number. The singular arm's output is unchanged by this.
-      description += `, starting from the ${formatStateList(
+      description += `, starting from${
+        onlyStartIsOnlyEnd ? " and ending at" : ""
+      } the ${formatStateList(
         parsedData.initialStates.map((s) => displayNameFor(parsedData, s))
       )} state${parsedData.initialStates.length !== 1 ? "s" : ""}`;
     }
 
-    if (parsedData.finalStates.length > 0) {
+    if (parsedData.finalStates.length > 0 && !onlyStartIsOnlyEnd) {
       // Ledger entry 10, same arc: the identical ternary sat here, so two
       // final states would have read "and ending at  X and Y states". Fixed by
       // extension of the initial clause's approved wording rather than by its
@@ -248,14 +254,32 @@
   // finish, success) and nothing wider; `successor` is deliberately not here
   // and is left to item 159.
   const ERROR_STATE_WORDS = Object.freeze([
-    "error", "errors", "fail", "fails", "failed", "failing", "failure",
+    "error", "errors", "errored", "fail", "fails", "failed", "failing", "failure",
     "failures",
   ]);
   const COMPLETION_STATE_WORDS = Object.freeze([
     "complete", "completed", "completes", "completing", "completion", "done",
     "finish", "finished", "finishes", "finishing", "success", "successful",
-    "successfully",
+    "successfully", "succeed", "succeeds", "succeeded",
   ]);
+
+  // Item 188 round A3, SA11: `State:::className` styles a state with a class
+  // and is not part of its name. Mermaid 11.17.2's state lexer reads `:::` as its
+  // own token (rule 77) and a class name as an ID token (any run of characters
+  // but a colon, white space, a hyphen or `{`); the grammar takes the shorthand
+  // after a state or after `[*]`, on either side of an arrow. The pattern keeps
+  // the name and cuts the shorthand when only white space, a label colon or the
+  // end of the text follows it.
+  const CLASS_SHORTHAND_PATTERN = /^([^:\s]*?)(?::::[^:\s\-{]+)+(?=\s*(?::|$))/;
+
+  /**
+   * Remove a `:::className` shorthand that follows a state name.
+   * @param {string} text - A state name, or a transition target with its label
+   * @returns {string} The text without the shorthand; unchanged when there is none
+   */
+  function cutClassShorthand(text) {
+    return text.replace(CLASS_SHORTHAND_PATTERN, "$1");
+  }
 
   /**
    * Clean state name to handle quoted strings and special formats
@@ -279,7 +303,8 @@
       return stateName.replace(/^"([^"]+)":\s.*$/, "$1");
     }
 
-    return stateName;
+    // Item 188 round A3, SA11: a class shorthand is not part of the name.
+    return cutClassShorthand(stateName);
   }
 
   /**
@@ -924,12 +949,20 @@
       // list — one spurious state per alias declaration, narrated as a real one.
       if (trimmedLine.match(/^state\s+(?:"[^"]+"|'[^']+'|\S+)\s+as\s+/)) {
         const match = trimmedLine.match(
-          /^state\s+(?:"([^"]+)"|'([^']+)'|(\S+))\s+as\s+(\S+)/
+          /^state\s+(?:"([^"]+)"|'([^']+)'|(\S+))\s+as\s+([^\s{]+)/
         );
         if (match) {
           const declaredName = match[1] || match[2] || match[3];
           const stateId = match[4];
           allStates.add(stateId);
+          // Item 188 round A2, SA8: `state "Long name" as Id {` opens a
+          // composite as surely as `state Id {` does (rendered 27 November
+          // 2026: the picture draws a cluster), so it is counted and marked.
+          // Item 188 round A3, SA13: a `%%` comment may follow the brace.
+          if (/\{\s*(?:%%.*)?$/.test(trimmedLine)) {
+            compositeDepth += 1;
+            compositeStates[stateId] = true;
+          }
           const typedName = cleanStateName(declaredName);
           const aliasName = readAliasBreaks(typedName);
           if (aliasName === null) {
@@ -1033,7 +1066,9 @@
         const sourceState = cleanStateName(parts[0].trim());
 
         // Extract target state and transition label
-        let targetState = parts[1].trim();
+        // Item 188 round A3, SA11: cut a `:::className` shorthand BEFORE the
+        // label is split at its first colon, or it reads as a label.
+        let targetState = cutClassShorthand(parts[1].trim());
         let transitionLabel = "";
         let transitionSegments = null;
 
@@ -1670,12 +1705,14 @@
       // Check if this is an error state
       // Item 188 SA4: match whole words, not substrings (`Abandoned`,
       // `Undone`, `Confail`, `Successor` are not completion or error states).
-      // Words split at non-letters and at a lower-to-upper hump.
+      // Words split at non-letters, at a lower-to-upper hump and (A2, SA6) at
+      // every letter-digit boundary; a run of digits is not a word, so
+      // `Error1` gives `error`.
       const nameWords = displayNameFor(parsedData, state)
         .replace(/([a-z])([A-Z])/g, "$1 $2")
         .toLowerCase()
-        .split(/[^\p{L}\p{N}]+/u)
-        .filter(Boolean);
+        .split(/[^\p{L}\p{N}]+|(?<=\p{L})(?=\p{N})|(?<=\p{N})(?=\p{L})/u)
+        .filter((w) => w && !/^\p{N}+$/u.test(w));
       if (nameWords.some((w) => ERROR_STATE_WORDS.includes(w))) {
         errorStates.push(state);
         categorisedStates.add(state);

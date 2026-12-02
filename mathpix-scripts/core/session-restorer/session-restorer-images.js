@@ -70,6 +70,28 @@
     });
   }
 
+  /** Picture file types the browser can be asked to decode; any other extension is not checked. */
+  const READABLE_PICTURE_EXTENSIONS = Object.freeze(["jpg", "jpeg", "png", "webp", "gif"]);
+
+  /**
+   * FI-29f: can the browser decode this restored picture? Uses
+   * createImageBitmap, which rejects a truncated or non-picture file. Where the
+   * browser has no createImageBitmap the picture cannot be checked and is
+   * treated as readable, as before.
+   * @param {Blob} blob
+   * @returns {Promise<boolean>}
+   */
+  async function canDecodePicture(blob) {
+    if (typeof createImageBitmap !== "function") return true;
+    try {
+      const bitmap = await createImageBitmap(blob);
+      if (bitmap && typeof bitmap.close === "function") bitmap.close();
+      return true;
+    } catch (decodeError) {
+      return false;
+    }
+  }
+
   /**
    * Pick the encoder candidates for a per-image comparison, given the
    * formats the user has selected for conversion. Always includes PNG and
@@ -207,7 +229,16 @@
    * @private
    */
   proto.extractAndRestoreImages = async function () {
-    const result = { restored: false, imageCount: 0, errors: [] };
+    // FI-29f: unreadableCount / totalTried / registryUnreadable tell the restore
+    // when the ZIP is damaged, so its one closing line can say so.
+    const result = {
+      restored: false,
+      imageCount: 0,
+      errors: [],
+      unreadableCount: 0,
+      totalTried: 0,
+      registryUnreadable: false,
+    };
 
     // Guard: need raw ZIP file
     if (!this._rawZIPFile) {
@@ -245,6 +276,7 @@
         const msg = `Failed to parse image-registry.json: ${parseError.message}`;
         logWarn(msg);
         result.errors.push(msg);
+        result.registryUnreadable = true;
         return result;
       }
 
@@ -342,6 +374,19 @@
               ? blob
               : new Blob([blob], { type: mimeType });
 
+          // FI-29f: a picture the browser cannot decode is left out, as a
+          // missing file is, and counted so the restore's closing line says so.
+          if (
+            READABLE_PICTURE_EXTENSIONS.includes(ext) &&
+            !(await canDecodePicture(typedBlob))
+          ) {
+            result.unreadableCount++;
+            const unreadableMsg = `Image ${imageId} (${filename}) could not be read and was left out`;
+            logWarn(unreadableMsg);
+            result.errors.push(unreadableMsg);
+            continue;
+          }
+
           // Create blob URL
           const blobUrl = URL.createObjectURL(typedBlob);
 
@@ -417,6 +462,7 @@
 
       result.restored = extractedCount > 0;
       result.imageCount = extractedCount;
+      result.totalTried = filenameLookup.size;
 
       logInfo(
         `Image restore complete: ${extractedCount}/${filenameLookup.size} images extracted, ${this.imageBlobUrlMap.size} URL mappings created`,
@@ -1673,6 +1719,10 @@
   // Arm B: a swap whose bytes are not the type the file name's extension says
   // takes the extension of its bytes. Switched off only by the proof plants.
   const FI9E_RENAME = true;
+  // FI-29b: the ledger carries each picture's TikZ code. Switched off only by the proof plants.
+  const FI29B_TIKZ = true;
+  // FI-32d: the ledger carries each picture's "Text in the image" list. Switched off only by the proof plants.
+  const FI32D_TEXT_LIST = true;
   const SWAP_EXTENSIONS = Object.freeze({
     "image/png": "png",
     "image/jpeg": "jpg",
@@ -1721,7 +1771,19 @@
     const entry = this.imageRegistry?.getImage(imageId);
     if (!entry) return null;
     const named = this.imageFilenameMap?.[imageId];
+    // FI-29b: the TikZ code this picture holds, so an undo then a redo brings it back.
+    // Kept only when it is the code made for the swap digest (or, with no digest,
+    // whatever the registry carries); anything else is stale and is not carried.
+    const swapDigest = this._swapDigests?.[imageId] || null;
+    const code = typeof entry.tikzSource === "string" ? entry.tikzSource : null;
+    const codeFor = typeof entry.tikzSourceFor === "string" ? entry.tikzSourceFor : null;
+    const carriesCode = code !== null && codeFor !== null && (!swapDigest || swapDigest === codeFor);
     return {
+      tikzSource: carriesCode ? code : null,
+      tikzSourceFor: carriesCode ? codeFor : null,
+      // FI-32d: the "Text in the image" list, so an undo brings back lines a split removed.
+      textInImage: typeof entry.textInImage === "string" ? entry.textInImage : "",
+      textInImageSource: entry.textInImageSource === undefined ? null : entry.textInImageSource,
       blobUrl: this._currentSwapUrl(entry),
       blob: entry.blob instanceof Blob ? entry.blob : null,
       dataUri: entry.dataUri || null,
@@ -1838,6 +1900,25 @@
     // original picture after an undo) leaves it marked changed. The registry
     // drops stale code at the next save, never here.
     this.imageRegistry.notePictureDigest?.(imageId, state.digest);
+
+    // FI-29b: a state captured by _captureSwapState carries the picture's code (or
+    // none). Put it back, tied to the digest it was made for, so undo then redo
+    // keeps "Edit this drawing". A swap's own "after" state has no such keys and
+    // leaves the code as the swap path set it.
+    if (FI29B_TIKZ && "tikzSource" in state) {
+      const registry = this.imageRegistry;
+      if (typeof state.tikzSource === "string" && typeof state.tikzSourceFor === "string") {
+        registry.setTikzSource?.(imageId, state.tikzSource, state.tikzSourceFor);
+      } else {
+        registry.clearTikzSource?.(imageId);
+      }
+    }
+
+    // FI-32d: the same for the "Text in the image" list, through the registry's own setter.
+    // A state without the key (a swap with no list change) leaves the list alone.
+    if (FI32D_TEXT_LIST && "textInImage" in state && typeof state.textInImage === "string") {
+      this.imageRegistry.updateTextInImage?.(imageId, state.textInImage, state.textInImageSource);
+    }
   };
 
   /**
@@ -1907,6 +1988,90 @@
   // PHASE 8H.1: IMAGE MANAGEMENT — SWAP / ADD / DELETE
   // =========================================================================
 
+  // FI-32a: typed text placed straight after a picture's whole block.
+  const MMD_LINE_BREAK = "\n";
+
+  /**
+   * FI-32a: the document text with `text` put on its own lines straight after
+   * the whole block of the picture `entry`: after the picture line, or after the
+   * closing line of the figure wrapper (which carries any caption) when the
+   * picture sits in one. Never inside the wrapper. The long-description appendix
+   * is not touched: the picture is found by its own reference in the body.
+   * The result differs from the input by the inserted lines only.
+   *
+   * @param {string} mmd - Working document text
+   * @param {Object} entry - Registry entry of the picture
+   * @param {string} text - Text to insert, ready-made (the caller decides the maths delimiters)
+   * @returns {string|null} The new document text, or null when the picture's block is not found
+   */
+  proto._mmdWithTextAfterPicture = function (mmd, entry, text) {
+    const serialiser = window.MathPixAltTextMMDSerialiser;
+    if (!serialiser || typeof mmd !== "string" || !entry) return null;
+
+    const found = serialiser.findImage(mmd, entry, this.imageBlobUrlMap);
+    if (!found.found) return null;
+
+    const lines = mmd.split(MMD_LINE_BREAK);
+    const figure = serialiser.detectFigureContext(lines, found.lineIndex);
+    const blockEnd = figure.inFigure ? figure.endIndex : found.lineIndex;
+
+    const before = lines.slice(0, blockEnd + 1);
+    const after = lines.slice(blockEnd + 1);
+    const textLines = text.split(MMD_LINE_BREAK);
+
+    let inserted;
+    if (after.length === 0) {
+      // The picture block ends the document: a blank line, then the text.
+      inserted = before.concat([""], textLines);
+    } else if (after[0] === "") {
+      // The usual blank separator follows: the text goes after it, with its own blank line.
+      inserted = before.concat([""], textLines, [""], after.slice(1));
+    } else {
+      inserted = before.concat([""], textLines, [""], after);
+    }
+    return inserted.join(MMD_LINE_BREAK);
+  };
+
+  /**
+   * FI-32a: put typed text (for example maths) straight after a picture's whole
+   * block in the working document, as one undo step.
+   *
+   * Returns false, with a warning and no change and no undo step, when the
+   * picture or its block is not found or the text is empty.
+   *
+   * @param {string} imageId - Registry image ID
+   * @param {string} mmdText - Text to insert, ready-made
+   * @returns {boolean} true when the text was inserted
+   */
+  proto.insertAfterImage = function (imageId, mmdText) {
+    if (typeof mmdText !== "string" || mmdText.trim() === "") {
+      logWarn(`insertAfterImage: no text to insert for ${imageId}`);
+      return false;
+    }
+    const entry = this.imageRegistry?.getImage(imageId);
+    const current = this.restoredSession?.currentMMD;
+    if (!entry || typeof current !== "string") {
+      logWarn(`insertAfterImage: image ${imageId} not found`);
+      return false;
+    }
+    const next = this._mmdWithTextAfterPicture(current, entry, mmdText);
+    if (next === null) {
+      logWarn(`insertAfterImage: no block found for ${imageId} in the document`);
+      return false;
+    }
+
+    this.pushToUndoStack(current);
+    this.restoredSession.currentMMD = next;
+    this.loadMMDContent(
+      this.restoredSession.currentMMD,
+      this.restoredSession.originalMMD,
+    );
+    this.updateSessionStatus("modified");
+    this.scheduleAutoSave(this.restoredSession.currentMMD);
+    logInfo(`Text inserted after image ${imageId}`);
+    return true;
+  };
+
   /**
    * Replace an existing image with a new file.
    *
@@ -1918,8 +2083,16 @@
    * @param {string} fileData.mimeType - MIME type
    * @param {number} fileData.fileSize - File size in bytes
    * @param {Object|null} fileData.dimensions - { width, height } or null
+   * @param {Object} [options]
+   * @param {string} [options.typesetAfter] - FI-32a: ready-made text to put straight
+   *   after the picture's block in the SAME edit and the same single undo step.
+   * @param {string} [options.textInImageAfter] - FI-32d: the picture's "Text in the image"
+   *   list once those lines are typed in. Used only with a placed `typesetAfter`; carried by
+   *   the swap's ledger states, so one undo restores the old list and a redo the new one.
+   * @returns {Promise<boolean|undefined>} With `options.typesetAfter`, whether the text
+   *   was inserted; undefined otherwise (as before).
    */
-  proto.swapImage = async function (imageId, fileData) {
+  proto.swapImage = async function (imageId, fileData, options = {}) {
     logInfo(`Swapping image: ${imageId}`);
 
     const entry = this.imageRegistry.getImage(imageId);
@@ -1991,6 +2164,50 @@
         );
     }
 
+    // FI-32a: typed text straight after the picture, in this same edit (the
+    // one undo step pushed above covers both).
+    const typesetAfter = options?.typesetAfter;
+    const wantsTypeset =
+      typeof typesetAfter === "string" && typesetAfter.trim() !== "";
+    let typesetInserted;
+    if (wantsTypeset) {
+      const withText = this._mmdWithTextAfterPicture(
+        this.restoredSession.currentMMD,
+        entry,
+        typesetAfter,
+      );
+      typesetInserted = withText !== null;
+      if (typesetInserted) {
+        this.restoredSession.currentMMD = withText;
+      } else {
+        logWarn(`swapImage: no block found for ${imageId}; typesetAfter not inserted`);
+      }
+    }
+
+    // FI-32d: the list the person keeps once the typed lines are in the document. Used only
+    // with a placed typesetAfter, so a list is never shortened for text that is not there. It
+    // goes into the swap's own "after" state, so a redo puts it back and an undo (the "before"
+    // state) restores the old list.
+    const listAfter = options?.textInImageAfter;
+    if (FI32D_TEXT_LIST && typesetInserted === true && typeof listAfter === "string") {
+      this.imageRegistry.updateTextInImage?.(imageId, listAfter);
+      const kept = this.imageRegistry.getImage(imageId);
+      after.textInImage = typeof kept?.textInImage === "string" ? kept.textInImage : listAfter;
+      after.textInImageSource = kept?.textInImageSource === undefined ? null : kept.textInImageSource;
+
+      // The document's own copy of the list (the long-description appendix) is written in the same
+      // edit, so it agrees with the registry. Left alone, opening the Image Manager or reopening a
+      // saved ZIP reads the old lines back over the shortened list. The appendix-only writer is the
+      // one a save uses; it pushes no undo step (the one pushed above restores this text).
+      const serialiser = window.MathPixAltTextMMDSerialiser;
+      if (typeof serialiser?.writeAppendix === "function") {
+        const written = serialiser.writeAppendix(this.restoredSession.currentMMD, this.imageRegistry);
+        if (typeof written?.mmd === "string") this.restoredSession.currentMMD = written.mmd;
+      } else {
+        logWarn(`swapImage: appendix writer unavailable; the document's list for ${imageId} not updated`);
+      }
+    }
+
     // Refresh textarea/code/preview display
     this.loadMMDContent(
       this.restoredSession.currentMMD,
@@ -2014,6 +2231,7 @@
 
     // Phase 9 Feature 1C: Warn about unsaved image changes
     this.showImageSaveWarning();
+    return typesetInserted;
   };
 
   /**
@@ -3157,6 +3375,26 @@
     // mirror is left unwritten: nothing of the cleared state should persist.
     await this.loadZIPContents({ writeMirror: false });
     this._currentSessionIndex = -1;
+
+    // QZ-33b: the saved quiz goes with the rest. Whatever the person made is
+    // forgotten and the quiz the ZIP itself carries (if any) is put back. Not
+    // the person's change, so it marks nothing unsaved.
+    try {
+      window.MathPixQuizStore?.discard?.();
+      await this.extractAndRestoreQuiz?.();
+    } catch (quizError) {
+      logWarn("Clear Local Saves: the practice quiz could not be reset:", quizError);
+    }
+
+    // NS-1: the notes go with the rest, as the quiz does. Whatever the person
+    // dismissed is forgotten and the notes the ZIP itself carries (if any) are
+    // put back. Not the person's change, so it marks nothing unsaved.
+    try {
+      window.MathPixNotesStore?.discard?.();
+      await this.extractAndRestoreNotes?.();
+    } catch (notesError) {
+      logWarn("Clear Local Saves: the notes could not be reset:", notesError);
+    }
 
     // Start a fresh persistence session so new edits are tracked cleanly
     this.startPersistenceSession(sourceFilename);

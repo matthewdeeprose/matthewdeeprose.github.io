@@ -231,9 +231,12 @@ function renderTrueFalse(q) {
     .map(([value, label, fallback]) => {
       const optId = `${name}-${value}`;
       const text = label ? inlineRich(label) : fallback;
+      // RA-164 (register 63, MathPix AI lane QZ-23): an option whose label is delimited TeX gets the same build-time name
+      // multiple choice gets, since Chromium takes no name from inside the maths. No TeX, no attribute: a plain label, and the
+      // default True and False, keep today's markup byte for byte.
       return (
         `<div class="quiz-option">` +
-        `<input type="radio" name="${name}" id="${optId}" value="${value}">` +
+        `<input type="radio" name="${name}" id="${optId}" value="${value}"${mathsNameAttr(label)}>` +
         `<label for="${optId}">${text}</label>` +
         `</div>`
       );

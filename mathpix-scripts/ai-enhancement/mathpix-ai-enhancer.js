@@ -204,11 +204,17 @@
      * character, and produced a complete 5,493-character applied document for
      * $0.221. The three failures were structural, not bad luck.
      *
-     * Capping the reasoning instead is NOT AVAILABLE from this code. AW-17
-     * proved at the wire that no reasoning option the enhancer can set survives
-     * to the request body, in any state: `js/openrouter-client/
-     * openrouter-client-validator.js` `validateRequestParametersSync` rebuilds
-     * the body from its own allow-list, which has no `reasoning` branch.
+     * Capping the reasoning is a separate matter from this ceiling. AW-17
+     * (7 September 2026) found at the wire that no reasoning option survived to
+     * the request body. THAT IS NO LONGER TRUE (read again 30 November 2026,
+     * NS-3c, from the request body captured at fetch with the host refused): the
+     * correction's own send carries `reasoning: { enabled: true }` when the
+     * option is on and no `reasoning` key when it is off (anthropic/claude-opus-5);
+     * anthropic/claude-fable-5.1 carried `{ enabled: true, effort: "high" }` with
+     * the option off as well. The slip check's send carries
+     * `reasoning: { enabled: true, effort: "high" }` for both models. Both sends
+     * carry `max_tokens: 32768`. The wire reads are in
+     * .claude/measurements/ns-3c-after-the-slip-check/wire-probe.json.
      *
      * ONE CONSTANT FOR EVERY MODEL — Matthew's decision, 7 September 2026, in
      * preference to a per-model map. It plays two roles in `initialiseEmbed`'s
@@ -765,6 +771,21 @@
   /** Added to the applied line when the reply sat in the warn band. */
   const SHORTER_REPLY_CLAUSE =
     "The correction is shorter than the original; check it in the diff.";
+
+  /**
+   * NS-3: the slip check that follows a correction (mathpix-ai-slip-check.js).
+   * NOT_RUN_TEXT is the one sentence said when the check did not run; the AI tab
+   * keeps its own copy of it and a row pins the two equal. EFFORT is the reasoning
+   * effort EX-13 measured the prompt with (29 November 2026, fable-5.1 through
+   * OpenRouter); it is added only for the model family that was measured, so any
+   * other model gets exactly the correction's own reasoning config.
+   */
+  const SLIP_CHECK = Object.freeze({
+    NOT_RUN_TEXT: "The slip check did not run.",
+    EFFORT: "high",
+    EFFORT_MODEL_PREFIX: "anthropic/",
+    NUMBER_WORDS: Object.freeze(["no", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine"]),
+  });
 
   /**
    * Decide whether an AI reply was cut off before it finished.
@@ -2725,6 +2746,8 @@
       this.pdfDocument = null;
       this.currentPdfScale = 1;
       this.uncertaintyMetadata = [];
+      this._stagedNotes = null; // NS-1: a reopened dialog starts with nothing staged
+      this._slipCheck = null; // NS-3: and with no slip check read
       this.mmdCheckFindings = [];
       this.mmdConvertedNote = null;
 
@@ -4712,9 +4735,18 @@ Native is recommended for mathematics documents. Mistral OCR suits scanned docum
         high *= 1.5;
       }
 
+      // NS-3: the slip check is one more call after the correction (not a pass),
+      // so its term is added AFTER the multi-pass factor, never multiplied by it.
+      const slipTerm = this._slipCostTerm(mmd, prices, reasoningOn);
+      if (slipTerm !== null) {
+        low += slipTerm.low;
+        high += slipTerm.high;
+      }
+
       return {
         low,
         high,
+        slipTerm,
         pdfPages: sendsPdf ? pdfPages : null,
         inputTokensLow,
         inputTokens: inputTokensHigh,
@@ -5013,6 +5045,21 @@ Native is recommended for mathematics documents. Mistral OCR suits scanned docum
     }
 
     /**
+     * NS-3c: what the slip check's own call cost, in US dollars, for the results box's cost
+     * figure. It is the provider's own cost for that call (usage.costUsd on the check's
+     * result), added whether or not the check found a slip, because the call was paid for
+     * either way. It is 0 when the check did not run, was stopped, was never attempted, or
+     * no usable cost came back: nothing is added, and no figure is invented.
+     *
+     * @returns {number}
+     */
+    slipCheckCostUsd() {
+      const check = this._slipCheck;
+      const cost = check && check.ran === true && check.usage ? check.usage.costUsd : null;
+      return typeof cost === "number" && Number.isFinite(cost) && cost > 0 ? cost : 0;
+    }
+
+    /**
      * Calculate actual cost based on token usage (Phase 7.2)
      *
      * @returns {number} Actual cost in USD
@@ -5048,9 +5095,9 @@ Native is recommended for mathematics documents. Mistral OCR suits scanned docum
           this.stats.inputTokens,
         );
         this.stats.actualCost =
-          registryCost === null || Number.isNaN(registryCost)
+          (registryCost === null || Number.isNaN(registryCost)
             ? 0
-            : registryCost;
+            : registryCost) + this.slipCheckCostUsd();
         logDebug("Actual cost from the registry (no prompt-JSON cost fields)", {
           model: this.stats.model,
           actualCost: this.stats.actualCost,
@@ -5062,7 +5109,7 @@ Native is recommended for mathematics documents. Mistral OCR suits scanned docum
       const outputCost =
         (this.stats.outputTokens / 1000) * model.costPer1kOutput;
 
-      this.stats.actualCost = inputCost + outputCost;
+      this.stats.actualCost = inputCost + outputCost + this.slipCheckCostUsd();
 
       logDebug("Actual cost calculated:", {
         inputTokens: this.stats.inputTokens,
@@ -5559,6 +5606,164 @@ Native is recommended for mathematics documents. Mistral OCR suits scanned docum
     }
 
     /**
+     * NS-1: stage this correction's notes for the notes store, one run id per
+     * correction. Reads uncertaintyMetadata and changes nothing in it or in the
+     * text. Never throws: a staging failure leaves no staged run, and the
+     * correction goes on exactly as before.
+     */
+    stageNotesForStore() {
+      this._stagedNotes = null;
+      try {
+        const store = window.MathPixNotesStore;
+        if (!store || typeof store.newRunId !== "function") return;
+        const entries = (this.uncertaintyMetadata || []).map((entry) => ({
+          kind: MathPixAIEnhancer.noteKindOf(entry.comment),
+          quote: entry.contextLine,
+          line: entry.lineNumber,
+          words: entry.comment,
+        }));
+        this._stagedNotes = { runId: store.newRunId(), entries };
+      } catch (error) {
+        logWarn("Could not stage the notes for the notes store:", error);
+        this._stagedNotes = null;
+      }
+    }
+
+    /**
+     * NS-1: record the staged notes in the notes store once the correction has
+     * been applied to the document. Never throws and says nothing.
+     * NS-3: returns how many possible slips were recorded (0 when none, or when
+     * the store did not take the run), so the dialog's one line can say so.
+     *
+     * @returns {number}
+     */
+    recordStagedNotes() {
+      const staged = this._stagedNotes;
+      this._stagedNotes = null;
+      if (!staged) return 0;
+      try {
+        const store = window.MathPixNotesStore;
+        if (!store || typeof store.addRun !== "function") return 0;
+        const result = store.addRun({
+          runId: staged.runId,
+          text: this.enhancedMMD,
+          entries: staged.entries,
+        });
+        if (!result.ok) {
+          logDebug(`Notes not recorded: ${result.reason}`);
+          return 0;
+        }
+        return staged.entries.filter((entry) => entry.kind === "slip").length;
+      } catch (error) {
+        logWarn("Could not record the notes:", error);
+        return 0;
+      }
+    }
+
+    /**
+     * NS-3: the slip check's cost term for the estimate, or null when the module
+     * or the model's price is absent. Pure: reads and sends nothing.
+     *
+     * @param {string} mmd the text the correction will be given
+     * @param {{input:number, output:number}} prices US dollars per token
+     * @param {boolean} reasoningOn whether the correction (and so the slip call) reasons
+     * @returns {{low:number, high:number}|null}
+     */
+    _slipCostTerm(mmd, prices, reasoningOn) {
+      const slip = window.MathPixSlipCheck;
+      if (!slip || typeof slip.estimateCost !== "function") return null;
+      const term = slip.estimateCost({ text: mmd, reasoningOn, prices });
+      return term ? { low: term.low, high: term.high } : null;
+    }
+
+    /**
+     * NS-3: the reasoning the slip call sends. The correction's own config, with
+     * EX-13's measured effort added for the model family that was measured.
+     *
+     * @returns {object}
+     */
+    slipReasoningConfig() {
+      const config = this.buildReasoningConfig();
+      const measuredFamily =
+        typeof this.selectedModel === "string" &&
+        this.selectedModel.startsWith(SLIP_CHECK.EFFORT_MODEL_PREFIX);
+      if (config && config.enabled === true && !config.effort && measuredFamily) {
+        return { ...config, effort: SLIP_CHECK.EFFORT };
+      }
+      return config;
+    }
+
+    /**
+     * NS-3: the slip check. Runs after the notes are staged and the correction's own
+     * checks have run, in its own try/catch that NEVER rethrows: a failed check
+     * leaves the correction exactly as it was and records that the check did not
+     * run. The slips join the SAME staged run as the correction's notes, so they
+     * are recorded at Apply and never for a run that is cancelled or closed.
+     * The call sends the corrected text and never the notes store.
+     * Nothing is said here; the end line reads this._slipCheck.
+     *
+     * this._slipCheck is null when no check was attempted (the module is absent,
+     * or there is no staged run to hold slips): nothing is claimed either way.
+     *
+     * @returns {Promise<void>}
+     */
+    async runSlipCheckStep() {
+      this._slipCheck = null;
+      const slip = window.MathPixSlipCheck;
+      if (!slip || typeof slip.runSlipCheck !== "function") return;
+      // No staged run (no notes store, or staging failed) means nowhere to hold a slip: do not spend on it.
+      if (!this._stagedNotes || !Array.isArray(this._stagedNotes.entries)) return;
+      const run = this._quietRun;
+      try {
+        if (run && typeof run.onSlipCheck === "function") {
+          try {
+            run.onSlipCheck({ phase: "started" });
+          } catch (callbackError) {
+            logWarn("The slip check's status callback failed:", callbackError);
+          }
+        }
+        const result = await slip.runSlipCheck({
+          text: this.enhancedMMD,
+          model: this.selectedModel,
+          reasoning: this.slipReasoningConfig(),
+          maxTokens: this.getModelMaxOutput(this.selectedModel),
+          signal: this.abortController ? this.abortController.signal : undefined,
+        });
+        const ran = result && result.ran === true;
+        const cancelled = !!result && result.cancelled === true;
+        const entries = ran && Array.isArray(result.entries) ? result.entries : [];
+        this._slipCheck = {
+          ran,
+          cancelled,
+          reason: ran ? "" : String((result && result.reason) || ""),
+          count: entries.length,
+          usage: (result && result.usage) || null,
+        };
+        if (entries.length > 0) this._stagedNotes.entries.push(...entries);
+      } catch (error) {
+        logWarn("The slip check failed:", error);
+        this._slipCheck = { ran: false, cancelled: false, reason: String((error && error.message) || "error"), count: 0, usage: null };
+      }
+    }
+
+    /**
+     * NS-3: the sentence the dialog's one applied line gains for the slip check:
+     * "The slip check did not run.", "One possible slip, to check with the author.",
+     * or "" (a clean check says nothing). A check the person stopped says nothing.
+     *
+     * @param {number} recordedSlips slips the store took at Apply
+     * @returns {string}
+     */
+    slipSentence(recordedSlips) {
+      const check = this._slipCheck;
+      if (check && check.ran === false && check.cancelled !== true) return SLIP_CHECK.NOT_RUN_TEXT;
+      if (!Number.isInteger(recordedSlips) || recordedSlips <= 0) return "";
+      const words = recordedSlips < SLIP_CHECK.NUMBER_WORDS.length ? SLIP_CHECK.NUMBER_WORDS[recordedSlips] : String(recordedSlips);
+      const sentence = `${words} possible ${recordedSlips === 1 ? "slip" : "slips"}, to check with the author.`;
+      return sentence.charAt(0).toUpperCase() + sentence.slice(1);
+    }
+
+    /**
      * Build the uncertainty annotations panel HTML for the results view. (Phase 7.5L, L.7)
      *
      * Shows a collapsible panel with a count badge and each annotation
@@ -5577,11 +5782,16 @@ Native is recommended for mathematics documents. Mistral OCR suits scanned docum
         .map((a, index) => {
           const safeContext = this.escapeHtml(a.contextLine);
           const safeComment = this.escapeHtml(a.comment);
+          // NS-2: the same kind label the Notes panel shows (read-only here; the list is kept in the Notes panel after Apply)
+          const kindText = this.noteKindLabelFor(a);
+          const kindHTML = kindText
+            ? `<span class="ai-uncertainty-kind">${this.escapeHtml(kindText)}</span> `
+            : "";
           return `
           <li class="ai-uncertainty-item">
             <span class="ai-uncertainty-index" aria-hidden="true">${index + 1}</span>
             <div class="ai-uncertainty-detail">
-              <code class="ai-uncertainty-context">${safeContext}</code>
+              ${kindHTML}<code class="ai-uncertainty-context">${safeContext}</code>
               <span class="ai-uncertainty-comment">${safeComment}</span>
             </div>
           </li>`;
@@ -5599,23 +5809,39 @@ Native is recommended for mathematics documents. Mistral OCR suits scanned docum
           <ol class="ai-uncertainty-list" aria-label="AI uncertainty annotations">
             ${itemsHTML}
           </ol>
+          <p class="ai-uncertainty-kept">After you apply, these are kept in the Notes panel.</p>
         </details>
       `;
     }
 
+    /** NS-2: the kind label ("AI note:", "Rewritten for you:") for one dialog entry; "" when the store is absent. */
+    noteKindLabelFor(entry) {
+      try {
+        const store = window.MathPixNotesStore;
+        if (!store || typeof store.kindLabel !== "function") return "";
+        return store.kindLabel(MathPixAIEnhancer.noteKindOf(entry.comment), entry.comment);
+      } catch (error) {
+        logWarn("Could not label a note:", error);
+        return "";
+      }
+    }
+
     /**
      * Run the M-2 checks on the enhanced MMD. The module is resolved at call
-     * time; if it is absent or throws, there are no findings and no throw.
+     * time. A clean text gives an empty array. If the module is absent or throws,
+     * the checks did not run: that gives null (CK-1), which the AI tab reads as
+     * "not available", never as "nothing to check". Every reader of the stored
+     * list guards a non-array with `|| []`.
      *
      * @param {string} mmd - Enhanced MMD
-     * @returns {Array} Findings, or an empty array
+     * @returns {Array|null} Findings (empty when clean), or null when the checks did not run
      */
     computeMMDCheckFindings(mmd) {
       try {
         const checks = window.MathPixMMDChecks;
         if (!checks || typeof checks.checkMMD !== "function") {
           logWarn("MathPixMMDChecks is not loaded; no checks run");
-          return [];
+          return null;
         }
         const findings = checks.checkMMD(mmd);
         logDebug(`MMD checks: ${findings.length} finding(s)`);
@@ -5625,8 +5851,8 @@ Native is recommended for mathematics documents. Mistral OCR suits scanned docum
           ),
         );
       } catch (error) {
-        logWarn("MMD checks failed; showing none:", error);
-        return [];
+        logWarn("MMD checks failed; the checks did not run:", error);
+        return null;
       }
     }
 
@@ -7193,6 +7419,12 @@ Native is recommended for mathematics documents. Mistral OCR suits scanned docum
         // validation. Each division adds one entry to the notes panel.
         this.applyLongDivisionRewrite();
 
+        // NS-1: the notes of this correction are staged for the notes store,
+        // beside uncertaintyMetadata (which is unchanged). They are recorded
+        // only when the correction is applied (applyEnhancement), so a run
+        // that is cancelled or closed leaves earlier notes as they were.
+        this.stageNotesForStore();
+
         // Phase 7.5F: Run output validation checks
         this.validationWarnings = this.validateEnhancement(
           this.originalMMD,
@@ -7203,6 +7435,14 @@ Native is recommended for mathematics documents. Mistral OCR suits scanned docum
         // original-versus-enhanced validation above)
         this.mmdCheckFindings = this.computeMMDCheckFindings(this.enhancedMMD);
         this.mmdConvertedNote = null;
+
+        // NS-3: a second call lists possible slips in the maths as notes. It never
+        // rethrows, so a failed check leaves everything above exactly as it was;
+        // only a Cancel pressed while it ran takes the existing cancel path.
+        await this.runSlipCheckStep();
+        if (this.abortController && this.abortController.signal.aborted) {
+          throw new Error("Cancelled");
+        }
 
         // Phase 7.2: Capture end time and calculate processing duration
         if (this.stats) {
@@ -8869,6 +9109,11 @@ Native is recommended for mathematics documents. Mistral OCR suits scanned docum
         // Delegate write-back to provider
         await provider.applyEnhancedMMD(this.enhancedMMD, aiMetadata);
 
+        // NS-1: the applied correction's notes go into the notes store, beside
+        // (not instead of) aiMetadata.uncertaintyAnnotations above.
+        // NS-3: the slips staged with them are recorded here too, and counted.
+        const recordedSlips = this.recordStagedNotes();
+
         // Close modal
         this.closeModal();
 
@@ -8878,9 +9123,13 @@ Native is recommended for mathematics documents. Mistral OCR suits scanned docum
             ? "AI enhancement applied."
             : "AI enhancement applied! Use the toggle to compare versions.";
         // EN-2: one line, one raise; the clause rides inside it.
-        const appliedLine = this._shorterReplyWarn
+        const shorterLine = this._shorterReplyWarn
           ? appliedBase + " " + SHORTER_REPLY_CLAUSE
           : appliedBase;
+        // NS-3: the dialog's one line gains the slip sentence. The AI tab builds its own
+        // clause from the store, so a quiet run's line stays as it was.
+        const slipSentence = run ? "" : this.slipSentence(recordedSlips);
+        const appliedLine = slipSentence ? shorterLine + " " + slipSentence : shorterLine;
         if (run) {
           run.applied = true;
           run.line = appliedLine;
@@ -8938,6 +9187,15 @@ Native is recommended for mathematics documents. Mistral OCR suits scanned docum
         line: outcome.line,
         before: outcome.before,
         after: outcome.after,
+        // NS-3: whether the slip check ran, and how many slips it found; null when no check was attempted
+        slipCheck: this._slipCheck
+          ? {
+              ran: this._slipCheck.ran === true,
+              cancelled: this._slipCheck.cancelled === true,
+              reason: this._slipCheck.reason || "",
+              count: this._slipCheck.count || 0,
+            }
+          : null,
       });
 
       if (this.isProcessing || this.currentModal) return finish();
@@ -8956,11 +9214,15 @@ Native is recommended for mathematics documents. Mistral OCR suits scanned docum
       this.pdfDocument = null;
       this.currentPdfScale = 1;
       this.uncertaintyMetadata = [];
+      this._stagedNotes = null; // NS-1: a new run starts with nothing staged
+      this._slipCheck = null; // NS-3: and with no slip check read
       this.mmdCheckFindings = [];
       this.mmdConvertedNote = null;
       this.loadEnhancerPreferences();
 
       this._quietRun = outcome;
+      // NS-3: the AI tab hears when the slip check starts, to say so in the correction's row
+      outcome.onSlipCheck = options && typeof options.onSlipCheck === "function" ? options.onSlipCheck : null;
       this._cancelRequested = false;
       try {
         await this.startEnhancement();
@@ -9476,6 +9738,20 @@ Native is recommended for mathematics documents. Mistral OCR suits scanned docum
   // unprovable one.
   MathPixAIEnhancer.composeFailureLine = composeFailureLine;
 
+  /**
+   * NS-1: which kind of note an entry of uncertaintyMetadata is, by its words.
+   * The two long-division sentences are `rewrite`; everything else the
+   * correction lifted is the AI's own `ai-note`. Used by the notes store's feed
+   * and by the older-record reader.
+   * @param {string} comment
+   * @returns {"ai-note"|"rewrite"}
+   */
+  MathPixAIEnhancer.noteKindOf = function noteKindOf(comment) {
+    return comment === LONGDIV_REWRITTEN_NOTE || comment === LONGDIV_REFUSED_NOTE
+      ? "rewrite"
+      : "ai-note";
+  };
+
   // RF-1: the absent-model refusal sentence and its predicate, published on the
   // same terms and for the same two reasons. The pre-flight and the send
   // boundary both read the STATICS, so one patch inverts the product and the
@@ -9552,6 +9828,7 @@ Native is recommended for mathematics documents. Mistral OCR suits scanned docum
   MathPixAIEnhancer.RATIO_REFUSE_FLOOR = RATIO_REFUSE_FLOOR;
   MathPixAIEnhancer.RATIO_WARN_BELOW = RATIO_WARN_BELOW;
   MathPixAIEnhancer.SHORTER_REPLY_CLAUSE = SHORTER_REPLY_CLAUSE;
+  MathPixAIEnhancer.SLIP_CHECK = SLIP_CHECK; // NS-3: the slip check's words and settings, for the tab and for rows
 
   // ==========================================================================
   // DEV-ONLY CONSOLE HARNESS GATE

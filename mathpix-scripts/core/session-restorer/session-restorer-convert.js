@@ -147,6 +147,68 @@
   };
 
   /**
+   * PF-2: the correction's own "%% AI:" notes are for the person checking, never
+   * for a reader or the converter. Removes them from a COPY of the text; the
+   * stored text, the editor and the saved session keep a note as it is. The rule
+   * is the enhancer's own (extractUncertaintyMetadata in mathpix-ai-enhancer.js),
+   * case for case: a note on its own line goes with its line; a note at the end
+   * of a line goes from the first unescaped "%% AI:" to the end of the line and
+   * the text before it stays, with no trailing space. (One deliberate
+   * difference: a page marker at the very end of that line is kept.) A backslash before the
+   * "%%" (a LaTeX-escaped percent), "%% AI" with no colon, and "%% AI:" with
+   * nothing after it are left alone. Returns the same string when it holds no
+   * note, and a non-string unchanged.
+   * @param {string} text
+   * @returns {string}
+   * @private
+   */
+  proto._stripAiNotes = function (text) {
+    if (typeof text !== "string") return text;
+
+    const ownLineNote = /^%%\s*AI:\s*(.+)$/;
+    const lineEndNote = /(?<!\\)%%\s*AI:\s*\S/;
+
+    const lines = text.split("\n");
+    const cleanedLines = [];
+    let found = false;
+
+    for (let i = 0; i < lines.length; i++) {
+      if (ownLineNote.test(lines[i])) {
+        found = true;
+        const ownMarker = lines[i].match(/ <!-- page: \d+ -->(\r?)$/);
+        if (ownMarker) cleanedLines.push(ownMarker[0].trimStart());
+        continue;
+      }
+
+      const endAt = lines[i].search(lineEndNote);
+      if (endAt < 0) {
+        cleanedLines.push(lines[i]);
+        continue;
+      }
+
+      // Every note on the line goes; the text before the first one stays. A
+      // note after only whitespace is an own-line note that was indented, so
+      // its whole line goes.
+      found = true;
+      const kept = lines[i].slice(0, endAt).trimEnd();
+
+      // The one deliberate difference from the enhancer: a page marker sits at
+      // the very end of its host line, so a note ahead of it would take the
+      // marker with it and the page number would be lost. Keep the marker.
+      const markerAtEnd = lines[i].slice(endAt).match(/(?: |^)<!-- page: \d+ -->(\r?)$/);
+      if (markerAtEnd) {
+        const marker = markerAtEnd[0].trimStart();
+        cleanedLines.push(kept.length > 0 ? `${kept} ${marker}` : marker);
+        continue;
+      }
+
+      if (kept.length > 0) cleanedLines.push(kept);
+    }
+
+    return found ? cleanedLines.join("\n") : text;
+  };
+
+  /**
    * Decide the band-transition announcement. Pure. Returns null on the first
    * compute (previousBand null) and when the band is unchanged, so a freshly
    * loaded document never startles and steady editing stays silent. Otherwise
@@ -230,7 +292,11 @@
       const detailEl = this.elements?.convertSizeDetail;
 
       // PM-1 (PM-D1c): the readout sizes what the converter will receive.
-      const mmd = proto._stripPageMarkers.call(this, this.getCurrentMMDContent());
+      // PF-2: and no "%% AI:" note either.
+      const mmd = proto._stripAiNotes.call(
+        this,
+        proto._stripPageMarkers.call(this, this.getCurrentMMDContent()),
+      );
       if (!mmd) {
         readoutEl.hidden = true;
         readoutEl.textContent = "";
@@ -527,7 +593,11 @@
     // API branch does its own image embedding on a local copy.
     // PM-1 (PM-D1c): the converter, and the docx heading map that reads the
     // same text, never see a page marker.
-    const mmdContent = proto._stripPageMarkers.call(this, this.getCurrentMMDContent());
+    // PF-2: nor a "%% AI:" note.
+    const mmdContent = proto._stripAiNotes.call(
+      this,
+      proto._stripPageMarkers.call(this, this.getCurrentMMDContent()),
+    );
     if (!mmdContent) {
       this.showNotification(
         "No MMD content available for conversion.",
@@ -669,9 +739,12 @@
         accessibilityLost ? "error" : "success",
       );
     } else if (this.conversionResults.size > 0) {
+      // T-84b (27 November 2026): some formats are ready and some failed. A
+      // person has to read which failed, so this is always an error: it stays
+      // until dismissed and is announced straight away, as when all of them fail.
       this.showNotification(
         `${readyLine}${copiesClause}${headingsClause}${altClause}${htmlAltClause} ${failureLines}`,
-        accessibilityLost ? "error" : "warning",
+        "error",
       );
     } else if (failureLines !== "") {
       this.showNotification(`Conversion failed. ${failureLines}`, "error");
@@ -712,6 +785,66 @@
   };
 
   /**
+   * PF-4: the printed marks boxes ("out of 4", "[8]"), which the MMD never holds, go into
+   * the conversion copy as a plain-words paragraph "Marks: out of 4" after the block they
+   * follow, by the same plan the SCORM and web export uses (planMarksBoxes), so a declined
+   * or skipped box adds nothing and a question total its heading already says is left out.
+   * Nothing is stored; the stored text, the editor and the saved session are as they were.
+   * Degrades to the input unchanged when the module, the line data or the original text is
+   * absent, when the plan places nothing, when the text holds a carriage return (the plan
+   * works on line feeds only), or when the planner throws.
+   * @param {string} text - the conversion copy, before the heading step and the appendix copies
+   * @returns {string}
+   * @private
+   */
+  proto._withMarksAsWordsForConversion = function (text) {
+    const markers = window.MathPixPageMarkers;
+    if (
+      typeof text !== "string" ||
+      text.includes("\r") ||
+      typeof markers?.planMarksBoxes !== "function" ||
+      typeof markers?.planToPlainWords !== "function"
+    ) {
+      return text;
+    }
+    try {
+      const plan = markers.planMarksBoxes({
+        linesData: this.restoredSession?.linesData,
+        originalMMD: this.restoredSession?.results?.mmd,
+        workingMMD: text,
+      });
+      const words = markers.planToPlainWords(plan);
+      return words ? words.text : text;
+    } catch (error) {
+      logWarn("Convert: marks boxes could not be placed; none sent", error);
+      return text;
+    }
+  };
+
+  /**
+   * MB-15e: write the first body heading as `#` in the conversion copy. Degrades
+   * to the input unchanged when the serialiser is absent or throws.
+   * @param {string} rawMMD
+   * @returns {string}
+   * @private
+   */
+  proto._withTopLevelHeadingForConversion = function (rawMMD) {
+    const serialiser = window.MathPixAltTextMMDSerialiser;
+    if (
+      !serialiser ||
+      typeof serialiser.withFirstBodyHeadingAsTopLevel !== "function"
+    ) {
+      return rawMMD;
+    }
+    try {
+      return serialiser.withFirstBodyHeadingAsTopLevel(rawMMD);
+    } catch (error) {
+      logWarn("Convert: first heading step failed; converting without", error);
+      return rawMMD;
+    }
+  };
+
+  /**
    * SR-1: the one place that decides what the Convert API will be sent. Adds
    * the appendix image copies, embeds, and if the copies alone push the payload
    * over the limit falls back to the document without them. The guard sends
@@ -724,8 +857,14 @@
    *   fellBack: true only when dropping the copies brought it under the limit
    * @private
    */
-  proto._projectConvertPayload = async function (rawMMD, formats) {
+  proto._projectConvertPayload = async function (storedMMD, formats) {
     const maxBytes = this._getConvertSizeLimit();
+    // MB-15e: the first body heading goes out as `#` in the conversion copy
+    // only; the stored MMD is never touched, and the fall-back keeps it too.
+    // PF-4: the marks boxes go in first, on the text as stored (the plan finds each line by
+    // its own words, which the heading step would change), so the readout and the send agree.
+    const withMarks = this._withMarksAsWordsForConversion(storedMMD);
+    const rawMMD = this._withTopLevelHeadingForConversion(withMarks);
     const withCopies = this._withAppendixCopiesForConversion(rawMMD);
     let sourceMMD = withCopies.mmd;
     let mmd = await this.getMMDForAPI(sourceMMD, formats);

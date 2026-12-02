@@ -87,6 +87,15 @@
    * so neither code nor the AI is told to move it.
    */
   const SECTION_HEADING_TEXT = /^#{1,6}\s+[1-4]\./;
+  /**
+   * A heading whose text (after the # marks and spaces) starts with a closing word: a source, credit,
+   * note, map note, survey note, ambiguity or projection section (H-210's KEEP_LEAD). H-211: such a
+   * heading may stay after the data table, so neither lateHeadings() (what check names) nor lateBlocks()
+   * (what codeFix moves) treats it as late. This changes the 21 November 2026 rule "the data table closes
+   * Visual Content" for headed closing sections only; a headless "Source: ..." line is still TEXTLATE.
+   */
+  const CLOSING_HEADING_TEXT =
+    /^(sources?|credits?|notes?|map notes|survey note|ambiguit(y|ies)|projection)\b/i;
   const REPEAT_MIN_WORDS = 8; // a repeated sentence must be at least this long to count
   const MONTHS_IN_YEAR = 12;
 
@@ -164,8 +173,9 @@
 
   /**
    * Headings of every block that sits after the first table row of section 3 and before the
-   * Educational Significance heading, other than a "Data table:" heading or a numbered section
-   * heading (SECTION_HEADING_TEXT, H-207). Empty when the layout is right.
+   * Educational Significance heading, other than a "Data table:" heading, a numbered section
+   * heading (SECTION_HEADING_TEXT, H-207) or a closing heading (CLOSING_HEADING_TEXT, H-211).
+   * Empty when the layout is right.
    * Walks the lines as H-194's TABLELATE loop does, but collects every late heading, not the first.
    */
   function lateHeadings(text) {
@@ -178,7 +188,8 @@
         seenRow &&
         /^#{1,6}\s/.test(line) &&
         !/^#{2,6}\s*Data table:/i.test(line) &&
-        !SECTION_HEADING_TEXT.test(line)
+        !SECTION_HEADING_TEXT.test(line) &&
+        !CLOSING_HEADING_TEXT.test(line.replace(/^#+\s*/, ""))
       ) {
         found.push(line.replace(/^#+\s*/, "").trim());
       }
@@ -486,9 +497,12 @@
   // =========================================================================
   // The code fix (H-207, ported from .claude/measurements/h206/codefix206.mjs with its plants
   // and its REPEAT edit removed). For TABLELATE, TEXTLATE and COUNTLINE only, it makes the edit
-  // the problem line names: whole lines moved to just above the "Data table:" heading, or the
-  // count number raised to the list length. It writes no word; blank lines are the only other
-  // thing it adds or removes. H-206: 289 of 289 such slips cleared over the committed records.
+  // the problem line names: whole lines moved to just above the "Data table:" heading (or above
+  // the prose lead-in that introduces it, H-209a), or the count number raised to the list length.
+  // A headed source, credit, note, ambiguity or projection section is not moved: it stays after the
+  // table, even beside an ordinary late section (H-211, H-211a).
+  // It writes no word; blank lines are the only other thing it adds or removes. H-206: 289 of 289
+  // such slips cleared over the committed records.
   // =========================================================================
 
   /** The rules codeFix acts on. MONTHS and REPEAT are left to the AI (H-206: 7 of 13 REPEAT deletions unsafe). */
@@ -519,7 +533,8 @@
 
   /**
    * The late blocks of section 3 as line ranges [start, end), trailing blank lines left out, in
-   * document order. TABLELATE: from a late heading (the headings lateHeadings names) to the next
+   * document order. TABLELATE: from a late heading (the headings lateHeadings names; a closing heading,
+   * CLOSING_HEADING_TEXT, is skipped here too, H-211a) to the next
    * heading, table row or the Educational Significance heading. TEXTLATE: from the first text
    * line after the last table row to the next heading.
    */
@@ -552,7 +567,14 @@
       }
       for (let i = firstRow + 1; i < es; i++) {
         const line = lines[i];
-        if (!isHeading(line) || isDataTableHeading(line) || SECTION_HEADING_TEXT.test(line)) continue;
+        if (
+          !isHeading(line) ||
+          isDataTableHeading(line) ||
+          SECTION_HEADING_TEXT.test(line) ||
+          CLOSING_HEADING_TEXT.test(line.replace(/^#+\s*/, ""))
+        ) {
+          continue;
+        }
         let j = i + 1;
         while (j < es && !isHeading(lines[j]) && !isRow(lines[j])) j++;
         blocks.push({ rule: RULES.TABLELATE, start: i, end: trimEnd(i, j) });
@@ -572,10 +594,28 @@
     return { blocks, firstRow, bounds };
   }
 
+  const LIST_ITEM_LINE = /^\s*(?:[-*+]\s|\d+\.\s)/;
+  const BOLD_LABEL_LINE = /^\s*\*\*[^*]+:\*\*/;
+  const NUMBERED_SECTION_HEADING = /^##\s+\d\./;
+
+  /** An ordinary prose line: not blank, a heading, a table row, a list item or a bold label. */
+  const isPlainProse = (line) =>
+    !!line.trim() && !isHeading(line) && !isRow(line) && !LIST_ITEM_LINE.test(line) && !BOLD_LABEL_LINE.test(line);
+
+  /** Index of the nearest non-blank line above `from` inside the section body, or -1. */
+  function lineAbove(lines, from, bounds) {
+    let k = from - 1;
+    while (k >= bounds[0] && !lines[k].trim()) k--;
+    return k >= bounds[0] ? k : -1;
+  }
+
   /**
-   * The line a moved block is put before: the earliest "Data table:" heading above the first row
-   * with no other heading between it and the row (H-206: the AI put 43 of 55 blocks there), else
-   * the first row.
+   * The line a moved block is put before. H-206: the earliest "Data table:" heading above the first
+   * row with no other heading between it and the row (the AI put 43 of 55 blocks there), else the
+   * first row. H-208 and H-209: when ordinary prose sits just above that heading it is the table's
+   * lead-in, so the block goes above the lead-in instead (and above the lead-in's own heading when
+   * that heading is not a numbered section heading and not another "Data table:" heading). A list
+   * item or a bold label above the heading is not a lead-in, and leaves HEAD's placement.
    */
   function destination(lines, firstRow, bounds) {
     let dest = firstRow;
@@ -583,7 +623,22 @@
       if (isDataTableHeading(lines[i])) dest = i;
       else if (isHeading(lines[i]) || isRow(lines[i])) break;
     }
-    return dest;
+    if (!isDataTableHeading(lines[dest])) return dest;
+
+    const leadIn = lineAbove(lines, dest, bounds);
+    if (leadIn < 0 || !isPlainProse(lines[leadIn])) return dest;
+
+    // The lead-in may run over several lines.
+    let start = leadIn;
+    while (start - 1 >= bounds[0] && isPlainProse(lines[start - 1])) start--;
+
+    const holder = lineAbove(lines, start, bounds);
+    const holderIsOrdinaryHeading =
+      holder >= 0 &&
+      isHeading(lines[holder]) &&
+      !NUMBERED_SECTION_HEADING.test(lines[holder]) &&
+      !isDataTableHeading(lines[holder]);
+    return holderIsOrdinaryHeading ? holder : start;
   }
 
   /** Inside section 3 only: no two blank lines in a row, and a blank line between a table row and a heading after it. */

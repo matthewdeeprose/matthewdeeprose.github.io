@@ -198,6 +198,28 @@
     quiz: Object.freeze({}),
   });
 
+  /**
+   * NS-3: the slip check that follows every correction costs a second call. Per run, in US dollars, keyed by model id:
+   * fable-5.1 2.42862 / 6 = 0.40477, the wire usage.cost of EX-13's six sends on the text the author reviewed ("input A",
+   * three sheets by two runs, all `stop`, 29 November 2026; .claude/measurements/ex-13-slip-listing-step-paid/spend.json).
+   * A model absent here has NO figure for the slip check, so the correction's whole figure for it is "not measured"
+   * (never read as zero, the PC-1 trap): fable-5 and opus-5 had a measured correction figure and now read not measured.
+   */
+  const SLIP_COST_USD = Object.freeze({
+    "anthropic/claude-fable-5.1": 2.42862 / 6,
+  });
+
+  /**
+   * NS-3: a step's measured cost for a model, or undefined. The correction's figure is the correction plus the slip check
+   * that follows it, so a model with no slip figure has no whole figure.
+   */
+  function measuredCostFor(stepKey, modelId) {
+    const figure = MEASURED_COST_USD[stepKey][modelId];
+    if (typeof figure !== "number" || stepKey !== "correction") return figure;
+    const slip = SLIP_COST_USD[modelId];
+    return typeof slip === "number" ? figure + slip : undefined;
+  }
+
   /** AV-3 (AV-D3 E2): the two cost words on a model line (QZ-15: and a range that is only an estimate). */
   const COST_WORDS = Object.freeze({
     MEASURED: "cost measured",
@@ -325,6 +347,18 @@
   const CHECKS_NO_MESSAGE_TEXT = "Check this line.";
   const CHECKS_ICONS = Object.freeze({ found: "warning", none: "checkCircle", unavailable: "warning" });
 
+  /**
+   * NS-3: the slip check that follows a correction. SLIP_NOT_RUN_TEXT is the sentence said once, in the end line, and left on
+   * screen as plain text in its own row (a message a person must read stays visible); the enhancer keeps a copy for the
+   * dialog's line and a row pins the two equal. SLIP_CHECKING_TEXT is the correction row's status while the check runs.
+   */
+  const SLIP_ROW_KEY = "slipcheck";
+  const SLIP_ROW_LABEL = "Slip check";
+  const SLIP_NOT_RUN_TEXT = "The slip check did not run.";
+  const SLIP_NOT_RUN_ROW_TEXT = "Did not run";
+  const SLIP_CHECKING_TEXT = "Checking for possible slips";
+  const SLIP_NOTE_KIND = "slip";
+
   /** Longest wait for every dialog to close before a line is written anyway. */
   const MODAL_CLEAR_MAX_MS = 5000;
   const MODAL_CLEAR_POLL_MS = 50;
@@ -350,6 +384,8 @@
     redescribe: "resume-ai-redescribe",
     diff: "resume-ai-correction-diff",
     diffBody: "resume-ai-correction-diff-body",
+    // NS-2: the notes panel, filled by MathPixNotesStore.renderInto
+    notes: "resume-ai-notes",
     saveLog: "resume-ai-save-log",
     // RP-D3: locked for the length of a run (the editor read-only, the two buttons disabled).
     editor: "resume-mmd-editor-textarea",
@@ -559,7 +595,7 @@
     if (!modelId) {
       return { lead, name: null, plain: `none recommended for ${providerLabel(providerId)}` };
     }
-    const measured = typeof MEASURED_COST_USD[step.key][modelId] === "number";
+    const measured = typeof measuredCostFor(step.key, modelId) === "number";
     const estimated = step.key === QUIZ_KEY && quizRange() !== null;
     return {
       lead,
@@ -851,8 +887,7 @@
     // 133a: one short sentence that fits one line. The per-step parts are in the
     // model lines and the run confirm, and a long sentence wrapped into two
     // lines for the reader (OS-2 Key 2).
-    let total = 0;
-    // QZ-16: the same arithmetic as the Run question, each item rounded to whole cents and then summed
+    // QZ-16/QZ-22: the same arithmetic as the Run question, each item rounded to whole cents and then summed
     let totalCents = 0;
     let unmeasured = 0;
     let quizLowCents = null;
@@ -868,31 +903,30 @@
         }
         return;
       }
-      const figure = MEASURED_COST_USD[step.key][resolvedModelId(step)];
+      const figure = measuredCostFor(step.key, resolvedModelId(step));
       if (typeof figure !== "number") {
         unmeasured += 1;
         return;
       }
       const isPictures = step.key === "pictures";
-      total += isPictures ? figure * uncoveredPictures().length : figure;
       totalCents += Math.round(figure * (isPictures ? uncoveredPictures().length : 1) * CENTS_PER_USD);
     });
 
     const stepsWords = countWords(ticked.length, "step", "steps", { words: true });
     if (unmeasured > 0) return `${ESTIMATE_LABEL} ${COST_NOT_FULLY_MEASURED_WORDS} for ${stepsWords}.`;
-    // QZ-15: with the quiz ticked the line is a range; with it unticked it is today's sentence, byte for byte.
-    // QZ-16: the range uses the Run question's whole-cent sums so the two never differ by a cent.
+    // QZ-15: with the quiz ticked the line is a range; with it unticked it is a single figure.
+    // QZ-16/QZ-22: both use the Run question's whole-cent sums so the line and the question never differ by a cent.
     if (quizLowCents !== null) {
       return `${ESTIMATE_LABEL} about ${usd((totalCents + quizLowCents) / CENTS_PER_USD, TOTAL_COST_DECIMALS)} to ${usd((totalCents + quizHighCents) / CENTS_PER_USD, TOTAL_COST_DECIMALS)} for ${stepsWords}.`;
     }
-    return `${ESTIMATE_LABEL} about ${usd(total, TOTAL_COST_DECIMALS)} for ${stepsWords}.`;
+    return `${ESTIMATE_LABEL} about ${usd(totalCents / CENTS_PER_USD, TOTAL_COST_DECIMALS)} for ${stepsWords}.`;
   }
 
   /**
    * RP-6b (RP-D10): the run confirm as a lead and a list, from one composer for the real run and the
    * rehearsal. The lead is the dialog's spoken description; the items go in an ordered list after it.
    * Each step's figure is rounded to whole cents first and the lead states the SUM of those rounded
-   * figures, so the box agrees with itself. QZ-16: the tab's estimate line uses the same whole-cent sums when the quiz is ticked; with the quiz unticked it keeps its unrounded total (two steps read $0.96 there and $0.97 here, pinned by s133-2).
+   * figures, so the box agrees with itself. QZ-16/QZ-22: the tab's estimate line uses the same whole-cent sums in every state, quiz ticked or not, so the line and this question agree to the cent.
    * A step with no measured figure reads "cost not measured" and the lead drops the total.
    */
   const CENTS_PER_USD = 100;
@@ -938,7 +972,7 @@
         );
         return quizParts.join(", ");
       }
-      const figure = modelId ? MEASURED_COST_USD[step.key][modelId] : undefined;
+      const figure = modelId ? measuredCostFor(step.key, modelId) : undefined;
       const isPictures = step.key === "pictures";
       const parts = [step.label];
       if (name) parts.push(name);
@@ -1387,6 +1421,40 @@
     );
   }
 
+  /** NS-2: the clause the correction's spoken line gains for its notes ("two notes", "one note"); empty at 0. */
+  function notesClause(count) {
+    if (!Number.isInteger(count) || count <= 0) return "";
+    return countWords(count, "note", "notes", { words: true });
+  }
+
+  /** NS-3: the open notes of the store that are, or are not, possible slips; 0 when the store is absent. */
+  function readOpenNotes({ slips }) {
+    try {
+      const store = window.MathPixNotesStore;
+      if (!store || typeof store.list !== "function") return 0;
+      return store.list({ state: "open" }).filter((note) => (note.kind === SLIP_NOTE_KIND) === slips).length;
+    } catch (error) {
+      logWarn("readOpenNotes failed; no clause", error);
+      return 0;
+    }
+  }
+
+  /** NS-2: the open notes the store holds that are not slips, read after Apply; 0 when the store is absent. NS-3: slips are counted apart. */
+  function readNoteCount() {
+    return readOpenNotes({ slips: false });
+  }
+
+  /** NS-3: the open possible slips the store holds, read after Apply. */
+  function readSlipCount() {
+    return readOpenNotes({ slips: true });
+  }
+
+  /** NS-3: the clause the correction's spoken line gains for its possible slips ("one possible slip"); empty at 0. */
+  function slipsClause(count) {
+    if (!Number.isInteger(count) || count <= 0) return "";
+    return countWords(count, "possible slip", "possible slips", { words: true });
+  }
+
   /** 159-D3: "five things to check", "one thing to check"; words below ten, digits from 10 (UT-D7a). */
   function checksCountText(count) {
     return `${countWords(count, "thing", "things", { words: true })} to check`;
@@ -1493,6 +1561,32 @@
   }
 
   /**
+   * NS-3: a slip check that did not run stays on screen as one plain, non-live row after the Things to check row (or straight
+   * after the correction row when there is none). The notes panel is drawn by the notes store and repaints, so the row is the tab's own.
+   */
+  function placeSlipNotRunRow() {
+    removeSlipRow();
+    const region = queueRegion();
+    const anchor = region?.querySelector(`li[data-step="${CHECKS_ROW_KEY}"]`) || queueRow(STEPS[0]);
+    if (!anchor) return;
+    const row = makeNestedItem({
+      status: "unavailable",
+      icon: CHECKS_ICONS.unavailable,
+      label: SLIP_ROW_LABEL,
+      statusText: SLIP_NOT_RUN_ROW_TEXT,
+    });
+    row.dataset.step = SLIP_ROW_KEY;
+    anchor.after(row);
+    window.IconLibrary?.populateIcons?.(row);
+  }
+
+  function removeSlipRow() {
+    queueRegion()
+      ?.querySelectorAll(`li[data-step="${SLIP_ROW_KEY}"]`)
+      .forEach((row) => row.remove());
+  }
+
+  /**
    * At a run's start: the queue is shown, every ticked step has a row reading
    * Waiting, every other row is hidden, the total reads 00:00 and the one
    * interval starts. The previous run's rows are overwritten here and only here.
@@ -1500,6 +1594,7 @@
   function resetQueue(steps) {
     stopTicker();
     removeChecksRow();
+    removeSlipRow();
     const region = queueRegion();
     if (region) region.hidden = false;
     STEPS.forEach((step) => {
@@ -1555,6 +1650,8 @@
     setRowClock(step, "");
     // 159-D3: only an applied correction carries checks, so a refused, failed or cancelled one gets no row
     if (step.key === "correction" && outcome.checks) placeChecksRow(outcome.checks);
+    // NS-3: a slip check that did not run stays visible, after the checks row
+    if (step.key === "correction" && outcome.slipDidNotRun === true) placeSlipNotRunRow();
     if (step.key === "pictures" && state.pictureItems.length > 0) {
       // RP-3d: a cancelled run keeps the "N images to do, K done" form, and the pictures never reached read Not run
       setText(queuePart(queueRow(step), QUEUE_SELECTORS.detail), picturesCountText(state.pictureTotal, state.picturesDone, { finished: !outcome.cancelled }));
@@ -1592,8 +1689,11 @@
     if (outcome.noReply) return `${step.label} did not finish. ${upperFirst(outcome.line)}`;
     const base = `${step.label} finished in ${durationWords(elapsedMs)}. ${upperFirst(outcome.line)}`;
     // 159-D3 (C1, C10): the checks ride in the same line, as a clause in place of its last full stop
-    const clause = checksClause(outcome.checks);
-    return clause ? `${base.replace(/[.!]+$/, "")}, ${clause}.` : base;
+    // NS-2: the note count rides in the same clause run, before the checks, and says nothing at 0 notes
+    // NS-3: the possible-slip count sits between the notes and the checks; and a check that did not run says so after the line, once
+    const clauses = [notesClause(outcome.notes), slipsClause(outcome.slips), checksClause(outcome.checks)].filter(Boolean);
+    const line = clauses.length ? `${base.replace(/[.!]+$/, "")}, ${clauses.join(", ")}.` : base;
+    return outcome.slipDidNotRun === true ? `${line} ${SLIP_NOT_RUN_TEXT}` : line;
   }
 
   /** AT-1: after a Cancel, focus is on the Run button, which is enabled. */
@@ -2007,7 +2107,11 @@
     correction: async () => {
       const enhancer = window.getMathPixAIEnhancer?.();
       if (!enhancer) return outcomeOf(false, null);
-      const result = await enhancer.runCorrection({ apply: true });
+      // NS-3: while the slip check runs, the correction's row says so in plain, non-live text
+      const result = await enhancer.runCorrection({
+        apply: true,
+        onSlipCheck: () => setQueueRow(STEPS[0], "started", SLIP_CHECKING_TEXT),
+      });
       if (result && result.cancelled) return cancelledOutcome();
       if (result && result.applied) showCorrectionDiff(enhancer);
       const outcome = outcomeOf(Boolean(result && result.applied), result && result.line);
@@ -2016,7 +2120,18 @@
       const noReply = !outcome.ok && isNoReplyLine(result && result.line);
       if (noReply) return { ...outcome, noReply: true };
       // 159-D3: an applied correction carries the checks of the text it left
-      return outcome.ok ? { ...outcome, checks: readChecks({ rehearsal: false }) } : outcome;
+      // NS-2: and the count of the notes the store now holds open
+      // NS-3: and the open possible slips, counted apart from the notes; and whether the slip check did not run (a stopped one says nothing)
+      const slipCheck = result && result.slipCheck;
+      return outcome.ok
+        ? {
+            ...outcome,
+            checks: readChecks({ rehearsal: false }),
+            notes: readNoteCount(),
+            slips: readSlipCount(),
+            slipDidNotRun: !!slipCheck && slipCheck.ran === false && slipCheck.cancelled !== true,
+          }
+        : outcome;
     },
     context: async () => {
       const result = await window.MathPixContextAI?.handleAnalyseClick({
@@ -2622,6 +2737,12 @@
 
     watchPickerClose();
     hideQuizWithoutItsModule();
+    // NS-2: the notes panel is drawn by the store, from the one list, and redrawn on every change
+    const notesPanel = byId(ELEMENT_IDS.notes);
+    const notesStore = window.MathPixNotesStore;
+    if (notesPanel && notesStore && typeof notesStore.renderInto === "function") {
+      notesStore.renderInto(notesPanel, { idPrefix: "resume-ai-notes" });
+    }
     // QZ-15: a quiz written, deleted or restored, or the Quiz tab starting or ending a write, changes whether
     // the quiz box may be used. Silent: the box and its hint are plain text.
     if (!state.watchingQuiz) {
@@ -2710,6 +2831,15 @@
     readChecks,
     buildChecksRow,
     stepEndLine,
+    // NS-3: the slip clause, the open-slip count and the "did not run" words, for rows and rigs.
+    slipsClause,
+    readSlipCount,
+    readNoteCount,
+    measuredCostFor,
+    SLIP_COST_USD,
+    SLIP_NOT_RUN_TEXT,
+    SLIP_ROW_KEY,
+    SLIP_CHECKING_TEXT,
     CHECKS_ROW_KEY,
     CHECKS_LABEL,
     CHECKS_NONE_TEXT,

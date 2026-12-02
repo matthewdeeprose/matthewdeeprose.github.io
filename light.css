@@ -6256,6 +6256,19 @@ button[disabled],
   background-image: none;
 }
 
+/* FI-29q: an empty Undo or Redo in the Resume editor looks inactive, like the rule above.
+   Deliberately WITHOUT pointer-events: none, so a click still reaches the button and says
+   "Nothing to undo" / "Nothing to redo" (FI-29h).
+   FI-29r: the border is 3px, the width of an enabled button's, so an empty button keeps its
+   size and the toolbar does not move when the stacks fill or empty. */
+#resume-mmd-undo-btn[aria-disabled="true"],
+#resume-mmd-redo-btn[aria-disabled="true"] {
+  color: #00131d !important;
+  border: dotted 3px !important;
+  background-color: #fefef3 !important;
+  background-image: none;
+}
+
 #image-maker-app .image-maker-group,
 #image-maker-app .image-maker-card,
 #image-maker-app .image-maker-drop-zone {

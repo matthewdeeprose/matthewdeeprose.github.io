@@ -11,10 +11,13 @@
  * tool's own adapter (window.TikzStudioLLM.generate with TikzStudioController.trialRender), and
  * the drawing is handed to the same Use this picture path as an off-white-backed PNG.
  *
+ * FI-37: the Drawing route's own code is in mathpix-image-recreate-drawing.js, which loads first and
+ * is attached to this file once, at load.
+ *
  * Every global is resolved at call time, never cached at load.
  *
- * @version 1.1.0 (FI-10)
- * @date 22 November 2026
+ * @version 1.2.0 (FI-37)
+ * @date 1 December 2026
  */
 
 (function () {
@@ -88,6 +91,9 @@
   // JPEG quality for a made picture that replaces a JPEG (the canvas default is 0.92 and unstated).
   const REENCODE_QUALITY = 0.9;
   const REENCODE_BACKGROUND = "#fffff9"; // JPEG has no transparency; a clear PNG is flattened on off-white (FI-22b)
+  // FI-29w (owner ruling, 28 November 2026, rule D of the FI-29s size measurement): a made picture
+  // whose longest side is over this is scaled down, keeping its shape. One at or under it is never scaled.
+  const MADE_PICTURE_LONGEST_SIDE_PX = 1600;
   const MIME_BY_EXTENSION = Object.freeze({
     jpg: "image/jpeg",
     jpeg: "image/jpeg",
@@ -99,6 +105,10 @@
   // the same moment as the post-close focus move is dropped, so the line waits.
   const ANNOUNCE_AFTER_CLOSE_DELAY_MS = 350;
   const CLOSING_LINE_VISIBLE_MS = 3000; // the manager's own auto-hide for a success line
+  // FI-25b: the "no image model" line used to be written inside onOpen, about 10 to 16 ms before the
+  // dialog takes focus, and was shown but not heard. It now waits past that focus move, the same
+  // length as the after-close wait above. No other after-open precedent exists in the tree.
+  const ANNOUNCE_AFTER_OPEN_DELAY_MS = 350;
 
   // Shape labels, worded as the Make an image tool words them.
   const SHAPE_LABEL = Object.freeze({
@@ -107,6 +117,35 @@
     "portrait-3-4": "Portrait (3:4)",
     "wide-16-9": "Wide (16:9)",
   });
+
+  // FI-24: width ÷ height of each shape, so Recreate can start on the one nearest the original.
+  const SHAPE_RATIO = Object.freeze({
+    square: 1,
+    "landscape-4-3": 4 / 3,
+    "portrait-3-4": 3 / 4,
+    "wide-16-9": 16 / 9,
+  });
+
+  /**
+   * FI-24: of `shapes`, the id whose ratio is nearest `ratio` by the smallest |ln(ratio ÷ shape)|.
+   * The first listed wins a tie. With no usable ratio, or no known shape, the first listed.
+   */
+  function nearestShapeId(shapes, ratio) {
+    if (!shapes.length) return SQUARE_SHAPE_ID;
+    if (!(ratio > 0) || !Number.isFinite(ratio)) return shapes[0];
+    let best = shapes[0];
+    let bestGap = Infinity;
+    shapes.forEach((id) => {
+      const shapeRatio = SHAPE_RATIO[id];
+      if (!shapeRatio) return;
+      const gap = Math.abs(Math.log(ratio / shapeRatio));
+      if (gap < bestGap) {
+        bestGap = gap;
+        best = id;
+      }
+    });
+    return best;
+  }
 
   // FI-21b, 24 November 2026: a copy of ALWAYS_WIDE_MODEL_IDS in image-maker/image-maker.js
   // (measured at FI-20, 9 of 9 square asks each, and FI-M1). It is a copy because Recreate must
@@ -125,34 +164,6 @@
   const ROUTE = Object.freeze({ PICTURE: "picture", DRAWING: "drawing" });
   const ROUTE_NAME = `${ID_PREFIX}route`;
 
-  // The drawing's PNG is scaled so its longer side is near this many pixels (a TikZ drawing has no
-  // pixel size of its own), within these limits.
-  const DRAW_PNG_LONG_SIDE_PX = 1600;
-  const DRAW_PNG_MIN_SCALE = 1;
-  const DRAW_PNG_MAX_SCALE = 8;
-
-  // The cost estimate for one Drawing press (OpenRouter). The adapter's output cap is not exposed,
-  // so it is restated here: MAX_OUTPUT_TOKENS in tikz-studio/tikz-studio-llm.js. The sends cap is
-  // read from the adapter, with this as the figure when it cannot be.
-  const DRAW_OUTPUT_TOKENS_PER_SEND = 6000;
-  const DRAW_SENDS_FALLBACK = 3;
-  // Input allowances, in tokens: the first send carries the prompt file, the words and the
-  // picture; each later send also carries the reply before it (up to the output cap) and TeX's
-  // problems with it.
-  const DRAW_FIRST_INPUT_TOKENS = 4000;
-  const DRAW_RETRY_EXTRA_INPUT_TOKENS = 1500;
-  const TOKENS_PER_MILLION = 1000000; // the registry's prices are US dollars per million tokens
-  // What one Drawing press usually costs on OpenRouter, in US dollars, review round included (FI-12).
-  // MEASURED by FI-11 on 22 November 2026 on google/gemini-4-argon: the median first drawing of six
-  // pictures was $0.0156 (range $0.0075 to $0.0336) and the median review round of twelve was
-  // $0.0100 (range $0.0052 to $0.0198), so $0.0156 + $0.0100. FI-10's two earlier presses, with no
-  // review, cost $0.0172 and $0.0201. The ceiling above is the three-sends worst case; this is the
-  // usual. The review's input allowance is covered: the second send is allowed 11,500 input tokens
-  // and the largest review FI-11 measured used 9,302.
-  const DRAW_FIRST_DRAWING_USUAL_USD = 0.0156;
-  const DRAW_REVIEW_USUAL_USD = 0.01;
-  const DRAW_USUAL_USD = DRAW_FIRST_DRAWING_USUAL_USD + DRAW_REVIEW_USUAL_USD;
-
   const TEXT = Object.freeze({
     TITLE: "Recreate picture",
     MAKING: "Making the picture…",
@@ -170,6 +181,8 @@
     GUIDE_LABEL: "Use the current picture as a guide",
     GUIDE_REASON: "This model has not been shown to follow a guide picture.",
     NO_MODELS: "No image model is available for this provider.",
+    // FI-25: said instead of NO_MODELS when the Drawing route can still be used.
+    NO_MODELS_DRAWING: "No image model is available for this provider. Choose Drawing to make a TikZ drawing instead.",
     PROVIDER_CHANGED: "The provider was changed, so this dialog was closed and nothing was sent.",
     NOT_AVAILABLE: "Recreate is not available: the image tools have not loaded.",
     USE_FAILED: "The new picture could not be put in place. Nothing was changed.",
@@ -188,6 +201,13 @@
     CHANGE_CONFIRM_TITLE: "Change this drawing?",
     CHANGE_FAILED: "The drawing could not be changed. The drawing you had is still here.",
     REDRAWN: "Drawing redrawn.",
+    // FI-36b: "Colours to check".
+    COLOURS_HEADING: "Colours to check",
+    COLOURS_NOW_PASS: "The colours now pass.",
+    COLOURS_BY_HAND: 'Change it yourself under "Edit the TikZ code", then press Redraw.',
+    COLOURS_NO_SUGGESTION: "No colour of this shade reaches that, so none is suggested.",
+    COLOURS_SWAP_HINT: "Changes one line of the code, then redraws. Costs nothing.",
+    COLOURS_SWAP_GONE: 'That colour is no longer set in one place in the code, so nothing was changed. Change it yourself under "Edit the TikZ code", then press Redraw.',
     REDRAW_FAILED: "That code does not compile, so the drawing was not changed.",
     REDRAW_EMPTY: "There is no code to draw.",
     REDRAW_COST: "nothing (redrawn from your code)",
@@ -198,10 +218,31 @@
     OFFER_COST: "nothing (the picture's own code)",
     OFFER_READY: "The drawing's code is ready to edit.",
     OFFER_NO_PICTURE: "The picture could not be read, so it cannot be edited here.",
+    // FI-32b: "Maths in this picture", the tick list of the picture's own "Text in the image" lines.
+    MATHS_LEGEND: "Maths in this picture",
+    MATHS_INSTRUCTION: "Tick each line to type into the document after the picture. The drawing is then redrawn without it.",
+    MATHS_PREVIEW_LABEL: "Preview of what is typed",
+    MATHS_EDITED_NOTE: "You have edited this text, so ticking or unticking a line no longer changes it.",
+    MATHS_NOT_TYPED:
+      "The picture was replaced, but the maths could not be typed into the document. Your text is still in the dialog to copy.",
   });
 
+  // FI-32b: the one sentence a Drawing press adds when lines are ticked, then the lines.
+  const MATHS_PROMPT_SENTENCE =
+    "Leave these items out of the drawing, because they will be typed in the document instead:";
+  // A trailing "(...)" is taken as position words only when it holds one of these (or a comma).
+  const MATHS_POSITION_WORDS =
+    /\b(top|bottom|left|right|centre|center|above|below|beside|inside|outside|edge|corner|upper|lower|middle|beneath|along)\b/i;
+
   // FI-16: the lines clearMaking may take down: the one spoken line of a press, on either route.
-  const MAKING_LINES = Object.freeze([TEXT.MAKING, TEXT.DRAWING, TEXT.CHANGING]);
+  // FI-35: a Drawing press's status bar follows its steps, so the two step lines are taken down too.
+  const MAKING_LINES = Object.freeze([
+    TEXT.MAKING,
+    TEXT.DRAWING,
+    TEXT.CHANGING,
+    TEXT.DRAWING_CHECKING,
+    TEXT.DRAWING_AGAIN,
+  ]);
 
   // FI-16 arm C: added after the person's prompt on a Drawing Make press (not on a change press).
   // It is also told to the person, in drawExplainText.
@@ -212,12 +253,6 @@
   // FI-16 arm A: the words of a change press. The model is given its own code back and one change to make.
   const CHANGE_WORDS_BEFORE_CODE = "This is the TikZ you wrote for this picture:\n\n";
   const CHANGE_WORDS_BEFORE_CHANGE = "\n\nKeep the drawing as it is and change only this:\n";
-
-  // Which press the shared Drawing path is running. Each has its own button, wording and figures.
-  const DRAW_PRESS = Object.freeze({
-    MAKE: Object.freeze({ id: "make", busy: TEXT.DRAWING, line: TEXT.DRAWING, review: true }),
-    CHANGE: Object.freeze({ id: "change", busy: TEXT.CHANGING, line: TEXT.CHANGING, review: false }),
-  });
 
   // FI-9d: the long description shows more of itself. Measured: 8 rows is 154px, shorter than
   // the 200px the shared textarea rules gave before, so 14.
@@ -341,111 +376,6 @@
     });
   }
 
-  // --------------------------------------------------------------------------
-  // The Drawing route (FI-10)
-  // --------------------------------------------------------------------------
-
-  /** The TikZ tool's adapter and controller, or null when either has not loaded. */
-  function drawTools() {
-    const llm = window.TikzStudioLLM;
-    const controller = window.TikzStudioController;
-    if (!llm || typeof llm.generate !== "function") return null;
-    if (!controller || typeof controller.initKit !== "function" || typeof controller.trialRender !== "function") return null;
-    return { llm, controller };
-  }
-
-  /** How many sends one press may make: the adapter's own cap. */
-  function drawSendsCap() {
-    const llm = window.TikzStudioLLM;
-    return llm && typeof llm.MAX_SENDS_PER_PRESS === "number" ? llm.MAX_SENDS_PER_PRESS : DRAW_SENDS_FALLBACK;
-  }
-
-  /**
-   * The most one Drawing press should cost on OpenRouter, in US dollars, or null when it cannot be
-   * worked out. Built from the registry's prices for the adapter's two drawing models and the
-   * adapter's caps: every send is taken to use the whole output cap; the first send goes to the
-   * first model and each later one is priced at the dearer of the two.
-   */
-  function drawEstimateUsd() {
-    const llm = window.TikzStudioLLM;
-    const registry = window.modelRegistry;
-    const pair = llm && llm.DRAW_MODEL_BY_PROVIDER && llm.DRAW_MODEL_BY_PROVIDER[PROVIDER.OPENROUTER];
-    if (!pair || !registry || typeof registry.getModel !== "function") return null;
-
-    const prices = [pair.first, pair.better].filter(Boolean).map((id) => {
-      const model = registry.getModel(id);
-      const costs = model && model.costs;
-      return costs && typeof costs.input === "number" && typeof costs.output === "number" ? costs : null;
-    });
-    if (prices.length === 0 || prices.includes(null)) return null;
-
-    const dearestInput = Math.max(...prices.map((p) => p.input));
-    const dearestOutput = Math.max(...prices.map((p) => p.output));
-    let usd = 0;
-    for (let send = 1; send <= drawSendsCap(); send += 1) {
-      const inputTokens = DRAW_FIRST_INPUT_TOKENS + (send - 1) * (DRAW_OUTPUT_TOKENS_PER_SEND + DRAW_RETRY_EXTRA_INPUT_TOKENS);
-      const inputPrice = send === 1 ? prices[0].input : dearestInput;
-      const outputPrice = send === 1 ? prices[0].output : dearestOutput;
-      usd += (inputTokens * inputPrice + DRAW_OUTPUT_TOKENS_PER_SEND * outputPrice) / TOKENS_PER_MILLION;
-    }
-    return usd;
-  }
-
-  /** The Drawing route's cost line for a provider. */
-  function drawCostText(provider) {
-    if (provider !== PROVIDER.OPENROUTER) return FOUNDRY_CREDIT_TEXT;
-    const usd = drawEstimateUsd();
-    if (usd === null) return TEXT.DRAW_COST_UNKNOWN;
-    if (!usualBelow(usd)) return `Up to about ${formatPrice(usd)} for one press (estimated, up to ${drawSendsCap()} tries)`;
-    return `Usually about ${formatPrice(DRAW_USUAL_USD)} for one press. Up to about ${formatPrice(usd)} if it takes ${drawSendsCap()} tries. (estimated)`;
-  }
-
-  /** True when the usual figure is below the ceiling, so it can be shown beside it. */
-  function usualBelow(ceilingUsd, usualUsd = DRAW_USUAL_USD) {
-    return usualUsd < ceilingUsd;
-  }
-
-  /** The Drawing result line's cost, for a ceiling. */
-  function drawResultCostText(usd, usualUsd = DRAW_USUAL_USD) {
-    if (!usualBelow(usd, usualUsd)) return `up to about ${formatPrice(usd)} (estimated)`;
-    return `usually about ${formatPrice(usualUsd)}, up to about ${formatPrice(usd)} (estimated)`;
-  }
-
-  /** FI-16: the change box's cost line. A change press has no review round, so its usual figure is the first drawing's. */
-  function changeCostText(provider) {
-    if (provider !== PROVIDER.OPENROUTER) return FOUNDRY_CREDIT_TEXT;
-    const usd = drawEstimateUsd();
-    if (usd === null) return TEXT.DRAW_COST_UNKNOWN;
-    if (!usualBelow(usd, DRAW_FIRST_DRAWING_USUAL_USD)) return `Up to about ${formatPrice(usd)} for one press. (estimated)`;
-    return `Usually about ${formatPrice(DRAW_FIRST_DRAWING_USUAL_USD)} for one press. Up to about ${formatPrice(usd)} if it takes ${drawSendsCap()} tries. (estimated)`;
-  }
-
-  /** What the Drawing route sends, in plain words. */
-  function drawExplainText(hasPicture) {
-    const sent = hasPicture
-      ? "It is sent your prompt and the current picture."
-      : "It is sent your prompt only, because the current picture could not be read.";
-    // With a picture the model also checks its drawing once against it (FI-12); with words only no review runs.
-    const checks = hasPicture ? ", checks it once against the current picture," : "";
-    return `A text model writes the drawing as TikZ${checks} and it is turned into a picture. ${sent} ${DIAGRAM_ONLY_EXPLAIN} Up to ${drawSendsCap()} tries.`;
-  }
-
-  /** The price question for a drawing, or for a change to one. Resolves false on No. */
-  function confirmDrawing(usd, press = DRAW_PRESS.MAKE) {
-    const confirm = window.safeConfirm;
-    if (typeof confirm !== "function") return Promise.resolve(true);
-    const changing = press === DRAW_PRESS.CHANGE;
-    const usual = changing ? DRAW_FIRST_DRAWING_USUAL_USD : DRAW_USUAL_USD;
-    const noun = changing ? "Changing a drawing" : "A drawing";
-    const ask = changing ? "Change this drawing?" : "Make this drawing?";
-    const question = usualBelow(usd, usual)
-      ? `${noun} usually costs about ${formatPrice(usual)}, and up to about ${formatPrice(usd)} if it takes ${drawSendsCap()} tries. ${ask}`
-      : `${noun} costs up to about ${formatPrice(usd)} for one press. ${ask}`;
-    return confirm(question, changing ? TEXT.CHANGE_CONFIRM_TITLE : TEXT.DRAW_CONFIRM_TITLE, {
-      returnFocusTo: () => byId(press.id),
-    });
-  }
-
   function blobToDataUrl(blob) {
     return new Promise((resolve) => {
       const reader = new FileReader();
@@ -462,26 +392,6 @@
     return blob ? blobToDataUrl(blob) : null;
   }
 
-  /**
-   * The drawing as a PNG in the shape the Picture route's result has, so Use this picture runs one
-   * path for both. The background is white and said outright: a TikZ drawing is lines on nothing,
-   * which cannot be seen on a dark page and turns black as a JPEG.
-   */
-  async function drawingToImage(svg) {
-    const png = window.TikzKitPng;
-    let scale = DRAW_PNG_MIN_SCALE;
-    try {
-      const size = png.svgSize(svg);
-      const wanted = DRAW_PNG_LONG_SIDE_PX / Math.max(size.w, size.h);
-      scale = Math.min(DRAW_PNG_MAX_SCALE, Math.max(DRAW_PNG_MIN_SCALE, wanted));
-    } catch (error) {
-      logWarn("The drawing's size could not be read; using the smallest scale:", error);
-    }
-    const blob = await png.toPng(svg, { scale, background: REENCODE_BACKGROUND });
-    const url = await blobToDataUrl(blob);
-    return url ? { image_url: { url } } : null;
-  }
-
   function chosenRoute() {
     const drawing = byId("route-drawing");
     return drawing && drawing.checked ? ROUTE.DRAWING : ROUTE.PICTURE;
@@ -494,6 +404,11 @@
     byId("picture-controls").hidden = drawing;
     byId("drawing-controls").hidden = !drawing;
     if (drawing) byId("draw-cost-line").textContent = drawCostText(session.provider);
+    // FI-25: with no image model listed, Make works on the Drawing route only.
+    if (session.models.length === 0) {
+      if (drawing) byId("make").removeAttribute("aria-disabled");
+      else byId("make").setAttribute("aria-disabled", "true");
+    }
   }
 
   function shapeNoteFor(model) {
@@ -544,14 +459,19 @@
     return typeof named === "string" && named ? named.split("/").pop() : null;
   }
 
-  /** Draw a data URL onto a canvas and encode it as `mime`; null if the browser cannot. */
+  /**
+   * Draw a data URL onto a canvas and encode it as `mime`; null if the browser cannot. A picture
+   * whose longest side is over MADE_PICTURE_LONGEST_SIDE_PX is drawn scaled down to it (shape
+   * kept); a smaller one is drawn at its own size, never enlarged.
+   */
   function encodeAs(url, mime) {
     return new Promise((resolve) => {
       const probe = new window.Image();
       probe.onload = () => {
         const canvas = document.createElement("canvas");
-        canvas.width = probe.naturalWidth;
-        canvas.height = probe.naturalHeight;
+        const scale = Math.min(1, MADE_PICTURE_LONGEST_SIDE_PX / Math.max(probe.naturalWidth, probe.naturalHeight));
+        canvas.width = Math.max(1, Math.round(probe.naturalWidth * scale));
+        canvas.height = Math.max(1, Math.round(probe.naturalHeight * scale));
         const context = canvas.getContext("2d");
         if (!context) {
           resolve(null);
@@ -561,7 +481,7 @@
           context.fillStyle = REENCODE_BACKGROUND;
           context.fillRect(0, 0, canvas.width, canvas.height);
         }
-        context.drawImage(probe, 0, 0);
+        context.drawImage(probe, 0, 0, canvas.width, canvas.height);
         const encoded = canvas.toDataURL(mime, REENCODE_QUALITY);
         // toDataURL falls back to PNG for a type it cannot write, so the result is checked.
         resolve(encoded.startsWith(`data:${mime}`) ? encoded : null);
@@ -573,9 +493,11 @@
 
   /**
    * The made picture and the name it is handed over under, so that the name, the extension and the
-   * bytes agree. A picture already of the original's type keeps its bytes; otherwise it is
-   * re-encoded to that type. If it cannot be, the original's base name is kept with the made
-   * picture's own extension.
+   * bytes agree. A picture already of the original's type keeps its bytes (unless its longest
+   * side is over the cap, FI-29w, when it is re-encoded to that type at the capped size);
+   * otherwise it is re-encoded to that type, at the capped size. If it cannot be, the made
+   * picture is kept whole under the original's base name with its own extension. When the
+   * original's type is not known, a picture over the cap is re-encoded to its own type.
    */
   async function keepNameAndType(image, original) {
     const extension = (/\.([a-z0-9]+)$/i.exec(original) || [])[1];
@@ -583,11 +505,30 @@
     const base = original.replace(/\.[^.]+$/, "");
     const url = image.image_url.url;
     const have = /^data:(image\/[a-z0-9.+-]+)/i.exec(url);
-    if (wanted && have && have[1].toLowerCase() === wanted) return { image, name: original };
+    const haveType = have ? have[1].toLowerCase() : null;
+    const sameType = Boolean(wanted && haveType === wanted);
 
-    const encoded = wanted ? await encodeAs(url, wanted) : null;
-    if (encoded) return { image: { image_url: { url: encoded } }, name: original };
-    return { image, name: `${base}.${extensionOf(image)}` };
+    // The size is read only where bytes could otherwise be kept whole.
+    let overCap = false;
+    if (sameType || !wanted) {
+      const size = await imageSize(image);
+      overCap = Boolean(size && Math.max(size.width, size.height) > MADE_PICTURE_LONGEST_SIDE_PX);
+    }
+    if (sameType && !overCap) return { image, name: original };
+    if (sameType) {
+      const capped = await encodeAs(url, wanted);
+      return { image: capped ? { image_url: { url: capped } } : image, name: original };
+    }
+
+    if (wanted) {
+      const encoded = await encodeAs(url, wanted);
+      if (encoded) return { image: { image_url: { url: encoded } }, name: original };
+      return { image, name: `${base}.${extensionOf(image)}` };
+    }
+
+    const capped = overCap && haveType ? await encodeAs(url, haveType) : null;
+    const kept = capped ? { image_url: { url: capped } } : image;
+    return { image: kept, name: `${base}.${extensionOf(kept)}` };
   }
 
   function imageSize(image) {
@@ -601,6 +542,109 @@
   }
 
   // ============================================================================
+  // THE DRAWING ROUTE (FI-37: its code is in mathpix-image-recreate-drawing.js)
+  // ============================================================================
+
+  // What the Drawing route's code is given: the helpers both routes share, and a read of the open
+  // dialog's state (the session is reassigned here, so it is passed as a getter, never a copy).
+  // Written as a list so it is plain what the other file can reach.
+  const DRAWING_CONTEXT = {
+    byId,
+    say,
+    getSession: () => session,
+    TEXT,
+    ID_PREFIX,
+    PROVIDER,
+    FOUNDRY_CREDIT_TEXT,
+    COST_NOT_REPORTED_TEXT,
+    REENCODE_BACKGROUND,
+    DIAGRAM_ONLY_EXPLAIN,
+    CHANGE_WORDS_BEFORE_CODE,
+    CHANGE_WORDS_BEFORE_CHANGE,
+    formatPrice,
+    formatCost,
+    priceCheckUsd,
+    imageSize,
+    blobToDataUrl,
+    manager,
+    confirmGone,
+    setRunning,
+    clearMaking,
+    showResult,
+    refreshRoute,
+    mathsSuffix,
+    diagramOnlySuffix,
+  };
+
+  // Used only when the Drawing file has not loaded: the Picture route still works, and choosing
+  // Drawing says the drawing tool could not start.
+  const DRAWING_UNAVAILABLE = Object.freeze({
+    drawTools: () => null,
+    drawCostText: () => TEXT.DRAW_NOT_AVAILABLE,
+    drawExplainText: () => "",
+    setDrawSource: () => {},
+    refreshColourBox: () => null,
+    speakColourAlert: () => {},
+    onMakeDrawing: async () => {
+      say("notifyError", TEXT.DRAW_NOT_AVAILABLE, { duration: 0 });
+    },
+    onCopyTikz: () => {},
+    onChangeDrawing: () => {},
+    onRedraw: () => {},
+    onColoursClick: () => {},
+    onEditDrawing: () => {},
+    offerEditDrawing: () => {},
+    keepDrawingCode: async () => "",
+  });
+
+  const drawingFile = window.ImageRecreateDrawing;
+  if (!drawingFile || typeof drawingFile.attach !== "function") {
+    logError("ImageRecreateDrawing has not loaded, so the Drawing route is unavailable. The Picture route still works.");
+  }
+  const drawing =
+    drawingFile && typeof drawingFile.attach === "function" ? drawingFile.attach(DRAWING_CONTEXT) : DRAWING_UNAVAILABLE;
+  const {
+    drawTools,
+    drawCostText,
+    drawExplainText,
+    setDrawSource,
+    refreshColourBox,
+    speakColourAlert,
+    onMakeDrawing,
+    onCopyTikz,
+    onChangeDrawing,
+    onRedraw,
+    onColoursClick,
+    onEditDrawing,
+    offerEditDrawing,
+    keepDrawingCode,
+  } = drawing;
+
+  // FI-32c2: "Draw a box round it" lives in mathpix-image-recreate-box.js, attached once, at load.
+  const BOX_CONTEXT = {
+    say,
+    ID_PREFIX,
+    getSession: () => session,
+    currentBlob,
+    getPictureSrc: () => (session ? currentSrc(session.entry) : null),
+    addMathsLine: (line) => addMathsLine(line),
+  };
+
+  // Used only when the Box file has not loaded: the tick list works as before, with no button.
+  const BOX_UNAVAILABLE = Object.freeze({
+    offerHTML: () => "",
+    panelHTML: () => "",
+    wire: () => {},
+    reset: () => {},
+  });
+
+  const boxFile = window.ImageRecreateBox;
+  if (!boxFile || typeof boxFile.attach !== "function") {
+    logError("ImageRecreateBox has not loaded, so \"Draw a box round it\" is unavailable. The tick list still works.");
+  }
+  const boxPanel = boxFile && typeof boxFile.attach === "function" ? boxFile.attach(BOX_CONTEXT) : BOX_UNAVAILABLE;
+
+  // ============================================================================
   // THE DIALOG
   // ============================================================================
 
@@ -609,6 +653,32 @@
     const mgr = manager();
     if (mgr && typeof mgr._getImageSrc === "function") return mgr._getImageSrc(entry);
     return entry.dataUri || null;
+  }
+
+  /** FI-32b: the "Maths in this picture" section; empty when the picture has no text list. */
+  function mathsSectionHTML(entry) {
+    const lines = mathsLinesOf(entry);
+    if (lines.length === 0) return "";
+    // The visible label drops the "$" delimiters so a screen reader does not say "dollar"; the preview keeps them.
+    const boxes = lines
+      .map(
+        (line, index) => `
+            <div>
+              <input type="checkbox" id="${ID_PREFIX}maths-${index}" class="image-recreate-maths-box" />
+              <label for="${ID_PREFIX}maths-${index}">${escapeHTML(line.replace(/\$/g, ""))}</label>
+            </div>`,
+      )
+      .join("");
+    return `
+          <fieldset id="${ID_PREFIX}maths" class="image-recreate-route" aria-describedby="${ID_PREFIX}maths-instruction">
+            <legend>${escapeHTML(TEXT.MATHS_LEGEND)}</legend>
+            <p id="${ID_PREFIX}maths-instruction" class="image-recreate-hint">${escapeHTML(TEXT.MATHS_INSTRUCTION)}</p>${boxes}${boxPanel.offerHTML()}
+          </fieldset>${boxPanel.panelHTML()}
+          <div class="image-recreate-field">
+            <label for="${ID_PREFIX}maths-preview">${escapeHTML(TEXT.MATHS_PREVIEW_LABEL)}</label>
+            <textarea id="${ID_PREFIX}maths-preview" rows="4"></textarea>
+            <p id="${ID_PREFIX}maths-edited-note" class="image-recreate-hint" hidden>${escapeHTML(TEXT.MATHS_EDITED_NOTE)}</p>
+          </div>`;
   }
 
   function buildContent(entry, models, promptStart) {
@@ -681,6 +751,7 @@
         <p id="${ID_PREFIX}picture-explain" class="image-recreate-hint">${escapeHTML(DIAGRAM_ONLY_EXPLAIN)}</p>
         </div>
         <div id="${ID_PREFIX}drawing-controls" hidden>
+          ${mathsSectionHTML(entry)}
           <p id="${ID_PREFIX}draw-explain" class="image-recreate-hint">${escapeHTML(drawExplainText(true))}</p>
           <p id="${ID_PREFIX}draw-cost-line" class="image-recreate-hint"></p>
         </div>
@@ -699,6 +770,7 @@
           <h2 id="${ID_PREFIX}result-heading" tabindex="-1">New picture</h2>
           <img id="${ID_PREFIX}result-img" alt="The new picture, not yet described" />
           <p id="${ID_PREFIX}result-meta"></p>
+          <div id="${ID_PREFIX}colours" class="image-recreate-offer image-recreate-colours" hidden></div>
           <div class="image-recreate-actions">
             <button type="button" id="${ID_PREFIX}use" class="image-manager-btn">Use this picture</button>
             <button type="button" id="${ID_PREFIX}again" class="image-manager-btn">Try again</button>
@@ -743,7 +815,11 @@
     shapeSelect.innerHTML = shapes
       .map((id) => `<option value="${escapeAttr(id)}">${escapeHTML(SHAPE_LABEL[id] || id)}</option>`)
       .join("");
-    shapeSelect.value = shapes.includes(previous) ? previous : shapes[0];
+    // FI-24: the person's own pick is kept if this model offers it; otherwise the list starts on
+    // the shape nearest the original (the first listed until the original's size is known).
+    const keep = !!session && session.shapePicked && shapes.includes(previous);
+    if (session && !keep) session.shapePicked = false;
+    shapeSelect.value = keep ? previous : nearestShapeId(shapes, session ? session.originalRatio : null);
 
     const note = model ? model.shapeNote : "";
     const noteEl = byId("shape-note");
@@ -812,64 +888,8 @@
     return new Promise((resolve) => window.setTimeout(resolve, ANNOUNCE_AFTER_CLOSE_DELAY_MS));
   }
 
-  /** FI-15: keep (or drop) the TikZ code of the shown result; the Copy button is there only while there is code. */
-  function setDrawSource(s, source) {
-    s.drawSource = typeof source === "string" && source.trim() ? source : null;
-    const button = byId("copy-tikz");
-    if (button) button.hidden = !s.drawSource;
-    // FI-16: the change box and the code box are there only while there is code, and the code box
-    // always holds the code of the drawing on screen.
-    const edit = byId("edit-controls");
-    if (!edit) return;
-    edit.hidden = !s.drawSource;
-    byId("code").value = s.drawSource || "";
-    if (s.drawSource) {
-      byId("change-cost-line").textContent = changeCostText(s.provider);
-      return;
-    }
-    byId("change-words").value = "";
-    clearProblems();
-  }
-
-  /** FI-16: empty the code box's list of TeX's problems. */
-  function clearProblems() {
-    const list = byId("code-problems");
-    if (!list) return;
-    list.textContent = "";
-    list.hidden = true;
-  }
-
-  /** FI-16: show TeX's problems with the typed code as plain text, with the line number where there is one. */
-  function showProblems(messages) {
-    const list = byId("code-problems");
-    list.textContent = "";
-    for (const message of messages) {
-      const item = document.createElement("li");
-      item.textContent = message;
-      list.appendChild(item);
-    }
-    list.hidden = messages.length === 0;
-  }
-
-  /** FI-15: copy the shown drawing's TikZ code. One toast line says what happened; nothing else speaks. */
-  async function onCopyTikz() {
-    const s = session;
-    if (!s || !s.drawSource) return;
-    let copied = false;
-    try {
-      if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
-        await navigator.clipboard.writeText(s.drawSource);
-        copied = true;
-      }
-    } catch (error) {
-      logWarn("The TikZ code could not be copied:", error);
-    }
-    if (copied) say("notifySuccess", TEXT.TIKZ_COPIED);
-    else say("notifyError", TEXT.TIKZ_COPY_FAILED, { duration: 0 });
-  }
-
   /** Put the outcome of a press on screen and move focus to "New picture" (both routes). */
-  async function showResult(s, outcome, costText, drawSource) {
+  async function showResult(s, outcome, costText, drawSource, drawSvg) {
     byId("busy").hidden = true;
     s.result = outcome;
     const image = outcome.images[0];
@@ -880,20 +900,15 @@
     byId("result-img").src = image.image_url.url;
     byId("result-meta").textContent = `${sizeText}. Cost: ${costText}.`;
     setDrawSource(s, drawSource);
+    // FI-36b: the drawing's colours are checked from its SVG (a Picture result has none, so it never shows the box).
+    const colours = refreshColourBox(s, drawSvg);
     // FI-19b: a made or changed picture is always offered; only the edit press hides Use afterwards.
     s.editBaseline = null;
     byId("use").hidden = false;
     byId("result").hidden = false;
     byId("result-heading").focus();
-  }
-
-  /**
-   * FI-10: one press of Make on the Drawing route. The TikZ tool's adapter writes the drawing (up
-   * to its own cap of sends, each one trial-rendered), and the drawing becomes an off-white-backed PNG
-   * in the same shape the Picture route's result has. One line is spoken for the whole press.
-   */
-  async function onMakeDrawing() {
-    await runDrawingPress(DRAW_PRESS.MAKE, byId("prompt").value + diagramOnlySuffix(byId("prompt").value));
+    // The box's first sentence is spoken once, after focus has settled.
+    if (colours && colours.count > 0) speakColourAlert(s, colours.sentence);
   }
 
   /** FI-16 arm C: the diagram-only sentence, set after the person's prompt (or alone when there is none). */
@@ -901,220 +916,129 @@
     return (prompt.trim() ? "\n\n" : "") + DIAGRAM_ONLY_SENTENCE;
   }
 
-  /**
-   * FI-16 arm A: one press of "Change it". The model is given its own code for the drawing on screen
-   * and one change to make, through the same path as Make. The drawing on screen stays until a new
-   * one has been made, so a failure or a cancel loses nothing.
-   */
-  async function onChangeDrawing() {
-    const s = session;
-    if (!s || s.running || s.using || !s.drawSource) return;
-    const sentence = byId("change-words").value.trim();
-    if (!sentence) {
-      byId("change-words").focus();
-      say("notifyWarning", TEXT.CHANGE_EMPTY, { duration: 0 });
-      return;
-    }
-    await runDrawingPress(DRAW_PRESS.CHANGE, CHANGE_WORDS_BEFORE_CODE + s.drawSource + CHANGE_WORDS_BEFORE_CHANGE + sentence);
+  // ==========================================================================
+  // FI-32b: MATHS IN THIS PICTURE
+  // ==========================================================================
+
+  /** The picture's "Text in the image" list as separate lines (empty when there is none). */
+  function mathsLinesOf(entry) {
+    const text = entry && typeof entry.textInImage === "string" ? entry.textInImage : "";
+    return text
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .filter(Boolean);
+  }
+
+  /** A list line without its leading number ("4. " or "4) "), otherwise as written. */
+  function withoutNumber(line) {
+    return line.replace(/^\s*\d+[.)]\s*/, "").trim();
   }
 
   /**
-   * FI-10 / FI-16: the Drawing route's press, for Make and for Change it. `press` says which button
-   * was pressed, how it is worded and whether the adapter checks the drawing against the original;
-   * `words` is what is sent beside the picture.
+   * What is typed for one line: the number removed, and a final parenthetical of position words
+   * removed where it is clearly marked. Anything else is kept as written.
    */
-  async function runDrawingPress(press, words) {
-    const s = session;
-    const changing = press === DRAW_PRESS.CHANGE;
-    const tools = drawTools();
-    if (!tools) {
-      say("notifyError", TEXT.DRAW_NOT_AVAILABLE, { duration: 0 });
-      return;
-    }
-
-    // The flag stops a second press while the engine starts and the price question is open.
-    s.running = true;
-    let kit = null;
-    try {
-      kit = await tools.controller.initKit();
-    } catch (error) {
-      logError("initKit rejected:", error);
-    }
-    if (session !== s || !byId("make")) return;
-    const png = window.TikzKitPng;
-    if (!kit || !png || typeof png.toPng !== "function") {
-      s.running = false;
-      say("notifyError", TEXT.DRAW_NOT_AVAILABLE, { duration: 0 });
-      return;
-    }
-
-    // The price question, by the Picture route's own rule: asked at or above the same figure.
-    const estimate = s.provider === PROVIDER.OPENROUTER ? drawEstimateUsd() : null;
-    const asked = estimate !== null && estimate >= priceCheckUsd() && typeof window.safeConfirm === "function";
-    const agreed = asked ? await confirmDrawing(estimate, press) : true;
-    if (asked && agreed) await confirmGone();
-    const picture = await s.pictureDataUrl;
-    if (session !== s || !byId("make")) return;
-    s.running = false;
-    if (!agreed) return;
-
-    s.controller = new AbortController();
-    s.drawTries = 0;
-    byId("busy").textContent = press.busy;
-    setRunning(true, press.id);
-    // A change press leaves the drawing on screen: only a new one replaces it.
-    if (!changing) {
-      byId("result").hidden = true;
-      setDrawSource(s, null);
-    }
-    // Spoken once, here, for the whole press: no line per try. No auto-hide; clearMaking takes it
-    // down when the press ends.
-    say("notifyInfo", press.line, { duration: 0 });
-
-    // Each reply is trial-rendered through this. A drawing that does not compile changes the
-    // visible busy line only: that line is plain text, not a live region, so nothing is spoken.
-    const trialRender = async (source, signal) => {
-      s.drawTries += 1;
-      const trial = await tools.controller.trialRender(source, signal);
-      const failed = !(trial && trial.ok && trial.svg);
-      // A failed trial during the review is not "the first drawing did not work": the first drawing stands.
-      if (failed && !reviewing && session === s && s.running && byId("busy")) byId("busy").textContent = TEXT.DRAWING_AGAIN;
-      return trial;
-    };
-
-    // FI-12: the adapter checks the first drawing once against the original. Visible text only: not a live region, so nothing more is spoken.
-    let reviewing = false;
-    const onReview = () => {
-      reviewing = true;
-      if (session === s && s.running && byId("busy")) byId("busy").textContent = TEXT.DRAWING_CHECKING;
-    };
-
-    let outcome;
-    try {
-      outcome = await tools.llm.generate({
-        words,
-        pictureDataUrl: picture || undefined,
-        trialRender,
-        // A change press is not reviewed: the review compares with the original and could undo the change asked for.
-        review: press.review,
-        onReview,
-        signal: s.controller.signal,
-      });
-    } catch (error) {
-      // generate() never rejects; a rejection here is a defect worth a line.
-      logError("TikZ generate rejected:", error);
-      outcome = { ok: false, message: (error && error.message) || String(error) };
-    }
-
-    // The dialog was closed or replaced while this ran: touch nothing.
-    if (session !== s || !byId("make")) return;
-    const cancelled = s.controller.signal.aborted;
-    s.controller = null;
-    setRunning(false, press.id);
-    clearMaking(s);
-
-    if (cancelled) {
-      byId("busy").hidden = false;
-      byId("busy").textContent = TEXT.CANCELLED;
-      byId(press.id).focus();
-      return;
-    }
-
-    let image = null;
-    if (outcome && outcome.ok && outcome.svg) {
-      try {
-        image = await drawingToImage(outcome.svg);
-      } catch (error) {
-        logError("The drawing could not be turned into a picture:", error);
-      }
-      if (session !== s || !byId("make")) return;
-    }
-    if (!image) {
-      const failedWell = outcome && !outcome.ok && outcome.message;
-      say("notifyError", failedWell ? outcome.message : changing ? TEXT.CHANGE_FAILED : TEXT.DRAW_FAILED, { duration: 0 });
-      byId(press.id).focus();
-      return;
-    }
-
-    const usual = changing ? DRAW_FIRST_DRAWING_USUAL_USD : DRAW_USUAL_USD;
-    // FI-18: on OpenRouter, what the press really cost (the adapter's usage, every send summed) replaces the estimate. Foundry has no
-    // money figure, and a press whose sends did not all report a cost keeps the estimate, exactly as before.
-    const reportedUsd = s.provider === PROVIDER.OPENROUTER && outcome.usage && typeof outcome.usage.cost === "number" ? outcome.usage.cost : null;
-    const costText = reportedUsd !== null ? formatCost(reportedUsd) : estimate === null ? (s.provider === PROVIDER.OPENROUTER ? COST_NOT_REPORTED_TEXT : FOUNDRY_CREDIT_TEXT) : drawResultCostText(estimate, usual);
-    await showResult(s, { ok: true, images: [image] }, costText, outcome.source);
-    // The sentence has been acted on: the box starts empty for the next change.
-    if (changing && session === s && byId("change-words")) byId("change-words").value = "";
+  function mathsTypedLine(line) {
+    const bare = withoutNumber(line);
+    const match = /\s+\(([^()]*)\)\s*$/.exec(bare);
+    if (!match || !(match[1].includes(",") || MATHS_POSITION_WORDS.test(match[1]))) return bare;
+    const stripped = bare.slice(0, match.index).trim();
+    return stripped || bare;
   }
 
-  /**
-   * FI-16 arm B: compile the code box's text with no model and no request. If it compiles, the
-   * drawing on screen is replaced by it; if not, nothing changes and TeX's problems are listed.
-   * Focus stays on Redraw either way.
-   */
-  async function onRedraw() {
-    const s = session;
-    if (!s || s.running || s.using || !s.drawSource) return;
-    const tools = drawTools();
-    if (!tools) {
-      say("notifyError", TEXT.DRAW_NOT_AVAILABLE, { duration: 0 });
-      return;
-    }
-
-    // The flag stops a second press, and a Make or a change, while this compiles.
-    s.running = true;
-    const redraw = byId("redraw");
-    redraw.setAttribute("aria-busy", "true");
-    const finish = () => {
-      s.running = false;
-      const button = byId("redraw");
-      if (button) button.removeAttribute("aria-busy");
-    };
-
-    const typed = byId("code").value;
-    let trial = null;
-    let image = null;
-    if (typed.trim()) {
-      try {
-        await tools.controller.initKit();
-        trial = await tools.controller.trialRender(typed);
-        if (trial && trial.ok && trial.svg) image = await drawingToImage(trial.svg);
-      } catch (error) {
-        logError("Redraw failed:", error);
-      }
-    }
-    if (session !== s || !byId("make")) return;
-
-    if (!image) {
-      finish();
-      showProblems(!typed.trim() ? [TEXT.REDRAW_EMPTY] : problemLines(trial));
-      say("notifyError", TEXT.REDRAW_FAILED, { duration: 0 });
-      return;
-    }
-
-    const size = await imageSize(image);
-    if (session !== s || !byId("make")) return;
-    clearProblems();
-    s.result = { ok: true, images: [image] };
-    s.drawSource = typed;
-    // FI-19b: after "Edit this drawing", Use waits for code that differs from the stored code.
-    if (s.editBaseline !== null && typed !== s.editBaseline) {
-      s.editBaseline = null;
-      byId("use").hidden = false;
-    }
-    byId("result-img").src = image.image_url.url;
-    byId("result-meta").textContent = `${size ? `${size.width} × ${size.height} pixels` : "size not known"}. Cost: ${TEXT.REDRAW_COST}.`;
-    finish();
-    say("notifySuccess", TEXT.REDRAWN);
-  }
-
-  /** TeX's problems with a trial, one plain line each, with the line number where there is one. */
-  function problemLines(trial) {
-    const errors = trial && Array.isArray(trial.errors) ? trial.errors : [];
-    const lines = errors.map((e) => {
-      const message = String((e && e.message) || e);
-      return e && e.line ? `Line ${e.line}: ${message}` : message;
+  /** The list lines whose box is ticked, in list order. */
+  function tickedMathsLines() {
+    if (!session || !session.mathsLines) return [];
+    return session.mathsLines.filter((line, index) => {
+      const box = byId(`maths-${index}`);
+      return box && box.checked;
     });
-    return lines.length > 0 ? lines : [TEXT.DRAW_FAILED];
+  }
+
+  /** The Drawing press's added sentence and the ticked lines, or "" when none is ticked. */
+  function mathsSuffix() {
+    const ticked = tickedMathsLines();
+    if (ticked.length === 0) return "";
+    return `\n\n${MATHS_PROMPT_SENTENCE}\n${ticked.map((line) => `- ${withoutNumber(line)}`).join("\n")}`;
+  }
+
+  /** Fill the preview from the ticked lines, unless the person has edited it. */
+  function refreshMathsPreview() {
+    const preview = byId("maths-preview");
+    if (!session || !preview || session.mathsEdited) return;
+    preview.value = tickedMathsLines().map(mathsTypedLine).join("\n\n");
+  }
+
+  /**
+   * FI-32d: the picture's list once the ticked lines are typed in the document: the unticked
+   * lines, renumbered from 1 ("4. " or "4) " takes its new place; a line with no number is kept
+   * as written). Null when nothing is ticked, so nothing is passed and the list stays as it is.
+   */
+  function keptMathsList() {
+    if (!session || !session.mathsLines || tickedMathsLines().length === 0) return null;
+    let next = 0;
+    return session.mathsLines
+      .filter((line, index) => {
+        // FI-32c2: a line the person added (past the picture's own list) is never put into that list.
+        if (index >= session.mathsOriginalCount) return false;
+        const box = byId(`maths-${index}`);
+        return !(box && box.checked);
+      })
+      .map((line) => {
+        const numbered = /^(\s*)\d+([.)])(\s*)/.exec(line);
+        if (!numbered) return line;
+        next += 1;
+        return `${numbered[1]}${next}${numbered[2]}${numbered[3]}${line.slice(numbered[0].length)}`;
+      })
+      .join("\n");
+  }
+
+  /** The text Use types in after the picture: the preview's, on the Drawing route only. */
+  function typedMathsText() {
+    const preview = byId("maths-preview");
+    if (!preview || chosenRoute() !== ROUTE.DRAWING) return "";
+    return preview.value.trim();
+  }
+
+  /**
+   * FI-32c2: a line the person boxed and checked joins the tick list, ticked. It goes to the end of the
+   * group (before the "Draw a box round it" offer), into session.mathsLines, and into the preview of what
+   * is typed (rebuilt, or appended when the person has edited the preview). Returns the new tick box.
+   */
+  function addMathsLine(line) {
+    const group = byId("maths");
+    if (!session || !group) return null;
+    const index = session.mathsLines.length;
+    session.mathsLines.push(line);
+
+    const row = document.createElement("div");
+    const tick = document.createElement("input");
+    tick.type = "checkbox";
+    tick.id = `${ID_PREFIX}maths-${index}`;
+    tick.className = "image-recreate-maths-box";
+    tick.checked = true;
+    const label = document.createElement("label");
+    label.htmlFor = tick.id;
+    label.textContent = line.replace(/\$/g, "");
+    row.append(tick, label);
+    const offer = byId("box-offer");
+    if (offer) group.insertBefore(row, offer);
+    else group.append(row);
+
+    const preview = byId("maths-preview");
+    if (preview && session.mathsEdited) {
+      const kept = preview.value.replace(/\s+$/, "");
+      preview.value = `${kept ? `${kept}\n\n` : ""}${mathsTypedLine(line)}`;
+    } else {
+      refreshMathsPreview();
+    }
+    return tick;
+  }
+
+  function onMathsEdited() {
+    if (!session) return;
+    session.mathsEdited = true;
+    byId("maths-edited-note").hidden = false;
   }
 
   async function onMake() {
@@ -1125,6 +1049,9 @@
     }
     const s = session;
     const models = s.models;
+    // FI-25: no image model listed: the Picture route sends nothing and says nothing new (the
+    // opening line already said why, and Make is aria-disabled).
+    if (models.length === 0) return;
     const modelId = byId("model").value;
     const model = models.find((m) => m.id === modelId);
     const embed = embedImage();
@@ -1206,88 +1133,6 @@
     session.controller.abort();
   }
 
-  /**
-   * FI-19a: after a successful Use on the Drawing route, store the drawing's TikZ code on the picture's
-   * entry, tied to the bytes the entry holds NOW (digest taken after the swap, never of the made picture
-   * before it, because the swap may have re-encoded it). The Picture route has no code, so nothing is set
-   * and any code the entry already held goes stale by its digest.
-   * @returns {Promise<string>} the over-cap sentence, or "" when the code was kept or there was none
-   */
-  async function keepDrawingCode(mgr, s) {
-    if (!s.drawSource) return "";
-    const restorer = mgr.restorer;
-    const registry = restorer && restorer.imageRegistry;
-    if (!registry || typeof registry.setTikzSource !== "function" || typeof restorer._digestBlob !== "function") {
-      return "";
-    }
-    try {
-      const entry = registry.getImage(s.imageId);
-      const digest = entry && entry.blob instanceof Blob ? await restorer._digestBlob(entry.blob) : null;
-      if (!digest) return "";
-      const kept = registry.setTikzSource(s.imageId, s.drawSource, digest);
-      if (typeof restorer.scheduleAutoSave === "function" && restorer.restoredSession) {
-        restorer.scheduleAutoSave(restorer.restoredSession.currentMMD);
-      }
-      return kept.reason === "over-cap" ? TEXT.CODE_TOO_LONG : "";
-    } catch (error) {
-      logWarn("keepDrawingCode failed; the picture is swapped and no code was kept:", error);
-      return "";
-    }
-  }
-
-  /**
-   * FI-19b: show the "Edit this drawing" block only when the entry's stored code is FRESH, meaning the
-   * digest of the entry's own bytes equals the digest stored with the code. Decided once, after the
-   * dialog opens: the block appears once or never. Nothing is spoken (the block is not a live region).
-   */
-  async function offerEditDrawing(s) {
-    const entry = s.entry;
-    if (!entry || typeof entry.tikzSource !== "string" || !entry.tikzSource.trim()) return;
-    if (typeof entry.tikzSourceFor !== "string" || !(entry.blob instanceof Blob)) return;
-    const restorer = manager() && manager().restorer;
-    if (!restorer || typeof restorer._digestBlob !== "function") return;
-    let fresh = false;
-    try {
-      fresh = (await restorer._digestBlob(entry.blob)) === entry.tikzSourceFor;
-    } catch (error) {
-      logWarn("The stored TikZ code could not be checked, so no edit is offered:", error);
-    }
-    if (!fresh || session !== s || !byId("offer")) return;
-    s.storedCode = entry.tikzSource;
-    byId("offer").hidden = false;
-  }
-
-  /**
-   * FI-19b: "Edit this drawing". Chooses the Drawing route and shows the CURRENT picture as the
-   * drawing, with the stored code in the code box. Nothing is sent. Use waits for a new drawing.
-   * The code is untrusted text: it reaches the page through textarea.value only (setDrawSource).
-   */
-  async function onEditDrawing() {
-    const s = session;
-    if (!s || s.running || s.using || typeof s.storedCode !== "string") return;
-    const picture = await s.pictureDataUrl;
-    if (session !== s || !byId("make")) return;
-    if (!picture) {
-      say("notifyError", TEXT.OFFER_NO_PICTURE, { duration: 0 });
-      return;
-    }
-
-    byId("route-drawing").checked = true;
-    refreshRoute();
-    await showResult(s, { ok: true, images: [{ image_url: { url: picture } }] }, TEXT.OFFER_COST, s.storedCode);
-    if (session !== s || !byId("make")) return;
-
-    // The picture on screen IS the stored one, so there is nothing to swap until the code changes.
-    s.editBaseline = s.drawSource;
-    byId("use").hidden = true;
-    // Focus has already moved to the result heading, so the block can leave; a second press could not
-    // otherwise be told from a request to throw away a Change it drawing.
-    byId("offer").hidden = true;
-    const codeDetails = byId("code").closest("details");
-    if (codeDetails) codeDetails.open = true;
-    say("notifySuccess", TEXT.OFFER_READY);
-  }
-
   async function onUse() {
     if (!session || session.using || session.running || !session.result) return;
     if (byId("use").hidden) return;
@@ -1307,9 +1152,10 @@
       const image = s.result.images[0];
       const fallbackName = `${FALLBACK_FILE_BASE}.${extensionOf(image)}`;
       const original = originalFileName(mgr, s.imageId);
-      const target = original ? await keepNameAndType(image, original) : null;
-      const name = target ? target.name : fallbackName;
-      const toSend = target ? target.image : image;
+      // FI-29w: with no original name the fallback name goes through the same path, so the cap applies.
+      const target = await keepNameAndType(image, original || fallbackName);
+      const name = target.name;
+      const toSend = target.image;
       file = embedImage().toFile(toSend, name);
     } catch (error) {
       logError("toFile failed:", error);
@@ -1329,7 +1175,16 @@
     const previousLive = statusEl ? statusEl.getAttribute("aria-live") : null;
     if (statusEl) statusEl.setAttribute("aria-live", "off");
 
-    const outcome = await mgr.swapFromFile(s.imageId, file);
+    // FI-32b: maths typed in after the picture, in the same undo step. With none, the call is as it was.
+    const typed = typedMathsText();
+    // FI-32d: with lines ticked, the list that stays is passed too, so the new picture's "Text in the
+    // image" drops the lines now typed in (one undo brings them back).
+    const keptList = typed ? keptMathsList() : null;
+    const swapOptions = typed ? { typesetAfter: typed } : null;
+    if (swapOptions && keptList !== null) swapOptions.textInImageAfter = keptList;
+    const outcome = swapOptions
+      ? await mgr.swapFromFile(s.imageId, file, swapOptions)
+      : await mgr.swapFromFile(s.imageId, file);
     if (session !== s) return;
 
     if (!outcome || !outcome.ok) {
@@ -1346,8 +1201,26 @@
     // FI-19a: keep the drawing's code with its picture. Over the cap, one plain sentence joins the
     // same closing line (the picture is already swapped either way).
     const codeNote = await keepDrawingCode(mgr, s);
-    s.closingLine = [written || TEXT.SWAP_FALLBACK_LINE, codeNote].filter(Boolean).join(" ");
+    // FI-32b: said in the same one closing line, never as a second announcement.
+    const typedCount = typed ? typed.split(/\r?\n/).filter((line) => line.trim()).length : 0;
+    const typedNote =
+      typed && outcome.typesetOk !== false
+        ? `${typedCount} ${typedCount === 1 ? "line" : "lines"} of maths typed in after the picture.`
+        : "";
+    s.closingLine = [written || TEXT.SWAP_FALLBACK_LINE, typedNote, codeNote].filter(Boolean).join(" ");
     s.used = true;
+
+    // FI-32b: the picture is swapped but the text could not be placed. The dialog stays open with the
+    // person's text in it to copy; Use leaves (the swap is done), so focus goes to that text.
+    if (typed && outcome.typesetOk === false) {
+      s.using = false;
+      if (statusEl) statusEl.ariaLive = previousLive;
+      byId("use").removeAttribute("aria-busy");
+      byId("use").hidden = true;
+      byId("maths-preview").focus();
+      say("notifyError", TEXT.MATHS_NOT_TYPED, { duration: 0 });
+      return;
+    }
     s.instance.close();
   }
 
@@ -1387,9 +1260,11 @@
     const s = session;
     if (!s) return;
     session = null;
+    if (s.openLineTimer) window.clearTimeout(s.openLineTimer);
     s.drawSource = null;
     window.removeEventListener(PROVIDER_CHANGED_EVENT, s.onProviderChanged);
     if (s.controller) s.controller.abort();
+    boxPanel.reset();
     if (!s.used) return;
     addKeptNote(s.imageId);
     speakAfterClose(s.closingLine);
@@ -1453,12 +1328,35 @@
       editBaseline: null,
       // FI-22b: the person's own choice for the guide box in this open (fresh each open).
       wantsGuide: true,
+      // FI-24: the original's width ÷ height (null until read), and whether the person chose the
+      // shape themselves (only their own click sets it; the code's own choice does not).
+      originalRatio: null,
+      shapePicked: false,
+      // FI-32b: the picture's text-list lines (the tick boxes), and whether the person has edited the preview.
+      mathsLines: mathsLinesOf(entry),
+      mathsEdited: false,
+      // FI-32c2: how many lines the picture's own list has; lines past it were added by drawing a box.
+      mathsOriginalCount: mathsLinesOf(entry).length,
     };
     session = s;
     s.pictureDataUrl = currentDataUrl(entry).catch((error) => {
       logWarn("The current picture could not be read for the Drawing route:", error);
       return null;
     });
+
+    // FI-25b: say a line once the dialog has had its opening focus move. Nothing is said if the
+    // dialog has closed in the meantime (onClosed clears the timer; the session check is the backstop).
+    s.openLineTimer = null;
+    const sayAfterOpen = (message) => {
+      s.openLineTimer = window.setTimeout(() => {
+        s.openLineTimer = null;
+        if (session !== s) return;
+        // A close under way (the 200 ms the dialog stays in the tree) says nothing either.
+        const dialog = s.instance && s.instance.modal;
+        if (!dialog || !dialog.isConnected || dialog.hasAttribute("closing")) return;
+        say("notifyError", message, { duration: 0 });
+      }, ANNOUNCE_AFTER_OPEN_DELAY_MS);
+    };
 
     s.onProviderChanged = () => {
       if (session !== s) return;
@@ -1482,11 +1380,32 @@
         const root = instance.modal;
         if (root) root.classList.add(DIALOG_CLASS);
         if (models.length === 0) {
-          say("notifyError", TEXT.NO_MODELS, { duration: 0 });
           byId("make").setAttribute("aria-disabled", "true");
-          return;
+          // FI-25: Drawing needs only a text model, so with the drawing tools loaded everything is
+          // wired and the line points to it. Without them, today's line and today's dead dialog.
+          if (!drawTools()) {
+            sayAfterOpen(TEXT.NO_MODELS);
+            return;
+          }
+          sayAfterOpen(TEXT.NO_MODELS_DRAWING);
         }
         byId("model").addEventListener("change", () => refreshModelControls(models));
+        // FI-24: only a person's choice fires this; setting .value in code does not.
+        byId("shape").addEventListener("change", () => {
+          s.shapePicked = true;
+        });
+        // FI-24: once the original's size is read, start on the nearest shape unless already picked.
+        s.pictureDataUrl
+          .then((url) => (url ? imageSize({ image_url: { url } }) : null))
+          .then((size) => {
+            if (session !== s || !size || !size.width || !size.height) return;
+            s.originalRatio = size.width / size.height;
+            if (s.shapePicked) return;
+            const select = byId("shape");
+            const chosen = nearestShapeId([...select.options].map((o) => o.value), s.originalRatio);
+            if (select.value !== chosen) select.value = chosen;
+          })
+          .catch((error) => logWarn("The original's size could not be read:", error));
         // FI-22b: only a person's click fires this; the model's own ticking and unticking does not.
         byId("guide").addEventListener("change", () => {
           s.wantsGuide = byId("guide").checked;
@@ -1494,6 +1413,15 @@
         // FI-10: the route. Picture is checked in the markup, so every open starts there.
         byId("route-picture").addEventListener("change", refreshRoute);
         byId("route-drawing").addEventListener("change", refreshRoute);
+        // FI-32b: ticking a line rebuilds the preview (until it is edited); an edit stops that.
+        if (byId("maths")) {
+          byId("maths").addEventListener("change", (event) => {
+            if (event.target && event.target.classList.contains("image-recreate-maths-box")) refreshMathsPreview();
+          });
+          byId("maths-preview").addEventListener("input", onMathsEdited);
+        }
+        // FI-32c2: "Draw a box round it" (only where the section exists).
+        boxPanel.wire();
         s.pictureDataUrl.then((url) => {
           const explain = session === s ? byId("draw-explain") : null;
           if (explain && !url) explain.textContent = drawExplainText(false);
@@ -1504,6 +1432,7 @@
         byId("copy-tikz").addEventListener("click", onCopyTikz);
         byId("change").addEventListener("click", onChangeDrawing);
         byId("redraw").addEventListener("click", onRedraw);
+        byId("colours").addEventListener("click", onColoursClick);
         byId("offer-edit").addEventListener("click", onEditDrawing);
         offerEditDrawing(s);
         byId("again").addEventListener("click", () => {

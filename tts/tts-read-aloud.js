@@ -560,7 +560,7 @@ var TTSReadAloud = (function () {
         // One voice per event; announce() is the fallback. See the note on the
         // save path above.
         if (typeof window.notifyWarning === 'function') {
-          window.notifyWarning('Audio export failed: ' + (err && err.message ? err.message : 'unknown error'));
+          window.notifyWarning('Audio export failed: ' + (err && err.message ? err.message : 'unknown error'), { duration: 0 });
         } else {
           announce('Audio export failed: ' + (err && err.message ? err.message : 'unknown error'));
         }

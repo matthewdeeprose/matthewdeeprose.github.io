@@ -173,6 +173,14 @@
     }),
   });
 
+  // Registry models the picker does not offer, because they were measured to make no picture.
+  // openai/gpt-5-image: FI-M1 (21 November 2026, 1 send) and FI-29t (28 November 2026, 6 sends:
+  // square, square with a reference, 16:9, 4:3, 3:4, and a square repeated 10 minutes later) each
+  // came back as HTTP 200 carrying a provider error 502 ("gpt-image-1 has been deprecated"), no
+  // picture, usage.cost 0. generate() finds its model in the same list, so it refuses a hidden id
+  // with the "is not an image model for the active provider" error and sends nothing.
+  const NOT_OFFERED = Object.freeze(new Set(["openai/gpt-5-image"]));
+
   const MESSAGES = Object.freeze({
     NO_KEY:
       "No OpenRouter key is saved, so no image was made. Add your key on the Set Up page, then try again.",
@@ -240,7 +248,7 @@
   }
 
   function listForOpenRouter() {
-    return openRouterImageEntries().map((entry) => {
+    return openRouterImageEntries().filter((entry) => !NOT_OFFERED.has(entry.id)).map((entry) => {
       const measured = measuredFor(entry.id);
       return {
         id: entry.id,
