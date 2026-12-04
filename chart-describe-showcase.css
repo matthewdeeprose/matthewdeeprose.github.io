@@ -1,0 +1,241 @@
+/*
+ * chart-describe-showcase.css
+ * Styles for chart-describe.html: the demo controls, the code blocks, and
+ * the colours of the library's descriptions.
+ *
+ * The site's theme button swaps light.css and dark.css and sets no class, while
+ * chart-describe.css follows the computer's colour scheme. The page script
+ * therefore records the button's choice as data-theme on the html element.
+ * With no data-theme, the computer's setting decides. The values below come
+ * from light.css and dark.css (page surface, text and accent colours).
+ *
+ * Load this file after chart-describe.css.
+ */
+
+:root {
+  --cs-surface: #fffff4;
+  --cs-text: #00131d;
+  --cs-accent: #005c84;
+  --cs-border: #5b6a72;
+  --cs-focus: #005c84;
+  --cs-error: #a30f0f;
+  --cs-field-bg: #ffffff;
+  --cs-button-bg: #f0f2e8;
+  --cs-band: #f0f2e8;
+  --cs-header-bg: #dfe3d4;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --cs-surface: #231f20;
+    --cs-text: #e1e8ec;
+    --cs-accent: #fcbc00;
+    --cs-border: #8f9ba2;
+    --cs-focus: #fcbc00;
+    --cs-error: #ff9d9d;
+    --cs-field-bg: #161415;
+    --cs-button-bg: #36312f;
+    --cs-band: #2c2829;
+    --cs-header-bg: #3d3839;
+  }
+}
+
+:root[data-theme="dark"] {
+  --cs-surface: #231f20;
+  --cs-text: #e1e8ec;
+  --cs-accent: #fcbc00;
+  --cs-border: #8f9ba2;
+  --cs-focus: #fcbc00;
+  --cs-error: #ff9d9d;
+  --cs-field-bg: #161415;
+  --cs-button-bg: #36312f;
+  --cs-band: #2c2829;
+  --cs-header-bg: #3d3839;
+}
+
+/* The descriptions take the page's colours, whichever way the theme was chosen. */
+.chart-describe {
+  --cd-text: var(--cs-text);
+  --cd-background: var(--cs-surface);
+  --cd-border: var(--cs-border);
+  --cd-heading: var(--cs-accent);
+  --cd-band: var(--cs-band);
+  --cd-header-bg: var(--cs-header-bg);
+  --cd-header-text: var(--cs-text);
+  --cd-focus: var(--cs-focus);
+}
+
+/* ---- Demo controls ------------------------------------------------------ */
+
+fieldset {
+  border: 1px solid var(--cs-border);
+  border-radius: 0.25rem;
+  margin: 0 0 1rem;
+  padding: 0.5rem 1rem 0.75rem;
+  min-width: 0;
+}
+
+legend {
+  font-weight: 700;
+  padding: 0 0.4rem;
+}
+
+.radio-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 1.5rem;
+}
+
+.radio-row label {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  min-height: 2rem;
+}
+
+.value-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem 1rem;
+}
+
+.value-field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+}
+
+main input[type="number"] {
+  width: 6.5rem;
+  font: inherit;
+  padding: 0.35rem 0.5rem;
+  background: var(--cs-field-bg);
+  color: var(--cs-text);
+  border: 2px solid var(--cs-border);
+  border-radius: 0.25rem;
+}
+
+main textarea {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  font-family: ui-monospace, Consolas, monospace;
+  font-size: 0.95rem;
+  line-height: 1.4;
+  padding: 0.5rem;
+  background: var(--cs-field-bg);
+  color: var(--cs-text);
+  border: 2px solid var(--cs-border);
+  border-radius: 0.25rem;
+}
+
+main [aria-invalid="true"] {
+  border-color: var(--cs-error);
+}
+
+.help {
+  margin: 0.5rem 0 1rem;
+}
+
+.message {
+  margin: 0.5rem 0 0;
+  padding: 0.4rem 0.75rem;
+  border-inline-start: 0.3rem solid var(--cs-error);
+  color: var(--cs-error);
+  font-weight: 700;
+}
+
+.message[hidden] {
+  display: none;
+}
+
+.error-pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  margin: 0.5rem 0 0;
+  font-size: 0.9rem;
+}
+
+/* The drawings sit on white in both themes, so the chart and diagram colours
+   keep the contrast they were chosen for. */
+.chart-box {
+  position: relative;
+  height: 22rem;
+  max-width: 100%;
+  background: #ffffff;
+  border: 1px solid var(--cs-border);
+  margin: 0 0 1rem;
+}
+
+.diagram-box {
+  background: #ffffff;
+  color: #1a1a1a;
+  border: 1px solid var(--cs-border);
+  margin: 0 0 1rem;
+  padding: 0.5rem;
+}
+
+.diagram-box svg {
+  max-width: 100%;
+  height: auto;
+}
+
+.scroll-box {
+  overflow-x: auto;
+  max-width: 100%;
+}
+
+/* ---- Code blocks -------------------------------------------------------- */
+
+.code-box {
+  overflow-x: auto;
+  max-width: 100%;
+  margin: 0 0 1rem;
+  background: var(--cs-band);
+  color: var(--cs-text);
+  border: 1px solid var(--cs-border);
+  border-radius: 0.25rem;
+}
+
+.code-box:focus-visible {
+  outline: 0.2rem solid var(--cs-focus);
+  outline-offset: 0.15rem;
+}
+
+.code-box pre {
+  margin: 0;
+  padding: 0.75rem 1rem;
+  background: transparent;
+  color: inherit;
+  font-family: ui-monospace, Consolas, monospace;
+  font-size: 0.9rem;
+  line-height: 1.45;
+  white-space: pre;
+}
+
+.code-box code {
+  background: transparent;
+  color: inherit;
+}
+
+/* ---- Forced colours ----------------------------------------------------- */
+
+@media (forced-colors: active) {
+  fieldset,
+  .code-box,
+  .chart-box,
+  .diagram-box,
+  main input[type="number"],
+  main textarea {
+    border-color: CanvasText;
+  }
+
+  .message {
+    border-inline-start-color: CanvasText;
+    color: CanvasText;
+  }
+
+  .code-box:focus-visible {
+    outline-color: Highlight;
+  }
+}

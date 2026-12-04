@@ -18,6 +18,10 @@
     window._SRShared;
   const proto = MathPixSessionRestorer.prototype;
 
+  // WN-2: the longest the focus landing after a delete waits for the confirm
+  // box to finish closing. Its close takes about 200 ms with motion allowed.
+  const SM_LATER_DIALOG_WAIT_MAX_MS = 1000;
+
   // =========================================================================
   // STORAGE DASHBOARD (Phase 9 Feature 1A)
   // =========================================================================
@@ -273,13 +277,11 @@
         requestAnimationFrame(() => {
           this._attachSessionManagerEvents(modal, currentKey);
 
-          // Populate icons in dynamically generated content
-          if (typeof populateIcons === "function") {
-            const dialogEl = document.querySelector(
-              "dialog[open].universal-modal",
-            );
-            if (dialogEl) populateIcons(dialogEl);
-          }
+          // WN-2: fill the icons in the generated content. populateIcons is not
+          // a global (the old `typeof populateIcons` guard was false on every
+          // open), it is window.IconLibrary.populateIcons, and it takes the
+          // manager's OWN dialog from the instance, never the first open dialog.
+          this._fillSessionManagerIcons(modal);
         });
       },
       onClose: () => {
@@ -440,13 +442,68 @@
   };
 
   /**
+   * Resolve once no open universal-modal dialog sits AFTER the manager's own in
+   * the document (the confirm box opened over it is appended later), plus one
+   * frame for that box's own focus return. Bounded, so a dialog that never
+   * closes cannot hold the caller. A dialog opened BEFORE the manager does not
+   * count: it is beneath it and stays open.
+   * @param {Object} modal - UniversalModal.Modal instance
+   * @returns {Promise<void>}
+   * @private
+   */
+  proto._whenLaterDialogsClosed = function (modal) {
+    return new Promise((resolve) => {
+      const start = performance.now();
+      const laterOpen = () =>
+        Array.from(
+          document.querySelectorAll("dialog[open].universal-modal"),
+        ).some(
+          (d) =>
+            d !== modal.modal &&
+            modal.modal &&
+            modal.modal.compareDocumentPosition(d) &
+              Node.DOCUMENT_POSITION_FOLLOWING,
+        );
+      const tick = () => {
+        if (laterOpen() && performance.now() - start < SM_LATER_DIALOG_WAIT_MAX_MS) {
+          requestAnimationFrame(tick);
+          return;
+        }
+        requestAnimationFrame(() => resolve());
+      };
+      tick();
+    });
+  };
+
+  /**
+   * Fill the data-icon spans inside the session manager's own dialog.
+   * populateIcons(scope) is idempotent (AGENTS.md, Icons).
+   * @param {Object} modal - UniversalModal.Modal instance
+   * @private
+   */
+  proto._fillSessionManagerIcons = function (modal) {
+    const dialogEl = modal && modal.modal;
+    if (!dialogEl) {
+      logWarn("Session manager icons not filled: no dialog on the modal");
+      return;
+    }
+    if (!window.IconLibrary || typeof window.IconLibrary.populateIcons !== "function") {
+      logWarn("Session manager icons not filled: window.IconLibrary missing");
+      return;
+    }
+    window.IconLibrary.populateIcons(dialogEl);
+  };
+
+  /**
    * Attach event listeners to the session manager modal content.
    * @param {Object} modal - UniversalModal.Modal instance
    * @param {string|null} currentKey - Currently loaded session key (protected)
    * @private
    */
   proto._attachSessionManagerEvents = function (modal, currentKey) {
-    const modalEl = document.querySelector("dialog[open].universal-modal");
+    // WN-2: the manager's own dialog, from the instance in hand. The first
+    // open dialog in the document can be another modal opened beneath it.
+    const modalEl = modal && modal.modal;
     if (!modalEl) {
       logWarn("Could not find open modal for event attachment");
       return;
@@ -593,6 +650,10 @@
         keysToDelete.push(cb.dataset.sessionKey);
       });
 
+      // WN-2: capture BEFORE the confirm opens, while focus is still on
+      // #sm-delete-btn inside this dialog.
+      const focusContext = modal.captureFocusContext();
+
       // Confirm deletion
       const sessionWord = count !== 1 ? "sessions" : "session";
       const confirmed = await window.safeConfirm(
@@ -624,26 +685,22 @@
         freshSessions.length,
         currentKey,
       );
-      // FIX-5b: capture BEFORE the rebuild. setContent replaces the whole
-      // session-manager body, and #sm-delete-btn — the button the person just
-      // pressed — is destroyed with it, leaving focus on the document while the
-      // dialog still covers the page. Same defect as the enhancer states; the
-      // shared cause is that setContent has no focus contract of its own.
-      const focusContext = modal.captureFocusContext();
+      // FIX-5b: setContent replaces the whole session-manager body, and
+      // #sm-delete-btn — the button the person just pressed — is destroyed with
+      // it, leaving focus on the document while the dialog still covers the page.
+      // Same defect as the enhancer states; the shared cause is that setContent
+      // has no focus contract of its own. The focus context is captured above,
+      // before the confirm opens (WN-2).
       const allDeleted = freshSessions.length === 0;
 
       modal.setContent(freshHTML);
 
       // Re-attach events (content was replaced)
-      requestAnimationFrame(() => {
+      requestAnimationFrame(async () => {
         this._attachSessionManagerEvents(modal, currentKey);
 
-        if (typeof populateIcons === "function") {
-          // WN-1: the manager's own dialog, from the instance in hand, never
-          // the first open dialog in the document.
-          const dialogEl = modal.modal;
-          if (dialogEl) populateIcons(dialogEl);
-        }
+        // WN-1/WN-2: the manager's own dialog, from the instance in hand.
+        this._fillSessionManagerIcons(modal);
 
         // Land focus AFTER the events are back, so what takes focus is a live
         // control rather than one that looks right and does nothing.
@@ -662,9 +719,16 @@
         // returnFocusTo. Landing focus inside a dialog that is being torn down
         // would race that, and this contract must not fight it.
         if (!allDeleted) {
+          // WN-2: wait for the confirm box to finish closing. Measured
+          // 2 December 2026 with motion allowed: it is still open and modal at
+          // this point, so the manager is inert and a focus call is a silent
+          // no-op, and its own close then puts focus on the dialog itself.
+          await this._whenLaterDialogsClosed(modal);
+
           // WN-1: the instance's own dialog (a closing confirm box can still be
           // in the tree, and another open dialog can come first in the document).
           const dialogEl = modal.modal;
+          if (!dialogEl || !dialogEl.open) return;
           modal.restoreFocusAfterRebuild(
             focusContext,
             dialogEl ? dialogEl.querySelector("#sm-select-all") : null,

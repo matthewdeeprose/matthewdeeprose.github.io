@@ -249,10 +249,28 @@
   const DIAGRAM_ONLY_SENTENCE =
     "Draw the diagram only, on a plain off-white background (#FFFFF9), not bright white. Leave out the paper it was drawn on (its lines, squares and colour) and anything that is cut off at the edge of the picture.";
   const DIAGRAM_ONLY_EXPLAIN = "It also asks for the diagram only: no paper lines and nothing cut off at the edge.";
+  // FI-38b: styles whose Picture-route request leaves the diagram-only sentence out. FI-38 measured
+  // Photograph coming back as the original photographed on paper (6 of 6) with it; the owner ruled
+  // (3 December 2026) to drop it for Photograph only. The Drawing route is not affected.
+  const STYLES_WITHOUT_DIAGRAM_SENTENCE = Object.freeze(["photo"]);
 
   // FI-16 arm A: the words of a change press. The model is given its own code back and one change to make.
   const CHANGE_WORDS_BEFORE_CODE = "This is the TikZ you wrote for this picture:\n\n";
   const CHANGE_WORDS_BEFORE_CHANGE = "\n\nKeep the drawing as it is and change only this:\n";
+
+  // FI-41: the words of a Picture-route change. The made picture goes with them as the reference;
+  // no description, no diagram-only sentence and no style sentence are sent (styleId "none").
+  const PICTURE_CHANGE_PROMPT = "Keep this picture as it is and change only this:\n";
+  const PICTURE_CHANGE_STYLE_ID = "none";
+  // FI-41: versions of the Picture route kept on screen while the dialog is open (never saved).
+  const MAX_VERSIONS = 6;
+  const VERSION_CAPTION_WORDS_MAX = 80;
+  const VERSION_TEXT = Object.freeze({
+    HEADING: "Earlier versions",
+    CAP_LINE: `Only the last ${MAX_VERSIONS} versions are kept.`,
+    MADE: "made from the prompt",
+    CHANGED: "changed:",
+  });
 
   // FI-9d: the long description shows more of itself. Measured: 8 rows is 154px, shorter than
   // the 200px the shared textarea rules gave before, so 14.
@@ -409,6 +427,7 @@
       if (drawing) byId("make").removeAttribute("aria-disabled");
       else byId("make").setAttribute("aria-disabled", "true");
     }
+    refreshPictureChange();
   }
 
   function shapeNoteFor(model) {
@@ -798,6 +817,20 @@
               <ul id="${ID_PREFIX}code-problems" class="image-recreate-problems" hidden></ul>
             </details>
           </div>
+          <div id="${ID_PREFIX}pic-change-controls" class="image-recreate-edit" hidden>
+            <div class="image-recreate-field">
+              <label for="${ID_PREFIX}pic-change-words">What should change?</label>
+              <textarea id="${ID_PREFIX}pic-change-words" rows="3"></textarea>
+            </div>
+            <div class="image-recreate-actions">
+              <button type="button" id="${ID_PREFIX}pic-change" class="image-manager-btn">Change it</button>
+            </div>
+          </div>
+          <div id="${ID_PREFIX}versions" class="image-recreate-versions" hidden>
+            <h3 id="${ID_PREFIX}versions-heading">${escapeHTML(VERSION_TEXT.HEADING)}</h3>
+            <div id="${ID_PREFIX}versions-list"></div>
+            <p id="${ID_PREFIX}versions-cap" class="image-recreate-hint" hidden>${escapeHTML(VERSION_TEXT.CAP_LINE)}</p>
+          </div>
         </section>
         </div>
        </div>
@@ -835,6 +868,7 @@
     guide.checked = accepts && wantsGuide;
     reason.textContent = accepts ? "" : TEXT.GUIDE_REASON;
     reason.hidden = accepts;
+    refreshPictureChange();
 
     // FI-9f: built from the price itself, never parsed back out of the option label.
     byId("cost-line").textContent = !model
@@ -889,12 +923,15 @@
   }
 
   /** Put the outcome of a press on screen and move focus to "New picture" (both routes). */
-  async function showResult(s, outcome, costText, drawSource, drawSvg) {
+  async function showResult(s, outcome, costText, drawSource, drawSvg, version) {
     byId("busy").hidden = true;
     s.result = outcome;
     const image = outcome.images[0];
     const size = await imageSize(image);
     if (session !== s || !byId("make")) return;
+
+    // FI-41: a Picture-route result (`version` is given) joins the versions; a Drawing result does not.
+    recordVersion(s, image, costText, version);
 
     const sizeText = size ? `${size.width} × ${size.height} pixels` : "size not known";
     byId("result-img").src = image.image_url.url;
@@ -906,14 +943,191 @@
     s.editBaseline = null;
     byId("use").hidden = false;
     byId("result").hidden = false;
+    renderVersions(s);
+    refreshPictureChange();
     byId("result-heading").focus();
     // The box's first sentence is spoken once, after focus has settled.
     if (colours && colours.count > 0) speakColourAlert(s, colours.sentence);
   }
 
+  // ==========================================================================
+  // FI-41: VERSIONS OF THE PICTURE ROUTE, AND "CHANGE THIS PICTURE"
+  // ==========================================================================
+
+  /** The caption words after "Version N: ". `version.words` is cut at VERSION_CAPTION_WORDS_MAX characters. */
+  function versionCaptionText(version) {
+    if (version.kind !== "changed") return VERSION_TEXT.MADE;
+    const flat = version.words.replace(/\s+/g, " ").trim();
+    const cut = flat.length > VERSION_CAPTION_WORDS_MAX ? `${flat.slice(0, VERSION_CAPTION_WORDS_MAX)}…` : flat;
+    return `${VERSION_TEXT.CHANGED} ${cut}`;
+  }
+
+  /** Add a Picture-route result to the open dialog's versions (oldest dropped past the cap); null for a Drawing result. */
+  function recordVersion(s, image, costText, version) {
+    if (!version) {
+      s.shownVersion = null;
+      return;
+    }
+    s.versionCount += 1;
+    const entry = { n: s.versionCount, image, costText, captionText: versionCaptionText(version) };
+    s.versions.push(entry);
+    while (s.versions.length > MAX_VERSIONS) s.versions.shift();
+    if (s.versions.length >= MAX_VERSIONS) s.capReached = true;
+    s.shownVersion = entry;
+  }
+
+  /** The earlier versions: everything kept except the one shown, newest first. Plain DOM, no live region. */
+  function renderVersions(s) {
+    const wrap = byId("versions");
+    const list = byId("versions-list");
+    if (!wrap || !list) return;
+    const earlier = s.versions.filter((v) => v !== s.shownVersion).reverse();
+    list.textContent = "";
+    for (const v of earlier) {
+      const figure = document.createElement("figure");
+      const img = document.createElement("img");
+      img.src = v.image.image_url.url;
+      img.alt = `Version ${v.n}, not yet described`;
+      const caption = document.createElement("figcaption");
+      caption.textContent = `Version ${v.n}: ${v.captionText}. Cost: ${v.costText}.`;
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "image-manager-btn";
+      button.dataset.version = String(v.n);
+      button.textContent = `Use version ${v.n}`;
+      figure.append(img, caption, button);
+      list.append(figure);
+    }
+    wrap.hidden = earlier.length === 0;
+    byId("versions-cap").hidden = !s.capReached;
+  }
+
+  /** The change box is there for a Picture result, on the Picture route, with a model that takes a guide picture. */
+  function refreshPictureChange() {
+    const box = byId("pic-change-controls");
+    if (!box || !session) return;
+    const model = session.models.find((m) => m.id === byId("model").value);
+    box.hidden = !(session.shownVersion && model && model.acceptsReference && chosenRoute() === ROUTE.PICTURE);
+  }
+
+  /** A made picture as the reference: a data URL as it is, anything else read into a Blob. */
+  async function versionReference(image) {
+    const url = image.image_url.url;
+    if (typeof url === "string" && url.startsWith("data:")) return url;
+    const response = await fetch(url);
+    return response.blob();
+  }
+
+  /** The send, wait and outcome shared by Make and "Change it" on the Picture route. */
+  async function finishPicturePress(s, model, request, buttonId, version) {
+    const embed = embedImage();
+    s.controller = new AbortController();
+    request.signal = s.controller.signal;
+    byId("busy").textContent = TEXT.MAKING;
+    setRunning(true, buttonId);
+    // Spoken once, here. No auto-hide (the info default is 4,000 ms, shorter than a real send):
+    // clearMaking takes it down when the request ends. FI-41: the versions stay on screen meanwhile.
+    say("notifyInfo", TEXT.MAKING, { duration: 0 });
+
+    let outcome;
+    try {
+      outcome = await embed.generate(request);
+    } catch (error) {
+      // generate() never rejects; a rejection here is a defect worth a line.
+      logError("generate rejected:", error);
+      outcome = { ok: false, error: (error && error.message) || String(error), images: [] };
+    }
+
+    // The dialog was closed or replaced while this ran: touch nothing.
+    if (session !== s || !byId("make")) return;
+    const cancelled = s.controller.signal.aborted;
+    s.controller = null;
+    setRunning(false, buttonId);
+    // Before any branch: an error then replaces it (a new message cancels the hide's delayed clear).
+    clearMaking(s);
+
+    if (cancelled) {
+      byId("busy").hidden = false;
+      byId("busy").textContent = TEXT.CANCELLED;
+      byId(buttonId).focus();
+      return;
+    }
+
+    if (!outcome || !outcome.ok || !outcome.images || outcome.images.length === 0) {
+      say("notifyError", (outcome && outcome.error) || "The image could not be made.", { duration: 0 });
+      byId(buttonId).focus();
+      return;
+    }
+
+    const costText =
+      typeof outcome.cost === "number" ? formatCost(outcome.cost) : model.costIsCredit ? FOUNDRY_CREDIT_TEXT : COST_NOT_REPORTED_TEXT;
+    await showResult(s, outcome, costText, undefined, undefined, version);
+    if (version.kind === "changed" && session === s && byId("pic-change-words")) byId("pic-change-words").value = "";
+  }
+
+  /** FI-41: "Change it" under a Picture result: the newest version goes back as the guide, with the person's words. */
+  async function onChangePicture() {
+    const s = session;
+    if (!s || s.running || s.using || !s.shownVersion) return;
+    const words = byId("pic-change-words").value.trim();
+    if (!words) {
+      byId("pic-change-words").focus();
+      say("notifyWarning", TEXT.CHANGE_EMPTY, { duration: 0 });
+      return;
+    }
+    const modelId = byId("model").value;
+    const model = s.models.find((m) => m.id === modelId);
+    if (!model || !model.acceptsReference || !embedImage()) {
+      say("notifyError", TEXT.NOT_AVAILABLE, { duration: 0 });
+      return;
+    }
+
+    // The same price question as Make: No sends nothing. The flag stops a second press meanwhile.
+    s.running = true;
+    const agreed = await confirmPrice(model);
+    if (agreed && model.needsPriceCheck && typeof window.safeConfirm === "function") await confirmGone();
+    if (session !== s || !byId("make")) return;
+    s.running = false;
+    if (!agreed) return;
+
+    const request = {
+      prompt: PICTURE_CHANGE_PROMPT + words,
+      styleId: PICTURE_CHANGE_STYLE_ID,
+      shapeId: byId("shape").value,
+      model: modelId,
+    };
+    try {
+      request.reference = await versionReference(s.shownVersion.image);
+    } catch (error) {
+      logError("The newest version could not be read as a guide:", error);
+      say("notifyError", TEXT.NOT_AVAILABLE, { duration: 0 });
+      return;
+    }
+    await finishPicturePress(s, model, request, "pic-change", { kind: "changed", words });
+  }
+
+  /** FI-41: "Use version N" takes the same path as "Use this picture", with that version's picture. */
+  function onVersionsClick(event) {
+    const button = event.target && event.target.closest ? event.target.closest("button[data-version]") : null;
+    if (!button || !session) return;
+    const found = session.versions.find((v) => String(v.n) === button.dataset.version);
+    if (found) onUse(found.image);
+  }
+
   /** FI-16 arm C: the diagram-only sentence, set after the person's prompt (or alone when there is none). */
   function diagramOnlySuffix(prompt) {
     return (prompt.trim() ? "\n\n" : "") + DIAGRAM_ONLY_SENTENCE;
+  }
+
+  /** FI-38b: whether the chosen Picture style gets the diagram-only sentence. */
+  function pictureAsksDiagramOnly() {
+    return !STYLES_WITHOUT_DIAGRAM_SENTENCE.includes(byId("style").value);
+  }
+
+  /** FI-38b: the hint about the diagram-only sentence is shown only while the sentence is sent. */
+  function refreshPictureExplain() {
+    const hint = byId("picture-explain");
+    if (hint) hint.hidden = !pictureAsksDiagramOnly();
   }
 
   // ==========================================================================
@@ -1071,7 +1285,8 @@
 
     const request = {
       // FI-22b: the same diagram-only sentence as the Drawing route, added at send time only.
-      prompt: byId("prompt").value + diagramOnlySuffix(byId("prompt").value),
+      // FI-38b: not for a style in STYLES_WITHOUT_DIAGRAM_SENTENCE (Photograph).
+      prompt: byId("prompt").value + (pictureAsksDiagramOnly() ? diagramOnlySuffix(byId("prompt").value) : ""),
       styleId: byId("style").value,
       shapeId: byId("shape").value,
       model: modelId,
@@ -1083,49 +1298,8 @@
       if (blob) request.reference = blob;
     }
 
-    s.controller = new AbortController();
-    request.signal = s.controller.signal;
-    byId("busy").textContent = TEXT.MAKING;
-    setRunning(true);
-    byId("result").hidden = true;
-    setDrawSource(s, null);
-    // Spoken once, here. No auto-hide (the info default is 4,000 ms, shorter than a real send):
-    // clearMaking takes it down when the request ends.
-    say("notifyInfo", TEXT.MAKING, { duration: 0 });
-
-    let outcome;
-    try {
-      outcome = await embed.generate(request);
-    } catch (error) {
-      // generate() never rejects; a rejection here is a defect worth a line.
-      logError("generate rejected:", error);
-      outcome = { ok: false, error: (error && error.message) || String(error), images: [] };
-    }
-
-    // The dialog was closed or replaced while this ran: touch nothing.
-    if (session !== s || !byId("make")) return;
-    const cancelled = s.controller.signal.aborted;
-    s.controller = null;
-    setRunning(false);
-    // Before any branch: an error then replaces it (a new message cancels the hide's delayed clear).
-    clearMaking(s);
-
-    if (cancelled) {
-      byId("busy").hidden = false;
-      byId("busy").textContent = TEXT.CANCELLED;
-      byId("make").focus();
-      return;
-    }
-
-    if (!outcome || !outcome.ok || !outcome.images || outcome.images.length === 0) {
-      say("notifyError", (outcome && outcome.error) || "The image could not be made.", { duration: 0 });
-      byId("make").focus();
-      return;
-    }
-
-    const costText =
-      typeof outcome.cost === "number" ? formatCost(outcome.cost) : model.costIsCredit ? FOUNDRY_CREDIT_TEXT : COST_NOT_REPORTED_TEXT;
-    await showResult(s, outcome, costText);
+    // FI-41: the result and the versions stay on screen while this runs (they used to be hidden here).
+    await finishPicturePress(s, model, request, "make", { kind: "made" });
   }
 
   function onCancel() {
@@ -1133,7 +1307,8 @@
     session.controller.abort();
   }
 
-  async function onUse() {
+  /** `versionImage` (FI-41, "Use version N"): an earlier version's picture; with none, the one shown. */
+  async function onUse(versionImage) {
     if (!session || session.using || session.running || !session.result) return;
     if (byId("use").hidden) return;
     const s = session;
@@ -1149,7 +1324,7 @@
 
     let file;
     try {
-      const image = s.result.images[0];
+      const image = versionImage || s.result.images[0];
       const fallbackName = `${FALLBACK_FILE_BASE}.${extensionOf(image)}`;
       const original = originalFileName(mgr, s.imageId);
       // FI-29w: with no original name the fallback name goes through the same path, so the cap applies.
@@ -1318,6 +1493,11 @@
       closingLine: "",
       result: null,
       drawSource: null,
+      // FI-41: the Picture route's versions (oldest first, at most MAX_VERSIONS), the one shown, a running count.
+      versions: [],
+      shownVersion: null,
+      versionCount: 0,
+      capReached: false,
       onProviderChanged: null,
       // FI-10: the tries of a drawing press, and the current picture read once for the Drawing
       // route (null when it cannot be).
@@ -1390,6 +1570,9 @@
           sayAfterOpen(TEXT.NO_MODELS_DRAWING);
         }
         byId("model").addEventListener("change", () => refreshModelControls(models));
+        // FI-38b: the diagram-only hint follows the chosen style.
+        byId("style").addEventListener("change", refreshPictureExplain);
+        refreshPictureExplain();
         // FI-24: only a person's choice fires this; setting .value in code does not.
         byId("shape").addEventListener("change", () => {
           s.shapePicked = true;
@@ -1428,7 +1611,10 @@
         });
         byId("make").addEventListener("click", onMake);
         byId("cancel").addEventListener("click", onCancel);
-        byId("use").addEventListener("click", onUse);
+        byId("use").addEventListener("click", () => onUse());
+        // FI-41: Change it (Picture route) and Use version N.
+        byId("pic-change").addEventListener("click", onChangePicture);
+        byId("versions-list").addEventListener("click", onVersionsClick);
         byId("copy-tikz").addEventListener("click", onCopyTikz);
         byId("change").addEventListener("click", onChangeDrawing);
         byId("redraw").addEventListener("click", onRedraw);
@@ -1438,8 +1624,11 @@
         byId("again").addEventListener("click", () => {
           // FI-16: a change press leaves the result on screen, so Try again waits for it to end.
           if (s.running) return;
-          byId("result").hidden = true;
-          setDrawSource(s, null);
+          // FI-41: a Picture result and its versions stay on screen; only a Drawing result is taken down.
+          if (!s.shownVersion) {
+            byId("result").hidden = true;
+            setDrawSource(s, null);
+          }
           byId("prompt").focus();
         });
         // Focus is left where the modal manager puts it: on the dialog, which names the task.

@@ -145,6 +145,9 @@
     <!-- SMILES (alpha, V5b). Layout only: it sets no colour, so both themes follow
          the sheets above. The drawing's own look is mathpix-chemistry.css. -->
     <link rel="stylesheet" href="smiles-viewer/smiles-viewer.css" />
+    <!-- LaTeX PDF (alpha). Layout only: it sets no colour, so both themes follow
+         the sheets above. -->
+    <link rel="stylesheet" href="latex-pdf-tool/latex-pdf.css" />
     <!-- TikZ Studio (hidden Alpha). Layout only: the paper surface's colours
          are in light.css and dark.css, like every other tool's. -->
     <link rel="stylesheet" href="tikz-studio/tikz-studio.css" />
@@ -1099,6 +1102,24 @@
               ></span>
               <span class="radio">SMILES</span>
             </label>
+            <!-- LaTeX PDF (alpha). The value must match the
+                 js/tool-registry.js row exactly. -->
+            <label class="tool-option-wrapper" for="LatexPdf">
+              <input
+                type="radio"
+                id="LatexPdf"
+                name="presentation"
+                autocomplete="off"
+                value="LaTeX PDF"
+                onclick="showLatexPdfTool()"
+              />
+              <span
+                class="tool-icon"
+                aria-hidden="true"
+                data-icon="pdf"
+              ></span>
+              <span class="radio">LaTeX PDF</span>
+            </label>
           </fieldset>
         </nav>
         <!-- Tool registry — controls which tools appear above, in what order,
@@ -1141,6 +1162,7 @@
               "showTikzStudio",
               "showImageMaker",
               "showSmilesViewer",
+              "showLatexPdfTool",
             ];
             names.forEach(function (name) {
               window[name] = function () {
@@ -1565,6 +1587,15 @@
                   Paste a SMILES code, a short text that describes a molecule,
                   and see the drawing with three written descriptions. Alpha —
                   expect rough edges. Needs no key.
+                </dd>
+
+                <dt>LaTeX PDF</dt>
+                <dd>
+                  Turn a LaTeX file into a tagged, accessible PDF. Choose a .tex
+                  file, read what the checks found, add the pictures it uses,
+                  then build and download the PDF. Alpha — expect rough edges.
+                  Requires signing in with your University account, and is open
+                  to only some accounts while it is tested.
                 </dd>
               </dl>
               <!-- Order the list to match the tool picker NOW, rather than at
@@ -22937,6 +22968,250 @@ Science,91</pre
           </form>
         </article>
 
+        <!-- LaTeX PDF (alpha). Turns a .tex file into a tagged PDF/UA-2 through the
+             service in tools/latex-pdf/ (an Azure Container App). The tool's code is
+             in latex-pdf-tool/, never in tools/latex-pdf/ (the server and the
+             confidential files live there and are never published).
+             NO LIVE REGION IS CREATED HERE OR BY THE SCRIPT: every spoken line goes
+             through the shared announcer or a notify*() (AGENTS.md § Announcements). -->
+        <article
+          id="latex-pdf-app"
+          class="tool-container latex-pdf"
+          aria-labelledby="latex-pdf-heading"
+          aria-hidden="true"
+          style="display: none"
+        >
+          <h1 id="latex-pdf-heading" class="latex-pdf-heading">
+            LaTeX PDF <span class="latex-pdf-alpha">Alpha</span>
+          </h1>
+          <p class="tool-description">
+            Turn a LaTeX file into a tagged PDF that a screen reader can read.
+          </p>
+
+          <!-- Roadmap 2.4f parcel 1: one warning replaces the "Before you start" box.
+               "A pass is not a screen reader test" now sits with the result, and
+               "only some accounts" shows when the service says there is no access. -->
+          <p class="latex-pdf-notes latex-pdf-warning">
+            <span aria-hidden="true" data-icon="warning"></span>
+            <span>
+              <strong>Do not upload unreleased exam papers.</strong> The
+              University has not yet said this service may hold them.
+            </span>
+          </p>
+
+          <div id="latex-pdf-signin" class="latex-pdf-signin" hidden>
+            <p>
+              You need to be signed in with your University account to use this
+              tool. Sign in on the Set Up page, then come back.
+            </p>
+            <button type="button" id="latex-pdf-goto-setup">
+              Go to Set Up to sign in
+            </button>
+          </div>
+          <p id="latex-pdf-service-status" class="latex-pdf-service-status"></p>
+
+          <!-- Step 1. Before a check: the chooser (a file can also be dropped on it, D-65),
+               the file's name and Check file. After a check it shrinks to one line and a
+               small "Choose a different file" button. The check's progress and its problem
+               box sit here, under the button that started them. -->
+          <section
+            id="latex-pdf-step-one"
+            class="latex-pdf-step latex-pdf-drop"
+            aria-labelledby="latex-pdf-step1"
+          >
+            <h2 id="latex-pdf-step1">Step 1: choose your file</h2>
+            <div id="latex-pdf-choose">
+              <label for="latex-pdf-file-input">Your LaTeX file (.tex)</label>
+              <input
+                type="file"
+                id="latex-pdf-file-input"
+                accept=".tex,text/x-tex,text/plain"
+                aria-describedby="latex-pdf-file-name"
+              />
+              <p id="latex-pdf-file-name" class="latex-pdf-help">No file chosen</p>
+            </div>
+            <p id="latex-pdf-file-summary" class="latex-pdf-file-summary" hidden></p>
+            <p class="latex-pdf-actions">
+              <button type="button" id="latex-pdf-check-btn">Check file</button>
+              <button type="button" id="latex-pdf-choose-other-btn" hidden>
+                Choose a different file
+              </button>
+            </p>
+
+            <div id="latex-pdf-progress" class="latex-pdf-progress" hidden>
+              <p id="latex-pdf-progress-text"></p>
+              <p id="latex-pdf-progress-detail" class="latex-pdf-help"></p>
+            </div>
+
+            <section
+              id="latex-pdf-error"
+              class="latex-pdf-error"
+              aria-labelledby="latex-pdf-error-heading"
+              hidden
+            >
+              <h3 id="latex-pdf-error-heading" tabindex="-1">What went wrong</h3>
+              <div id="latex-pdf-error-body"></div>
+            </section>
+          </section>
+
+          <!-- What your file needs: a short list of the size and order of the work,
+               shown after a check. Focus moves to its heading. -->
+          <section
+            id="latex-pdf-needs"
+            class="latex-pdf-step"
+            aria-labelledby="latex-pdf-needs-heading"
+            hidden
+          >
+            <h2 id="latex-pdf-needs-heading" tabindex="-1">What your file needs</h2>
+            <ul id="latex-pdf-needs-list" class="latex-pdf-needs-list"></ul>
+            <p id="latex-pdf-needs-ready" hidden>
+              <strong>Your file is ready to build.</strong>
+            </p>
+            <p id="latex-pdf-needs-note" class="latex-pdf-help">
+              You can build the PDF at any point. The steps below make it
+              better.
+            </p>
+          </section>
+
+          <section
+            id="latex-pdf-images"
+            class="latex-pdf-step"
+            aria-labelledby="latex-pdf-images-heading"
+            hidden
+          >
+            <h2 id="latex-pdf-images-heading" tabindex="-1">
+              Step 2: add and describe your pictures
+            </h2>
+            <p id="latex-pdf-images-none" hidden>
+              Your file uses no pictures, so there is nothing to add.
+            </p>
+            <div id="latex-pdf-images-tools" hidden>
+              <!-- Roadmap 2.4f parcel 2 (D-65): one Add pictures button. One file, several
+                   files or a ZIP can also be dropped on the area round it. The native
+                   input is hidden and reached only through its button. -->
+              <p id="latex-pdf-images-intro"></p>
+              <div id="latex-pdf-add-area" class="latex-pdf-add latex-pdf-drop">
+                <p class="latex-pdf-actions">
+                  <button type="button" id="latex-pdf-add-btn">
+                    <span aria-hidden="true" data-icon="upload"></span>
+                    Add pictures
+                  </button>
+                </p>
+                <input
+                  type="file"
+                  id="latex-pdf-batch-input"
+                  multiple
+                  hidden
+                  accept=".png,.jpg,.jpeg,.pdf,.zip,image/png,image/jpeg,application/pdf,application/zip"
+                />
+                <p class="latex-pdf-help">
+                  Choose or drop one file, several files or a ZIP. PNG, JPEG and
+                  PDF pictures are accepted. Your .tex file is never changed.
+                </p>
+              </div>
+              <!-- Roadmap 2.4d: how many pictures with no alt text the person has
+                   described. A plain paragraph (not a live region): the page
+                   announces a confirmation once, through the shared announcer,
+                   and moves focus here after the last one. -->
+              <p
+                id="latex-pdf-alt-count"
+                class="latex-pdf-alt-count"
+                tabindex="-1"
+                hidden
+              ></p>
+              <!-- Roadmap 2.4f parcel 3: the four guidelines are written once here, closed. Every
+                   alt text box points to this list with aria-describedby. Shown only while a
+                   picture needs alt text. -->
+              <details id="latex-pdf-alt-guide" class="latex-pdf-fold" hidden>
+                <summary>How to write alt text</summary>
+                <ul id="latex-pdf-alt-guidelines" class="latex-pdf-describe-guidelines">
+                  <li>Say what the picture shows, in at most two sentences.</li>
+                  <li>Use the words your document uses.</li>
+                  <li>Do not start with 'Image of' or 'Picture of'.</li>
+                  <li>
+                    If a question in the document asks about this picture, do
+                    not give the answer.
+                  </li>
+                </ul>
+              </details>
+              <!-- aria-describedby cannot reach text inside a CLOSED details (measured in Chromium,
+                   4 December 2026: the description comes back empty). So every alt text box points
+                   at this hidden paragraph instead. The script fills it from the list above, so
+                   the words are written once. -->
+              <p id="latex-pdf-alt-guidelines-text" hidden></p>
+              <ul id="latex-pdf-ref-list" class="latex-pdf-ref-list"></ul>
+              <p id="latex-pdf-extras" hidden></p>
+            </div>
+            <div id="latex-pdf-unresolved" hidden></div>
+            <div id="latex-pdf-limits" class="latex-pdf-limits" hidden></div>
+          </section>
+
+          <section
+            id="latex-pdf-findings"
+            class="latex-pdf-step"
+            aria-labelledby="latex-pdf-findings-heading"
+            hidden
+          >
+            <h2 id="latex-pdf-findings-heading" tabindex="-1">
+              Step 3: things to fix in your own file
+            </h2>
+            <p id="latex-pdf-findings-summary"></p>
+            <div id="latex-pdf-findings-list"></div>
+          </section>
+
+          <!-- Step 4. The build's progress and its problem box sit under the button
+               that started the build, not near the top of the page. -->
+          <section
+            id="latex-pdf-build"
+            class="latex-pdf-step"
+            aria-labelledby="latex-pdf-step4"
+            hidden
+          >
+            <h2 id="latex-pdf-step4">Step 4: build the PDF</h2>
+            <p id="latex-pdf-alt-remaining" hidden></p>
+            <button type="button" id="latex-pdf-build-btn">Build PDF</button>
+
+            <div id="latex-pdf-build-progress" class="latex-pdf-progress" hidden>
+              <p id="latex-pdf-build-progress-text"></p>
+              <p id="latex-pdf-build-progress-detail" class="latex-pdf-help"></p>
+            </div>
+
+            <section
+              id="latex-pdf-build-error"
+              class="latex-pdf-error"
+              aria-labelledby="latex-pdf-build-error-heading"
+              hidden
+            >
+              <h3 id="latex-pdf-build-error-heading" tabindex="-1">The build stopped</h3>
+              <div id="latex-pdf-build-error-body"></div>
+            </section>
+          </section>
+
+          <section
+            id="latex-pdf-result"
+            class="latex-pdf-step"
+            aria-labelledby="latex-pdf-result-heading"
+            hidden
+          >
+            <h2 id="latex-pdf-result-heading" tabindex="-1">Your PDF</h2>
+            <button type="button" id="latex-pdf-download-btn">Download PDF</button>
+            <!-- Roadmap 2.4d (D-60): shown only when the build used a copy that
+                 carries alt text the person confirmed. -->
+            <div id="latex-pdf-alt-copy" hidden>
+              <p id="latex-pdf-alt-copy-note"></p>
+              <button type="button" id="latex-pdf-download-tex-btn">
+                Download the corrected .tex
+              </button>
+            </div>
+            <div id="latex-pdf-result-body"></div>
+          </section>
+
+          <!-- Roadmap 2.4c: the AI library needs a container to write into. It stays
+               hidden and silent; the page reads the reply from the returned object
+               (latex-pdf-drafts-ui.js, D-54). -->
+          <div id="latex-pdf-draft-embed" hidden></div>
+        </article>
+
         <!-- Make an image (FI-6, ALPHA). Everything a person meets is written here:
              every control and label, the 7 style radios, the 4 shape radios and the
              card template. image-maker/image-maker-ui.js only fills the model list and
@@ -23720,6 +23995,16 @@ Science,91</pre
          window.MathPixChemistryPanel, so both load before it. -->
     <script src="smiles-viewer/smiles-viewer-facts.js"></script>
     <script src="smiles-viewer/smiles-viewer-controller.js"></script>
+    <!-- LaTeX PDF (alpha). Eager and small; nothing runs, and nothing contacts the
+         service, until TOOL_CONFIG["LaTeX PDF"].init() calls window.LatexPdf.init().
+         Config first, then the facade. -->
+    <script src="latex-pdf-tool/latex-pdf-config.js"></script>
+    <script src="latex-pdf-tool/latex-pdf-utils.js"></script>
+    <script src="latex-pdf-tool/latex-pdf-drafts.js"></script>
+    <script src="latex-pdf-tool/latex-pdf-drafts-ui.js"></script>
+    <script src="latex-pdf-tool/latex-pdf-api.js"></script>
+    <script src="latex-pdf-tool/latex-pdf-ui.js"></script>
+    <script src="latex-pdf-tool/latex-pdf-index.js"></script>
     <script
       type="module"
       src="mathpix-scripts/ui/components/mathpix-mode-switcher.js"
@@ -23956,7 +24241,7 @@ Science,91</pre
       data-src="mathpix-scripts/ai-enhancement/mathpix-ai-test-harness.js"
     ></script>
     <script src="mathpix-scripts/ai-enhancement/mathpix-ai-data-provider.js"></script>
-    <script src="mathpix-scripts/ai-enhancement/mathpix-ai-enhancer.js?v=1.1"></script>
+    <script src="mathpix-scripts/ai-enhancement/mathpix-ai-enhancer.js?v=1.2"></script>
     <script
       type="application/dev-test"
       data-src="mathpix-scripts/testing/mathpix-session-restorer-refactor-tests.js"
@@ -24181,6 +24466,16 @@ Science,91</pre
     <script
       type="application/dev-test"
       data-src="word-forms/testing/word-forms-fill-tests.js"
+    ></script>
+    <!-- LaTeX PDF pure-function tests (phase 2A): dev-only -->
+    <script
+      type="application/dev-test"
+      data-src="latex-pdf-tool/testing/latex-pdf-tests.js"
+    ></script>
+    <!-- LaTeX PDF draft helpers tests (phase 2B): dev-only -->
+    <script
+      type="application/dev-test"
+      data-src="latex-pdf-tool/testing/latex-pdf-drafts-tests.js"
     ></script>
     <script
       type="module"
@@ -27334,6 +27629,31 @@ Science,91</pre
           },
         },
 
+        "LaTeX PDF": {
+          articleId: "latex-pdf-app",
+          displayName: "LaTeX PDF",
+          announceText: "Switched to LaTeX PDF tool",
+          // init RETURNS FALSE ON A GENUINE FAILURE (the facade did not load),
+          // so a broken tool refuses to open rather than opening with dead
+          // controls. Being signed out is NOT a failure: the tool says so.
+          init: function () {
+            if (!window.LatexPdf || typeof window.LatexPdf.init !== "function") {
+              console.error(
+                "[LatexPdf] latex-pdf-tool/latex-pdf-index.js did not load",
+              );
+              return false;
+            }
+            return window.LatexPdf.init();
+          },
+          // Cancels any request in flight and any retry wait, so nothing
+          // outlives the tool.
+          cleanup: function () {
+            if (window.LatexPdf && typeof window.LatexPdf.cleanup === "function") {
+              window.LatexPdf.cleanup();
+            }
+          },
+        },
+
         "Local Chat": {
           articleId: "local-chat-app",
           displayName: "Local Chat",
@@ -27670,6 +27990,10 @@ Science,91</pre
         switchToTool("SMILES", isUserInitiated);
       }
 
+      function showLatexPdfTool(isUserInitiated = true) {
+        switchToTool("LaTeX PDF", isUserInitiated);
+      }
+
       function showAllyReporting(isUserInitiated = true) {
         switchToTool("Ally Reporting", isUserInitiated);
       }
@@ -27704,6 +28028,7 @@ Science,91</pre
       window.showTikzStudio = showTikzStudio;
       window.showImageMaker = showImageMaker;
       window.showSmilesViewer = showSmilesViewer;
+      window.showLatexPdfTool = showLatexPdfTool;
 
       // Replay a tool selection made while the page was still loading. The stubs
       // near the tool fieldset queue the request; the declarations above have just
@@ -27810,6 +28135,7 @@ Science,91</pre
           "TikZ Studio": "TikZ Studio",
           "Image Maker": "Image Maker",
           SMILES: "SMILES",
+          "LaTeX PDF": "LaTeX PDF",
         };
 
         // MEASURED 2 September 2026, and the omission was NOT cosmetic: with

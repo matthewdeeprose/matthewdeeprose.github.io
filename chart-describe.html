@@ -1,0 +1,787 @@
+<!DOCTYPE html>
+<html lang="en-GB">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      name="description"
+      content="chart-mermaid-describe writes plain-language descriptions of Chart.js charts and Mermaid diagrams, for people who cannot see them. Try it on this page, then add it to your own."
+    />
+    <meta name="author" content="Matthew Deeprose" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>
+      chart-mermaid-describe: plain-language descriptions of charts and diagrams - Matthew Deeprose
+    </title>
+
+    <!-- Core Stylesheets -->
+    <link
+      rel="stylesheet"
+      id="lightCSS"
+      href="light.css"
+      media="(prefers-color-scheme: light)"
+    />
+    <link rel="stylesheet" id="mainCSS" href="main.css" media="all" />
+    <link
+      rel="stylesheet"
+      id="darkCSS"
+      href="dark.css"
+      media="(prefers-color-scheme: dark)"
+    />
+    <link rel="stylesheet" id="printCSS" href="print.css" media="print" />
+
+    <!-- The library's own stylesheet, pinned to one commit, then this page's -->
+    <link
+      rel="stylesheet"
+      href="https://cdn.jsdelivr.net/gh/matthewdeeprose/chart-mermaid-describe@4161c8ddfa11e95fb4fb9deca581f9f0afec44c8/chart-describe.css"
+      integrity="sha384-fb3KwkQh8SuYJC75Pp8Z1UNwfYGBo2RUCsUTTRCdFf6VQXvPGpX9liAOLgNvhPWB"
+      crossorigin="anonymous"
+    />
+    <link rel="stylesheet" href="chart-describe-showcase.css" />
+
+    <!-- Theme colours -->
+    <meta
+      name="theme-color"
+      content="#231F20"
+      media="(prefers-color-scheme: dark)"
+    />
+    <meta
+      name="theme-color"
+      content="#FFFFF4"
+      media="(prefers-color-scheme: light)"
+    />
+
+    <!-- Favicon -->
+    <link rel="icon" href="favicon.ico" />
+    <link rel="icon" href="favicon.svg" type="image/svg+xml" />
+
+    <style>
+      .page-wrap > * {
+        grid-column: 1/-1 !important;
+        grid-row: auto !important;
+      }
+    </style>
+  </head>
+
+  <body>
+    <div class="page-wrap" id="start">
+      <a class="skip-link" id="skipToContent" href="#main">Skip to content</a>
+
+      <header class="page-header">
+        <div id="banner">
+          <div id="logo">
+            <button
+              id="modeToggle"
+              aria-label="Change theme between light and dark"
+              aria-pressed="false"
+              onclick="toggle(this.id);"
+            >
+              <svg
+                id="logoSVG"
+                height="45"
+                viewBox="0 0 21 21"
+                width="45"
+                xmlns="http://www.w3.org/2000/svg"
+                aria-labelledby="svgTitle svgDesc"
+                role="img"
+              >
+                <title id="svgTitle">Change theme</title>
+                <desc id="svgDesc">Select to switch to light theme</desc>
+                <g
+                  fill="none"
+                  fill-rule="evenodd"
+                  stroke="currentColor"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  transform="translate(2 1)"
+                >
+                  <path d="m6.5 17.5h4" />
+                  <path
+                    d="m8.5 4c2.4852814 0 4.5 2.01471863 4.5 4.5 0 1.7663751-1.017722 3.2950485-2.4987786 4.031633l-.0012214.968367c0 1.1045695-.8954305 2-2 2s-2-.8954305-2-2l-.00021218-.9678653c-1.48160351-.7363918-2.49978782-2.2653584-2.49978782-4.0321347 0-2.48528137 2.01471863-4.5 4.5-4.5z"
+                  />
+                  <path d="m8.5 1.5v-1" />
+                  <path d="m13.5 3.5 1-1" />
+                  <path d="m2.5 3.5 1-1" transform="matrix(-1 0 0 1 6 0)" />
+                  <path d="m13.5 13.5 1-1" transform="matrix(1 0 0 -1 0 26)" />
+                  <path d="m2.5 13.5 1-1" transform="matrix(-1 0 0 -1 6 26)" />
+                  <path d="m1.5 7.5h-1" />
+                  <path d="m16.5 7.5h-1" />
+                </g>
+              </svg>
+              <svg
+                id="logoSVG-Off"
+                height="45"
+                viewBox="0 0 21 21"
+                width="45"
+                xmlns="http://www.w3.org/2000/svg"
+                aria-labelledby="svgTitleX svgDescX"
+              >
+                <title id="svgTitleX">Change theme</title>
+                <desc id="svgDescX">Select to switch to dark theme</desc>
+                <g
+                  fill="none"
+                  fill-rule="evenodd"
+                  stroke="currentColor"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  transform="translate(6 5)"
+                >
+                  <path d="m2.5 13.5h4" />
+                  <path
+                    d="m4.5 0c2.48528137 0 4.5 2.01471863 4.5 4.5 0 1.76637512-1.01772197 3.29504854-2.49877863 4.03163297l-.00122137.96836703c0 1.1045695-.8954305 2-2 2s-2-.8954305-2-2l-.00021218-.96786527c-1.48160351-.73639182-2.49978782-2.26535843-2.49978782-4.03213473 0-2.48528137 2.01471863-4.5 4.5-4.5z"
+                  />
+                </g>
+              </svg>
+            </button>
+          </div>
+          <span
+            role="alert"
+            class="hidden"
+            aria-live="polite"
+            id="lightDark"
+          ></span>
+          <div id="titleLink">Matthew Deeprose</div>
+        </div>
+      </header>
+
+      <div id="main-navigation" class="page-nav">
+        <nav aria-label="Main menu" class="topnav" id="myTopnav">
+          <button
+            id="menu"
+            aria-controls="myTopnav"
+            aria-labelledby="myTopnav"
+            aria-expanded="false"
+            class="icon"
+            aria-haspopup="menu"
+            onclick="menuAction()"
+          >
+            <span id="hamburger">
+              <svg
+                id="hamSVG"
+                viewBox="0 0 100 80"
+                width="20"
+                height="20"
+                xmlns="http://www.w3.org/2000/svg"
+                aria-hidden="true"
+                focusable="false"
+                role="img"
+              >
+                <title id="hamSVGTitle">Menu</title>
+                <desc id="hamSVGDesc">
+                  Select to expand or collapse the menu
+                </desc>
+                <rect width="100" height="20"></rect>
+                <rect y="30" width="100" height="20"></rect>
+                <rect y="60" width="100" height="20"></rect>
+              </svg>
+            </span>
+            <span id="arrow">
+              <svg
+                width="20"
+                height="20"
+                xmlns="http://www.w3.org/2000/svg"
+                role="img"
+                aria-hidden="true"
+                focusable="false"
+              >
+                <title id="arrowSVGTitle">Menu</title>
+                <desc id="arrowSVGDesc">
+                  Select to expand or collapse the menu
+                </desc>
+                <g
+                  stroke-width="4"
+                  stroke-linejoin="round"
+                  stroke-linecap="round"
+                  stroke="currentColor"
+                  fill-rule="evenodd"
+                  fill="none"
+                >
+                  <path d="m7.499,6.497l-3.999,4.002l4,4.001" />
+                  <path d="m16.5,10.5l-13,0" />
+                </g>
+              </svg>
+            </span>
+          </button>
+          <a id="homeMenu" href="index.html">Home</a>
+          <a href="presentations.html">Presentations</a>
+          <a href="posts.html">Blog Posts</a>
+          <a href="projects.html">Projects</a>
+          <a href="about.html">About</a>
+        </nav>
+      </div>
+
+      <main class="page-main" id="main">
+        <h1>chart-mermaid-describe</h1>
+
+        <h2 id="what-heading">What it does</h2>
+        <p>
+          chart-mermaid-describe writes plain-language descriptions of Chart.js
+          charts and Mermaid diagrams, for people who cannot see them. You give it the
+          facts of a chart or diagram, and it gives you a short description and a detailed
+          one. It does not use AI, and it sends nothing over the network.
+        </p>
+
+        <h2 id="how-heading">How it works</h2>
+        <p>
+          The library reads the chart's or diagram's own data: the Chart.js
+          config, or the Mermaid code and the diagram Mermaid drew from it.
+          From that it writes a short description and a detailed one. For a
+          chart, the detailed description gives how the chart is built, its
+          main facts and every value in a table. For a diagram, its sections
+          fit the type of diagram. The same chart always gets the same words,
+          because the library follows fixed rules.
+        </p>
+        <p>
+          Change a value or some diagram code in the two demos below, and the
+          words change with it. The numbers are made up.
+        </p>
+
+        <h2 id="why-heading">Why it describes charts and diagrams in words</h2>
+        <p>
+          We give you a written description, not an interactive chart or
+          another alternative. A screen reader reads written words without any
+          new controls to learn, and the words still work in print and in a
+          document you share.
+        </p>
+        <p>
+          The descriptions follow the practice educators recommend for
+          describing diagrams. The detailed description uses the structure
+          that screen reader users and many neurodivergent readers value:
+          headings to move between sections, lists for the facts, and a data
+          table wherever the data allows one.
+        </p>
+        <p>
+          Our Mermaid descriptions follow the same principles, and apply them
+          in the way each type of diagram needs. A Gantt chart and a mindmap,
+          for example, are described in different ways.
+        </p>
+        <p>
+          Many descriptions have a Key Insights section. It gives you, at a
+          glance, what a sighted reader takes from the picture in its first 10
+          to 20 seconds. For a chart, that is the largest and smallest values
+          and the total.
+        </p>
+
+        <h2 id="chartjs-heading">Chart.js demo</h2>
+
+        <fieldset>
+          <legend>Chart type</legend>
+          <div class="radio-row">
+            <label><input type="radio" id="cj-type-bar" name="cj-type" value="bar" checked /> Bar</label>
+            <label><input type="radio" id="cj-type-pie" name="cj-type" value="pie" /> Pie</label>
+          </div>
+        </fieldset>
+
+        <fieldset id="cj-values" aria-describedby="cj-help">
+          <legend id="cj-values-legend">Values</legend>
+          <div class="value-grid" id="cj-fields"></div>
+        </fieldset>
+        <p class="help" id="cj-help">Change a number to see the chart and its description change.</p>
+        <p class="message" id="cj-message" hidden></p>
+        <p><button type="button" id="cj-reset">Reset</button></p>
+
+        <div class="chart-box">
+          <canvas id="cj-canvas" role="img" aria-labelledby="cj-short"></canvas>
+        </div>
+
+        <h3 id="cj-short-heading">Short description</h3>
+        <div class="chart-describe" id="cj-short"></div>
+        <h3 id="cj-detailed-heading">Detailed description</h3>
+        <div class="chart-describe" id="cj-detailed"></div>
+
+        <h2 id="mermaid-heading">Mermaid demo</h2>
+
+        <fieldset>
+          <legend>Diagram type</legend>
+          <div class="radio-row">
+            <label><input type="radio" id="mm-type-pie" name="mm-type" value="pie" /> Pie</label>
+            <label><input type="radio" id="mm-type-flowchart" name="mm-type" value="flowchart" checked /> Flowchart</label>
+            <label><input type="radio" id="mm-type-line" name="mm-type" value="line" /> Line chart</label>
+            <label><input type="radio" id="mm-type-gantt" name="mm-type" value="gantt" /> Gantt</label>
+            <label><input type="radio" id="mm-type-sequence" name="mm-type" value="sequence" /> Sequence</label>
+          </div>
+        </fieldset>
+
+        <p>
+          <label for="mm-code"><strong>Diagram code</strong> (you can edit it)</label>
+        </p>
+        <textarea id="mm-code" rows="12" spellcheck="false" aria-describedby="mm-help"></textarea>
+        <p class="help" id="mm-help">
+          Some edits confuse the description: more x-axis labels than values in a
+          line chart, a negative or very large value, a new decision after the
+          last step of a flowchart, and a capital letter in a Gantt length such as
+          10D.
+        </p>
+        <div class="message" id="mm-message" hidden>
+          <p id="mm-message-text">
+            The diagram has a mistake, so the description shows the last version
+            that worked.
+          </p>
+          <details>
+            <summary>Details for people who write Mermaid</summary>
+            <pre class="error-pre" id="mm-error-text"></pre>
+          </details>
+        </div>
+
+        <div class="scroll-box" id="mm-scroll" data-scroll-label="Diagram">
+          <div class="diagram-box" id="mm-diagram" role="img" aria-labelledby="mm-short"></div>
+        </div>
+
+        <h3 id="mm-short-heading">Short description</h3>
+        <div class="chart-describe" id="mm-short"></div>
+        <h3 id="mm-detailed-heading">Detailed description</h3>
+        <div class="chart-describe" id="mm-detailed"></div>
+
+        <h2 id="use-heading">How to use it</h2>
+        <p>
+          Get the files from
+          <a href="https://github.com/matthewdeeprose/chart-mermaid-describe">github.com/matthewdeeprose/chart-mermaid-describe</a>.
+          The library is the <code>src/</code> folder. There is nothing to
+          install and nothing to build. This page loads every file from
+          jsDelivr at one fixed commit, with an integrity check on each, so the
+          files cannot change under it.
+        </p>
+
+        <h3 id="use-browser-heading">In a browser</h3>
+        <p>
+          For charts, load these files with script tags, in this order. The last file,
+          <code>chartjs.js</code>, is optional. It reads a Chart.js config for
+          you, and it supports bar, line and pie charts. You need a current
+          version of Chrome, Edge, Firefox or Safari.
+        </p>
+        <div class="code-box" role="region" aria-label="Script tags, scrolls sideways" tabindex="0"><pre><code>&lt;script src="https://cdn.jsdelivr.net/gh/matthewdeeprose/chart-mermaid-describe@4161c8ddfa11e95fb4fb9deca581f9f0afec44c8/src/text.js"&gt;&lt;/script&gt;
+&lt;script src="https://cdn.jsdelivr.net/gh/matthewdeeprose/chart-mermaid-describe@4161c8ddfa11e95fb4fb9deca581f9f0afec44c8/src/model.js"&gt;&lt;/script&gt;
+&lt;script src="https://cdn.jsdelivr.net/gh/matthewdeeprose/chart-mermaid-describe@4161c8ddfa11e95fb4fb9deca581f9f0afec44c8/src/render.js"&gt;&lt;/script&gt;
+&lt;script src="https://cdn.jsdelivr.net/gh/matthewdeeprose/chart-mermaid-describe@4161c8ddfa11e95fb4fb9deca581f9f0afec44c8/src/charts-shared.js"&gt;&lt;/script&gt;
+&lt;script src="https://cdn.jsdelivr.net/gh/matthewdeeprose/chart-mermaid-describe@4161c8ddfa11e95fb4fb9deca581f9f0afec44c8/src/charts-xychart.js"&gt;&lt;/script&gt;
+&lt;script src="https://cdn.jsdelivr.net/gh/matthewdeeprose/chart-mermaid-describe@4161c8ddfa11e95fb4fb9deca581f9f0afec44c8/src/charts-pie.js"&gt;&lt;/script&gt;
+&lt;script src="https://cdn.jsdelivr.net/gh/matthewdeeprose/chart-mermaid-describe@4161c8ddfa11e95fb4fb9deca581f9f0afec44c8/src/charts-radar.js"&gt;&lt;/script&gt;
+&lt;script src="https://cdn.jsdelivr.net/gh/matthewdeeprose/chart-mermaid-describe@4161c8ddfa11e95fb4fb9deca581f9f0afec44c8/src/charts.js"&gt;&lt;/script&gt;
+&lt;script src="https://cdn.jsdelivr.net/gh/matthewdeeprose/chart-mermaid-describe@4161c8ddfa11e95fb4fb9deca581f9f0afec44c8/src/chartjs.js"&gt;&lt;/script&gt;</code></pre></div>
+
+        <h3 id="use-chartjs-heading">With Chart.js</h3>
+        <p>
+          Pass the same config you give Chart.js. The call never throws, and it
+          returns <code>supported: false</code> with a <code>reason</code> when
+          it cannot describe the chart.
+        </p>
+        <div class="code-box" role="region" aria-label="Chart.js example, scrolls sideways" tabindex="0"><pre><code>const result = ChartDescribeChartJs.describe(config);
+
+if (result.supported) {
+  canvas.setAttribute("aria-label", result.short);
+  panel.innerHTML = result.detailed;
+} else {
+  console.warn(result.reason);
+}</code></pre></div>
+
+        <h3 id="use-mermaid-heading">With Mermaid</h3>
+        <p>
+          Draw the diagram with Mermaid first. Then pass the drawn SVG, the
+          diagram code and the type name to
+          <code>MermaidAccessibility.getDiagramDescriptions</code>. You get back
+          a short and a detailed description.
+        </p>
+        <p>
+          Mermaid diagrams need more files than the list above: the Mermaid
+          engine files and one module for each diagram type. The
+          <a href="https://github.com/matthewdeeprose/chart-mermaid-describe#mermaid-diagrams">Mermaid section of the README</a>
+          points to the full list of files and shows the whole call.
+        </p>
+
+        <h3 id="use-node-heading">In Node</h3>
+        <p>
+          Load the files in the same order with <code>require</code>. Each file
+          also puts its object on <code>globalThis</code>, because the files
+          find each other there.
+        </p>
+        <div class="code-box" role="region" aria-label="Node example, scrolls sideways" tabindex="0"><pre><code>for (const file of [
+  "text", "model", "render", "charts-shared",
+  "charts-xychart", "charts-pie", "charts-radar", "charts", "chartjs",
+]) {
+  require(`./src/${file}.js`);
+}
+
+const {
+  ChartDescribeCharts,
+  ChartDescribeChartJs,
+  ChartDescribeModel,
+  ChartDescribeRender,
+} = globalThis;</code></pre></div>
+
+        <h2 id="limits-heading">Limits</h2>
+        <p>
+          The Chart.js call refuses charts it cannot describe truthfully, such
+          as stacked charts and doughnuts. When the library has no module for a
+          type of Mermaid diagram, it writes no description and says so. Both
+          have known issues.
+          <a href="https://github.com/matthewdeeprose/chart-mermaid-describe/blob/main/docs/KNOWN-ISSUES.md">The known issues list on GitHub</a>
+          sets them out, with one list for Chart.js and one for Mermaid. If you
+          find another, <a href="https://github.com/matthewdeeprose/chart-mermaid-describe/issues">open an issue</a>.
+        </p>
+      </main>
+
+      <footer class="page-footer">
+        <div id="RSS"><a id="rssA" href="feed.rss">RSS</a></div>
+        <div id="SiteMap"><a href="siteMap.html">Site Map</a></div>
+        <div id="AccessibilityFoot">
+          <a href="Accessibility_Statement.html">Accessibility Statement</a>
+        </div>
+        <div id="YouTubeChannelFoot">
+          <a href="https://www.youtube.com/channel/UCKypjo59GE79UEjoLtzKEtQ"
+            >YouTube Channel</a
+          >
+        </div>
+        <div id="aboutCodePen">
+          <a href="https://codepen.io/matthewdeeprose/">CodePen</a>
+        </div>
+        <div id="aboutFoot">
+          <a href="https://www.linkedin.com/in/mattdeeprose/"
+            >&#169; Matthew Deeprose</a
+          >
+        </div>
+      </footer>
+    </div>
+
+    <!-- Menu toggle -->
+    <script>
+      function menuAction() {
+        let menuSwitch = document.getElementById("myTopnav");
+        if (menuSwitch.className === "topnav") {
+          menuSwitch.className += " responsive";
+        } else {
+          menuSwitch.className = "topnav";
+        }
+        let menuAriaAttrib = document
+          .getElementById("menu")
+          .getAttribute("aria-expanded");
+        if (menuAriaAttrib === "true") {
+          menuAriaAttrib = "false";
+        } else {
+          menuAriaAttrib = "true";
+        }
+        document
+          .getElementById("menu")
+          .setAttribute("aria-expanded", menuAriaAttrib);
+      }
+    </script>
+
+    <!-- Theme toggle. The button swaps light.css and dark.css and sets no class,
+         so the page also records the choice as data-theme on the html element.
+         chart-describe-showcase.css reads it, so the descriptions follow the
+         button as well as the computer's own setting. -->
+    <script>
+      let themePref = localStorage.getItem("theme");
+
+      function syncShowcaseTheme() {
+        const root = document.documentElement;
+        if (themePref == "Dark") {
+          root.setAttribute("data-theme", "dark");
+        } else if (themePref == "Light") {
+          root.setAttribute("data-theme", "light");
+        } else {
+          root.removeAttribute("data-theme");
+        }
+      }
+
+      function setLight() {
+        let theButton = document.getElementById("modeToggle");
+        const d = matchMedia("(prefers-color-scheme: dark)");
+        let dt;
+        if (d.matches) {
+          dt = "dark";
+        } else {
+          dt = "light";
+        }
+        if (dt == "dark" && themePref == "Dark") {
+          theButton.setAttribute("aria-pressed", "true");
+        } else if (dt == "light" && themePref == "Dark") {
+          theButton.setAttribute("aria-pressed", "true");
+        } else if (dt == "dark" && !themePref) {
+          theButton.setAttribute("aria-pressed", "true");
+        } else {
+          theButton.setAttribute("aria-pressed", "false");
+        }
+      }
+      setLight();
+
+      function toggle(btnID) {
+        let theButton = document.getElementById(btnID);
+        if (theButton.getAttribute("aria-pressed") == "true") {
+          theButton.setAttribute("aria-pressed", "false");
+          document.getElementById("lightCSS").href = "light.css";
+          document.getElementById("darkCSS").href = "light.css";
+          localStorage.setItem("theme", "Light");
+          themePref = "Light";
+          document.getElementById("lightDark").innerHTML =
+            "Light theme enabled, the button is now";
+          let toggleButton = document.getElementById("modeToggle");
+          toggleButton.removeAttribute("aria-pressed");
+          toggleButton.setAttribute("aria-pressed", "false");
+        } else {
+          theButton.setAttribute("aria-pressed", "true");
+          document.getElementById("lightCSS").href = "dark.css";
+          document.getElementById("darkCSS").href = "dark.css";
+          localStorage.setItem("theme", "Dark");
+          themePref = "Dark";
+          document.getElementById("lightDark").innerHTML =
+            "Dark theme enabled, the button is now";
+          let toggleButton = document.getElementById("modeToggle");
+          toggleButton.removeAttribute("aria-pressed");
+          toggleButton.setAttribute("aria-pressed", "true");
+        }
+        syncShowcaseTheme();
+      }
+
+      function applyThemePreference() {
+        if (themePref == "Dark") {
+          let theButton = document.getElementById("modeToggle");
+          document.getElementById("lightCSS").href = "dark.css";
+          document.getElementById("darkCSS").href = "dark.css";
+          theButton.setAttribute("aria-pressed", "true");
+        } else if (themePref == "Light") {
+          let theButton = document.getElementById("modeToggle");
+          document.getElementById("lightCSS").href = "light.css";
+          document.getElementById("darkCSS").href = "light.css";
+          theButton.setAttribute("aria-pressed", "false");
+        }
+        syncShowcaseTheme();
+      }
+      applyThemePreference();
+    </script>
+
+    <!-- The demos' libraries and the library itself, in the order demo.html uses -->
+    <script
+      src="https://cdn.jsdelivr.net/npm/chart.js@4.5.1/dist/chart.umd.js"
+      integrity="sha384-hfkuqrKeWFmnTMWN31VWyoe8xgdTADD11kgxmdpx2uyE6j5Az5uZq6u6AKYYmAOw"
+      crossorigin="anonymous"
+    ></script>
+    <script
+      src="https://cdn.jsdelivr.net/npm/mermaid@11.17.2/dist/mermaid.min.js"
+      integrity="sha384-EOXBFmc3gx5mb+vn0vPvvGqACToJD24hhacX5Yx+8NUUQrHIle/Qi5Bg9o3zKwW2"
+      crossorigin="anonymous"
+    ></script>
+    <script
+      src="https://cdn.jsdelivr.net/gh/matthewdeeprose/chart-mermaid-describe@4161c8ddfa11e95fb4fb9deca581f9f0afec44c8/src/mermaid/mermaid-accessibility-utils.js"
+      integrity="sha384-pHNG/DITJUirKCD6ZzNTut9YikliRzPaYMH878wXCFL1Spq+YIaZzJNWuosQ5rlK"
+      crossorigin="anonymous"
+    ></script>
+    <script
+      src="https://cdn.jsdelivr.net/gh/matthewdeeprose/chart-mermaid-describe@4161c8ddfa11e95fb4fb9deca581f9f0afec44c8/src/mermaid/mermaid-accessibility-export-utils.js"
+      integrity="sha384-xxyxqTdYy2RETr0yalCrfm3dVhkVfHCAizXg0ZYYBEq9JKik3/FzX91BkgJKOI2c"
+      crossorigin="anonymous"
+    ></script>
+    <script
+      src="https://cdn.jsdelivr.net/gh/matthewdeeprose/chart-mermaid-describe@4161c8ddfa11e95fb4fb9deca581f9f0afec44c8/src/mermaid/mermaid-diagram-detection.js"
+      integrity="sha384-A5dcBzngHUrrmL0JjSGjbIIviLr6+C4JFP9KPRNg3TRH3KGoeWgahp0/fp1vdLbu"
+      crossorigin="anonymous"
+    ></script>
+    <script
+      src="https://cdn.jsdelivr.net/gh/matthewdeeprose/chart-mermaid-describe@4161c8ddfa11e95fb4fb9deca581f9f0afec44c8/src/mermaid/mermaid-accessibility-common.js"
+      integrity="sha384-uU1J2WH5KaXxte+47GwAQo7D84FVN7hq9vphTslG47KP8zHDPGB2xEmwA0uS4d8E"
+      crossorigin="anonymous"
+    ></script>
+    <script
+      src="https://cdn.jsdelivr.net/gh/matthewdeeprose/chart-mermaid-describe@4161c8ddfa11e95fb4fb9deca581f9f0afec44c8/src/mermaid/mermaid-parse-adapter.js"
+      integrity="sha384-nu1B60gkFTeUjpbdoL3e83gZggvWiuFl6yMJTN57fydKGI7LY86iVjEsCNjWYCxf"
+      crossorigin="anonymous"
+    ></script>
+    <script
+      src="https://cdn.jsdelivr.net/gh/matthewdeeprose/chart-mermaid-describe@4161c8ddfa11e95fb4fb9deca581f9f0afec44c8/src/mermaid/mermaid-type-primers.js"
+      integrity="sha384-jEIyb6Iu045c0Qunp8+o4HwzKwKWBDkzrdFp5VkA0oVYXW83+VMcHMqChxWDuvYY"
+      crossorigin="anonymous"
+    ></script>
+    <script
+      src="https://cdn.jsdelivr.net/gh/matthewdeeprose/chart-mermaid-describe@4161c8ddfa11e95fb4fb9deca581f9f0afec44c8/src/mermaid/mermaid-accessibility-core.js"
+      integrity="sha384-YCOaEehGYz0W+VrQJ2xXcQAbtZo17ie4aIlMKx0OToFNHJMJJ7Zsey6VJyV0PE+8"
+      crossorigin="anonymous"
+    ></script>
+    <script
+      src="https://cdn.jsdelivr.net/gh/matthewdeeprose/chart-mermaid-describe@4161c8ddfa11e95fb4fb9deca581f9f0afec44c8/src/text.js"
+      integrity="sha384-EXxdJ09Nx6ivBfHUiEN33Ux691wtyvW1rRkr4tYxi6eMTDETIisl89DqIAOP8O6K"
+      crossorigin="anonymous"
+    ></script>
+    <script
+      src="https://cdn.jsdelivr.net/gh/matthewdeeprose/chart-mermaid-describe@4161c8ddfa11e95fb4fb9deca581f9f0afec44c8/src/model.js"
+      integrity="sha384-xptHfCNdg5FK62v72y/2H5YnERkPAEOPV/MfD7PkhVfZRP8oLwwA9MMA6VoaGx3W"
+      crossorigin="anonymous"
+    ></script>
+    <script
+      src="https://cdn.jsdelivr.net/gh/matthewdeeprose/chart-mermaid-describe@4161c8ddfa11e95fb4fb9deca581f9f0afec44c8/src/render.js"
+      integrity="sha384-b73N0CgA4Puljs7KDrwETGBfOToVp8cCXVcX7j5Gtoaqs7x1SKocrup1szxcpYRB"
+      crossorigin="anonymous"
+    ></script>
+    <script
+      src="https://cdn.jsdelivr.net/gh/matthewdeeprose/chart-mermaid-describe@4161c8ddfa11e95fb4fb9deca581f9f0afec44c8/src/charts-shared.js"
+      integrity="sha384-4nkdvYLMjCFaClWZmOCuawI8InxDz8c78tnmHGpOiceKL/336gLLMQ3F9wFSoilg"
+      crossorigin="anonymous"
+    ></script>
+    <script
+      src="https://cdn.jsdelivr.net/gh/matthewdeeprose/chart-mermaid-describe@4161c8ddfa11e95fb4fb9deca581f9f0afec44c8/src/charts-xychart.js"
+      integrity="sha384-MK7p2QYnG6idO3hyPwAh1C1R5RkuuB0f6hG9D80OkruKOQJiyMwFG8Z9Ewkb8MXR"
+      crossorigin="anonymous"
+    ></script>
+    <script
+      src="https://cdn.jsdelivr.net/gh/matthewdeeprose/chart-mermaid-describe@4161c8ddfa11e95fb4fb9deca581f9f0afec44c8/src/charts-pie.js"
+      integrity="sha384-mSrKLQYOJMW2lYTH4CdKGFf8bUOE8WyoSHPpAVM6SQdWA1OVAnNBzyp0iNJZx1OP"
+      crossorigin="anonymous"
+    ></script>
+    <script
+      src="https://cdn.jsdelivr.net/gh/matthewdeeprose/chart-mermaid-describe@4161c8ddfa11e95fb4fb9deca581f9f0afec44c8/src/charts-radar.js"
+      integrity="sha384-P62zEmZo58mmUzyTyo0iPBvVdaUNO3bfks+viYbi+AhV91qHmukDbVowLB8My6lr"
+      crossorigin="anonymous"
+    ></script>
+    <script
+      src="https://cdn.jsdelivr.net/gh/matthewdeeprose/chart-mermaid-describe@4161c8ddfa11e95fb4fb9deca581f9f0afec44c8/src/charts.js"
+      integrity="sha384-fYkM9gj3fhcWPUpBU6aRm8B1ovvjy2TnwPcdfCO85tFfE8VhnHL0JPun3iKKtepk"
+      crossorigin="anonymous"
+    ></script>
+    <script
+      src="https://cdn.jsdelivr.net/gh/matthewdeeprose/chart-mermaid-describe@4161c8ddfa11e95fb4fb9deca581f9f0afec44c8/src/chartjs.js"
+      integrity="sha384-RGUtuiYSDneK99E/dqc6j8Bo9LQPNqlM2bT4vOAJatE0F6bzoKTnHEl+LR3UV8vz"
+      crossorigin="anonymous"
+    ></script>
+    <script
+      src="https://cdn.jsdelivr.net/gh/matthewdeeprose/chart-mermaid-describe@4161c8ddfa11e95fb4fb9deca581f9f0afec44c8/src/mermaid/mermaid-accessibility-pie.js"
+      integrity="sha384-Cj0wvkO/Qb4XhW5kd4kWgfsRvrw9jYHM0DVXFSaX/FonnnJS4WgDoIPt3H9ueOdJ"
+      crossorigin="anonymous"
+    ></script>
+    <script
+      src="https://cdn.jsdelivr.net/gh/matthewdeeprose/chart-mermaid-describe@4161c8ddfa11e95fb4fb9deca581f9f0afec44c8/src/mermaid/mermaid-accessibility-flowchart.js"
+      integrity="sha384-CFbHrCllTGr1NfIsPdLRflRDLXyUz7xO6lzjR09dTf690s6gZyMz/VWSvvlpo4Vi"
+      crossorigin="anonymous"
+    ></script>
+    <script
+      src="https://cdn.jsdelivr.net/gh/matthewdeeprose/chart-mermaid-describe@4161c8ddfa11e95fb4fb9deca581f9f0afec44c8/src/mermaid/mermaid-accessibility-gantt.js"
+      integrity="sha384-K/g1ec1RG7YmgQSBJEH6c6irGmJSOfVaJnEuSMxVT3uidYe+VtVaGjGlFt1Ll1Vj"
+      crossorigin="anonymous"
+    ></script>
+    <script
+      src="https://cdn.jsdelivr.net/gh/matthewdeeprose/chart-mermaid-describe@4161c8ddfa11e95fb4fb9deca581f9f0afec44c8/src/mermaid/mermaid-accessibility-state.js"
+      integrity="sha384-atFGW5USLfc2Y2y12exq1HdkzZP1HfilZR8iCBgSECONBPNNX/YhXfitva+JKmQi"
+      crossorigin="anonymous"
+    ></script>
+    <script
+      src="https://cdn.jsdelivr.net/gh/matthewdeeprose/chart-mermaid-describe@4161c8ddfa11e95fb4fb9deca581f9f0afec44c8/src/mermaid/mermaid-accessibility-mindmap.js"
+      integrity="sha384-S7inDgyf0HJO1m7bI84PqNjoLR612smiKsCICNqlfpdazmhl3JBP1qlz7vl4bNIN"
+      crossorigin="anonymous"
+    ></script>
+    <script
+      src="https://cdn.jsdelivr.net/gh/matthewdeeprose/chart-mermaid-describe@4161c8ddfa11e95fb4fb9deca581f9f0afec44c8/src/mermaid/mermaid-accessibility-timeline.js"
+      integrity="sha384-7djGgnMevLEjf2v8YHQgT/eGuonIMFef4uYofF8e/8EBKLuPRkh7YimsFu5vcCWe"
+      crossorigin="anonymous"
+    ></script>
+    <script
+      src="https://cdn.jsdelivr.net/gh/matthewdeeprose/chart-mermaid-describe@4161c8ddfa11e95fb4fb9deca581f9f0afec44c8/src/mermaid/mermaid-accessibility-user-journey.js"
+      integrity="sha384-7UvJxTLYgio3jYoM81dHHhqI3ChIm6c9bnZYjddmtFZEzaXEburhlZKyNMJ/+lSN"
+      crossorigin="anonymous"
+    ></script>
+    <script
+      src="https://cdn.jsdelivr.net/gh/matthewdeeprose/chart-mermaid-describe@4161c8ddfa11e95fb4fb9deca581f9f0afec44c8/src/mermaid/mermaid-accessibility-sequence.js"
+      integrity="sha384-XkUxKivQ7FFrY7Z8+1pBQvhd12E7gCW/ZXlr0JPgZ3njGH6GfkT+djLCjyuWHz/6"
+      crossorigin="anonymous"
+    ></script>
+    <script
+      src="https://cdn.jsdelivr.net/gh/matthewdeeprose/chart-mermaid-describe@4161c8ddfa11e95fb4fb9deca581f9f0afec44c8/src/mermaid/mermaid-accessibility-block.js"
+      integrity="sha384-zmSXDCtWkwEJs6UAhDwlgwZemCtbzYD2dJKHJo3cwDJTELwP/swQrbDr9sOQnGEj"
+      crossorigin="anonymous"
+    ></script>
+    <script
+      src="https://cdn.jsdelivr.net/gh/matthewdeeprose/chart-mermaid-describe@4161c8ddfa11e95fb4fb9deca581f9f0afec44c8/src/mermaid/mermaid-accessibility-c4.js"
+      integrity="sha384-j4RDr8Z7rEJXA+6D0WoV+AuBEmlvJUJFaivJ74hGT3e7gnGKraM0JuC0wmfK2stO"
+      crossorigin="anonymous"
+    ></script>
+    <script
+      src="https://cdn.jsdelivr.net/gh/matthewdeeprose/chart-mermaid-describe@4161c8ddfa11e95fb4fb9deca581f9f0afec44c8/src/mermaid/mermaid-accessibility-kanban.js"
+      integrity="sha384-V4aUrrpSx/THlvyMsycYsI6Ql4w5fzI8Q+2aeAHix5vfmnf6T3/ftaat/k0JfYuD"
+      crossorigin="anonymous"
+    ></script>
+    <script
+      src="https://cdn.jsdelivr.net/gh/matthewdeeprose/chart-mermaid-describe@4161c8ddfa11e95fb4fb9deca581f9f0afec44c8/src/mermaid/mermaid-accessibility-radar.js"
+      integrity="sha384-Yl/no+2/u8UT3GhiiPT9n//f7Ut9kg3XP5ani4KNIzlB8Lv6IEUIHq+fNxRJ9/bA"
+      crossorigin="anonymous"
+    ></script>
+    <script
+      src="https://cdn.jsdelivr.net/gh/matthewdeeprose/chart-mermaid-describe@4161c8ddfa11e95fb4fb9deca581f9f0afec44c8/src/mermaid/mermaid-accessibility-info.js"
+      integrity="sha384-+tF42ZPoY2sYvmFhncFOY2bjKmp1iGT8SjVREDFugPsWRScLSdeBhCm6tLCLTsnL"
+      crossorigin="anonymous"
+    ></script>
+    <script
+      src="https://cdn.jsdelivr.net/gh/matthewdeeprose/chart-mermaid-describe@4161c8ddfa11e95fb4fb9deca581f9f0afec44c8/src/mermaid/mermaid-accessibility-requirement.js"
+      integrity="sha384-PeCDaHI/WeVSXzT9zO4itD3y1LeudfB3w8pdjWOtruQOhA9rCRpTqahGSOEhaki0"
+      crossorigin="anonymous"
+    ></script>
+    <script
+      src="https://cdn.jsdelivr.net/gh/matthewdeeprose/chart-mermaid-describe@4161c8ddfa11e95fb4fb9deca581f9f0afec44c8/src/mermaid/mermaid-accessibility-packet.js"
+      integrity="sha384-vkAG9128ML6RlS6BhaWD7BD92+qrpvFKPxUnrS6eU9n7ryfe3NvsxrZ1yQg+5yip"
+      crossorigin="anonymous"
+    ></script>
+    <script
+      src="https://cdn.jsdelivr.net/gh/matthewdeeprose/chart-mermaid-describe@4161c8ddfa11e95fb4fb9deca581f9f0afec44c8/src/mermaid/mermaid-accessibility-treemap.js"
+      integrity="sha384-SYLR+Fmq8YKZgXAVfe4CLp36474KzgY+OiAJviRHJZx/sfdAO3Z9j6x97pYzPCsQ"
+      crossorigin="anonymous"
+    ></script>
+    <script
+      src="https://cdn.jsdelivr.net/gh/matthewdeeprose/chart-mermaid-describe@4161c8ddfa11e95fb4fb9deca581f9f0afec44c8/src/mermaid/mermaid-accessibility-venn.js"
+      integrity="sha384-mBih0GCe6yEzdM59fCpu8CoZ/hzLUK2yD15zRD9dvkNMt/OoOE8plhvCz2nMZjcm"
+      crossorigin="anonymous"
+    ></script>
+    <script
+      src="https://cdn.jsdelivr.net/gh/matthewdeeprose/chart-mermaid-describe@4161c8ddfa11e95fb4fb9deca581f9f0afec44c8/src/mermaid/mermaid-accessibility-treeview.js"
+      integrity="sha384-Cvha/BXWnHew5eovCSgcSfyZSZOkCQIOEzPQhMSkAj72JBtpWa7/lZQzGWq0jqpg"
+      crossorigin="anonymous"
+    ></script>
+    <script
+      src="https://cdn.jsdelivr.net/gh/matthewdeeprose/chart-mermaid-describe@4161c8ddfa11e95fb4fb9deca581f9f0afec44c8/src/mermaid/mermaid-accessibility-ishikawa.js"
+      integrity="sha384-nxlG466WMHDqUnfv9mM2Jse2ffnKPsVTuFVwkrgdcN8GJX+d74gUm7qRQTi0EIbE"
+      crossorigin="anonymous"
+    ></script>
+    <script
+      src="https://cdn.jsdelivr.net/gh/matthewdeeprose/chart-mermaid-describe@4161c8ddfa11e95fb4fb9deca581f9f0afec44c8/src/mermaid/mermaid-accessibility-wardley.js"
+      integrity="sha384-5OVlnT69YiW3VX9HRl8pBDF10GiQNdy+eYjmBJf3qHQnvr9nHFSznpyh2udD36el"
+      crossorigin="anonymous"
+    ></script>
+    <script
+      src="https://cdn.jsdelivr.net/gh/matthewdeeprose/chart-mermaid-describe@4161c8ddfa11e95fb4fb9deca581f9f0afec44c8/src/mermaid/mermaid-accessibility-cynefin.js"
+      integrity="sha384-IP0oFqqoWpm984ygHhXjnIysOiobBwsTX9YoYRrx23qT6eTSId4gouGJSgwbNLMx"
+      crossorigin="anonymous"
+    ></script>
+    <script
+      src="https://cdn.jsdelivr.net/gh/matthewdeeprose/chart-mermaid-describe@4161c8ddfa11e95fb4fb9deca581f9f0afec44c8/src/mermaid/mermaid-accessibility-architecture.js"
+      integrity="sha384-As+ZraO9LhG4kp5B5GBNagoGtwbGOrGJaiVN5Y5iZF7u3LXgAG9H2b6nbO8V6eUp"
+      crossorigin="anonymous"
+    ></script>
+    <script
+      src="https://cdn.jsdelivr.net/gh/matthewdeeprose/chart-mermaid-describe@4161c8ddfa11e95fb4fb9deca581f9f0afec44c8/src/mermaid/mermaid-accessibility-quadrant.js"
+      integrity="sha384-tSnkOiZ2P+DQePUfgl9QW2ESVHgG+fczNWuU/+rm8RAqbPr0LpNQozNvCLZTBYvd"
+      crossorigin="anonymous"
+    ></script>
+    <script
+      src="https://cdn.jsdelivr.net/gh/matthewdeeprose/chart-mermaid-describe@4161c8ddfa11e95fb4fb9deca581f9f0afec44c8/src/mermaid/mermaid-accessibility-er.js"
+      integrity="sha384-lGXdwnTEg2I+Q06RdNmzuTAXsp8gZ1H8NDAqAXRSSuiDnPR/TE5zE127cRk21RIE"
+      crossorigin="anonymous"
+    ></script>
+    <script
+      src="https://cdn.jsdelivr.net/gh/matthewdeeprose/chart-mermaid-describe@4161c8ddfa11e95fb4fb9deca581f9f0afec44c8/src/mermaid/mermaid-accessibility-class.js"
+      integrity="sha384-iHFzjlwSvsfPN4dQM2oDxbOjSuzzsAhpvyMiOHdHM5+fVGReU/Ez7AXK6cKW2N56"
+      crossorigin="anonymous"
+    ></script>
+    <script
+      src="https://cdn.jsdelivr.net/gh/matthewdeeprose/chart-mermaid-describe@4161c8ddfa11e95fb4fb9deca581f9f0afec44c8/src/mermaid/mermaid-accessibility-git.js"
+      integrity="sha384-wkLBbwYk9lU1aubc3z2mBmDNEwADPLPckiZIbeUmk32uAMGlfUswaJPKv0Tm9R0N"
+      crossorigin="anonymous"
+    ></script>
+    <script
+      src="https://cdn.jsdelivr.net/gh/matthewdeeprose/chart-mermaid-describe@4161c8ddfa11e95fb4fb9deca581f9f0afec44c8/src/mermaid/mermaid-accessibility-sankey.js"
+      integrity="sha384-ySMNJTNoHiV1Rlaf3smv4naRLAZjj6lkF5vMFawfgdqRX03E7AGp0KKw6iOVaKOV"
+      crossorigin="anonymous"
+    ></script>
+    <script
+      src="https://cdn.jsdelivr.net/gh/matthewdeeprose/chart-mermaid-describe@4161c8ddfa11e95fb4fb9deca581f9f0afec44c8/src/mermaid/mermaid-accessibility-xychart.js"
+      integrity="sha384-ZeDvDgQ5uvAgnLKsGDBZPKtBNJF+DRKYmAJu/HWY7w3Oq02x40rcUKaLWSEPWlZy"
+      crossorigin="anonymous"
+    ></script>
+    <script
+      src="https://cdn.jsdelivr.net/gh/matthewdeeprose/chart-mermaid-describe@4161c8ddfa11e95fb4fb9deca581f9f0afec44c8/examples/demo.js"
+      integrity="sha384-gzF8ALTadeFdR+BEprKrAQPkbI1+AnAHs/XwbL7qSSDxo9GfWm645f8Cd+hjv69g"
+      crossorigin="anonymous"
+    ></script>
+  </body>
+</html>

@@ -1467,16 +1467,19 @@
   }
 
   // ==========================================================================
-  // M-10cg: a long division's fraction stack becomes underlined rows
+  // M-10cg / EX-23: a long division's fraction stack is set in columns
   // ==========================================================================
   // MathPix writes the ruled lines of a long division as a stack of fractions
   // whose bar stands for the rule, so a screen reader says "fraction" for each
   // row. After the correction, code (not the model) rewrites exactly those
   // rows. The rule is M-10cf's: inside `aligned`, outside a code fence, a row
   // holding `\div` with an `=` after it, then directly under it two or more
-  // rows that each START with \frac{N}{D} where N starts minus-bracket. Each
-  // such row becomes `\underline{N} \\` and then `D`; every other byte is
-  // copied through. A block with a fused row is refused whole.
+  // rows that each START with \frac{N}{D} where N starts minus-bracket.
+  // EX-23 (EX-22 rule 1, agreed 2 December 2026: "the powers of X lined up"):
+  // each accepted stack is written as a separate array after the statement's
+  // `aligned` closes, one column per power of x; each subtracted row is
+  // `-( & ... & )` with `\hline` after it. A block is refused whole, and left
+  // as written, when a row is fused or the columns cannot be worked out.
 
   const LONGDIV_STATEMENT = /(\\div\b|÷)[^=]*=/;
   const LONGDIV_BEGIN = /\\begin\{aligned\}/g;
@@ -1488,7 +1491,7 @@
   const LONGDIV_LONE_REST = /^\s*(\\\\)?\s*(%%.*)?$/;
   const LONGDIV_MIN_ROWS = 2;
   const LONGDIV_REWRITTEN_NOTE =
-    "Long division: each fraction bar that stood for a ruled line is now an underline. Check the rows against the page.";
+    "Long division: the rows are now set in columns, one per power of x. Check them against the page.";
   const LONGDIV_REFUSED_NOTE =
     "Long division: the rows could not be rewritten safely and still read as fractions. Check them against the page.";
 
@@ -1586,20 +1589,280 @@
         k++;
       }
       if (rows.length >= LONGDIV_MIN_ROWS) {
-        stacks.push({ divLine: i, rows, fused });
+        // EX-23: the `aligned` this statement sits in (one level only).
+        let beginLine = -1;
+        let endLine = -1;
+        if (depthAfter[i] === 1) {
+          for (let j = i; j >= 0; j--) {
+            if (!inFence[j] && LONGDIV_BEGIN.test(lines[j].body)) {
+              LONGDIV_BEGIN.lastIndex = 0;
+              if (depthAfter[j] === 1 && (j === 0 || depthAfter[j - 1] === 0)) {
+                beginLine = j;
+              }
+              break;
+            }
+            LONGDIV_BEGIN.lastIndex = 0;
+          }
+          for (let k = rows[rows.length - 1] + 1; k < lines.length; k++) {
+            if (depthAfter[k] === 0) {
+              endLine = k;
+              break;
+            }
+          }
+        }
+        stacks.push({ divLine: i, rows, fused, beginLine, endLine });
       }
     }
     return stacks;
   }
 
   /**
-   * Rewrite each long division's fraction stack as underlined rows. Pure.
-   * A block holding a fused row is refused whole and left as written.
+   * NS-4c: is this line only a block delimiter (names no place a person can
+   * recognise)? With \end{..}, \begin{..}, $$, \[, \], \(, \), \\, braces and
+   * spaces removed, nothing is left. A blank line counts as only a delimiter.
+   *
+   * @param {string} line
+   * @returns {boolean}
+   */
+  function isDelimiterOnlyLine(line) {
+    return (
+      String(line)
+        // \begin{array}{ll}: the column spec is part of the delimiter.
+        .replace(/\\begin\{[^}]*\}(\{[^}]*\})?/g, "")
+        .replace(/\\end\{[^}]*\}/g, "")
+        .replace(/\$\$|\\\[|\\\]|\\\(|\\\)|\\\\/g, "")
+        .replace(/[{}$\s]/g, "") === ""
+    );
+  }
+
+  /**
+   * NS-4c: the line to quote for a note whose context is lines[index]. A line
+   * with words is returned unchanged. A line that is only a block end quotes
+   * the block's first maths line, else the nearest line of prose above the
+   * block, else the line itself. Pure. Own-line notes ("%% AI:") are skipped
+   * and a note at the end of a line is cut off the line it returns.
+   *
+   * @param {string[]} lines the raw lines, notes still in place
+   * @param {number} index the index of the note's context line
+   * @returns {string}
+   */
+  function betterQuoteLine(lines, index) {
+    const own = lines[index];
+    if (typeof own !== "string" || !isDelimiterOnlyLine(own)) return own;
+
+    const ownNote = /^\s*%%\s*AI:/;
+    const noteTail = /\s*(?<!\\)%%\s*AI:.*$/;
+    const usable = (line) =>
+      !ownNote.test(line) && !isDelimiterOnlyLine(line.replace(noteTail, ""));
+    const clean = (line) => line.replace(noteTail, "");
+
+    // Walk up to the line that opens this block.
+    const openers = /\\begin\{[^}]*\}|\$\$|\\\[|\\\(/;
+    let start = -1;
+    for (let j = index - 1; j >= 0; j--) {
+      if (!ownNote.test(lines[j]) && openers.test(lines[j])) {
+        start = j;
+        break;
+      }
+    }
+
+    if (start >= 0) {
+      // The first maths line inside the block.
+      for (let j = start; j < index; j++) {
+        if (usable(lines[j])) return clean(lines[j]);
+      }
+      // The prose above the block.
+      for (let j = start - 1; j >= 0; j--) {
+        if (usable(lines[j])) return clean(lines[j]);
+      }
+    }
+    return own;
+  }
+
+  /** Why a long division is left as written (EX-23). */
+  const LONGDIV_REFUSAL = Object.freeze({
+    FUSED_ROW: "a row holds more than a fraction",
+    POWER_UNREADABLE: "a term's power of the variable cannot be read",
+    NOT_SINGLE_VARIABLE: "the variable is not one single letter throughout",
+    COLUMN_COLLISION: "two terms of one row fall in one column",
+    TOO_WIDE: "the rows need more columns than the dividend has powers",
+    STRUCTURE: "the statement is not in a plain aligned block",
+  });
+  const LONGDIV_BLOCK_DELIMITERS = Object.freeze({
+    "$$": "$$",
+    "\\[": "\\]",
+  });
+  const LONGDIV_TERM_SPLIT_OPEN = "({[";
+  const LONGDIV_TERM_SPLIT_CLOSE = ")}]";
+
+  /**
+   * The terms of a sum, split at each sign outside brackets and braces. A
+   * term keeps its own sign and its own spacing, trimmed. Empty on no terms.
+   */
+  function longDivSplitTerms(expr) {
+    const terms = [];
+    let depth = 0;
+    let start = 0;
+    const s = String(expr).trim();
+    for (let i = 0; i < s.length; i++) {
+      const c = s[i];
+      if (c === "\\") {
+        i++;
+        continue;
+      }
+      if (LONGDIV_TERM_SPLIT_OPEN.includes(c)) depth++;
+      else if (LONGDIV_TERM_SPLIT_CLOSE.includes(c)) depth--;
+      else if ((c === "+" || c === "-") && depth === 0 && i > start) {
+        terms.push(s.slice(start, i).trim());
+        start = i;
+      }
+    }
+    const last = s.slice(start).trim();
+    if (last) terms.push(last);
+    return terms;
+  }
+
+  /** The letters a term uses outside \commands and \text blocks. */
+  function longDivLetters(term) {
+    return new Set(
+      term
+        .replace(/\\text\s*\{[^}]*\}/g, "")
+        .replace(/\\[A-Za-z]+/g, "")
+        .match(/[A-Za-z]/g) || [],
+    );
+  }
+
+  const LONGDIV_TERM_VARIABLE =
+    /^[+-]?\s*(?:\d+(?:\.\d+)?)?\s*([A-Za-z])(?:\s*\^\s*(?:\{\s*(\d+)\s*\}|(\d)))?$/;
+  const LONGDIV_TERM_CONSTANT = /^[+-]?\s*\d+(?:\.\d+)?$/;
+
+  /** A term's power and letter: { power, letter } or { reason }. */
+  function longDivReadTerm(term) {
+    const m = term.match(LONGDIV_TERM_VARIABLE);
+    if (m) {
+      return {
+        power: m[2] !== undefined ? Number(m[2]) : m[3] !== undefined ? Number(m[3]) : 1,
+        letter: m[1],
+      };
+    }
+    if (LONGDIV_TERM_CONSTANT.test(term)) return { power: 0, letter: null };
+    return {
+      reason:
+        longDivLetters(term).size > 1
+          ? LONGDIV_REFUSAL.NOT_SINGLE_VARIABLE
+          : LONGDIV_REFUSAL.POWER_UNREADABLE,
+    };
+  }
+
+  /** The inside of a row's numerator, `-(...)` or `-\left(...\right)`, or null. */
+  function longDivBracketBody(num) {
+    const open = num.match(/^\s*-\s*(?:\\left\s*)?\(/);
+    const close = num.match(/(?:\\right\s*\)|\))\s*$/);
+    if (!open || !close) return null;
+    return num.slice(open[0].length, close.index);
+  }
+
+  /** The highest power of `letter` in a statement's dividend, or -1. */
+  function longDivDividendDegree(statement, letter) {
+    const row = statement.replace(/%%.*$/, "");
+    const cut = row.search(/\\div\b|÷/);
+    if (cut < 0) return -1;
+    const dividend = row.slice(0, cut).replace(/\\text\s*\{[^}]*\}/g, "");
+    const re = new RegExp(
+      "(?<![A-Za-z\\\\])" + letter + "(?![A-Za-z])(?:\\s*\\^\\s*(?:\\{\\s*(\\d+)\\s*\\}|(\\d)))?",
+      "g",
+    );
+    let top = -1;
+    let m;
+    while ((m = re.exec(dividend))) {
+      const p = m[1] !== undefined ? Number(m[1]) : m[2] !== undefined ? Number(m[2]) : 1;
+      if (p > top) top = p;
+    }
+    return top;
+  }
+
+  /**
+   * Work the columns out for one accepted stack: { rows } where each row is
+   * { cells, rest, subtracted } (cells run from the highest power down), or
+   * { reason }. Pure.
+   */
+  function longDivBuildColumns(lines, stack) {
+    const parsed = stack.rows.map((idx) => longDivParseFracStart(lines[idx].body));
+    const expressions = [];
+    parsed.forEach((r) => {
+      const inner = longDivBracketBody(r.num);
+      if (inner === null) expressions.push(null, null);
+      else expressions.push(inner, r.den);
+    });
+    if (expressions.includes(null)) return { reason: LONGDIV_REFUSAL.POWER_UNREADABLE };
+
+    const termSets = expressions.map(longDivSplitTerms);
+    if (termSets.some((t) => t.length === 0)) return { reason: LONGDIV_REFUSAL.POWER_UNREADABLE };
+
+    // One single letter throughout; a row with no letter at all is fine.
+    const letters = new Set();
+    for (const terms of termSets) {
+      for (const term of terms) {
+        const read = longDivReadTerm(term);
+        if (read.reason === LONGDIV_REFUSAL.NOT_SINGLE_VARIABLE) return { reason: read.reason };
+        if (read.letter) letters.add(read.letter);
+      }
+    }
+    if (letters.size !== 1) {
+      // No letter means no power can be told from a constant.
+      return { reason: LONGDIV_REFUSAL.NOT_SINGLE_VARIABLE };
+    }
+    const letter = [...letters][0];
+
+    const degree = longDivDividendDegree(lines[stack.divLine].body, letter);
+    if (degree < 0) return { reason: LONGDIV_REFUSAL.POWER_UNREADABLE };
+    const width = degree + 1;
+
+    const out = [];
+    for (let e = 0; e < termSets.length; e++) {
+      const cells = new Array(width).fill("");
+      for (const term of termSets[e]) {
+        const read = longDivReadTerm(term);
+        if (read.reason) return { reason: read.reason };
+        if (read.power > degree) return { reason: LONGDIV_REFUSAL.TOO_WIDE };
+        const col = degree - read.power;
+        if (cells[col] !== "") return { reason: LONGDIV_REFUSAL.COLUMN_COLLISION };
+        cells[col] = term;
+      }
+      const r = parsed[Math.floor(e / 2)];
+      out.push({ cells, subtracted: e % 2 === 0, rest: e % 2 === 1 ? r.rest : "" });
+    }
+    return { rows: out, width };
+  }
+
+  /** The array lines for one stack, as bodies (no line endings). */
+  function longDivArrayBodies(columns) {
+    const bodies = [];
+    const lastIndex = columns.rows.length - 1;
+    columns.rows.forEach((row, i) => {
+      if (row.subtracted) {
+        bodies.push(["-(", ...row.cells, ")"].join(" & ") + " \\\\ \\hline");
+        return;
+      }
+      let rest = row.rest;
+      const hasBreak = /\\\\/.test(rest);
+      if (i === lastIndex) rest = rest.replace(/\s*\\\\/, "");
+      else if (!hasBreak) rest = " \\\\" + (rest.trim() ? " " + rest.trim() : "");
+      bodies.push(["", ...row.cells, ""].join(" & ") + rest);
+    });
+    return bodies;
+  }
+
+  /**
+   * Rewrite each long division's fraction stack as columns, one per power of
+   * the variable (EX-23). Pure. A block holding a fused row, or whose columns
+   * cannot be worked out, is refused whole and left as written.
    *
    * @param {string} text
    * @returns {{ text: string, rewritten: number[], refused: number[],
    *   rewrittenAt: Array<{ inputLine: number, outputLine: number, row: string }>,
-   *   refusedAt: Array<{ inputLine: number, outputLine: number, row: string }> }}
+   *   refusedAt: Array<{ inputLine: number, outputLine: number, row: string,
+   *   reason: string }> }}
    *   `rewritten` and `refused` hold each division's first line (1-based, in
    *   the input); `...At` also gives the line in the returned text.
    */
@@ -1619,41 +1882,84 @@
     if (stacks.length === 0) return unchanged;
 
     const eolDefault = (text.match(/\r\n|\n|\r/) || ["\n"])[0];
-    const replace = new Map();
-    const divisionRows = new Map(); // division line index -> "rewritten" | "refused"
+    // Each accepted stack replaces the lines from its first row to its
+    // `aligned`'s end: the statement's block closes, the columns follow, and
+    // any rows left after the stack open a second block.
+    const replaceFrom = new Map(); // first row index -> { to, lines }
+    const divisionRows = new Map(); // division line index -> { kind, reason }
     for (const stack of stacks) {
       if (stack.fused) {
-        divisionRows.set(stack.divLine, "refused");
+        divisionRows.set(stack.divLine, { kind: "refused", reason: LONGDIV_REFUSAL.FUSED_ROW });
         continue;
       }
-      divisionRows.set(stack.divLine, "rewritten");
-      for (const idx of stack.rows) {
-        const r = longDivParseFracStart(lines[idx].body);
-        const eol = lines[idx].eol || eolDefault;
-        replace.set(idx, [
-          { body: r.prefix + "\\underline{" + r.num + "} \\\\", eol },
-          { body: r.prefix + r.den + r.rest, eol: lines[idx].eol },
-        ]);
+      const refuse = (reason) =>
+        divisionRows.set(stack.divLine, { kind: "refused", reason });
+
+      const beginBody = stack.beginLine >= 0 ? lines[stack.beginLine].body : "";
+      const open = beginBody.replace(/\\begin\{aligned\}\s*$/, "").trim();
+      const close = LONGDIV_BLOCK_DELIMITERS[open];
+      const endBody = stack.endLine >= 0 ? lines[stack.endLine].body : "";
+      const endMatch = endBody.match(/^\s*\\end\{aligned\}\s*(\$\$|\\\])?\s*$/);
+      if (
+        close === undefined ||
+        !/\\begin\{aligned\}\s*$/.test(beginBody) ||
+        !endMatch ||
+        (endMatch[1] || "") !== close
+      ) {
+        refuse(LONGDIV_REFUSAL.STRUCTURE);
+        continue;
       }
+
+      const columns = longDivBuildColumns(lines, stack);
+      if (columns.reason) {
+        refuse(columns.reason);
+        continue;
+      }
+
+      const eol = lines[stack.rows[0]].eol || lines[stack.divLine].eol || eolDefault;
+      const spec = "r".repeat(columns.width + 2);
+      const block = [
+        "\\end{aligned}" + close,
+        open + "\\begin{array}{" + spec + "}",
+        ...longDivArrayBodies(columns),
+        "\\end{array}" + close,
+      ].map((body) => ({ body, eol }));
+      const remaining = lines
+        .slice(stack.rows[stack.rows.length - 1] + 1, stack.endLine)
+        .filter((l) => l.body.trim() !== "");
+      if (remaining.length > 0) {
+        block.push({ body: open + "\\begin{aligned}", eol });
+        remaining.forEach((l) => block.push({ body: l.body, eol: l.eol || eol }));
+        block.push(lines[stack.endLine]);
+      } else {
+        // The original `aligned` end is gone, so the array's end takes its ending.
+        block[block.length - 1].eol = lines[stack.endLine].eol;
+      }
+      divisionRows.set(stack.divLine, { kind: "rewritten" });
+      replaceFrom.set(stack.rows[0], { to: stack.endLine, lines: block });
     }
 
     const out = [];
     const result = { ...unchanged, rewritten: [], refused: [], rewrittenAt: [], refusedAt: [] };
-    lines.forEach((l, i) => {
-      const kind = divisionRows.get(i);
-      if (kind) {
-        result[kind].push(i + 1);
-        result[kind + "At"].push({
-          inputLine: i + 1,
-          outputLine: out.length + 1,
-          row: l.body,
-        });
+    for (let i = 0; i < lines.length; i++) {
+      const l = lines[i];
+      const division = divisionRows.get(i);
+      if (division) {
+        result[division.kind].push(i + 1);
+        const at = { inputLine: i + 1, outputLine: out.length + 1, row: l.body };
+        if (division.kind === "refused") at.reason = division.reason;
+        result[division.kind + "At"].push(at);
       }
-      if (replace.has(i)) replace.get(i).forEach((x) => out.push(x));
-      else out.push(l);
-    });
+      const swap = replaceFrom.get(i);
+      if (swap) {
+        swap.lines.forEach((x) => out.push(x));
+        i = swap.to;
+        continue;
+      }
+      out.push(l);
+    }
     result.text =
-      replace.size === 0 ? text : out.map((l) => l.body + l.eol).join("");
+      replaceFrom.size === 0 ? text : out.map((l) => l.body + l.eol).join("");
     return result;
   }
 
@@ -5523,6 +5829,8 @@ Native is recommended for mathematics documents. Mistral OCR suits scanned docum
             lineNumber: i + 1,
             comment: match[1].trim(),
             contextLine: i > 0 ? lines[i - 1] : "(start of document)",
+            // NS-4c: what the notes store quotes (contextLine is unchanged).
+            quoteLine: i > 0 ? betterQuoteLine(lines, i - 1) : undefined,
           });
           // Do not include this line in the cleaned output
           continue;
@@ -5553,6 +5861,11 @@ Native is recommended for mathematics documents. Mistral OCR suits scanned docum
                 ? lines[i - 1]
                 : "(start of document)"
               : kept,
+            quoteLine: ownLine
+              ? i > 0
+                ? betterQuoteLine(lines, i - 1)
+                : undefined
+              : betterQuoteLine([...lines.slice(0, i), kept], i),
           });
         }
         if (!ownLine) {
@@ -5611,6 +5924,19 @@ Native is recommended for mathematics documents. Mistral OCR suits scanned docum
      * text. Never throws: a staging failure leaves no staged run, and the
      * correction goes on exactly as before.
      */
+    /**
+     * NS-4c: the quote the store keeps for an entry. quoteLine is used only
+     * when it is found in the final text, so a note is never born stale;
+     * otherwise the entry's contextLine, as before.
+     */
+    quoteForStore(entry) {
+      const candidate =
+        typeof entry.quoteLine === "string" ? entry.quoteLine.trim() : "";
+      const text = this.enhancedMMD || "";
+      if (candidate && text.includes(candidate)) return entry.quoteLine;
+      return entry.contextLine;
+    }
+
     stageNotesForStore() {
       this._stagedNotes = null;
       try {
@@ -5618,7 +5944,7 @@ Native is recommended for mathematics documents. Mistral OCR suits scanned docum
         if (!store || typeof store.newRunId !== "function") return;
         const entries = (this.uncertaintyMetadata || []).map((entry) => ({
           kind: MathPixAIEnhancer.noteKindOf(entry.comment),
-          quote: entry.contextLine,
+          quote: this.quoteForStore(entry),
           line: entry.lineNumber,
           words: entry.comment,
         }));
@@ -9812,6 +10138,8 @@ Native is recommended for mathematics documents. Mistral OCR suits scanned docum
   MathPixAIEnhancer.ADDED_MARK_MESSAGE = ADDED_MARK_MESSAGE;
   MathPixAIEnhancer.restoreDescriptionBodies = restoreDescriptionBodies;
   MathPixAIEnhancer.rewriteLongDivisionStacks = rewriteLongDivisionStacks;
+  MathPixAIEnhancer.LONGDIV_REFUSAL = LONGDIV_REFUSAL;
+  MathPixAIEnhancer.betterQuoteLine = betterQuoteLine;
   MathPixAIEnhancer.composeDescriptionsLostLine = composeDescriptionsLostLine;
 
   /** The stop reasons that mean truncation, so a guard row can pin them. */

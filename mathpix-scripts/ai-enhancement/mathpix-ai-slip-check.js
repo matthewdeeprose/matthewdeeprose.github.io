@@ -285,19 +285,287 @@
     return result;
   }
 
-  /** "Possible slip: <what>. Check with the author." with one full stop between. */
-  function wordsFor(item) {
-    const what = oneLine(item.what).replace(/[.\s]+$/, "");
-    return `${WORDS_PREFIX} ${what}. ${WORDS_SUFFIX}`;
+  // ============================================================================
+  // WHERE A SLIP IS (pure; EX-25, EX-22 rule 9)
+  // ============================================================================
+
+  /**
+   * The forms a question or part marker takes on a line, tried in order; the first that matches names the line.
+   * Copied from EX-24's lib.mjs (six forms). The seventh, a part written on its question's own line
+   * (`\item[(14)] (a) ...`), is read by locate() from the text after an "item-question" marker.
+   */
+  const MARKER_FORM = Object.freeze({
+    itemQuestion: "item-question",
+    itemPart: "item-part",
+    lineStartQuestionPart: "linestart-question-part",
+    lineStartQuestion: "linestart-question",
+    lineStartPart: "linestart-part",
+    textPartInRow: "text-part-in-row",
+  });
+  const MARKER_QUESTION = "\\d{1,2}";
+  const MARKER_PART = "[a-h]|i{1,3}|iv|v";
+  const MARKER_FORMS = Object.freeze([
+    { id: MARKER_FORM.itemQuestion, re: new RegExp(`^\\s*\\\\item\\[\\(\\s*(${MARKER_QUESTION})\\s*\\)\\]`), kind: "question" },
+    { id: MARKER_FORM.itemPart, re: new RegExp(`^\\s*\\\\item\\[\\(\\s*(${MARKER_PART})\\s*\\)\\]`), kind: "part" },
+    { id: MARKER_FORM.lineStartQuestionPart, re: new RegExp(`^\\s*\\(\\s*(${MARKER_QUESTION})\\s*\\)\\s*\\(\\s*(${MARKER_PART})\\s*\\)`), kind: "both" },
+    { id: MARKER_FORM.lineStartQuestion, re: new RegExp(`^\\s*\\(\\s*(${MARKER_QUESTION})\\s*\\)`), kind: "question" },
+    { id: MARKER_FORM.lineStartPart, re: new RegExp(`^\\s*\\(\\s*(${MARKER_PART})\\s*\\)`), kind: "part" },
+    { id: MARKER_FORM.textPartInRow, re: new RegExp(`\\\\text\\s*\\{\\s*\\(\\s*(${MARKER_PART})\\s*\\)\\s*\\}`), kind: "part" },
+  ]);
+  const INLINE_PART_RE = new RegExp(`^\\s*\\(\\s*(${MARKER_PART})\\s*\\)`);
+
+  /** The most words quoted from the sheet: the opening of a question or the nearest words, and the paper's title. */
+  const OPENING_WORDS_MAX = 10;
+  const PAPER_WORDS_MAX = 12;
+  /** A line is "worded" for the nearest-words fallback when it holds at least this many ordinary words outside maths. */
+  const NEAR_WORDS_MIN = 3;
+  /** Ordinary words that must be left, after the cut before the first LaTeX (EX-25d), for a quoted opening or paper title. */
+  const OPENING_WORDS_MIN = 1;
+  const PAPER_WORDS_MIN = 1;
+  /** An ordinary word: two or more letters (a lone letter is a variable). */
+  const ORDINARY_WORD_RE = /[A-Za-z]{2,}/g;
+  /** Wrappers whose braces are dropped and whose words are kept. */
+  const WRAPPER_RE = /\\(?:text|textbf|textit|mathrm|emph|section\*?|subsection\*?|subsubsection\*?)\s*\{([^{}]*)\}/g;
+
+  /**
+   * Lines the tool wrote into the text it sent, never printed on the author's page (EX-25c). A slip note quotes words
+   * so the author can find the place on the PDF, so these are never a source for opensWith, nearWords or paper.
+   *   figure: every line from `\begin{figure}` to `\end{figure}`, which holds the next four kinds
+   *   caption, captionSetup, picture: a `\caption{...}`, `\captionsetup{...}` or `\includegraphics[alt={...}]` line
+   *   aiComment: a `%%` comment line (the tool's "%% AI: uncertain ..." notes)
+   *   longDescriptions: from a `## Long descriptions` heading to the end of the text
+   */
+  const TOOL_WRITTEN = Object.freeze({
+    figure: "figure",
+    caption: "caption",
+    captionSetup: "captionsetup",
+    picture: "includegraphics",
+    aiComment: "ai-comment",
+    longDescriptions: "long-descriptions",
+  });
+  const TOOL_LINE_FORMS = Object.freeze([
+    { kind: TOOL_WRITTEN.caption, re: /^\s*\\caption\s*\{/ },
+    { kind: TOOL_WRITTEN.captionSetup, re: /^\s*\\captionsetup\b/ },
+    { kind: TOOL_WRITTEN.picture, re: /\\includegraphics\b/ },
+    { kind: TOOL_WRITTEN.aiComment, re: /^\s*%%/ },
+  ]);
+  const FIGURE_BEGIN_RE = /^\s*\\begin\{figure\*?\}/;
+  const FIGURE_END_RE = /^\s*\\end\{figure\*?\}/;
+  const LONG_DESCRIPTIONS_RE = /^\s*#{1,6}\s+Long descriptions\s*$/;
+
+  /** For each line, the TOOL_WRITTEN kind it is, or null when it is the author's own. */
+  function toolWrittenKinds(lines) {
+    let inFigure = false;
+    let inLong = false;
+    return lines.map((raw) => {
+      if (LONG_DESCRIPTIONS_RE.test(raw)) inLong = true;
+      if (FIGURE_BEGIN_RE.test(raw)) inFigure = true;
+      let kind = null;
+      if (inLong) kind = TOOL_WRITTEN.longDescriptions;
+      else if (inFigure) kind = TOOL_WRITTEN.figure;
+      else {
+        const form = TOOL_LINE_FORMS.find((f) => f.re.test(raw));
+        if (form) kind = form.kind;
+      }
+      if (FIGURE_END_RE.test(raw)) inFigure = false;
+      return kind;
+    });
   }
 
-  /** The kept items as entries for the notes store (the shape stageNotesForStore builds). */
-  function toEntries(kept) {
+  /** The text of a line with maths removed, and whether a display block is still open at its end. */
+  function proseOf(line, display) {
+    let open = display;
+    const prose = [];
+    line.split("$$").forEach((segment, index) => {
+      if (index > 0) open = !open;
+      if (!open) prose.push(segment.replace(/\$[^$]*\$/g, " "));
+    });
+    return { prose: prose.join(" ").replace(WRAPPER_RE, "$1"), display: open };
+  }
+
+  function ordinaryWordCount(prose) {
+    return (prose.replace(/\\[A-Za-z]+\*?/g, " ").match(ORDINARY_WORD_RE) || []).length;
+  }
+
+  /** Quote marks (straight or curly, single or double) and stray punctuation a quoted piece must not start or end with (EX-25b). */
+  const QUOTED_EDGE_START_RE = /^(?:[\s"'`‘’“”,;:.!?]|[-–—*•&](?=\s))+/;
+  const QUOTED_EDGE_END_RE = /[\s"'`‘’“”,;:]+$/;
+
+  /** A piece of the sheet's words without a quote mark or stray punctuation at its start or end; any inside stay. */
+  function cleanEdges(words) {
+    return String(words).replace(QUOTED_EDGE_START_RE, "").replace(QUOTED_EDGE_END_RE, "");
+  }
+
+  /**
+   * The first piece of LaTeX in a line (EX-25d): a backslash followed by a letter, `{`, `}`, `\` or `[`, or a `^`, `_`,
+   * `{` or `}`. The PDF prints none of these as typed, so a person cannot search for words past one.
+   */
+  const LATEX_TOKEN_RE = /\\[A-Za-z{}\\[]|[\^_{}]/;
+
+  /**
+   * At most `max` words of a line, with `$` signs and text wrappers removed and straight double quotes made single.
+   * Quote marks and stray punctuation are dropped from its start and end (EX-25b); any inside the words stay.
+   * EX-25d: the words end just before the first piece of LaTeX (LATEX_TOKEN_RE), and when what is left holds fewer than
+   * `minWords` ordinary words the line gives no words at all (""), so the caller's scan carries on to the next line.
+   */
+  function openingWords(raw, max, minWords) {
+    const plain = oneLine(
+      String(raw)
+        .replace(WRAPPER_RE, "$1")
+        .replace(/^\s*\\item\b\s*(\[[^\]]*\])?/, "")
+        .replace(/\$/g, "")
+    ).replace(/"/g, "'");
+    const token = LATEX_TOKEN_RE.exec(plain);
+    const printed = token ? plain.slice(0, token.index) : plain;
+    const words = printed === "" ? "" : cleanEdges(printed.split(" ").slice(0, max).join(" "));
+    return ordinaryWordCount(words) >= minWords ? words : "";
+  }
+
+  /**
+   * Where `line` (one-based) is, read from the text alone and never guessed. Any field it cannot find is absent.
+   *   question, part: the nearest question marker at or above, and the nearest part marker since it
+   *   opensWith: the opening words of the nearest marker line at or above (the part's, else the question's); when that
+   *     line holds no words, the first line below it (no lower than the slip's line) that holds ordinary words (EX-25b)
+   *   nearWords: with no opensWith, the nearest line ABOVE holding NEAR_WORDS_MIN ordinary words outside maths
+   *   paper: the first line of the text holding ordinary words
+   * EX-25c: every words scan skips a line the tool wrote (see TOOL_WRITTEN) and carries on to the next; a slip line that
+   * is itself tool-written keeps question, part and line and gets no opensWith or nearWords.
+   * @returns {{question?: string, part?: string, opensWith?: string, nearWords?: string, paper?: string}}
+   */
+  function locate(text, line) {
+    const found = {};
+    const lines = String(text === undefined || text === null ? "" : text).split("\n");
+    const target = Number.isInteger(line) && line >= 1 ? Math.min(line, lines.length) : 0;
+
+    // One pass: the display-maths state at the start of each line, the first worded line and the markers.
+    const toolKinds = toolWrittenKinds(lines);
+    const authors = (index) => toolKinds[index] === null;
+    // A slip line inside tool-written text keeps its question, part and line (EX-25c) but is given no words to find it by.
+    const slipIsAuthors = target === 0 || authors(target - 1);
+    const displayAt = [];
+    let display = false;
+    let question = null;
+    let part = null;
+    let questionLine = 0;
+    let partLine = 0;
+    let questionRest = "";
+    let partRest = "";
+    let paper = "";
+    lines.forEach((raw, index) => {
+      displayAt[index] = display;
+      const result = proseOf(raw, display);
+      display = result.display;
+      if (paper === "" && authors(index) && ordinaryWordCount(result.prose) >= 1) paper = openingWords(raw, PAPER_WORDS_MAX, PAPER_WORDS_MIN);
+      if (index + 1 > target) return;
+      for (const form of MARKER_FORMS) {
+        const m = form.re.exec(raw);
+        if (!m) continue;
+        const after = raw.slice(m.index + m[0].length);
+        if (form.kind === "question" || form.kind === "both") {
+          question = m[1];
+          questionLine = index + 1;
+          questionRest = after;
+          part = null;
+          partLine = 0;
+          partRest = "";
+        }
+        if (form.kind === "both") {
+          part = m[2];
+          partLine = index + 1;
+          partRest = after;
+        } else if (form.kind === "part") {
+          part = m[1];
+          partLine = index + 1;
+          partRest = after;
+        } else if (form.id === MARKER_FORM.itemQuestion) {
+          // The seventh form: a part written on the question's own line, `\item[(14)] (a) ...`.
+          const inline = INLINE_PART_RE.exec(after);
+          if (inline) {
+            part = inline[1];
+            partLine = index + 1;
+            questionRest = after.slice(inline[0].length);
+            partRest = questionRest;
+          }
+        }
+        return;
+      }
+    });
+
+    if (question !== null) found.question = question;
+    if (part !== null) found.part = part;
+    if (question !== null || part !== null) {
+      const rest = part !== null ? partRest : questionRest;
+      const at = (part !== null ? partLine : questionLine) - 1;
+      // EX-25c: no words at all when the slip's own line is tool-written; a tool-written marker line gives none either.
+      if (slipIsAuthors && authors(at) && ordinaryWordCount(proseOf(rest, displayAt[at]).prose) >= 1) {
+        const words = openingWords(rest, OPENING_WORDS_MAX, OPENING_WORDS_MIN);
+        if (words !== "") found.opensWith = words;
+      }
+      // EX-25b rule 2: a marker line with no words takes the first line BELOW it, no lower than the slip's own line,
+      // that holds ordinary words outside maths (EX-25c: and is the author's own).
+      if (slipIsAuthors && !found.opensWith) {
+        for (let index = at + 1; index <= target - 1 && index < lines.length; index += 1) {
+          if (!authors(index)) continue;
+          if (ordinaryWordCount(proseOf(lines[index], displayAt[index]).prose) < 1) continue;
+          const words = openingWords(lines[index], OPENING_WORDS_MAX, OPENING_WORDS_MIN);
+          // EX-25d: a line whose words stop before the maths with none left gives no words; carry on to the next.
+          if (words === "") continue;
+          found.opensWith = words;
+          break;
+        }
+      }
+    }
+    // With no marker, or a marker and no words below it, the nearest worded line ABOVE the slip.
+    if (slipIsAuthors && !found.opensWith) {
+      for (let index = target - 2; index >= 0; index -= 1) {
+        if (!authors(index)) continue;
+        const prose = proseOf(lines[index], displayAt[index]).prose;
+        if (ordinaryWordCount(prose) < NEAR_WORDS_MIN) continue;
+        const words = openingWords(lines[index], OPENING_WORDS_MAX, NEAR_WORDS_MIN);
+        if (words === "") continue;
+        found.nearWords = words;
+        break;
+      }
+    }
+    if (paper !== "") found.paper = paper;
+    return found;
+  }
+
+  /** The Where piece: a marker, else the nearest words, else the line alone; "" when nothing at all is known. */
+  function whereWords(item, where) {
+    const w = where && typeof where === "object" ? where : {};
+    const lineNo = Number.isInteger(item.line) ? `line ${item.line}` : "";
+    const quoted = (words) => `"${String(words).replace(/"/g, "'")}"`;
+    let place = "";
+    if (w.question || w.part) {
+      place = w.question ? `question ${w.question}${w.part ? `(${w.part})` : ""}` : `part (${w.part})`;
+      if (w.opensWith) place += `, which begins ${quoted(w.opensWith)}`;
+      else if (w.nearWords) place += `, near the words ${quoted(w.nearWords)}`;
+    } else if (w.nearWords) {
+      place = `near the words ${quoted(w.nearWords)}`;
+    }
+    const joined = [place, lineNo].filter(Boolean).join(", ");
+    return joined === "" ? "" : `Where: ${joined}.`;
+  }
+
+  /**
+   * "Possible slip: <what>. Where: <place>. Paper: "<title>". Check with the author." with one full stop between.
+   * `where` is locate()'s answer; without it the words are the short form, and the Where and Paper pieces
+   * are left out when nothing is known for them.
+   */
+  function wordsFor(item, where) {
+    const what = oneLine(item.what).replace(/[.\s]+$/, "");
+    const paper = where && where.paper ? `Paper: "${String(where.paper).replace(/"/g, "'")}".` : "";
+    return [`${WORDS_PREFIX} ${what}.`, whereWords(item, where), paper, WORDS_SUFFIX].filter(Boolean).join(" ");
+  }
+
+  /** The kept items as entries for the notes store (the shape stageNotesForStore builds). `text` is the text that was sent. */
+  function toEntries(kept, text) {
     return kept.map((item) => ({
       kind: NOTE_KIND,
       quote: item.quote,
       line: item.line,
-      words: wordsFor(item),
+      words: wordsFor(item, typeof text === "string" ? locate(text, item.line) : undefined),
     }));
   }
 
@@ -543,7 +811,7 @@
 
       const guard = keepItems(parsed.items, o.text);
       out.items = guard.kept;
-      out.entries = toEntries(guard.kept);
+      out.entries = toEntries(guard.kept, o.text);
       out.droppedNotInText = guard.droppedNotInText;
       out.droppedInvalid = guard.droppedInvalid;
       out.beforeLimit = guard.beforeLimit;
@@ -575,6 +843,7 @@
     buildRequest,
     parseReply,
     keepItems,
+    locate,
     wordsFor,
     toEntries,
     estimateCost,

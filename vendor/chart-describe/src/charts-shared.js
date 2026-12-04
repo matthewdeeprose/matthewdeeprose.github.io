@@ -1,8 +1,9 @@
 /**
  * Helpers that every chart family shares.
  *
- * This file exports four small functions: countWord, capitalise, modelCore and
- * joinRuns. The xychart, pie and radar builders all call them.
+ * This file exports six small functions: countWord, capitalise, modelCore,
+ * joinRuns, compensatedSum and repeatKey. The xychart, pie and radar builders
+ * all call them.
  *
  * It reads window.ChartDescribeText and window.ChartDescribeModel when a
  * function runs, never when the file loads. So the order of loading is:
@@ -131,6 +132,82 @@
     return runs;
   }
 
+  // ---------------------------------------------------------------------
+  // Sums and repeat keys
+  // ---------------------------------------------------------------------
+  //
+  // Both were copied, byte for byte, into the xychart, pie and radar builders and
+  // kept equal by a hash check. They live here once. A builder calls them through
+  // its own one-line wrapper, so each still resolves this file at call time.
+
+  /**
+   * The sum of a list of numbers, with Neumaier's compensation: the low part that each addition
+   * drops is kept and added back at the end, so a small value beside a huge one is not lost
+   * (1e16 + 1 + 1 gives 10000000000000002, not 1e16). A sum that is not finite is returned exactly
+   * as a plain sum gives it, so an overflow is still seen as one.
+   * @param {number[]} values - The numbers to add
+   * @returns {number} The sum
+   */
+  function compensatedSum(values) {
+    let sum = 0;
+    let compensation = 0;
+    for (const value of values) {
+      const next = sum + value;
+      // The low-order part that this addition rounded away, from whichever operand is larger.
+      compensation +=
+        Math.abs(sum) >= Math.abs(value) ? sum - next + value : value - next + sum;
+      sum = next;
+    }
+    return Number.isFinite(sum) ? sum + compensation : sum;
+  }
+
+  // Two invisible characters that change what a name draws, so the repeat key keeps them where they do: a zero-width joiner between two
+  // pictographs (a family of three is not three people side by side) and the tag characters after a pictograph (the flags of England,
+  // Scotland and Wales are tags after a black flag). One at the edge of a name, or beside a letter, is junk and is removed.
+  const KEY_PICTOGRAPH = String.raw`\p{Extended_Pictographic}`;
+  const KEY_TAGS = String.raw`[\u{E0020}-\u{E007F}]`;
+  const KEY_KEPT = String.raw`(?:(?<=${KEY_PICTOGRAPH}️?)‍(?=${KEY_PICTOGRAPH})|(?<=${KEY_PICTOGRAPH}${KEY_TAGS}*)${KEY_TAGS})`;
+
+  // One set of patterns for each builder's own pair of strings: the characters that draw as nothing (invisibleOne) and the ones among
+  // them that Chromium draws as ink (drawnMarks). Each builder keeps those two strings, because it uses them for more than this key.
+  const REPEAT_KEY_PATTERNS = new WeakMap();
+
+  /**
+   * The patterns that repeatKey uses for one pair of strings, made once and kept.
+   * @param {{invisibleOne: string, drawnMarks: string}} parts - The builder's INVISIBLE_ONE and DRAWN_MARKS
+   * @returns {{invisible: RegExp, edges: RegExp, run: RegExp}} The three patterns
+   */
+  function repeatKeyPatterns(parts) {
+    let patterns = REPEAT_KEY_PATTERNS.get(parts);
+    if (patterns) return patterns;
+    // The repeat key removes every invisible character, at the ends and inside, before the name is composed (NFC), except white space
+    // (a gap a reader sees) and the characters kept above. U+FEFF is white space to JavaScript and draws as nothing, so it goes too.
+    const invisible = new RegExp(`\\uFEFF|(?!\\s)(?!${KEY_KEPT})${parts.invisibleOne}`, "gu");
+    // White space the picture does not draw as ink (U+1680, the Ogham space mark, is drawn and so stays a character).
+    const space = String.raw`(?:(?!${parts.drawnMarks})\s)+`;
+    patterns = {
+      invisible,
+      edges: new RegExp(`^${space}|${space}$`, "gu"),
+      run: new RegExp(space, "gu"),
+    };
+    REPEAT_KEY_PATTERNS.set(parts, patterns);
+    return patterns;
+  }
+
+  /**
+   * The key two names repeat on, so that names which look and sound the same are a repeat: the invisible characters are removed (bar the
+   * kept ones above), the name is composed one way (NFC), white space at its ends is dropped, and every run of white space inside it
+   * (no-break, thin, em or ideographic space, tab, line break, two spaces) reads as one space, so "New York" and "New  York" are one
+   * name and "New York" and "NewYork" stay two. Case and lookalike letters are kept, so "North" and "NORTH" stay two names.
+   * @param {string} name - A segment, axis or series name
+   * @param {{invisibleOne: string, drawnMarks: string}} parts - The calling builder's INVISIBLE_ONE and DRAWN_MARKS, one object for good
+   * @returns {string} The key
+   */
+  function repeatKey(name, parts) {
+    const { invisible, edges, run } = repeatKeyPatterns(parts);
+    return String(name).replace(invisible, "").normalize("NFC").replace(edges, "").replace(run, " ");
+  }
+
   logInfo("Shared chart helpers initialised successfully");
 
   const api = {
@@ -138,6 +215,8 @@
     capitalise,
     modelCore,
     joinRuns,
+    compensatedSum,
+    repeatKey,
   };
 
   root.ChartDescribeChartsShared = api;

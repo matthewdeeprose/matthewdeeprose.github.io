@@ -1,5 +1,5 @@
 /**
- * @fileoverview MMD free structure checks — five mechanical checks on MathPix Markdown.
+ * @fileoverview MMD free structure checks — six mechanical checks on MathPix Markdown.
  * @module MathPixMMDChecks
  * @version 1.0.0
  * @since MathPix AI lane, parcel M-2
@@ -34,6 +34,15 @@
  * 5. UNBALANCED — per paragraph (split on blank lines), outside code: unescaped "{"
  *    against "}", and the parity of unescaped single "$" and of "$$". \{ \} \$ are
  *    skipped, and \( \) \[ \] are skipped as escapes.
+ *
+ * 6. COLLAPSED_COFACTOR — inside one display block, an inverse (^{-1}, then "=") or
+ *    an adjugate whose FIRST matrix after the "=" is 3x3 or larger, has no
+ *    determinant of any spelling in it, and is either transposed (inverse) or is
+ *    the adjugate itself. Rule "plain-matrix" is the transposed inverse; rule
+ *    "plain-adjugate" is an adjugate written as plain entries. One finding per
+ *    matrix, on its opening line. A matrix after one that holds determinants, a
+ *    2x2 inverse and a matrix wrapped in bars never fire. It never changes text:
+ *    the page's working is reproduced as shown.
  */
 (function () {
   "use strict";
@@ -89,9 +98,49 @@
     INTEGRAL_LIMITS: "3-integral-limits",
     STRAY_QUOTE: "4-stray-quote",
     UNBALANCED: "5-unbalanced",
+    COLLAPSED_COFACTOR: "6-collapsed-cofactor",
   });
 
   const EXCERPT_LENGTH = 120;
+
+  // Check 6. A cofactor matrix needs at least this many rows and columns before
+  // the 2x2 determinants are worth keeping (a 2x2 inverse has no such working).
+  const COFACTOR_MIN_SIZE = 3;
+
+  const COFACTOR_MESSAGE =
+    "Cofactor working may be missing: the inverse goes straight to a matrix of values. If the page shows each 2×2 determinant, keep them.";
+
+  const COFACTOR_RULES = Object.freeze({
+    PLAIN_MATRIX: "plain-matrix",
+    PLAIN_ADJUGATE: "plain-adjugate",
+  });
+
+  // Transpose marks accepted after a matrix, each with or without braces:
+  // ^T, ^{T}, ^\top, ^{\top}, ^{\mathrm{T}}, ^\intercal, ^{\intercal}.
+  const TRANSPOSE_SPELLINGS = Object.freeze([
+    "T",
+    "\\\\top",
+    "\\\\mathrm\\{T\\}",
+    "\\\\intercal",
+  ]);
+
+  const TRANSPOSE_AFTER_MATRIX = new RegExp(
+    `^\\s*\\^\\s*(?:\\{\\s*(?:${TRANSPOSE_SPELLINGS.join("|")})\\s*\\}|(?:${TRANSPOSE_SPELLINGS.join("|")})(?![A-Za-z]))`,
+  );
+
+  // Matrix environments whose entries are values. vmatrix and Vmatrix are
+  // determinants and are handled separately.
+  const MATRIX_ENV = "array|pmatrix|bmatrix|Bmatrix|matrix|vmatrix|Vmatrix";
+  const DETERMINANT_ENV = /^(?:vmatrix|Vmatrix)$/;
+
+  // Anything in a matrix that shows a determinant at work.
+  const DETERMINANT_MARK =
+    /\||\\vert|\\lvert|\\det(?![A-Za-z])|\\(?:operatorname|mathrm|text)\s*\{\s*det\s*\}|vmatrix|Vmatrix/;
+
+  // An inverse (^{-1}) and an adjugate, as the page may spell them.
+  const INVERSE_MARK = /\^\s*\{?\s*-\s*1\s*\}?/g;
+  const ADJUGATE_MARK =
+    /\\(?:operatorname|mathrm|text)\s*\{\s*adj(?:ugate)?\s*\}|\\adj(?![A-Za-z])/gi;
 
   // ==========================================================================
   // HELPERS
@@ -438,11 +487,164 @@
   }
 
   // ==========================================================================
+  // CHECK 6 — COLLAPSED COFACTOR WORKING
+  // ==========================================================================
+
+  /** Blank "%" comments in maths, keeping offsets. A "\%" is not a comment. */
+  function blankMathComments(text) {
+    return text.replace(/(^|[^\\])(%[^\n]*)/gm, (all, lead, comment) =>
+      lead + blank(comment),
+    );
+  }
+
+  /**
+   * Top-level matrices of one display block, as { start, end, env, body, isDeterminant,
+   * holdsDeterminant }. Matrices nested inside another matrix are not listed.
+   */
+  function findTopLevelMatrices(block) {
+    const matrices = [];
+    const token = /\\begin\{(\w+)\}|\\end\{(\w+)\}/g;
+    const isMatrixEnv = new RegExp(`^(?:${MATRIX_ENV})$`);
+    // Only matrix environments count as nesting: an enclosing aligned is not one.
+    let depth = 0;
+    let open = null;
+    let m;
+    while ((m = token.exec(block)) !== null) {
+      const name = m[1] ?? m[2];
+      if (!isMatrixEnv.test(name)) continue;
+      if (m[1] !== undefined) {
+        if (depth === 0) {
+          open = { start: m.index, env: name, bodyStart: m.index + m[0].length };
+        }
+        depth++;
+        continue;
+      }
+      depth--;
+      if (depth !== 0 || open === null || name !== open.env) continue;
+
+      let bodyStart = open.bodyStart;
+      if (open.env === "array") {
+        // Skip the column specification, which may hold "|".
+        const spec = /^\s*(?:\[[^\]]*\])?\s*\{/.exec(block.slice(bodyStart));
+        if (spec) {
+          const close = matchGroup(block, bodyStart + spec[0].length - 1);
+          if (close !== -1) bodyStart = close + 1;
+        }
+      }
+      const body = block.slice(bodyStart, m.index);
+      const before = block.slice(0, open.start);
+      const wrappedInBars = /(?:\\left\s*(?:\||\\vert|\\lvert)|\||\\vert|\\lvert)\s*$/.test(before);
+      const isDeterminant = DETERMINANT_ENV.test(open.env) || wrappedInBars;
+
+      matrices.push({
+        start: open.start,
+        end: m.index + m[0].length,
+        env: open.env,
+        body,
+        isDeterminant,
+        holdsDeterminant: !isDeterminant && DETERMINANT_MARK.test(body),
+      });
+      open = null;
+    }
+    return matrices;
+  }
+
+  /** { rows, columns } of a matrix body, counting only its own & and \\ separators. */
+  function matrixSize(body) {
+    const token = /\\begin\{\w+\}|\\end\{\w+\}|\\\\|&/g;
+    let depth = 0;
+    let rowBreaks = 0;
+    let firstRowAmpersands = 0;
+    let m;
+    while ((m = token.exec(body)) !== null) {
+      if (m[0].startsWith("\\begin")) depth++;
+      else if (m[0].startsWith("\\end")) depth--;
+      else if (depth !== 0) continue;
+      else if (m[0] === "&" && rowBreaks === 0) firstRowAmpersands++;
+      else if (m[0] === "\\\\") rowBreaks++;
+    }
+    // A trailing "\\" opens no further row.
+    const trailingBreak = /\\\\\s*$/.test(body);
+    return {
+      rows: rowBreaks + 1 - (trailingBreak ? 1 : 0),
+      columns: firstRowAmpersands + 1,
+    };
+  }
+
+  /** True when the matrix is followed by a transpose mark, past any closing bracket. */
+  function isTransposed(block, matrix) {
+    const tail = block.slice(matrix.end);
+    const bracket = /^\s*\\right\s*(?:[)\]]|\\\})/.exec(tail);
+    return TRANSPOSE_AFTER_MATRIX.test(tail.slice(bracket ? bracket[0].length : 0));
+  }
+
+  function checkCollapsedCofactor(code, lines) {
+    const findings = [];
+    const spans = findMathSpans(code).filter((s) => s.display);
+
+    for (const span of spans) {
+      const block = blankMathComments(code.slice(span.start, span.end));
+      const matrices = findTopLevelMatrices(block);
+      if (matrices.length === 0) continue;
+
+      const triggers = [];
+      for (const [pattern, isAdjugate] of [
+        [INVERSE_MARK, false],
+        [ADJUGATE_MARK, true],
+      ]) {
+        pattern.lastIndex = 0;
+        let t;
+        while ((t = pattern.exec(block)) !== null) {
+          triggers.push({ end: t.index + t[0].length, isAdjugate });
+        }
+      }
+
+      // One finding per matrix, however many triggers lead to it.
+      const flagged = new Map();
+      for (const trigger of triggers) {
+        const equals = block.indexOf("=", trigger.end);
+        if (equals === -1) continue;
+
+        const matrix = matrices.find((x) => x.start > equals);
+        if (!matrix || matrix.isDeterminant || matrix.holdsDeterminant) continue;
+
+        // A matrix that follows one holding determinants is the result, not the working.
+        if (matrices.some((x) => x.start < matrix.start && x.holdsDeterminant)) continue;
+
+        const size = matrixSize(matrix.body);
+        if (size.rows < COFACTOR_MIN_SIZE || size.columns < COFACTOR_MIN_SIZE) continue;
+
+        if (!trigger.isAdjugate && !isTransposed(block, matrix)) continue;
+
+        const rule = trigger.isAdjugate
+          ? COFACTOR_RULES.PLAIN_ADJUGATE
+          : COFACTOR_RULES.PLAIN_MATRIX;
+        if (!flagged.has(matrix.start) || trigger.isAdjugate) {
+          flagged.set(matrix.start, rule);
+        }
+      }
+
+      for (const [start, rule] of flagged) {
+        findings.push(
+          makeFinding(
+            CHECKS.COLLAPSED_COFACTOR,
+            rule,
+            lines,
+            lineAt(code, span.start + start),
+            COFACTOR_MESSAGE,
+          ),
+        );
+      }
+    }
+    return findings;
+  }
+
+  // ==========================================================================
   // PUBLIC API
   // ==========================================================================
 
   /**
-   * Run all five checks.
+   * Run all six checks.
    * @param {string} mmd - MathPix Markdown text
    * @returns {Array<{check: string, rule: string, line: number, text: string, message: string}>}
    */
@@ -457,6 +659,7 @@
       ...checkIntegralLimits(code, lines),
       ...checkStrayQuote(code, lines),
       ...checkUnbalanced(code, lines),
+      ...checkCollapsedCofactor(code, lines),
     ];
     logDebug(`checkMMD: ${findings.length} finding(s)`);
     return findings;

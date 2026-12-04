@@ -763,10 +763,21 @@ window.MermaidParseAdapter = (function () {
   // ITEM 82, L2 (6 October 2026): a link the picture draws is a working link
   // in the words. Only an http: or https: address is admitted, tested exactly
   // as the kanban ticket link is (buildKanbanTicketUrl, K15): resolved against
-  // document.baseURI, so a relative, protocol-relative or upper-case-scheme
+  // ONE FIXED BASE, so a relative, protocol-relative or upper-case-scheme
   // address is admitted and mailto:, javascript: and the rest are text. That
   // test is fused with URL-building inside the kanban function and is not a
   // pure move, so it is duplicated here rather than lifted.
+  //
+  // THE BASE IS A CONSTANT, NEVER THE PAGE'S. This was document.baseURI until
+  // 3 December 2026. On a page opened from disk that is a file: URL, so
+  // `/relative`, `//host/x` and `page.html` resolved to file: and were refused,
+  // the five self-check rows that expect them admitted failed, and the
+  // surfaces behind them refused to narrate; mindmap and state, which have no
+  // self-check, silently dropped the same links. A description must not depend
+  // on the page's origin. `.invalid` is reserved (RFC 2606) and can never be a
+  // real host; the base is only ever used to read a scheme, and the delivered
+  // href is the author's string as written, never the resolved one.
+  const LINK_RESOLUTION_BASE = "https://origin.invalid/";
   const LINK_ADMITTED_SCHEMES = Object.freeze(["http:", "https:"]);
   const DRAWN_ANCHOR_PAIR =
     /<a(?=[\s/>])((?:"[^"]*"|'[^']*'|[^<>"'])*)>([\s\S]*?)<\/a\s*>/gi;
@@ -783,7 +794,7 @@ window.MermaidParseAdapter = (function () {
       return false;
     }
     try {
-      const resolved = new URL(href, document.baseURI);
+      const resolved = new URL(href, LINK_RESOLUTION_BASE);
       return LINK_ADMITTED_SCHEMES.indexOf(resolved.protocol) !== -1;
     } catch (error) {
       logDebug(`Link href refused, unparseable: ${JSON.stringify(href)}`);
@@ -10586,7 +10597,9 @@ window.MermaidParseAdapter = (function () {
    * assumed. A base carrying the token TWICE has only its first replaced; the
    * second is left literal.
    *
-   * WHY `document.baseURI` IS PASSED TO `new URL`. A relative base such as
+   * WHY A BASE IS PASSED TO `new URL`, AND WHY IT IS THE FIXED
+   * `LINK_RESOLUTION_BASE` (3 December 2026; it was `document.baseURI`, which
+   * made a page opened from disk refuse every relative base). A relative base such as
    * `/browse/#TICKET#` is kept by the canvas and drawn as a live relative
    * href, and Matthew's rule is that a link in the picture is a link in the
    * words — so refusing it here would withhold a link a sighted reader is
@@ -10620,7 +10633,7 @@ window.MermaidParseAdapter = (function () {
 
     let resolved = null;
     try {
-      resolved = new URL(built, document.baseURI);
+      resolved = new URL(built, LINK_RESOLUTION_BASE);
     } catch (error) {
       logDebug(
         `Kanban ticket URL refused, unparseable: ${JSON.stringify(built)} (${error && error.message})`

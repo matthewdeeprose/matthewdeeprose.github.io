@@ -243,8 +243,8 @@
         if (!singleOorN) return null;
         const isSulphonamide = el(singleOorN.vertex) === "N";
         return {
-          name: isSulphonamide ? "sulphonamide" : "sulphonic acid",
-          shortName: isSulphonamide ? "sulphonamide" : "sulphonic acid",
+          name: isSulphonamide ? "sulfonamide" : "sulfonic acid",
+          shortName: isSulphonamide ? "sulfonamide" : "sulfonic acid",
           shorthand: isSulphonamide ? "–SO₂NH₂" : "–SO₃H",
           atoms: [sVertex.id, ...doubleOs.map((d) => d.vertex.id), singleOorN.vertex.id],
         };
@@ -276,8 +276,8 @@
         );
         if (singleCs.length !== 2) return null;
         return {
-          name: "sulphoxide group",
-          shortName: "sulphoxide",
+          name: "sulfoxide group",
+          shortName: "sulfoxide",
           shorthand: "S=O",
           atoms: [sVertex.id, doubleOs[0].vertex.id],
         };
@@ -1380,8 +1380,8 @@
         atoms.forEach(a => claimed.add(a));
         const isSulphonamide = elem(singleOorN.vertex) === "N";
         groups.push({
-          name: isSulphonamide ? "sulphonamide" : "sulphonic acid",
-          shortName: isSulphonamide ? "sulphonamide" : "sulphonic acid",
+          name: isSulphonamide ? "sulfonamide" : "sulfonic acid",
+          shortName: isSulphonamide ? "sulfonamide" : "sulfonic acid",
           shorthand: isSulphonamide ? "–SO₂NH₂" : "–SO₃H",
           atoms,
           attachmentVertexId: findRingAttachment(atoms),
@@ -1409,8 +1409,8 @@
       const atoms = [v.id, oVertex.id];
       atoms.forEach(a => claimed.add(a));
       groups.push({
-        name: "sulphoxide group",
-        shortName: "sulphoxide",
+        name: "sulfoxide group",
+        shortName: "sulfoxide",
         shorthand: "S=O",
         atoms,
         attachmentVertexId: findRingAttachment(atoms),
@@ -1448,7 +1448,9 @@
       );
       if (!doubleO) continue;
       const carbonNeighbours = neighbours.filter(n => elem(n.vertex) === "C");
-      if (carbonNeighbours.length <= 1) {
+      // D69 (KD-69): an aldehyde carbon must carry a hydrogen, so the bonds it already has (the C=O counts 2) must leave room for one.
+      const bondsUsed = neighbours.reduce((sum, n) => sum + ({ "-": 1, "=": 2, "#": 3 }[n.edge.bondType] || 1), 0);
+      if (carbonNeighbours.length <= 1 && bondsUsed < 4) {
         const atoms = [v.id, doubleO.vertex.id];
         atoms.forEach(a => claimed.add(a));
         groups.push({
@@ -2772,7 +2774,7 @@
     // Without the graph the predicate cannot show that, so it declines.
     if (groups.length !== 1 || !graphData || !adjacency) return false;
     const centre = groups[0];
-    const isCentre = centre.shortName === "sulphoxide" ||
+    const isCentre = centre.shortName === "sulfoxide" ||
       (centre.shortName === "amine" && typeof centre.subtype === "number" && centre.subtype >= 2);
     if (!isCentre || !centre.atoms || centre.atoms.length === 0) return false;
     const centreId = centre.atoms[0];
@@ -2867,7 +2869,7 @@
     if (!groups || groups.length === 0) return null;
     // Centre selection: sulphoxide wins over amine when both present (tier-1
     // has neither in combination; defensive ordering).
-    let centreGroup = groups.find(g => g.shortName === "sulphoxide");
+    let centreGroup = groups.find(g => g.shortName === "sulfoxide");
     if (!centreGroup) {
       centreGroup = groups.find(
         g => g.shortName === "amine" && typeof g.subtype === "number" && g.subtype >= 2,

@@ -311,25 +311,9 @@
     return running;
   }
 
-  /**
-   * The sum of a list of numbers, with Neumaier's compensation: the low part that each addition
-   * drops is kept and added back at the end, so a small value beside a huge one is not lost
-   * (1e16 + 1 + 1 gives 10000000000000002, not 1e16). A sum that is not finite is returned exactly
-   * as a plain sum gives it, so an overflow is still seen as one.
-   * @param {number[]} values - The numbers to add
-   * @returns {number} The sum
-   */
+  /** The shared `compensatedSum` (charts-shared.js), resolved at call time. */
   function compensatedSum(values) {
-    let sum = 0;
-    let compensation = 0;
-    for (const value of values) {
-      const next = sum + value;
-      // The low-order part that this addition rounded away, from whichever operand is larger.
-      compensation +=
-        Math.abs(sum) >= Math.abs(value) ? sum - next + value : value - next + sum;
-      sum = next;
-    }
-    return Number.isFinite(sum) ? sum + compensation : sum;
+    return shared().compensatedSum(values);
   }
 
   /** The most decimal places any segment value is written with. */
@@ -567,30 +551,12 @@
   // whether the name repeats.
   const SEGMENT_NAMES = new WeakMap();
 
-  // Two invisible characters that change what a name draws, so the repeat key keeps them where they do: a zero-width joiner between two
-  // pictographs (a family of three is not three people side by side) and the tag characters after a pictograph (the flags of England,
-  // Scotland and Wales are tags after a black flag). One at the edge of a name, or beside a letter, is junk and is removed.
-  const KEY_PICTOGRAPH = String.raw`\p{Extended_Pictographic}`;
-  const KEY_TAGS = String.raw`[\u{E0020}-\u{E007F}]`;
-  const KEY_KEPT = String.raw`(?:(?<=${KEY_PICTOGRAPH}️?)‍(?=${KEY_PICTOGRAPH})|(?<=${KEY_PICTOGRAPH}${KEY_TAGS}*)${KEY_TAGS})`;
-  // The repeat key removes every invisible character, at the ends and inside, before the name is composed (NFC), except white space
-  // (a gap a reader sees) and the characters kept above. U+FEFF is white space to JavaScript and draws as nothing, so it goes too.
-  const KEY_INVISIBLE = new RegExp(`\\uFEFF|(?!\\s)(?!${KEY_KEPT})${INVISIBLE_ONE}`, "gu");
-  // White space the picture does not draw as ink (U+1680, the Ogham space mark, is drawn and so stays a character).
-  const KEY_SPACE = String.raw`(?:(?!${DRAWN_MARKS})\s)+`;
-  const KEY_SPACE_EDGES = new RegExp(`^${KEY_SPACE}|${KEY_SPACE}$`, "gu");
-  const KEY_SPACE_RUN = new RegExp(KEY_SPACE, "gu");
+  // The two strings the shared repeat key builds its patterns from. The builder keeps them, because it uses them for more than the key.
+  const REPEAT_KEY_PARTS = Object.freeze({ invisibleOne: INVISIBLE_ONE, drawnMarks: DRAWN_MARKS });
 
-  /**
-   * The key two names repeat on, so that names which look and sound the same are a repeat: the invisible characters are removed (bar the
-   * kept ones above), the name is composed one way (NFC), white space at its ends is dropped, and every run of white space inside it
-   * (no-break, thin, em or ideographic space, tab, line break, two spaces) reads as one space, so "New York" and "New  York" are one
-   * name and "New York" and "NewYork" stay two. Case and lookalike letters are kept, so "North" and "NORTH" stay two names.
-   * @param {string} name - A segment, axis or series name
-   * @returns {string} The key
-   */
+  /** The shared `repeatKey` (charts-shared.js), resolved at call time. */
   function repeatKey(name) {
-    return String(name).replace(KEY_INVISIBLE, "").normalize("NFC").replace(KEY_SPACE_EDGES, "").replace(KEY_SPACE_RUN, " ");
+    return shared().repeatKey(name, REPEAT_KEY_PARTS);
   }
 
   function registerSegmentNames(segments) {

@@ -4939,6 +4939,18 @@ body.tts-controls-bar-on::after {
   min-height: 24px;
 }
 
+/* NS-4a: Dismiss and Show in text side by side, wrapping onto two lines when the panel is narrow (320 px). */
+.notes-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem 0.5rem;
+  margin-top: 0.35rem;
+}
+
+.notes-actions .notes-button {
+  margin-top: 0;
+}
+
 /* LK-1: the Confidence tab at narrow widths (the visualiser's own sheet, pdf-visualiser.css, is untouched).
    - The page picture sits in a centred flex row, so a picture wider than the column spilled equally at both
      sides and the left part could not be scrolled to. Start-align the row and centre the picture with auto

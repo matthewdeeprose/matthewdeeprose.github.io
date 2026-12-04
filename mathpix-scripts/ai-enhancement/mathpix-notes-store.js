@@ -487,7 +487,21 @@
     stale: "This line is no longer in the text, so the note may be out of date.",
     dismiss: "Dismiss",
     putBack: "Put back",
+    show: "Show in text",
   });
+
+  // NS-4a: showing a note's line in the editor
+  const IDS_SHOW = Object.freeze({
+    contentArea: "resume-mmd-content-area",
+    codeContainer: "resume-mmd-code-container",
+    codeElement: "resume-mathpix-pdf-content-mmd",
+    mmdPanel: "resume-panel-mmd",
+    mmdTab: "resume-tab-mmd",
+    splitButton: "resume-mmd-view-split-btn",
+  });
+  const VIEWS_WITH_CODE = Object.freeze(["code", "split"]);
+  /** The row is kept this fraction of the box down from its top, so a little text above it shows too. */
+  const SHOW_ROW_DEPTH = 0.3;
 
   const ACTIONS = Object.freeze({ dismiss: "dismiss", putBack: "putback" });
 
@@ -532,6 +546,15 @@
     return el;
   }
 
+  /**
+   * BN-1: names a note button in one piece, "Dismiss note 2 of 3". The visible word comes first (SC 2.5.3). It is an
+   * aria-label, not a hidden tail: Chrome's own name for the hidden-tail form was already right, but the tree holds the
+   * two pieces "Dismiss" and "note 2 of 3" with the space trimmed from both, and NVDA spoke them run together.
+   */
+  function nameWithPlace(button, word, position, total) {
+    button.setAttribute("aria-label", `${word} note ${position} of ${total}`);
+  }
+
   /** One note as a list item. Every word of it goes in through textContent: a quote can hold anything. */
   function buildItem(note, prefix, position, total, action) {
     const item = makeEl("li", note.stale ? "notes-item notes-item-stale" : "notes-item");
@@ -551,10 +574,25 @@
     button.dataset.noteId = note.id;
     button.dataset.noteAction = action;
     button.id = `${prefix}-${action}-${note.id}`;
-    button.append(document.createTextNode(action === ACTIONS.dismiss ? PANEL_WORDS.dismiss : PANEL_WORDS.putBack));
-    // A visually hidden tail makes each button's name unique ("Dismiss note 2 of 3"); the visible word comes first (SC 2.5.3).
-    button.append(makeEl("span", "visually-hidden", ` note ${position} of ${total}`));
-    item.append(button);
+    const buttonWord = action === ACTIONS.dismiss ? PANEL_WORDS.dismiss : PANEL_WORDS.putBack;
+    button.append(document.createTextNode(buttonWord));
+    nameWithPlace(button, buttonWord, position, total);
+
+    // NS-4a: an open note that still has its quote in the text can be shown in place. Dismiss stays first.
+    if (action !== ACTIONS.dismiss || note.stale || !note.quote) {
+      item.append(button);
+      return item;
+    }
+    const actions = makeEl("div", "notes-actions");
+    const show = makeEl("button", "notes-button");
+    show.type = "button";
+    show.dataset.noteId = note.id;
+    show.dataset.noteShow = "true";
+    show.id = `${prefix}-show-${note.id}`;
+    show.append(document.createTextNode(PANEL_WORDS.show));
+    nameWithPlace(show, PANEL_WORDS.show, position, total);
+    actions.append(button, show);
+    item.append(actions);
     return item;
   }
 
@@ -635,6 +673,224 @@
     });
   }
 
+  // ============================================================================
+  // NS-4a: SHOW A NOTE IN THE TEXT
+  // ============================================================================
+
+  /**
+   * Which line of `text` does a note's quote point at? The lines that are the quote exactly, else the lines that
+   * contain it; of those, the one nearest `nearLine` (the first when `nearLine` is not a number). Pure.
+   * @returns {{ index: number, start: number, end: number, hits: number }|null} the 0-based line and its character
+   *   range (without the line break), or null when no line holds the quote
+   */
+  function findQuoteLine(text, quote, nearLine) {
+    const wanted = String(quote || "").trim();
+    if (!wanted) return null;
+
+    const rows = [];
+    let offset = 0;
+    String(text || "")
+      .split("\n")
+      .forEach((raw, index) => {
+        const line = raw.endsWith("\r") ? raw.slice(0, -1) : raw;
+        rows.push({ index, start: offset, end: offset + line.length, trimmed: line.trim() });
+        offset += raw.length + 1;
+      });
+
+    let hits = rows.filter((row) => row.trimmed === wanted);
+    if (hits.length === 0) hits = rows.filter((row) => row.trimmed.includes(wanted));
+    if (hits.length === 0) return null;
+
+    const near = Number.isInteger(nearLine) ? nearLine : 0;
+    const best = hits.reduce((a, b) => (Math.abs(b.index - near) < Math.abs(a.index - near) ? b : a));
+    return { index: best.index, start: best.start, end: best.end, hits: hits.length };
+  }
+
+  const MIRROR_STYLES = Object.freeze([
+    "fontFamily", "fontSize", "fontWeight", "fontStyle", "fontVariant", "letterSpacing", "wordSpacing",
+    "textTransform", "textIndent", "tabSize", "lineHeight", "paddingTop", "paddingRight", "paddingBottom",
+    "paddingLeft", "wordBreak", "overflowWrap",
+  ]);
+  const VISIBLE_TOLERANCE_PX = 1;
+
+  /** The top and height of the row holding `offset`, in the textarea's own scrolling space, wrapped lines counted. */
+  function rowBoxIn(textarea, offset) {
+    const style = getComputedStyle(textarea);
+    const mirror = document.createElement("div");
+    mirror.setAttribute("aria-hidden", "true");
+    MIRROR_STYLES.forEach((name) => {
+      mirror.style[name] = style[name];
+    });
+    Object.assign(mirror.style, {
+      position: "absolute",
+      visibility: "hidden",
+      top: "0",
+      left: "-9999px",
+      boxSizing: "border-box",
+      border: "0",
+      whiteSpace: "pre-wrap",
+      width: `${textarea.clientWidth}px`,
+    });
+    const marker = document.createElement("span");
+    marker.textContent = "​";
+    mirror.append(document.createTextNode(textarea.value.slice(0, offset)), marker);
+    document.body.append(mirror);
+    try {
+      const lineHeight = parseFloat(style.lineHeight);
+      return { top: marker.offsetTop, height: Math.max(marker.offsetHeight, Number.isFinite(lineHeight) ? lineHeight : 0) };
+    } finally {
+      mirror.remove();
+    }
+  }
+
+  /** The boxes (viewport space) that can clip or scroll `el`: ancestors that scroll or clip, then the window. */
+  function clippingBoxesAbove(el, scrollableOnly) {
+    const boxes = [];
+    for (let n = el.parentElement; n && n !== document.body && n !== document.documentElement; n = n.parentElement) {
+      const overflow = getComputedStyle(n).overflowY;
+      const scrolls = (overflow === "auto" || overflow === "scroll") && n.scrollHeight > n.clientHeight + VISIBLE_TOLERANCE_PX;
+      if (!scrolls && (scrollableOnly || overflow === "visible")) continue;
+      const rect = n.getBoundingClientRect();
+      boxes.push({ node: n, top: rect.top + n.clientTop, bottom: rect.top + n.clientTop + n.clientHeight, scrolls });
+    }
+    boxes.push({ node: document.scrollingElement, top: 0, bottom: window.innerHeight, scrolls: true });
+    return boxes;
+  }
+
+  /** Scroll at once. A page that sets `scroll-behavior: smooth` would otherwise animate, and the measure would read the old place. */
+  function scrollNowTo(node, top) {
+    node.scrollTo({ top: Math.max(0, top), behavior: "instant" });
+  }
+
+  /** Scroll each scroller above `el` just far enough that a row at viewport `top` is inside it. Returns the row's top afterwards. */
+  function scrollRowIntoScrollers(el, rowTop, rowHeight) {
+    let top = rowTop;
+    clippingBoxesAbove(el, true).forEach((box) => {
+      if (top >= box.top && top + rowHeight <= box.bottom) return;
+      const before = box.node.scrollTop;
+      scrollNowTo(box.node, before + (top - (box.top + (box.bottom - box.top) * SHOW_ROW_DEPTH)));
+      top -= box.node.scrollTop - before;
+    });
+    return top;
+  }
+
+  const insideEveryBox = (el, top, height) =>
+    clippingBoxesAbove(el, false).every(
+      (box) => top >= box.top - VISIBLE_TOLERANCE_PX && top + height <= box.bottom + VISIBLE_TOLERANCE_PX,
+    );
+
+  /** Select `found` in the visible, editable textarea, then prove the row is inside every box that could hide it. */
+  function selectInTextarea(textarea, found) {
+    textarea.focus({ preventScroll: true });
+    textarea.setSelectionRange(found.start, found.end);
+
+    const row = rowBoxIn(textarea, found.start);
+    // A box the editor has just grown to fit its text can still overflow by a few pixels; that is not a box that scrolls.
+    const ownScroll = textarea.scrollHeight - textarea.clientHeight > row.height;
+    if (ownScroll && (row.top < textarea.scrollTop || row.top + row.height > textarea.scrollTop + textarea.clientHeight)) {
+      scrollNowTo(textarea, row.top - textarea.clientHeight * SHOW_ROW_DEPTH);
+    }
+    const viewportTop = () => textarea.getBoundingClientRect().top + textarea.clientTop + row.top - textarea.scrollTop;
+    scrollRowIntoScrollers(textarea, viewportTop(), row.height);
+
+    const insideOwnBox =
+      !ownScroll ||
+      (row.top >= textarea.scrollTop - VISIBLE_TOLERANCE_PX &&
+        row.top + row.height <= textarea.scrollTop + textarea.clientHeight + VISIBLE_TOLERANCE_PX);
+    return {
+      inView: insideOwnBox && insideEveryBox(textarea, viewportTop(), row.height),
+      ownScroll,
+      scrollTop: textarea.scrollTop,
+      clientHeight: textarea.clientHeight,
+      lineTop: row.top,
+      lineHeight: row.height,
+    };
+  }
+
+  /** Read-only code view: select `found` with a Range and prove the row is inside every box. */
+  function selectInCode(code, found) {
+    const walker = document.createTreeWalker(code, NodeFilter.SHOW_TEXT);
+    let position = 0;
+    let startNode = null;
+    let endNode = null;
+    let startOffset = 0;
+    let endOffset = 0;
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      const length = node.nodeValue.length;
+      if (!startNode && found.start < position + length) {
+        startNode = node;
+        startOffset = found.start - position;
+      }
+      if (!endNode && found.end <= position + length) {
+        endNode = node;
+        endOffset = found.end - position;
+      }
+      position += length;
+    }
+    if (!startNode || !endNode) return null;
+
+    const holder = code.closest("pre") || code;
+    holder.focus({ preventScroll: true });
+    const range = document.createRange();
+    range.setStart(startNode, startOffset);
+    range.setEnd(endNode, endOffset);
+    const selection = window.getSelection();
+    selection.removeAllRanges();
+    selection.addRange(range);
+
+    const firstRect = () => range.getClientRects()[0] || range.getBoundingClientRect();
+    scrollRowIntoScrollers(code, firstRect().top, firstRect().height);
+    const rect = firstRect();
+    return {
+      inView: insideEveryBox(code, rect.top, rect.height),
+      ownScroll: false,
+      scrollTop: 0,
+      clientHeight: 0,
+      lineTop: rect.top,
+      lineHeight: rect.height,
+    };
+  }
+
+  const isDisplayed = (el) => Boolean(el) && el.getClientRects().length > 0;
+
+  /**
+   * Show an open note's line in the editor: put the MMD tab and a Code or Split view in front through the product's own
+   * controls, select the line the quote points at, and scroll it into view. Never switches editing on; with editing off
+   * the line is selected in the read-only code view. Announces nothing: focus moving is the one event.
+   * @returns {{ ok: boolean, reason?: string, editing?: boolean, lineIndex?: number, hits?: number, inView?: boolean }}
+   */
+  function showInText(id) {
+    const refuse = (reason) => {
+      logWarn(`Show in text: ${reason}`);
+      return { ok: false, reason };
+    };
+    const note = list().find((n) => n.id === id);
+    if (!note || note.state !== STATES.open) return refuse("no open note with that id");
+    if (note.stale || !note.quote) return refuse("the note has no quote still in the text");
+
+    const panel = document.getElementById(IDS_SHOW.mmdPanel);
+    const tab = document.getElementById(IDS_SHOW.mmdTab);
+    if (panel && tab && !panel.classList.contains("active")) tab.click();
+
+    const area = document.getElementById(IDS_SHOW.contentArea);
+    const splitButton = document.getElementById(IDS_SHOW.splitButton);
+    if (area && splitButton && !VIEWS_WITH_CODE.includes(area.dataset.currentView)) splitButton.click();
+
+    const container = document.getElementById(IDS_SHOW.codeContainer);
+    const textarea = document.getElementById(EDITOR_ID);
+    const code = document.getElementById(IDS_SHOW.codeElement);
+    const editing = Boolean(container) && container.dataset.editing === "true";
+    const target = editing ? textarea : code;
+    if (!isDisplayed(target)) return refuse(editing ? "the editor is not showing" : "the code view is not showing");
+
+    const found = findQuoteLine(editing ? textarea.value : code.textContent, note.quote, note.line);
+    if (!found) return refuse("the quote is not in the editor's text");
+
+    const measured = editing ? selectInTextarea(textarea, found) : selectInCode(code, found);
+    if (!measured) return refuse("the line could not be selected in the code view");
+    return { ok: true, editing, lineIndex: found.index, hits: found.hits, ...measured };
+  }
+
   /** One click on Dismiss or Put back: work out where focus goes, change the note, let the redraw place focus. */
   function handleAction(container, action, id) {
     const state = action === ACTIONS.dismiss ? STATES.open : STATES.dismissed;
@@ -665,6 +921,11 @@
     if (container.dataset.notesBound !== "true") {
       container.dataset.notesBound = "true";
       container.addEventListener("click", (event) => {
+        const showButton = event.target instanceof Element ? event.target.closest("button[data-note-show]") : null;
+        if (showButton && container.contains(showButton)) {
+          showInText(showButton.dataset.noteId);
+          return;
+        }
         const button = event.target instanceof Element ? event.target.closest("button[data-note-action]") : null;
         if (!button || !container.contains(button)) return;
         handleAction(container, button.dataset.noteAction, button.dataset.noteId);
@@ -817,6 +1078,8 @@
     count,
     notesForSession,
     renderInto,
+    findQuoteLine,
+    showInText,
     kindLabel,
     restoreSaved,
     readLegacy,

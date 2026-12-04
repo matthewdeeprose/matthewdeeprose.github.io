@@ -138,6 +138,12 @@ window.ToolRegistry = (function () {
     // The value must match the radio in tools.html exactly.
     { value: "SMILES", status: "alpha", hidden: false, alias: "smiles" },
 
+    // LaTeX PDF (phase 2A, 2 December 2026): turns a .tex file into a tagged
+    // PDF/UA-2 through the Azure service in tools/latex-pdf/. Placed after
+    // SMILES, the newest tool. The value must match the radio in tools.html
+    // exactly. Only Matthew's account can call the service until roadmap 2.9.
+    { value: "LaTeX PDF", status: "alpha", hidden: false, alias: "latex" },
+
     { value: "OpenRouter", status: null, hidden: true },
   ];
 

@@ -90,6 +90,13 @@ window.EntraAuth = (function () {
     // token carries exactly one audience; adding this scope to that request
     // would yield a token the Foundry Worker rejects.
     ally: "api://c5a32fae-3bc3-4337-9be3-52ddccfd6256/Ally.Access",
+    // The LaTeX to accessible PDF service has its OWN app registration
+    // (AccessibilityTools.LatexPdf-api), so its client id differs from the
+    // Foundry one above. This sign-in app is pre-authorised on that
+    // registration for this scope, so no consent prompt appears. Like `ally`
+    // it is never part of signIn()'s request: the tool takes its token with
+    // ensureFresh("latexPdf") once the person is signed in.
+    latexPdf: "api://344480b5-5853-4790-9d12-23a76aa95888/LatexPdf.Use",
   };
 
   // The state-change event name.

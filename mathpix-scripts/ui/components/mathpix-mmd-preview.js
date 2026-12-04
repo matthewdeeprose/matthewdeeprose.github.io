@@ -1923,12 +1923,7 @@ class MathPixMMDPreview {
     this._chemShowingEnhanced = true;
     if (toggleBtn) {
       toggleBtn.setAttribute("aria-pressed", "true");
-      toggleBtn.innerHTML =
-        '<span aria-hidden="true" data-icon="flip"></span> Show originals';
-      // Re-populate icon
-      if (typeof window.populateIcons === "function") {
-        window.populateIcons(toggleBtn);
-      }
+      toggleBtn.innerHTML = `<span aria-hidden="true">${getIcon("flip")}</span> Show originals`;
     }
   }
 
@@ -1971,11 +1966,7 @@ class MathPixMMDPreview {
       this._chemShowingEnhanced = false;
       if (toggleBtn) {
         toggleBtn.setAttribute("aria-pressed", "false");
-        toggleBtn.innerHTML =
-          '<span aria-hidden="true" data-icon="flip"></span> Show enhanced';
-        if (typeof window.populateIcons === "function") {
-          window.populateIcons(toggleBtn);
-        }
+        toggleBtn.innerHTML = `<span aria-hidden="true">${getIcon("flip")}</span> Show enhanced`;
       }
       logDebug("Phase 6H: Switched to original CDN images");
     } else {
@@ -1993,11 +1984,7 @@ class MathPixMMDPreview {
       this._chemShowingEnhanced = true;
       if (toggleBtn) {
         toggleBtn.setAttribute("aria-pressed", "true");
-        toggleBtn.innerHTML =
-          '<span aria-hidden="true" data-icon="flip"></span> Show originals';
-        if (typeof window.populateIcons === "function") {
-          window.populateIcons(toggleBtn);
-        }
+        toggleBtn.innerHTML = `<span aria-hidden="true">${getIcon("flip")}</span> Show originals`;
       }
       logDebug("Phase 6H: Switched to enhanced SmilesDrawer images");
     }

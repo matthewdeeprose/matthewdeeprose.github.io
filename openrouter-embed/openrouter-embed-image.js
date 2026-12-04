@@ -179,7 +179,11 @@
   // came back as HTTP 200 carrying a provider error 502 ("gpt-image-1 has been deprecated"), no
   // picture, usage.cost 0. generate() finds its model in the same list, so it refuses a hidden id
   // with the "is not an image model for the active provider" error and sends nothing.
-  const NOT_OFFERED = Object.freeze(new Set(["openai/gpt-5-image"]));
+  // openai/gpt-5-image-mini: FI-29v (3 December 2026, 1 send). Past its 2026-12-01 expiry the live
+  // catalogue no longer lists it, and a send came back HTTP 404 "no longer available on OpenRouter:
+  // no provider serves this model anymore", no picture, no cost. The picker reads the registry, not
+  // the catalogue, so it would still have been offered.
+  const NOT_OFFERED = Object.freeze(new Set(["openai/gpt-5-image", "openai/gpt-5-image-mini"]));
 
   const MESSAGES = Object.freeze({
     NO_KEY:
