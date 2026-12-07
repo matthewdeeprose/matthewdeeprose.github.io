@@ -7555,3 +7555,94 @@ button#toggle-highlighting-btn:not([disabled]):not(
 .error-boundary pre {
   background-color: #f8f9fa;
 }
+
+/* LaTeX PDF tool (2.4f parcel 6). latex-pdf-tool/latex-pdf.css is layout only. Cards and boxes take the
+   tools page's own tint; the main button of each step is filled with the text colour. The site's hover rule
+   recolours every button, so hover and focus are written out here: hover moves to the accent, focus keeps
+   the fill and the site's ring. Measured settled values are in drive-look-local.mjs. */
+#latex-pdf-app .latex-pdf-card,
+#latex-pdf-app .latex-pdf-verdict,
+#latex-pdf-app .latex-pdf-warning,
+#latex-pdf-app .latex-pdf-progress {
+  background-color: #f0f2e8;
+}
+#latex-pdf-app .latex-pdf-chip-done {
+  background-color: #00131d;
+  color: #fffff4;
+}
+#latex-pdf-app
+  :is(
+    #latex-pdf-check-btn,
+    #latex-pdf-build-btn,
+    #latex-pdf-download-btn,
+    .latex-pdf-primary,
+    [id$="-send"],
+    [id$="-send-2"]
+  ) {
+  background-color: #00131d;
+  color: #fffff4;
+  border-color: #00131d;
+  font-weight: 700;
+}
+#latex-pdf-app
+  :is(
+    #latex-pdf-check-btn,
+    #latex-pdf-build-btn,
+    #latex-pdf-download-btn,
+    .latex-pdf-primary,
+    [id$="-send"],
+    [id$="-send-2"]
+  ):hover:not(:focus-visible) {
+  background-color: #005c84;
+  color: #fffff4;
+  border-color: #00131d;
+}
+
+/* LaTeX PDF tool (2.4f parcel 9): the site's panel colours, copied from the other tools. A panel keeps its
+   border and heading, so colour is never the only sign (D-74). Bar colours are the sheet's own: #005c84 as on
+   the MathPix and Ally info boxes, #d5007f as on the warning boxes, #005051 as on the "protected" box. Measured
+   against the surface each sits on in drive-look-local.mjs. */
+#latex-pdf-app
+  :is(
+    .latex-pdf-card,
+    .latex-pdf-notes,
+    .latex-pdf-signin,
+    .latex-pdf-progress,
+    .latex-pdf-limits,
+    .latex-pdf-verdict,
+    .latex-pdf-stale,
+    .latex-pdf-describe-text,
+    .latex-pdf-rule
+  ) {
+  border-inline-start-color: #005c84;
+}
+#latex-pdf-app .latex-pdf-verdict-passed {
+  border-inline-start-color: #005051;
+}
+#latex-pdf-app
+  :is(
+    .latex-pdf-warning,
+    .latex-pdf-error,
+    .latex-pdf-verdict-failed,
+    .latex-pdf-verdict-skipped,
+    .latex-pdf-rule-error
+  ) {
+  border-inline-start-color: #d5007f;
+}
+/* Step 1's drop zone takes the tint of the MathPix drop zone; a file over it (or the card) shows the accent all round. */
+#latex-pdf-app .latex-pdf-upload-area {
+  background-color: #e1e8ec;
+}
+#latex-pdf-app :is(.latex-pdf-drop, .latex-pdf-card).is-dragover,
+#latex-pdf-app #latex-pdf-step-one.is-dragover #latex-pdf-choose,
+#latex-pdf-app .latex-pdf-card.is-dragover .latex-pdf-upload-compact {
+  border-color: #005c84;
+}
+/* 2.4f parcel 10: the focus ring on an upload area, as on Image Describer's. */
+#latex-pdf-app .latex-pdf-upload-area:focus-within {
+  outline-color: #005c84;
+}
+/* The rule above each step takes the accent. */
+#latex-pdf-app .latex-pdf-step:not(.latex-pdf-drop) {
+  border-block-start-color: #005c84;
+}

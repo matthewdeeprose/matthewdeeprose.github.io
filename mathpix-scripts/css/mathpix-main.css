@@ -4833,6 +4833,66 @@ input#custom-height {
 }
 
 /* --------------------------------------------------------------------------
+   EX-34: source-first view (flag MMD_PREVIEW.FEATURES.SOURCE_FIRST_VIEW).
+   JS sets data-source-first="true" on the content area only while the flag is on,
+   so with the flag off none of these rules match. Pane order is the DOM order
+   (set once at init), so every container takes order: 0 here.
+   -------------------------------------------------------------------------- */
+
+/* Compare shows the source as well: three equal panes */
+.mmd-content-area[data-source-first="true"][data-current-view="pdf_split"]
+  .mmd-code-container,
+.mmd-content-area[data-source-first="true"][data-current-view="pdf_split"]
+  .mmd-preview-container,
+.mmd-content-area[data-source-first="true"][data-current-view="pdf_split"]
+  .mmd-pdf-container {
+  flex: 1;
+  max-width: calc(33.333% - 0.67px);
+  min-width: 0;
+  display: flex !important;
+  flex-direction: column;
+  overflow: hidden;
+  order: 0;
+}
+
+.mmd-content-area[data-source-first="true"][data-current-view="pdf_split"]
+  .mmd-code-container
+  pre {
+  max-height: calc(60vh - 1rem);
+  overflow: auto;
+}
+
+/* Split + Show PDF: DOM order rules, not CSS order */
+.mmd-content-area[data-source-first="true"][data-current-view="split"][data-show-pdf="true"]
+  .mmd-code-container,
+.mmd-content-area[data-source-first="true"][data-current-view="split"][data-show-pdf="true"]
+  .mmd-preview-container,
+.mmd-content-area[data-source-first="true"][data-current-view="split"][data-show-pdf="true"]
+  .mmd-pdf-container {
+  order: 0;
+}
+
+/* The two-pane divider has no place between three panes */
+.mmd-content-area[data-source-first="true"][data-current-view="pdf_split"]
+  .mmd-view-divider,
+.mmd-content-area[data-source-first="true"][data-current-view="split"][data-show-pdf="true"]
+  .mmd-view-divider {
+  display: none;
+}
+
+@media (max-width: 768px) {
+  .mmd-content-area[data-source-first="true"][data-current-view="pdf_split"]
+    .mmd-code-container,
+  .mmd-content-area[data-source-first="true"][data-current-view="pdf_split"]
+    .mmd-preview-container,
+  .mmd-content-area[data-source-first="true"][data-current-view="pdf_split"]
+    .mmd-pdf-container {
+    max-width: 100%;
+    flex: none;
+  }
+}
+
+/* --------------------------------------------------------------------------
    PDF Container
    -------------------------------------------------------------------------- */
 

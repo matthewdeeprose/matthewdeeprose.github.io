@@ -1390,6 +1390,35 @@
     },
 
     /**
+     * Slot for a listener told when a description has finished (OA-1b). Null by default, so with
+     * nothing listening each generation path runs one extra call that does nothing.
+     * Called as ({ path, cutOff }); path is "cloud", "fastvlm", "qwen" or "lfm2vl".
+     */
+    onDescriptionReady: null,
+
+    /**
+     * Tells the listener a description has finished. Call once, at the success or cut-off point of a path,
+     * after the status is shown and announced. Never on an empty reply, a refusal, a cancel or an error.
+     * The listener runs inside a try, so a failing one cannot break a finished description. It must say
+     * nothing and move no focus.
+     * @param {{ path: string, cutOff: boolean }} detail
+     */
+    _notifyDescriptionReady(detail) {
+      if (typeof this.onDescriptionReady !== "function") return;
+      if (
+        typeof this.lastRawOutput !== "string" ||
+        this.lastRawOutput.trim() === ""
+      ) {
+        return;
+      }
+      try {
+        this.onDescriptionReady(detail);
+      } catch (listenerError) {
+        logError("onDescriptionReady listener failed:", listenerError);
+      }
+    },
+
+    /**
      * Removes the closing AI line from the end of a description, when present.
      * The accuracy check judges the description, not the notice (H-75).
      * @param {string} text
@@ -3262,6 +3291,8 @@ ${ESCAPE_GUARD_INSTRUCTION}`;
 
         logInfo("Generation complete in", this.formatElapsedTime(finalTime));
 
+        this._notifyDescriptionReady({ path: "cloud", cutOff: replyCutOff });
+
         // Stage 5: Get selected model details for debug panel
         const selectedModel = this.getSelectedModel();
         const modelDetails = this.getSelectedModelDetails();
@@ -3590,6 +3621,8 @@ ${ESCAPE_GUARD_INSTRUCTION}`;
           `Image description generated locally in ${durationStr} using FastVLM`,
         );
 
+        this._notifyDescriptionReady({ path: "fastvlm", cutOff: false });
+
         logInfo(
           "Local generation complete in",
           durationStr,
@@ -3880,6 +3913,8 @@ ${ESCAPE_GUARD_INSTRUCTION}`;
           `Image description generated locally in ${durationStr} using Qwen3.5`,
         );
 
+        this._notifyDescriptionReady({ path: "qwen", cutOff: false });
+
         logInfo(
           "Qwen3.5 generation complete in",
           durationStr,
@@ -4161,6 +4196,8 @@ ${ESCAPE_GUARD_INSTRUCTION}`;
         this.announceStatus(
           `Image description generated locally in ${durationStr} using LFM2-VL`,
         );
+
+        this._notifyDescriptionReady({ path: "lfm2vl", cutOff: false });
 
         logInfo(
           "LFM2-VL generation complete in",

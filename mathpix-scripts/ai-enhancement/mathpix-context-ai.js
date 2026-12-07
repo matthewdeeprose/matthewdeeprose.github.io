@@ -311,6 +311,32 @@ const MathPixContextAI = (function () {
     "attached to this request, and the document's text in Mathpix Markdown " +
     "(MMD) form.";
 
+  /**
+   * OA-3a — what kind of text the document is. "mmd" is the MathPix default and
+   * leaves every prompt byte for byte as it was; "office" is for the text of a
+   * Word or PowerPoint file, and names it as such.
+   */
+  const SOURCE_KINDS = Object.freeze({ MMD: "mmd", OFFICE: "office" });
+
+  /** The "office" opening sentence when only the document text is supplied. */
+  const OFFICE_TEXT_ONLY_SENTENCE =
+    "You are given the text of a Word or PowerPoint file.";
+
+  /** The "office" opening sentence when the full source PDF is attached too. */
+  const OFFICE_PDF_ATTACHED_SENTENCE =
+    "You are given two views of the same document: the full source PDF, " +
+    "attached to this request, and the text of the Word or PowerPoint file " +
+    "it came from.";
+
+  /** The "office" label above the document, and the fence's language tag. */
+  const OFFICE_DOCUMENT_HEADER =
+    "\n\nDocument (text of a Word or PowerPoint file):\n\n";
+  const OFFICE_FENCE_OPEN = "```text\n";
+
+  /** The MMD label above the document, and the fence's language tag. */
+  const MMD_DOCUMENT_HEADER = "\n\nDocument (Mathpix Markdown):\n\n";
+  const MMD_FENCE_OPEN = "```mmd\n";
+
   /** Approximate characters per token, for the max_tokens scaling below. */
   const CHARS_PER_TOKEN = 4;
 
@@ -616,6 +642,9 @@ const MathPixContextAI = (function () {
    *   partial-processing clause, passed through VERBATIM. Empty means the
    *   session holds the whole document, or nothing is known about the range.
    *   Reaches the USER half, immediately above the MMD fence.
+   * @param {string} [options.sourceKind="mmd"] — OA-3a. "mmd" (default) keeps
+   *   the prompt byte for byte as it was; "office" names the document as the
+   *   text of a Word or PowerPoint file. Any other value falls back to "mmd".
    * @returns {{systemPrompt: string, userPrompt: string}}
    */
   function buildPrompt(mmd, schema, options) {
@@ -629,6 +658,25 @@ const MathPixContextAI = (function () {
     // AW-33 — what the model has been given. Both default to absent.
     const opts = options && typeof options === "object" ? options : {};
     const pdfAttached = opts.pdfAttached === true;
+
+    // OA-3a — absent means "mmd"; any other unknown value also falls back.
+    let sourceKind = SOURCE_KINDS.MMD;
+    if (opts.sourceKind === SOURCE_KINDS.OFFICE) {
+      sourceKind = SOURCE_KINDS.OFFICE;
+    } else if (
+      opts.sourceKind !== undefined &&
+      opts.sourceKind !== SOURCE_KINDS.MMD
+    ) {
+      logWarn("buildPrompt: unknown sourceKind; using mmd.", opts.sourceKind);
+    }
+    const isOffice = sourceKind === SOURCE_KINDS.OFFICE;
+    const textOnlySentence = isOffice
+      ? OFFICE_TEXT_ONLY_SENTENCE
+      : MMD_ONLY_SENTENCE;
+    const attachedSentence = isOffice
+      ? OFFICE_PDF_ATTACHED_SENTENCE
+      : PDF_ATTACHED_SENTENCE;
+
     // Held UNTRIMMED and inserted verbatim: the provider's string is the one
     // source of truth for this wording, shared with the enhancer, and a
     // reformatted copy here would be a second copy free to drift. Only the
@@ -663,7 +711,7 @@ const MathPixContextAI = (function () {
     const systemPrompt =
       "You are an expert academic-document analyst working within a UK " +
       "higher-education accessibility tool. " +
-      (pdfAttached ? PDF_ATTACHED_SENTENCE : MMD_ONLY_SENTENCE) +
+      (pdfAttached ? attachedSentence : textOnlySentence) +
       " Your task is to read the document and propose values " +
       "for a fixed set of education-metadata fields that describe it — its " +
       "subject area, specific topic, intended audience, document type, and " +
@@ -693,8 +741,8 @@ const MathPixContextAI = (function () {
       // the pre-AW-34 one — the contract section 6's 25 fixture assertions and
       // suite rows 13.1 and 13.6 lean on.
       (hasPageRange ? "\n" + pageRangeContext : "") +
-      "\n\nDocument (Mathpix Markdown):\n\n" +
-      "```mmd\n" +
+      (isOffice ? OFFICE_DOCUMENT_HEADER : MMD_DOCUMENT_HEADER) +
+      (isOffice ? OFFICE_FENCE_OPEN : MMD_FENCE_OPEN) +
       mmdText +
       "\n```\n\n" +
       "Return ONLY labelled blocks — one per field — in exactly this form, and " +

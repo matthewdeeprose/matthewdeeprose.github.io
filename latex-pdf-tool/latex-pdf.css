@@ -1,0 +1,631 @@
+/*
+ * LaTeX PDF tool: the tool's own layout (phase 2A). Colours are inherited from the page's theme
+ * (no colour is set here, so both themes follow the sheets that load beside it).
+ *
+ * One column, except the picture cards and the lines in a finding, which sit in a responsive grid (parcel 10).
+ * Text that can wrap is start-aligned, never centred.
+ */
+
+.latex-pdf {
+  max-width: none;
+  text-align: start;
+}
+
+.latex-pdf-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.6rem;
+}
+
+/* Alpha mark: words in a ring, so it does not rely on colour. */
+.latex-pdf-alpha {
+  font-size: 0.55em;
+  font-weight: 600;
+  padding: 0.1em 0.6em;
+  border: 0.1rem solid currentColor;
+  border-radius: 0.4rem;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+/* The reveal must not depend on any other sheet's global [hidden] rule. */
+#latex-pdf-app [hidden] {
+  display: none !important;
+}
+
+/* tools.html gives every form a max-width; the tool's own panels use the full column. */
+.latex-pdf .latex-pdf-step,
+.latex-pdf .latex-pdf-error,
+.latex-pdf .latex-pdf-notes,
+.latex-pdf .latex-pdf-signin,
+.latex-pdf .latex-pdf-progress {
+  max-width: none;
+  margin-block: 1.6rem;
+}
+
+.latex-pdf label {
+  display: block;
+  font-weight: 600;
+  margin-block: 0.8rem 0.4rem;
+}
+
+/* Radios and their labels sit on one line. */
+.latex-pdf .latex-pdf-choice label {
+  display: inline;
+  font-weight: normal;
+  margin-inline-start: 0.4rem;
+}
+
+.latex-pdf-help {
+  font-size: 0.9em;
+}
+
+/* Panels are told apart by a border and a heading, never by colour alone. */
+.latex-pdf-notes,
+.latex-pdf-signin,
+.latex-pdf-error,
+.latex-pdf-progress,
+.latex-pdf-limits,
+.latex-pdf-choice {
+  border: 0.1rem solid currentColor;
+  border-radius: 0.5rem;
+  padding: 1rem 1.5rem;
+}
+
+.latex-pdf-error {
+  border-width: 0.3rem;
+}
+
+/* Roadmap 2.4f parcel 1: the one warning at the top, with its icon. */
+.latex-pdf-warning {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.8rem;
+  border-width: 0.2rem;
+}
+
+/* Step 1 takes a dropped .tex file (D-65). The border, not only the colour, changes while a file
+   is over it, so the highlight shows under forced colours too. Padding gives back the width the
+   thicker border takes, so nothing moves. */
+.latex-pdf-drop {
+  border: 0.1rem dashed currentColor;
+  border-radius: 0.5rem;
+  padding: 1.5rem 2rem;
+}
+.latex-pdf-drop.is-dragover {
+  border-style: solid;
+  border-width: 0.3rem;
+  padding: 1.3rem 1.8rem;
+}
+
+/* Roadmap 2.4f parcel 10 (D-83): every file chooser is Image Describer's upload area. A label with an icon
+   and words is the visible control, the native input is visually hidden but still the focusable named control,
+   and the area shows focus through :focus-within (the ring's colour is in light.css and dark.css). Dashed at
+   rest, solid and thicker while a file is over it, so colour is never the only sign. */
+.latex-pdf-upload-area {
+  border: 0.1rem dashed currentColor;
+  border-radius: 0.5rem;
+  padding: 1.5rem 2rem;
+  text-align: start;
+}
+.latex-pdf-upload-area:focus-within {
+  outline: 0.3rem solid currentColor;
+  outline-offset: 0.2rem;
+}
+.latex-pdf .latex-pdf-upload-label {
+  display: flex;
+  align-items: center;
+  gap: 0.8rem;
+  margin-block: 0;
+  cursor: pointer;
+}
+.latex-pdf-upload-label svg {
+  width: 2rem;
+  height: 2rem;
+  flex: none;
+}
+.latex-pdf-upload-area .latex-pdf-help {
+  margin-block: 0.4rem 0;
+}
+/* Step 1: the border moves from the whole step to the chooser inside it. A file over the step, before or
+   after a check, still shows: on the chooser while it is there, on the step once it has shrunk. */
+#latex-pdf-app #latex-pdf-step-one.latex-pdf-drop,
+#latex-pdf-app #latex-pdf-step-one.latex-pdf-drop.is-dragover {
+  border: 0;
+  border-radius: 0;
+  padding: 0;
+}
+#latex-pdf-app #latex-pdf-step-one.is-dragover #latex-pdf-choose,
+#latex-pdf-app .latex-pdf-drop.latex-pdf-upload-area.is-dragover {
+  border-style: solid;
+  border-width: 0.3rem;
+  padding: 1.3rem 1.8rem;
+}
+#latex-pdf-app #latex-pdf-step-one.is-dragover:has(> #latex-pdf-choose[hidden]) {
+  border: 0.3rem solid currentColor;
+  border-radius: 0.5rem;
+  padding: 0.8rem 1rem;
+}
+/* A picture card's Replace file: the compact version, one line, no formats line. It shows the thick solid
+   border while a file is over the card it belongs to. */
+.latex-pdf-upload-compact {
+  display: inline-block;
+  max-width: 100%;
+  padding: 0.4rem 0.9rem;
+}
+.latex-pdf-upload-compact .latex-pdf-upload-label {
+  font-size: 1rem;
+  min-block-size: 2.4rem;
+}
+.latex-pdf-upload-compact svg {
+  width: 1.4rem;
+  height: 1.4rem;
+}
+.latex-pdf-card.is-dragover .latex-pdf-upload-compact {
+  border-style: solid;
+  border-width: 0.3rem;
+  padding: 0.2rem 0.7rem;
+}
+
+.latex-pdf-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+}
+
+/* What your file needs: a short list, each line an icon and a bold lead. */
+.latex-pdf-needs-list {
+  list-style: none;
+  padding: 0;
+}
+.latex-pdf-needs-list li {
+  margin-block: 0.6rem;
+}
+
+/* Roadmap 2.4f parcel 2: Add pictures takes dropped files too (D-65). The shared .latex-pdf-drop
+   rule gives it a dashed border; a file over it makes the border solid and thicker. */
+.latex-pdf-add {
+  margin-block: 1rem;
+}
+
+/* A picture card: top row (name, chip), then the picture beside its text. Borders and words carry
+   meaning; every colour is inherited so both themes and forced colours apply their own. */
+.latex-pdf-card {
+  border: 0.1rem solid currentColor;
+  border-radius: 0.5rem;
+  padding: 1rem 1.5rem;
+  margin-block: 1rem;
+}
+.latex-pdf-card.is-dragover {
+  border-width: 0.3rem;
+  padding: 0.8rem 1.2rem;
+}
+.latex-pdf-card-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.6rem 1rem;
+}
+.latex-pdf-card-title {
+  margin: 0;
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+.latex-pdf-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.1rem 0.8rem;
+  border: 0.1rem solid currentColor;
+  border-radius: 1rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.latex-pdf-chip-done {
+  border-style: solid;
+}
+.latex-pdf-chip-todo {
+  border-style: dashed;
+}
+.latex-pdf-card-body {
+  display: grid;
+  grid-template-columns: minmax(12rem, 22rem) 1fr;
+  gap: 1rem 1.6rem;
+  margin-block-start: 0.8rem;
+}
+/* The card, not the viewport, decides when its picture and text stack: a card in a grid column is narrower
+   than the page (2.4f parcel 10). The viewport rule below is kept for a card that is not in the grid. */
+@container (max-width: 40rem) {
+  .latex-pdf-card-body {
+    grid-template-columns: 1fr;
+  }
+}
+@media (max-width: 40rem) {
+  .latex-pdf-card-body {
+    grid-template-columns: 1fr;
+  }
+}
+.latex-pdf-card-picture,
+.latex-pdf-card-text {
+  min-width: 0;
+  text-align: start;
+}
+.latex-pdf-thumb {
+  display: block;
+  max-width: 100%;
+  max-height: 16rem;
+  margin-block-end: 0.4rem;
+}
+.latex-pdf-thumb-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.4rem;
+  padding: 1rem;
+  border: 0.1rem dashed currentColor;
+  margin-block-end: 0.6rem;
+}
+
+/* Step 3's cards (2.4f parcel 4): one for each rule. The bar's style is an extra to the severity word and icon:
+   solid for an error, double for a warning, dotted for a suggestion. Parcel 6 restyles. */
+.latex-pdf-rule {
+  border-inline-start: 0.4rem solid currentColor;
+  padding-inline-start: 1rem;
+  margin-block-end: 1.2rem;
+}
+.latex-pdf-rule-warning {
+  border-inline-start-style: double;
+  border-inline-start-width: 0.6rem;
+}
+.latex-pdf-rule-suggestion {
+  border-inline-start-style: dotted;
+}
+.latex-pdf-finding-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem 1rem;
+}
+.latex-pdf-finding-head h3 {
+  margin: 0;
+}
+
+.latex-pdf-ref-list,
+.latex-pdf-line-list,
+.latex-pdf-finding-list {
+  list-style: none;
+  padding: 0;
+}
+
+.latex-pdf-ref,
+.latex-pdf-finding {
+  border-block-start: 0.1rem solid currentColor;
+  padding-block: 0.8rem;
+}
+
+.latex-pdf-finding-note {
+  font-style: normal;
+  font-weight: 600;
+}
+
+.latex-pdf-context {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  text-align: start;
+}
+
+/* D-92: latexBox adds the site's code-block class for its background, which the Prism colours were chosen
+   against. The class also brings a dotted border (main.css); the box keeps its own, which is none. The
+   class's position: relative stays (nothing inside the box is positioned), and its margin comes from
+   code-copy-button.css, which tools.html does not load. */
+pre.latex-pdf-context.code-block-container {
+  border: 0;
+}
+
+/* D-90: the person's LaTeX is highlighted with the site's Prism, but the box keeps its own look. The site's
+   theme gives code[class*="language-"] no wrapping, its own background, colour and font (all at zero
+   specificity), so each is handed back to the box; only the token colours come from the theme. */
+.latex-pdf-context code[class*="language-"] {
+  white-space: inherit;
+  overflow-wrap: inherit;
+  word-wrap: inherit;
+  word-break: inherit;
+  background: none;
+  color: inherit;
+  font-family: inherit;
+  line-height: inherit;
+}
+
+/* Headings of the outline are indented by level; the level is also in the text. */
+.latex-pdf-outline {
+  list-style: none;
+  padding: 0;
+}
+.latex-pdf-outline-2 {
+  padding-inline-start: 1.5rem;
+}
+.latex-pdf-outline-3 {
+  padding-inline-start: 3rem;
+}
+.latex-pdf-outline-4,
+.latex-pdf-outline-5,
+.latex-pdf-outline-6 {
+  padding-inline-start: 4.5rem;
+}
+
+/* 2.4f parcel 5: the outcome box and the "built before your last change" line. A thick border and an
+   icon with words carry the meaning, never colour; parcel 6 sets the colours. */
+.latex-pdf-verdict {
+  display: flex;
+  gap: 0.75rem;
+  align-items: flex-start;
+  border: 0.25rem solid currentColor;
+  border-radius: 0.5rem;
+  padding: 0.9rem 1rem;
+}
+.latex-pdf-verdict p {
+  margin: 0;
+}
+.latex-pdf-verdict-lead {
+  font-size: 1.2rem;
+  font-weight: 700;
+}
+.latex-pdf-verdict-failed,
+.latex-pdf-verdict-skipped {
+  border-style: double;
+}
+.latex-pdf-stale {
+  border-inline-start: 0.4rem solid currentColor;
+  padding: 0.4rem 0.8rem;
+}
+.latex-pdf-figure-missing strong {
+  text-decoration: underline;
+}
+
+.latex-pdf-facts dt {
+  font-weight: normal;
+}
+.latex-pdf-facts dd {
+  font-weight: 600;
+  margin-inline-start: 0;
+  margin-block-end: 0.6rem;
+}
+
+/* aria-disabled keeps a button focusable, so show that it will not act. */
+.latex-pdf button[aria-disabled="true"] {
+  cursor: not-allowed;
+  border-style: dashed;
+}
+
+/* Roadmap 2.4c: draft panels sit inside the finding they belong to. */
+.latex-pdf-draft {
+  margin-block: 0.6rem;
+  padding: 0.8rem 1rem;
+  border: 0.1rem solid currentColor;
+  border-radius: 0.4rem;
+  text-align: start;
+}
+.latex-pdf-draft h4 {
+  margin-block-start: 0;
+}
+.latex-pdf-draft label,
+.latex-pdf-draft select,
+.latex-pdf-draft textarea {
+  display: block;
+  max-width: 100%;
+}
+.latex-pdf-draft textarea {
+  width: 100%;
+  box-sizing: border-box;
+}
+.latex-pdf-draft-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+}
+.latex-pdf-draft-picture {
+  max-width: 100%;
+  max-height: 20rem;
+}
+.latex-pdf-draft-warning {
+  font-weight: 600;
+}
+
+/* Roadmap 2.4d: the "Describe this picture" box inside each picture's item.
+   Borders and words carry meaning; every colour is inherited, so the light and
+   dark themes and forced colours all apply their own. */
+.latex-pdf-alt-count {
+  font-weight: 600;
+}
+.latex-pdf-describe {
+  margin-block-start: 0.8rem;
+  text-align: start;
+}
+.latex-pdf-describe label,
+.latex-pdf-describe textarea {
+  display: block;
+  max-width: 100%;
+}
+.latex-pdf-describe textarea {
+  width: 100%;
+  box-sizing: border-box;
+}
+.latex-pdf-describe-picture {
+  display: block;
+  max-width: 100%;
+  max-height: 24rem;
+  margin-block-end: 0.8rem;
+}
+.latex-pdf-describe-guidelines {
+  margin-block: 0.4rem;
+}
+.latex-pdf-describe-msg {
+  font-weight: 600;
+}
+.latex-pdf-describe-text {
+  border-inline-start: 0.3rem solid currentColor;
+  padding-inline-start: 1rem;
+}
+
+/* Roadmap 2.4f parcel 3 (UX-PLAN.md § 4). Text boxes and model lists take the page's text size, not
+   the browser's 13.3 px; the person's own LaTeX and the text sent to a model are fixed-width and
+   wrap, never scroll sideways. */
+.latex-pdf textarea,
+.latex-pdf select {
+  font: inherit;
+}
+.latex-pdf pre,
+.latex-pdf code {
+  font-family: Consolas, "Courier New", monospace;
+}
+.latex-pdf pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* A fold-away (details): a border and the summary's own marker, no colour. */
+.latex-pdf-fold {
+  margin-block: 0.8rem;
+  padding: 0.4rem 1rem;
+  border: 0.1rem solid currentColor;
+  border-radius: 0.4rem;
+}
+.latex-pdf-fold > summary {
+  font-weight: 600;
+  cursor: pointer;
+}
+
+/* ── Roadmap 2.4f parcel 6: the look (UX-PLAN.md § 4) ──────────────────────────────────────────
+   Scale and spacing are here; the few colour rules are in light.css and dark.css, as for every
+   tool. The selectors start at .latex-pdf so they beat main.css's bare h2 { 2.3rem } and friends. */
+.latex-pdf h2 {
+  font-size: 1.5rem;
+  font-weight: 700;
+  line-height: 1.25;
+}
+.latex-pdf h3 {
+  font-size: 1.15rem;
+  font-weight: 700;
+}
+.latex-pdf h4,
+.latex-pdf h5 {
+  font-size: 1rem;
+  font-weight: 700;
+}
+/* A rule above each step, except step 1, which is already boxed. */
+.latex-pdf .latex-pdf-step:not(.latex-pdf-drop) {
+  border-block-start: 0.15rem solid currentColor;
+  padding-block-start: 1.5rem;
+  margin-block: 2rem;
+}
+/* Prose is held to 70ch; cards (list items) and the boxes inside them use the full column. */
+.latex-pdf p,
+.latex-pdf dd,
+.latex-pdf-needs-list li {
+  max-width: 70ch;
+}
+.latex-pdf .latex-pdf-help {
+  font-size: 0.9rem;
+}
+.latex-pdf-card-title .latex-pdf-help {
+  margin-inline-start: 0.5rem;
+  font-weight: normal;
+}
+
+/* The main button of each step is filled (colours in the theme sheets). Small buttons inside a
+   card are 1rem with less padding; every target stays well over 24 by 24 CSS pixels. */
+.latex-pdf button {
+  font-size: 1.2rem;
+}
+.latex-pdf button.latex-pdf-small {
+  font-size: 1rem;
+  padding: 0.35rem 0.75rem;
+}
+.latex-pdf button {
+  min-block-size: 2.4rem;
+}
+
+/* The card's own boxes. */
+.latex-pdf-chip {
+  font-size: 0.9rem;
+}
+.latex-pdf-chip-todo {
+  border-width: 0.15rem;
+}
+.latex-pdf-warning,
+.latex-pdf-progress,
+.latex-pdf-verdict {
+  margin-block: 0.75rem;
+}
+
+/* ── Roadmap 2.4f parcel 9: spacing and the thick start bar, copied from the other tools (Image Describer:
+   2rem between sections, 1rem under a section heading, 0.5rem corners, a 1rem gap round each box; MathPix and
+   the Ally boxes: a thick bar on the leading edge). The bar's COLOUR is in light.css and dark.css; its
+   width is here, so it shows under forced colours too, where the system's own colour is used. */
+.latex-pdf h2 {
+  margin-block: 0 1rem;
+}
+.latex-pdf-card,
+.latex-pdf-notes,
+.latex-pdf-signin,
+.latex-pdf-progress,
+.latex-pdf-limits,
+.latex-pdf-error,
+.latex-pdf-verdict {
+  border-inline-start-width: 0.5rem;
+}
+/* A card with a file over it keeps its bar and its text where they were. */
+.latex-pdf-card.is-dragover {
+  border-inline-start-width: 0.5rem;
+  padding-inline-start: 1.5rem;
+}
+
+/* ── Roadmap 2.4f parcel 10 (D-83): a responsive grid where the width helps. The picture cards and the lines
+   inside a finding go in a grid of auto-fill columns; everything else stays one column (the form fields and
+   their help, the alt text box and its guidelines, the needs and readiness lists, the result). Source order,
+   tab order and visual order are the same: no `order`, no placement, no `row-reverse`. `align-items: start`
+   keeps a tall card from stretching its neighbour, and a card or line that has a draft panel open spans the
+   whole row, so the panel has room. `min(100%, n)` makes one column at 320 px with nothing cut off. */
+.latex-pdf-ref-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 26rem), 1fr));
+  gap: 1rem;
+  align-items: start;
+}
+.latex-pdf-ref-list > .latex-pdf-card {
+  margin-block: 0;
+  min-width: 0;
+  container-type: inline-size;
+}
+.latex-pdf-ref-list > .latex-pdf-card:has(.latex-pdf-draft:not([hidden])) {
+  grid-column: 1 / -1;
+}
+.latex-pdf-line-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 18rem), 1fr));
+  gap: 0.4rem 1.5rem;
+  align-items: start;
+}
+.latex-pdf-line-list > .latex-pdf-finding {
+  min-width: 0;
+}
+.latex-pdf-line-list > .latex-pdf-finding:has(.latex-pdf-draft:not([hidden])) {
+  grid-column: 1 / -1;
+}
+
+/* Windows contrast themes: the system drops fills, so the filled things get a thicker border than their
+   neighbours, and a picture keeps its own colours. Focus uses main.css's Highlight outline. */
+@media (forced-colors: active) {
+  #latex-pdf-app :is(#latex-pdf-check-btn, #latex-pdf-build-btn, #latex-pdf-download-btn, .latex-pdf-primary, [id$="-send"], [id$="-send-2"]),
+  .latex-pdf-chip-done {
+    border-width: 0.3rem;
+  }
+  .latex-pdf-thumb,
+  .latex-pdf-describe-picture,
+  .latex-pdf-draft-picture {
+    forced-color-adjust: none;
+  }
+}
+

@@ -287,8 +287,24 @@ class MathPixModeSwitcher extends MathPixBaseModule {
     // Attach event listeners
     this.attachEventListeners();
 
+    // EX-34 (flag on): read what the person had chosen BEFORE the default below clears it.
+    // A Resume click that landed before this init was undone by the default (the dead
+    // click, MEASURED in probe-dead-click.mjs), and the last input mode is remembered.
+    const sourceFirstConfig = window.MATHPIX_CONFIG?.MMD_PREVIEW;
+    const sourceFirst = sourceFirstConfig?.isSourceFirstViewOn?.() === true;
+    let wantsResume = false;
+    if (sourceFirst) {
+      wantsResume =
+        this.resumeRadio?.checked === true ||
+        sourceFirstConfig.getRememberedInputMode() === "resume";
+    }
+
     // Set initial mode (upload by default). Choosing the tool is not a mode change the person made, and the tool switch already says "Switched to ...", so entry raises no line of its own (T-68a).
-    this.switchToUploadMode({ quiet: true });
+    if (wantsResume) {
+      this.switchToResumeMode({ quiet: true });
+    } else {
+      this.switchToUploadMode({ quiet: true });
+    }
 
     this.isInitialised = true;
     logInfo("Mode switcher initialised successfully");
@@ -748,6 +764,9 @@ class MathPixModeSwitcher extends MathPixBaseModule {
   _markCurrentMode() {
     const app = document.getElementById(APP_ELEMENT_ID);
     if (app) app.setAttribute(MODE_ATTRIBUTE, this.currentMode);
+
+    // EX-34 (flag on): remember the last input mode so a return visit lands on it
+    window.MATHPIX_CONFIG?.MMD_PREVIEW?.rememberInputMode?.(this.currentMode);
   }
 
   /**

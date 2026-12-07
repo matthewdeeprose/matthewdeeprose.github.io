@@ -640,6 +640,13 @@
       );
     }
 
+    // EX-34: pane order from config, applied once here (flag on only)
+    window.MATHPIX_CONFIG?.MMD_PREVIEW?.applyPaneOrder?.({
+      code: this.elements.mmdCodeContainer,
+      preview: this.elements.mmdPreviewContainer,
+      pdf: this.elements.mmdPdfContainer,
+    });
+
     // Split PDF toggle checkbox
     if (this.elements.splitPdfCheckbox) {
       this.elements.splitPdfCheckbox.addEventListener("change", (e) =>

@@ -56,6 +56,18 @@
     const isSplit = view === "split";
     const isPdfSplit = view === "pdf_split";
 
+    // EX-34: with the source-first flag on, Compare shows the source too. The attribute
+    // gates every EX-34 CSS rule, so with the flag off the page is as before.
+    const sourceFirst =
+      window.MATHPIX_CONFIG?.MMD_PREVIEW?.isSourceFirstViewOn?.() === true;
+    if (this.elements.mmdContentArea) {
+      if (sourceFirst) {
+        this.elements.mmdContentArea.dataset.sourceFirst = "true";
+      } else {
+        delete this.elements.mmdContentArea.dataset.sourceFirst;
+      }
+    }
+
     if (this.elements.mmdCodeContainer) {
       this.elements.mmdCodeContainer.classList.toggle(
         "active",
@@ -159,6 +171,32 @@
     if (currentView === "pdf_split" || pdfVisible) {
       // In compare mode or split with PDF - skip to PDF container
       targetElement = this.elements.mmdPdfContainer;
+
+      // EX-34: with the flag on the PDF may sit before the preview. Skip to the pane
+      // that FOLLOWS the preview in the DOM; none follows, so fall through to the
+      // download section below.
+      if (
+        window.MATHPIX_CONFIG?.MMD_PREVIEW?.isSourceFirstViewOn?.() === true
+      ) {
+        const preview = this.elements.mmdPreviewContainer;
+        const following = [
+          this.elements.mmdCodeContainer,
+          this.elements.mmdPdfContainer,
+        ].filter(
+          (pane) =>
+            pane &&
+            !pane.hidden &&
+            preview &&
+            preview.compareDocumentPosition(pane) &
+              Node.DOCUMENT_POSITION_FOLLOWING,
+        );
+        following.sort((a, b) =>
+          a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING
+            ? -1
+            : 1,
+        );
+        targetElement = following[0] || null;
+      }
     }
 
     if (!targetElement || targetElement.hidden) {

@@ -1598,7 +1598,8 @@
       // per-branch count machinery in sync with the HTML <li> form.
       const ringGroupAtAttach = atomToGroup.get(br.attachmentVertexId);
       if (ringGroupAtAttach &&
-          (ringGroupAtAttach.shortName === "urea" || ringGroupAtAttach.shortName === "lactam")) {
+          (ringGroupAtAttach.shortName === "urea" || ringGroupAtAttach.shortName === "lactam" ||
+           ringGroupAtAttach.shortName === "lactone" || ringGroupAtAttach.shortName === "cyclic carbonate")) {
         const rootVertex = graphData.graph.vertices.find(v => v.id === br.branchRootId);
         if (rootVertex && _elem(rootVertex) === "O" &&
             ringGroupAtAttach.atoms.includes(br.branchRootId)) {
@@ -1616,7 +1617,8 @@
           if (flankElements.length >= 2) {
             const sorted = flankElements.slice(0, 2).sort((a, b) => {
               if (a === b) return 0;
-              return a === "N" ? -1 : b === "N" ? 1 : 0;
+              // W107a: a ring oxygen comes next, so a lactone reads "O–C(=O)–C".
+              return a === "N" ? -1 : b === "N" ? 1 : a === "O" ? -1 : b === "O" ? 1 : 0;
             });
             flankA = sorted[0];
             flankB = sorted[1];
@@ -1624,6 +1626,8 @@
           const bondTriple = flankA + "–C(=O)–" + flankB;
           const groupSuffix = ringGroupAtAttach.shortName === "urea"
             ? "a urea linkage (" + bondTriple + ")"
+            : ringGroupAtAttach.shortName === "lactone" ? "a lactone (cyclic ester, " + bondTriple + ")"
+            : ringGroupAtAttach.shortName === "cyclic carbonate" ? "a cyclic carbonate (" + bondTriple + ")"
             : "a lactam (cyclic amide, " + bondTriple + ")";
           visitedGlobal.add(br.branchRootId);
           // Phase 10-7 (N8): single intro phrase for both fused and single-ring
@@ -1938,7 +1942,8 @@
     // Phase 15-2c (LOCK 5): centralHeteroatom + bridgedAcyclic added.
     const { rings, functionalGroups, chain, heavyAtomCount, scaffoldType, stereoEmission,
             centralHeteroatom, bridgedAcyclic, _graphData, _adjacency } = analysis;
-    const groups = functionalGroups || [];
+    // Phase 17-F105 (KD-105): a group that touches no carbon is not said to be on the carbon (all three tiers).
+    const groups = _carbonSentenceGroups(analysis, functionalGroups || []);
     const opener = _buildOpener(pubchemData, stereoEmission, chain, _adjacency, _sugarName(analysis)); // Phase 15-2a: stereo-aware; 16-2a: locant-prefixed
     const intro = [];
     if (opener) intro.push(opener);
@@ -2285,8 +2290,8 @@
           }
         }
         // Phase 17-A95 (KD-95): an atom no group covers is said.
-        const unsaidOne = _unsaidAtomsPhrase(analysis);
-        if (unsaidOne) intro.push("It also contains " + unsaidOne + ".");
+        // Phase 17-F105 (KD-105): a group on a non-carbon atom is said on that atom.
+        intro.push(..._offCarbonClause(analysis, OFF_CARBON_CLAUSE_TIER.ONE_CARBON));
         return { singleParagraph: intro };
       }
 
@@ -2428,8 +2433,8 @@
       // (acetone, alanine, tert-butanol, propionitrile each have a hydrogen-free
       // carbon). Now every carbon of the whole molecule must carry one.
       // Phase 17-A95 (KD-95): an atom no group covers is said, before the hydrogen sentence.
-      const unsaidWalk = _unsaidAtomsPhrase(analysis);
-      if (unsaidWalk) intro.push("It also contains " + unsaidWalk + ".");
+      // Phase 17-F105 (KD-105): a group on a non-carbon atom is said on that atom.
+      intro.push(..._offCarbonClause(analysis, OFF_CARBON_CLAUSE_TIER.CHAIN_WALK));
       if (_everyCarbonHasImplicitH(_graphData, _adjacency)) intro.push("Each carbon carries implicit hydrogens.");
       return { singleParagraph: intro };
     }
@@ -2702,6 +2707,10 @@
       // Lactam uses shorthand "cyclic amide" → "a lactam (cyclic amide)".
       urea: "a urea linkage",
       lactam: "a lactam",
+      lactone: "a lactone",
+      "cyclic carbonate": "a cyclic carbonate",
+      thioester: "a thioester group",
+      isocyanate: "an isocyanate group",
       ketone: "a ketone group",
       aldehyde: "an aldehyde group",
       hydroxyl: "a hydroxyl group",
@@ -2783,6 +2792,10 @@
       // Phase 9-3 (CT-4ac): ring-internal carbonyl short labels for alt text
       urea: "a urea linkage",
       lactam: "a lactam",
+      lactone: "a lactone",
+      "cyclic carbonate": "a cyclic carbonate",
+      thioester: "a thioester",
+      isocyanate: "an isocyanate",
       ketone: "a ketone",
       aldehyde: "an aldehyde",
       hydroxyl: "a hydroxyl group",
@@ -3072,7 +3085,8 @@
    */
   function _branchAssociatedGroup(bp, atomToGroup, ringMembers, graphData, adjacency) {
     const atAttach = atomToGroup.get(bp.attachmentVertexId);
-    if (atAttach && (atAttach.shortName === "urea" || atAttach.shortName === "lactam")) {
+    if (atAttach && (atAttach.shortName === "urea" || atAttach.shortName === "lactam" ||
+                     atAttach.shortName === "lactone" || atAttach.shortName === "cyclic carbonate")) {
       return atAttach;
     }
     const visited = new Set(ringMembers);
@@ -3445,7 +3459,8 @@
   // Phase 17-A95 (KD-94, KD-95, KD-42, D42's proposal A95): the atoms other than carbon and hydrogen that no named group
   // covers, counted by element ("one oxygen atom"). ONE counter, used by F15-2's sentence, the ether fallback and the A95
   // clause, so the three can never count differently.
-  function _uncoveredAtomItems(analysis) {
+  // Phase 17-F105: an optional set of atom ids to leave out (the host atom, which the sentence names separately).
+  function _uncoveredAtomItems(analysis, skip) {
     const g = analysis._graphData;
     if (!g) return [];
     const covered = new Set();
@@ -3453,7 +3468,7 @@
     const counts = new Map();
     for (const v of g.graph.vertices) {
       const e = v.value?.element || "C";
-      if (e === "C" || e === "H" || covered.has(v.id)) continue;
+      if (e === "C" || e === "H" || covered.has(v.id) || (skip && skip.has(v.id))) continue;
       counts.set(e, (counts.get(e) || 0) + 1);
     }
     // Phase 17-E106 (KD-106): an element with no name is left out, never said as a number or a symbol.
@@ -3496,8 +3511,112 @@
   function _unsaidAtomsPhrase(analysis) {
     const facts = _carbonRunFacts(analysis);
     if (!facts || facts.runs !== 1 || facts.atomItems.length === 0) return null;
-    const items = facts.atomItems;
+    return _joinItems(facts.atomItems);
+  }
+
+  // Two items read "a and b"; any other count goes through the list helper.
+  function _joinItems(items) {
     return items.length === 2 ? items[0] + " and " + items[1] : _formatList(items);
+  }
+
+  // Phase 17-F105 (KD-105, D105's proposal A): a group that touches no carbon is not said to be on the carbon.
+  // Where one atom outside the carbon scaffold holds every such group, the sentence says it on that atom
+  // ("A single carbon atom bonded to a silicon atom that carries three halogens (–Cl)."); otherwise the group joins
+  // A95's contents clause ("..., plus an amine.").
+  const OFF_CARBON_CLAUSE_TIER = Object.freeze({ SHORT: "short", STANDARD: "std", ONE_CARBON: "comp1", CHAIN_WALK: "comp" });
+  const OFF_CARBON_CLAUSE_SUBJECT = Object.freeze({ std: "It", comp1: "The carbon", comp: "The chain" });
+
+  // A chain-arm molecule whose carbons are all joined (A95's own condition), split into the groups that touch a carbon
+  // and the groups that do not. A group touches a carbon when one of its atoms is a carbon or is bonded to a carbon
+  // outside the group. Null when the molecule is not on that arm or every group touches a carbon.
+  function _offCarbonSplit(analysis) {
+    const facts = _carbonRunFacts(analysis);
+    if (!facts || facts.runs !== 1) return null;
+    const adj = analysis._adjacency;
+    const elem = new Map(analysis._graphData.graph.vertices.map((v) => [v.id, v.value?.element || "C"]));
+    const on = [];
+    const off = [];
+    for (const grp of analysis.functionalGroups || []) {
+      const atoms = grp.atoms || [];
+      const own = new Set(atoms);
+      let touchesCarbon = atoms.length === 0;
+      for (const a of atoms) {
+        if (elem.get(a) === "C") touchesCarbon = true;
+        for (const n of adj.get(a) || []) if (!own.has(n.vertex.id) && elem.get(n.vertex.id) === "C") touchesCarbon = true;
+      }
+      (touchesCarbon ? on : off).push(grp);
+    }
+    return off.length ? { on, off, elem, adj } : null;
+  }
+
+  // The group list the carbon sentences take: only the groups that touch a carbon, on a molecule with any that do not.
+  function _carbonSentenceGroups(analysis, groups) {
+    const split = _offCarbonSplit(analysis);
+    return split ? split.on : groups;
+  }
+
+  // The one atom outside the carbon scaffold that holds every off-carbon group, when the molecule is that simple.
+  // Returns { hostPhrase, short, std } or null (the contents clause then says them).
+  function _offCarbonHost(analysis, split) {
+    const { off, elem, adj } = split;
+    const all = analysis.functionalGroups || [];
+    const covered = new Set();
+    for (const grp of all) for (const a of grp.atoms || []) covered.add(a);
+    const hosts = new Set();
+    for (const grp of off) {
+      const own = new Set(grp.atoms || []);
+      for (const a of own) for (const n of adj.get(a) || []) if (!own.has(n.vertex.id) && elem.get(n.vertex.id) !== "H") hosts.add(n.vertex.id);
+    }
+    if (hosts.size !== 1) return null;
+    const host = [...hosts][0];
+    if (covered.has(host) || elem.get(host) === "C" || _elementWord(elem.get(host)) === "") return null;
+    if (!(adj.get(host) || []).some((n) => elem.get(n.vertex.id) === "C")) return null;
+    // Every other uncovered atom must be an end atom on the host (the =O of a sulfonyl or phosphoryl).
+    for (const v of analysis._graphData.graph.vertices) {
+      const e = elem.get(v.id);
+      if (e === "C" || e === "H" || covered.has(v.id) || v.id === host) continue;
+      const neighbours = (adj.get(v.id) || []).filter((n) => elem.get(n.vertex.id) !== "H");
+      if (neighbours.length !== 1 || neighbours[0].vertex.id !== host) return null;
+    }
+    const word = _elementWord(elem.get(host));
+    const otherItems = _uncoveredAtomItems(analysis, new Set([host]));
+    return {
+      hostPhrase: (/^[aeiou]/.test(word) ? "an " : "a ") + word + " atom",
+      short: _joinItems([..._collapseGroupListShort(_orderGroupsBySeniority(off)), ...otherItems]),
+      std: _joinItems([..._collapseGroupList(_orderGroupsBySeniority(off)), ...otherItems]),
+    };
+  }
+
+  // What the contents clause holds: { host } (said on its atom), { phrase } (said as contents) or null (nothing to say).
+  function _offCarbonContents(analysis, tier) {
+    const split = _offCarbonSplit(analysis);
+    if (!split) {
+      const phrase = _unsaidAtomsPhrase(analysis);
+      return phrase ? { phrase } : null;
+    }
+    const host = _offCarbonHost(analysis, split);
+    if (host) return { host };
+    const words = tier === OFF_CARBON_CLAUSE_TIER.SHORT
+      ? _collapseGroupListShort(_orderGroupsBySeniority(split.off))
+      : _collapseGroupList(_orderGroupsBySeniority(split.off));
+    return { phrase: _joinItems([..._uncoveredAtomItems(analysis), ...words]) };
+  }
+
+  // STANDARD and COMPREHENSIVE: the sentences to push after the scaffold sentences (none when there is nothing to say).
+  function _offCarbonClause(analysis, tier) {
+    const c = _offCarbonContents(analysis, tier);
+    if (!c) return [];
+    if (c.host) return [OFF_CARBON_CLAUSE_SUBJECT[tier] + " is bonded to " + c.host.hostPhrase + " that carries " + c.host.std + "."];
+    return ["It also contains " + c.phrase + "."];
+  }
+
+  // SHORT: the last sentence, with the clause joined on.
+  function _offCarbonShort(analysis, last) {
+    const c = _offCarbonContents(analysis, OFF_CARBON_CLAUSE_TIER.SHORT);
+    if (!c) return last;
+    const stem = last.replace(/\.$/, "");
+    if (c.host) return stem + (/ with | bearing /.test(stem) ? ", bonded to " : " bonded to ") + c.host.hostPhrase + " that carries " + c.host.short + ".";
+    return stem + ", plus " + c.phrase + ".";
   }
 
   // Phase 17-F15 (KD-45, D42's proposal A45): a chain-arm molecule whose carbons are in two or more runs that an atom
@@ -3536,7 +3655,8 @@
     // arm, null otherwise (analyseStructure return-shape is purely additive).
     const { rings, functionalGroups, chain, heavyAtomCount, scaffoldType, stereoEmission,
             centralHeteroatom, bridgedAcyclic, _graphData, _adjacency } = analysis;
-    const groups = functionalGroups || [];
+    // Phase 17-F105 (KD-105): a group that touches no carbon is not said to be on the carbon (all three tiers).
+    const groups = _carbonSentenceGroups(analysis, functionalGroups || []);
 
     // Short tier — delegate to dedicated assembler
     if (detail === "short") {
@@ -3996,8 +4116,8 @@
     }
 
     // Phase 17-A95 (KD-95): an atom no group covers is said, counted by element.
-    const unsaidStd = _unsaidAtomsPhrase(analysis);
-    if (unsaidStd) parts.push("It also contains " + unsaidStd + ".");
+    // Phase 17-F105 (KD-105): a group on a non-carbon atom is said on that atom.
+    parts.push(..._offCarbonClause(analysis, OFF_CARBON_CLAUSE_TIER.STANDARD));
 
     // --- 6. Element list (Phase 8C-2) ---
     if (formula && formula.elements) {
@@ -4032,7 +4152,8 @@
     // _assembleDescription's destructure for tier-consistency).
     const { rings, functionalGroups, chain, heavyAtomCount, scaffoldType, stereoEmission,
             centralHeteroatom, bridgedAcyclic, _graphData, _adjacency } = analysis;
-    const groups = functionalGroups || [];
+    // Phase 17-F105 (KD-105): a group that touches no carbon is not said to be on the carbon (all three tiers).
+    const groups = _carbonSentenceGroups(analysis, functionalGroups || []);
     const parts = [];
 
     // --- 1. Name + formula opener (no molecular weight) ---
@@ -4346,8 +4467,8 @@
     }
 
     // Phase 17-A95 (KD-95): an atom no group covers is said, counted by element, after the groups.
-    const unsaidShort = _unsaidAtomsPhrase(analysis);
-    if (unsaidShort && parts.length) parts[parts.length - 1] = parts[parts.length - 1].replace(/\.$/, "") + ", plus " + unsaidShort + ".";
+    // Phase 17-F105 (KD-105): a group on a non-carbon atom is said on that atom.
+    if (parts.length) parts[parts.length - 1] = _offCarbonShort(analysis, parts[parts.length - 1]);
 
     return parts.join(" ").replace(/\.\./g, ".").trim();
   }

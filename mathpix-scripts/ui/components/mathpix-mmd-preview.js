@@ -2527,6 +2527,13 @@ class MathPixMMDPreview {
       logWarn("Missing critical MMD preview elements", { missing });
     }
 
+    // EX-34: pane order from config, once, flag on only
+    this.config.applyPaneOrder?.({
+      code: this.elements.codeContainer,
+      preview: this.elements.previewContainer,
+      pdf: this.elements.pdfContainer,
+    });
+
     this.elementsCached = true;
     logDebug("MMD preview elements cached", {
       cached: Object.keys(this.elements).filter((k) => !!this.elements[k])
@@ -2607,6 +2614,12 @@ class MathPixMMDPreview {
     // Update data attribute on content area
     if (this.elements.contentArea) {
       this.elements.contentArea.dataset.currentView = viewMode;
+      // EX-34: gates the source-first CSS; absent with the flag off
+      if (this.config.isSourceFirstViewOn?.() === true) {
+        this.elements.contentArea.dataset.sourceFirst = "true";
+      } else {
+        delete this.elements.contentArea.dataset.sourceFirst;
+      }
     }
 
     // Parcel T-11a: hide Edit at once when going to a view that cannot edit,
@@ -2847,10 +2860,12 @@ class MathPixMMDPreview {
     const { codeContainer, previewContainer, pdfContainer, divider } =
       this.elements;
 
-    // Hide code container
+    // EX-34: with the source-first flag on, Compare shows the source too (read-only on
+    // this side: the editor does not allow editing in Compare)
+    const sourceFirst = this.config.isSourceFirstViewOn?.() === true;
     if (codeContainer) {
-      codeContainer.hidden = true;
-      codeContainer.classList.remove("active");
+      codeContainer.hidden = !sourceFirst;
+      codeContainer.classList.toggle("active", sourceFirst);
     }
 
     // Show PDF container

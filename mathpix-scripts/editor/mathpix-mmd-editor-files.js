@@ -654,6 +654,66 @@ if (typeof document !== "undefined") {
    ============================================================================ */
 
 /**
+ * EX-35: Save File writes image links that work outside the browser session.
+ * Default ON. Per-browser switch-off (read at call time):
+ *   localStorage.setItem("mathpix-save-file-relative-images", "off")
+ * and back on with "on" (or removeItem). With it off, Save File writes the
+ * editor text exactly as before (blob: links).
+ */
+const SAVE_FILE_IMAGE_LINKS = Object.freeze({
+  DEFAULT_ON: true,
+  STORAGE_KEY: "mathpix-save-file-relative-images",
+  OFF_VALUE: "off",
+  ON_VALUE: "on",
+});
+
+/**
+ * Whether Save File should rewrite picture links to images/<name>.
+ * @returns {boolean}
+ */
+function resolveSaveFileRelativeImages() {
+  let override = null;
+  try {
+    override = window.localStorage?.getItem(SAVE_FILE_IMAGE_LINKS.STORAGE_KEY);
+  } catch (error) {
+    // Storage blocked: fall back to the default.
+  }
+  if (override === SAVE_FILE_IMAGE_LINKS.OFF_VALUE) return false;
+  if (override === SAVE_FILE_IMAGE_LINKS.ON_VALUE) return true;
+  return SAVE_FILE_IMAGE_LINKS.DEFAULT_ON;
+}
+
+/**
+ * Text Save File writes: the editor text, with picture links turned into
+ * images/<name> (the same as the session ZIP) when the flag is on.
+ * Any blob: link the rewrite cannot map stays; one WARN gives the count.
+ * @param {string} text - Editor text
+ * @param {Object|undefined} restorer - Session restorer
+ * @returns {string}
+ */
+function resolveSaveFileText(text, restorer) {
+  if (!resolveSaveFileRelativeImages()) return text;
+  if (typeof restorer?.rewriteMMDForZIP !== "function") return text;
+
+  let rewritten = text;
+  try {
+    rewritten = restorer.rewriteMMDForZIP(text);
+  } catch (error) {
+    logWarn("Save File: image link rewrite failed, saving text as it is", error);
+    return text;
+  }
+  if (typeof rewritten !== "string") return text;
+
+  const remaining = (rewritten.match(/blob:/g) || []).length;
+  if (remaining > 0) {
+    logWarn(
+      `Save File: ${remaining} blob: image link(s) could not be mapped and stay in the saved file`,
+    );
+  }
+  return rewritten;
+}
+
+/**
  * Download MMD content from Resume mode editor
  * Uses loaded filename if available, falls back to original source filename
  */
@@ -669,7 +729,11 @@ function downloadResumeMMD() {
   }
 
   const content = textarea.value;
-  const blob = new Blob([content], { type: "text/plain;charset=utf-8" });
+  const savedText = resolveSaveFileText(
+    content,
+    window.getMathPixSessionRestorer?.(),
+  );
+  const blob = new Blob([savedText], { type: "text/plain;charset=utf-8" });
   const url = URL.createObjectURL(blob);
 
   // Generate filename with timestamp (including seconds for uniqueness)
@@ -829,5 +893,7 @@ function updateResumeFileControlsVisibility() {
 
 // Expose functions globally
 window.downloadResumeMMD = downloadResumeMMD;
+window.resolveSaveFileRelativeImages = resolveSaveFileRelativeImages;
+window.resolveSaveFileText = resolveSaveFileText;
 window.handleResumeMMDFileUpload = handleResumeMMDFileUpload;
 window.updateResumeFileControlsVisibility = updateResumeFileControlsVisibility;

@@ -1175,11 +1175,35 @@
 
       // T-82: the hidden upload section (or edit-selection dialog) held focus, so
       // hand it to the working area's heading. A person who moved focus elsewhere
-      // during the async restore keeps it where they put it.
-      this.focusIfLost?.(document.getElementById("resume-working-heading"), [
-        this.elements.uploadSection,
-        this.elements.editSelection,
-      ]);
+      // during the async restore keeps it where they put it. With the EX-34 flag on
+      // this call is skipped, because the view button below takes the focus instead
+      // (moving to the heading first would speak it, then the button).
+      const sourceFirst =
+        window.MATHPIX_CONFIG?.MMD_PREVIEW?.isSourceFirstViewOn?.() === true;
+      if (!sourceFirst) {
+        this.focusIfLost?.(document.getElementById("resume-working-heading"), [
+          this.elements.uploadSection,
+          this.elements.editSelection,
+        ]);
+      }
+
+      // EX-34 (flag on): a restored PDF session opens in Compare (source, preview and
+      // PDF), and focus goes to the pressed view button instead of the heading.
+      if (sourceFirst) {
+        if (parseResult.source.isPDF) {
+          this.switchMmdView("pdf_split");
+        }
+        const pressedViewButton = [
+          this.elements.mmdViewCodeBtn,
+          this.elements.mmdViewPreviewBtn,
+          this.elements.mmdViewSplitBtn,
+          this.elements.mmdViewPdfSplitBtn,
+        ].find((btn) => btn?.getAttribute("aria-pressed") === "true");
+        this.focusIfLost?.(
+          pressedViewButton || document.getElementById("resume-working-heading"),
+          [this.elements.uploadSection, this.elements.editSelection],
+        );
+      }
 
       // Show convert section and update button state
       if (this.elements.convertSection) {

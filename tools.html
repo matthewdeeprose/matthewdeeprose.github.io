@@ -1595,7 +1595,7 @@
                   file, read what the checks found, add the pictures it uses,
                   then build and download the PDF. Alpha — expect rough edges.
                   Requires signing in with your University account, and is open
-                  to only some accounts while it is tested.
+                  to anyone at the University who signs in.
                 </dd>
               </dl>
               <!-- Order the list to match the tool picker NOW, rather than at
@@ -15534,10 +15534,47 @@ Science,91</pre
             Generate accessible alt text descriptions for images using AI.
           </p>
 
+          <!-- OA-2: document bar. Hidden until a Word or PowerPoint file is open. -->
+          <div id="imgdesc-doc-bar" class="imgdesc-doc-bar" hidden>
+            <h2 id="imgdesc-doc-bar-heading" tabindex="-1"></h2>
+            <p id="imgdesc-doc-bar-summary" class="imgdesc-doc-bar-summary"></p>
+            <h3 id="imgdesc-doc-bar-picture" class="imgdesc-doc-bar-picture" tabindex="-1" hidden></h3>
+            <div class="imgdesc-button-group imgdesc-doc-bar-actions">
+              <button type="button" id="imgdesc-doc-back" hidden>
+                <span aria-hidden="true" data-icon="undo"></span> Back to picture list
+              </button>
+              <button type="button" id="imgdesc-doc-close">
+                <span aria-hidden="true" data-icon="close"></span> Close document
+              </button>
+            </div>
+          </div>
+
           <!-- Two-Column Layout Container (Phase 2B.2) -->
           <div class="imgdesc-layout">
             <!-- LEFT COLUMN: Upload & Preview -->
             <div class="imgdesc-input-column">
+              <!-- OA-2: picture list. A div, not an .imgdesc-section, so the
+                   "Upload Image" heading lookup in the controller keeps finding
+                   its own heading. Hidden until a document is open. -->
+              <div id="imgdesc-doc-list" class="imgdesc-doc-list-section" hidden>
+                <h2 id="imgdesc-doc-list-heading">Pictures</h2>
+                <div
+                  id="imgdesc-doc-filter"
+                  class="imgdesc-doc-filter"
+                  role="group"
+                  aria-label="Show pictures"
+                >
+                  <button type="button" data-doc-filter="all" aria-pressed="true">All</button>
+                  <button type="button" data-doc-filter="todo" aria-pressed="false">To do</button>
+                  <button type="button" data-doc-filter="done" aria-pressed="false">Done</button>
+                </div>
+                <p id="imgdesc-doc-list-empty" class="imgdesc-doc-empty" hidden></p>
+                <ul id="imgdesc-doc-cards" class="imgdesc-doc-grid"></ul>
+                <details id="imgdesc-doc-others" class="imgdesc-doc-others" hidden>
+                  <summary id="imgdesc-doc-others-summary"></summary>
+                  <div id="imgdesc-doc-others-body"></div>
+                </details>
+              </div>
               <!-- Section 1: Image Upload -->
               <section class="imgdesc-section">
                 <h2>Upload Image</h2>
@@ -15561,6 +15598,33 @@ Science,91</pre
                     accept="image/jpeg,image/png,image/webp"
                     class="visually-hidden"
                   />
+                </div>
+                <!-- OA-2: start from a Word or PowerPoint file. Hidden until the
+                     document entry is switched on (see the controller's
+                     enableDocumentEntry); the real file input stays hidden. -->
+                <div id="imgdesc-doc-entry" class="imgdesc-doc-entry" hidden>
+                  <p id="imgdesc-doc-entry-label" class="imgdesc-doc-entry-label">
+                    Or describe the pictures in a document
+                  </p>
+                  <button
+                    type="button"
+                    id="imgdesc-doc-choose"
+                    aria-describedby="imgdesc-doc-entry-hint"
+                  >
+                    <span aria-hidden="true" data-icon="upload"></span>
+                    <span id="imgdesc-doc-choose-text">Choose a Word or PowerPoint file</span>
+                  </button>
+                  <input
+                    type="file"
+                    id="imgdesc-doc-file-input"
+                    accept=".docx,.pptx"
+                    class="visually-hidden"
+                    tabindex="-1"
+                    aria-hidden="true"
+                  />
+                  <p id="imgdesc-doc-entry-hint" class="imgdesc-hint-text">
+                    .docx or .pptx, up to 100 MB. The file stays in your browser.
+                  </p>
                 </div>
                 <!-- Camera Capture Section -->
                 <details
@@ -16554,6 +16618,20 @@ Science,91</pre
                       class="visually-hidden"
                       aria-live="polite"
                     ></span>
+                  </div>
+
+                  <!-- OA-2: keep or drop the description for a document picture. Hidden unless a document is open. -->
+                  <div
+                    id="imgdesc-doc-result-actions"
+                    class="imgdesc-button-group imgdesc-doc-result-actions"
+                    hidden
+                  >
+                    <button type="button" id="imgdesc-doc-use" class="primary-button">
+                      <span aria-hidden="true" data-icon="check"></span> Use for this picture
+                    </button>
+                    <button type="button" id="imgdesc-doc-discard">
+                      <span aria-hidden="true" data-icon="undo"></span> Back to picture list without using it
+                    </button>
                   </div>
 
                   <!-- Action buttons group -->
@@ -22990,7 +23068,7 @@ Science,91</pre
 
           <!-- Roadmap 2.4f parcel 1: one warning replaces the "Before you start" box.
                "A pass is not a screen reader test" now sits with the result, and
-               "only some accounts" shows when the service says there is no access. -->
+               a refusal for no access now says something is wrong (D-28), not a test limit. -->
           <p class="latex-pdf-notes latex-pdf-warning">
             <span aria-hidden="true" data-icon="warning"></span>
             <span>
@@ -23020,14 +23098,26 @@ Science,91</pre
             aria-labelledby="latex-pdf-step1"
           >
             <h2 id="latex-pdf-step1">Step 1: choose your file</h2>
-            <div id="latex-pdf-choose">
-              <label for="latex-pdf-file-input">Your LaTeX file (.tex)</label>
+            <!-- 2.4f parcel 10 (D-83): the same upload area as Image Describer's. The label is the
+                 control, the native input is visually hidden but still the focusable, named control,
+                 and the area shows the focus ring through :focus-within. -->
+            <div id="latex-pdf-choose" class="latex-pdf-upload-area">
+              <label for="latex-pdf-file-input" class="latex-pdf-upload-label">
+                <span aria-hidden="true" data-icon="fileText"></span>
+                <span class="latex-pdf-upload-text"
+                  >Your LaTeX file (.tex): choose a file or drag and drop</span
+                >
+              </label>
               <input
                 type="file"
                 id="latex-pdf-file-input"
+                class="visually-hidden"
                 accept=".tex,text/x-tex,text/plain"
-                aria-describedby="latex-pdf-file-name"
+                aria-describedby="latex-pdf-file-formats latex-pdf-file-name"
               />
+              <p id="latex-pdf-file-formats" class="latex-pdf-help">
+                Supports: one .tex file.
+              </p>
               <p id="latex-pdf-file-name" class="latex-pdf-help">No file chosen</p>
             </div>
             <p id="latex-pdf-file-summary" class="latex-pdf-file-summary" hidden></p>
@@ -23071,6 +23161,18 @@ Science,91</pre
               You can build the PDF at any point. The steps below make it
               better.
             </p>
+            <!-- 2.4f parcel 7 (D-66): shown only when a same-named file was chosen again and
+                 pictures or alt text were kept. A plain paragraph, not a live region: the
+                 check's one announcement carries the same words. -->
+            <div id="latex-pdf-kept" hidden>
+              <p id="latex-pdf-kept-text"></p>
+              <p class="latex-pdf-actions">
+                <button type="button" id="latex-pdf-start-again-btn">
+                  <span aria-hidden="true" data-icon="undo"></span>
+                  Start again
+                </button>
+              </p>
+            </div>
           </section>
 
           <section
@@ -23086,27 +23188,33 @@ Science,91</pre
               Your file uses no pictures, so there is nothing to add.
             </p>
             <div id="latex-pdf-images-tools" hidden>
-              <!-- Roadmap 2.4f parcel 2 (D-65): one Add pictures button. One file, several
-                   files or a ZIP can also be dropped on the area round it. The native
-                   input is hidden and reached only through its button. -->
+              <!-- Roadmap 2.4f parcel 2 (D-65): one Add pictures area. One file, several
+                   files or a ZIP can be chosen or dropped on it. Parcel 10 (D-83): the
+                   label is the visible control and the native input is visually hidden,
+                   as in Image Describer's upload area. -->
               <p id="latex-pdf-images-intro"></p>
-              <div id="latex-pdf-add-area" class="latex-pdf-add latex-pdf-drop">
-                <p class="latex-pdf-actions">
-                  <button type="button" id="latex-pdf-add-btn">
-                    <span aria-hidden="true" data-icon="upload"></span>
-                    Add pictures
-                  </button>
-                </p>
+              <div
+                id="latex-pdf-add-area"
+                class="latex-pdf-add latex-pdf-drop latex-pdf-upload-area"
+              >
+                <label for="latex-pdf-batch-input" class="latex-pdf-upload-label">
+                  <span aria-hidden="true" data-icon="filesMulti"></span>
+                  <span class="latex-pdf-upload-text"
+                    >Add pictures: choose files or drag and drop</span
+                  >
+                </label>
                 <input
                   type="file"
                   id="latex-pdf-batch-input"
+                  class="visually-hidden"
                   multiple
-                  hidden
                   accept=".png,.jpg,.jpeg,.pdf,.zip,image/png,image/jpeg,application/pdf,application/zip"
+                  aria-describedby="latex-pdf-add-formats"
                 />
-                <p class="latex-pdf-help">
-                  Choose or drop one file, several files or a ZIP. PNG, JPEG and
-                  PDF pictures are accepted. Your .tex file is never changed.
+                <p id="latex-pdf-add-formats" class="latex-pdf-help">
+                  Supports: one file, several files or a ZIP of pictures. PNG,
+                  JPEG and PDF pictures are accepted. Your .tex file is never
+                  changed.
                 </p>
               </div>
               <!-- Roadmap 2.4d: how many pictures with no alt text the person has
@@ -23153,7 +23261,7 @@ Science,91</pre
             hidden
           >
             <h2 id="latex-pdf-findings-heading" tabindex="-1">
-              Step 3: things to fix in your own file
+              Step 3: fix your file
             </h2>
             <p id="latex-pdf-findings-summary"></p>
             <div id="latex-pdf-findings-list"></div>
@@ -23168,7 +23276,9 @@ Science,91</pre
             hidden
           >
             <h2 id="latex-pdf-step4">Step 4: build the PDF</h2>
-            <p id="latex-pdf-alt-remaining" hidden></p>
+            <!-- 2.4f parcel 5 (UX-PLAN.md § 3, step 4): what is and is not ready, one line for each
+                 thing that applies. A plain list, not a live region. -->
+            <ul id="latex-pdf-ready-list" class="latex-pdf-needs-list" hidden></ul>
             <button type="button" id="latex-pdf-build-btn">Build PDF</button>
 
             <div id="latex-pdf-build-progress" class="latex-pdf-progress" hidden>
@@ -23194,14 +23304,28 @@ Science,91</pre
             hidden
           >
             <h2 id="latex-pdf-result-heading" tabindex="-1">Your PDF</h2>
-            <button type="button" id="latex-pdf-download-btn">Download PDF</button>
-            <!-- Roadmap 2.4d (D-60): shown only when the build used a copy that
-                 carries alt text the person confirmed. -->
-            <div id="latex-pdf-alt-copy" hidden>
-              <p id="latex-pdf-alt-copy-note"></p>
-              <button type="button" id="latex-pdf-download-tex-btn">
-                Download the corrected .tex
+            <!-- 2.4f parcel 5 (UX-PLAN.md § 3, "Your PDF"): the line about a change made after the
+                 build, the outcome, the downloads, the copy note, then the person's own checks and
+                 two fold-aways, all written by latex-pdf-ui.js. None of it is a live region. -->
+            <p id="latex-pdf-stale" class="latex-pdf-stale" hidden>
+              <strong>This PDF was built before your last change.</strong> Build again to include it.
+            </p>
+            <div id="latex-pdf-outcome" class="latex-pdf-verdict"></div>
+            <div id="latex-pdf-failed"></div>
+            <p class="latex-pdf-actions">
+              <button type="button" id="latex-pdf-download-btn">
+                <span aria-hidden="true" data-icon="download"></span>
+                <span id="latex-pdf-download-label">Download PDF</span>
               </button>
+              <!-- Roadmap 2.4d (D-60): shown only when the build used a copy that
+                   carries alt text the person confirmed. -->
+              <button type="button" id="latex-pdf-download-tex-btn" hidden>
+                <span aria-hidden="true" data-icon="download"></span>
+                Download the .tex with your alt text
+              </button>
+            </p>
+            <div id="latex-pdf-alt-copy" hidden>
+              <p id="latex-pdf-alt-copy-note" class="latex-pdf-help"></p>
             </div>
             <div id="latex-pdf-result-body"></div>
           </section>
@@ -25062,11 +25186,26 @@ Science,91</pre
     <script src="image-describer/image-describer-controller-generate.js"></script>
     <script src="image-describer/image-describer-controller-ui.js"></script>
     <script src="image-describer/image-describer-controller-camera.js"></script>
+    <script src="image-describer/image-describer-description-parts.js"></script>
+    <!-- OA-2: document panel (Word and PowerPoint pictures). Loads office-files/ only when a document is chosen. -->
+    <script src="image-describer/image-describer-controller-document.js"></script>
 
     <!-- Image Describer Test Harness (after controller) -->
     <script
       type="application/dev-test"
       data-src="image-describer/testing/image-describer-test-harness.js"
+    ></script>
+
+    <!-- OA-1b: description-ready hook and description-parts rows; every model call is stubbed -->
+    <script
+      type="application/dev-test"
+      data-src="image-describer/testing/image-describer-handoff-tests.js"
+    ></script>
+
+    <!-- OA-2: document panel rows; every model call is stubbed -->
+    <script
+      type="application/dev-test"
+      data-src="image-describer/testing/image-describer-document-tests.js"
     ></script>
 
     <!-- Test helpers: extractSummary(), waitForImages() -->

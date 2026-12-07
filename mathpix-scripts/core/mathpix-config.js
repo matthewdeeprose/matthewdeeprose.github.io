@@ -903,6 +903,122 @@ const MATHPIX_CONFIG = {
       EDIT_MODE_ENABLED: false, // Future: Phase 4.3
       PDF_COMPARISON_ENABLED: true, // Phase 4.2: Enabled
       PREVIEW_PREPROCESS_FIGURES: true, // Phase 5F-3: Pre-process \includegraphics with <smiles> for preview
+      // EX-34: Compare shows source, preview and PDF; a restored PDF session opens in Compare;
+      // pane order from PANE_ORDER; focus after a restore goes to the view buttons; Resume is
+      // remembered as the last input mode. One switch for all of it. Per-browser override:
+      // localStorage["mathpix-source-first-view"] = "off" | "on" (read at call time).
+      SOURCE_FIRST_VIEW: true,
+    },
+
+    /**
+     * EX-34: left-to-right (and DOM, and Tab) order of the three panes in Compare and in
+     * Split with Show PDF. Names: "code" (source), "preview", "pdf". A bad value falls back
+     * to this default with one warning.
+     * @type {string[]}
+     */
+    PANE_ORDER: ["code", "preview", "pdf"],
+
+    /** EX-34: storage keys (override flag, last MathPix input mode). */
+    SOURCE_FIRST_STORAGE: Object.freeze({
+      FLAG: "mathpix-source-first-view",
+      LAST_INPUT_MODE: "mathpix-last-input-mode",
+    }),
+
+    /**
+     * EX-34: is the source-first view on? The override in localStorage wins over the
+     * config default. Read at call time, never cached.
+     * @returns {boolean}
+     */
+    isSourceFirstViewOn() {
+      let override = null;
+      try {
+        override = window.localStorage?.getItem(
+          this.SOURCE_FIRST_STORAGE.FLAG,
+        );
+      } catch (e) {
+        override = null;
+      }
+      if (override === "off") return false;
+      if (override === "on") return true;
+      return this.FEATURES.SOURCE_FIRST_VIEW === true;
+    },
+
+    /**
+     * EX-34: the validated pane order. Tests may set an override with
+     * _setPaneOrderOverrideForTests (never a shipped URL flag).
+     * @returns {string[]}
+     */
+    getPaneOrder() {
+      const fallback = ["code", "preview", "pdf"];
+      const wanted = this._paneOrderOverride || this.PANE_ORDER;
+      const ok =
+        Array.isArray(wanted) &&
+        wanted.length === 3 &&
+        fallback.every((name) => wanted.includes(name));
+      if (!ok) {
+        logWarn("PANE_ORDER is not a permutation of code, preview, pdf; using the default", wanted);
+        return fallback.slice();
+      }
+      return wanted.slice();
+    },
+
+    /**
+     * EX-34: remember the last MathPix input mode (flag on only).
+     * @param {string} mode - "upload" | "draw" | "camera" | "convert" | "resume"
+     * @returns {boolean} true when written
+     */
+    rememberInputMode(mode) {
+      if (!this.isSourceFirstViewOn()) return false;
+      try {
+        window.localStorage.setItem(this.SOURCE_FIRST_STORAGE.LAST_INPUT_MODE, mode);
+        return true;
+      } catch (e) {
+        logWarn("Could not remember the last input mode", e);
+        return false;
+      }
+    },
+
+    /** EX-34: the remembered input mode, or null (flag off, nothing stored). */
+    getRememberedInputMode() {
+      if (!this.isSourceFirstViewOn()) return null;
+      try {
+        return window.localStorage.getItem(this.SOURCE_FIRST_STORAGE.LAST_INPUT_MODE);
+      } catch (e) {
+        return null;
+      }
+    },
+
+    _paneOrderOverride: null,
+    _setPaneOrderOverrideForTests(order) {
+      this._paneOrderOverride = order;
+    },
+
+    /**
+     * EX-34: put the three pane containers into the configured order as siblings of one
+     * parent (never to another container, no CSS order). Run once at init, only when the
+     * flag is on.
+     * @param {{code: HTMLElement, preview: HTMLElement, pdf: HTMLElement}} panes
+     * @returns {string[]|null} the order applied, or null when nothing was done
+     */
+    applyPaneOrder(panes) {
+      if (!this.isSourceFirstViewOn()) return null;
+      const { code, preview, pdf } = panes || {};
+      if (!code || !preview || !pdf) return null;
+      const parent = code.parentElement;
+      if (!parent || preview.parentElement !== parent || pdf.parentElement !== parent) {
+        logWarn("Panes do not share one parent; pane order not applied");
+        return null;
+      }
+      const order = this.getPaneOrder();
+      // anchor: the node after the last of the three in current DOM order
+      const all = [code, preview, pdf];
+      const last = all.reduce((a, b) =>
+        a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING ? b : a,
+      );
+      const anchor = last.nextSibling;
+      order.forEach((name) => parent.insertBefore(panes[name], anchor));
+      logInfo("Pane order applied", order);
+      return order;
     },
 
     /**

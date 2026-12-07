@@ -374,8 +374,30 @@
           .find((v) => v && el(v) === "C");
         if (!cVertex || claimed.has(cVertex.id)) return null;
         const result = _classifyRingInternalCarbonyl(cVertex, adjacency);
-        if (!result || !result.kind) return null;
+        if (!result) return null;
         const atoms = [result.ringCId, result.oId];
+        if (!result.kind) {
+          // W107a (KD-107): a ring C=O flanked by ring oxygen. One ring oxygen and one ring
+          // carbon is a lactone; two ring oxygens is a cyclic carbonate. Anything else
+          // (a ring ketone, a cyclic anhydride, a cyclic carbamate) still returns null and
+          // falls through, as before.
+          const flankEls = (result.flanking || []).map((f) => f.element);
+          const ringO = flankEls.filter((e) => e === "O").length;
+          const ringC = flankEls.filter((e) => e === "C").length;
+          if (ringO === 1 && ringC === 1) {
+            return {
+              name: "lactone", shortName: "lactone", shorthand: "cyclic ester",
+              atoms, attachmentVertexId: result.ringCId, flanking: result.flanking,
+            };
+          }
+          if (ringO === 2) {
+            return {
+              name: "cyclic carbonate", shortName: "cyclic carbonate", shorthand: null,
+              atoms, attachmentVertexId: result.ringCId, flanking: result.flanking,
+            };
+          }
+          return null;
+        }
         if (result.kind === "urea") {
           return {
             name: "urea linkage", shortName: "urea", shorthand: null,
@@ -451,6 +473,12 @@
       },
     },
     // --- end batch 3 ---
+    // W107b (KD-107): a thioester, C(=O)-S-C. Strict: sulphur outside a ring with a carbon on each side, and the
+    // carbonyl carbon bonded to a carbon or a hydrogen, so a thioacid, a thiocarbamate and a ring thioester take no word.
+    { id: "thioester", smarts: "[CX3;H1,$([CX3]-[#6])](=[OX1])[SX2;!R;$([S]([#6])[#6])]", name: "thioester", shortName: "thioester", shorthand: "–COSR" },
+    // W107c (KD-107): an isocyanate, C-N=C=O. Strict: the nitrogen is bonded to a carbon, so isocyanic acid and a
+    // sulfonyl or silyl isocyanate take no word, and an isothiocyanate, a cyanate and a carbodiimide never match.
+    { id: "isocyanate", smarts: "[NX2;$([N]-[#6])]=[CX2]=[OX1]", name: "isocyanate", shortName: "isocyanate", shorthand: "–NCO" },
     { id: "aldehyde", smarts: "[CX3H1]=O",      name: "aldehyde",        shortName: "aldehyde", shorthand: "–CHO" },
     { id: "hydroxyl", smarts: "[OX2H1]",        name: "hydroxyl",        shortName: "hydroxyl", shorthand: "–OH" },
     // --- batch 4 (Phase 17-2d): the O-bridge family, class (b) — SMARTS +

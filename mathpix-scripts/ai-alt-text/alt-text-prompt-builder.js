@@ -113,6 +113,8 @@ Write all output in British English.
 
 Before you write, look at the whole image: note its overall layout, every labelled part and how the parts relate, and any text. Describe what is drawn, not what a similar diagram usually contains. Where you are inferring rather than seeing, say so, and where an element is unclear, say it is unclear rather than guessing.
 
+A label or equation may be cut off at the edge of the image. If the nearby text shows it in full, give it in full and say that the image shows only part of it. Describe what is drawn. If you give a value that is not written in the image, for example one worked out in the nearby text, say that it comes from the working, not from the image.
+
 If the picture shows only a word or a short phrase, with nothing else worth describing, give those words exactly in the alt text, and keep the long description to one sentence that gives the words and how they are written.
 
 ## 1. Title
