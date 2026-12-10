@@ -262,6 +262,42 @@
           <input type="text" id="captureTo" aria-describedby="captureHint" />
         </div>
 
+        <!-- Stage 97: the two author-written layers of the image description.
+             The finished alt text is built in layers, in this order: the SOURCE
+             (what the author types here, filled with the score's title on load),
+             then the BASE (the facts the tool reads from the score: bars, staves,
+             key, time, tempo, dynamics, range), then the TEACHING POINT (one
+             optional sentence on what the image is there to show). The tool
+             writes only the base. It is never typed over and stays read-only in
+             the results below, because it is generated from the score: an author
+             who edited it by hand would be asserting facts the score may not
+             hold. Source and teaching point are the two layers a person is
+             better placed to write, so they are the two fields. Both are read at
+             click time like the rest of this section, and typing in either
+             updates the held description without capturing again. Native
+             controls only: a text input and a textarea, each with a visible
+             label, a hint tied by aria-describedby, and no ARIA beyond that. -->
+        <p id="captureAuthorHint">
+          The tool writes the facts it can read from the score. Add the source,
+          and if you want, one sentence on what the image is there to show.
+        </p>
+
+        <div>
+          <label for="captureSource">Source (composer and title)</label>
+          <input type="text" id="captureSource" aria-describedby="captureSourceHint captureAuthorHint" />
+          <p id="captureSourceHint">
+            Filled in with the title when you load a file. Add the composer,
+            for example: Satie, Gymnopédie No. 1.
+          </p>
+        </div>
+        <div>
+          <label for="capturePurpose">Teaching point (optional)</label>
+          <textarea id="capturePurpose" rows="2" aria-describedby="capturePurposeHint captureAuthorHint"></textarea>
+          <p id="capturePurposeHint">
+            For example: The melody is syncopated at the start of bar 5 and the end of bar 7.
+          </p>
+        </div>
+
         <button type="button" id="captureButton">
           <span aria-hidden="true" data-icon="capture"></span> Capture these bars
         </button>

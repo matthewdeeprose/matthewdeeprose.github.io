@@ -2,12 +2,12 @@
  * @fileoverview Ally Accessibility Reporting Tool - Lookup Data Payload
  * @module AllyLookup
  * @requires ally-scripts/core/ally-data-runtime.js - MUST load before this file
- * @generated 2026-11-02T07:56:43.128Z
+ * @generated 2026-12-09T09:49:30.212Z
  * @version 2.0.0
  *
  * @description
  * Generated from CSV files - provides human-readable names for Ally internal IDs.
- * Contains 39 terms and 150 departments.
+ * Contains 39 terms and 151 departments.
  *
  * THIS FILE IS DATA ONLY. Every method on ALLY_LOOKUP - including the course
  * methods that delegate to ALLY_COURSES - lives in
@@ -1207,6 +1207,13 @@
       "isSystemTag": false,
       "parentId": "_101_1",
       "parentName": "School of Economic, Social and Political Sciences (CC)"
+    },
+    "_508_1": {
+      "name": "UoS Assessment Dashboard",
+      "shortCode": null,
+      "isSystemTag": false,
+      "parentId": "_327_1",
+      "parentName": "Final LTI tests in PROD"
     },
     "_86_1": {
       "name": "(A1) Faculty of Arts and Humanities",

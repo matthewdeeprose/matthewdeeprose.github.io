@@ -17,6 +17,18 @@
     window._SRShared;
   const proto = MathPixSessionRestorer.prototype;
 
+  // Extra pixels left under the last line of the source box
+  const RESIZE_BUFFER_PX = 2;
+  // EX-38: how long after the last deleting key the box shrinks to fit (the next idle)
+  const FAST_RESIZE_SHRINK_DELAY_MS = 100;
+
+  /**
+   * EX-38: is the fast Resume view switch on? Read at call time, never cached.
+   * @returns {boolean}
+   */
+  const isFastResumeViewOn = () =>
+    window.MATHPIX_CONFIG?.MMD_PREVIEW?.isFastResumeViewOn?.() === true;
+
   // =========================================================================
   // EDITOR FUNCTIONALITY
   // =========================================================================
@@ -111,9 +123,20 @@
    * @param {HTMLTextAreaElement} [textarea] - Textarea element (defaults to mmdEditorTextarea)
    * @private
    */
-  proto.autoResizeTextarea = function (textarea = null) {
+  proto.autoResizeTextarea = function (textarea = null, options = {}) {
     const target = textarea || this.elements.mmdEditorTextarea;
     if (!target) return;
+
+    // EX-38: while typing, try the grow-only fast path first (switch on only)
+    const fastResumeViewOn = isFastResumeViewOn();
+    if (
+      fastResumeViewOn &&
+      options &&
+      options.fromTyping === true &&
+      this.fastResizeOnTyping(target)
+    ) {
+      return;
+    }
 
     // Only resize if textarea is visible
     if (target.offsetParent === null) return;
@@ -139,7 +162,7 @@
     target.style.height = "auto";
 
     // Set height to scrollHeight plus a small buffer
-    const newHeight = target.scrollHeight + 2;
+    const newHeight = target.scrollHeight + RESIZE_BUFFER_PX;
     target.style.height = `${newHeight}px`;
 
     // Restore scroll position
@@ -147,10 +170,69 @@
       scrollContainer.scrollTop = scrollTop;
     }
 
+    // EX-38: remember what this full resize left, so the typing fast path can tell when it is safe
+    if (fastResumeViewOn) {
+      clearTimeout(this._fastResizeTimer);
+      this._fastResizeTimer = null;
+      this._fastResizeState = {
+        target,
+        length: target.value.length,
+        // The browser normalises "none" to "0 0 auto", so compare against what it reads back
+        flex: target.style.flex,
+        height: target.style.height,
+        width: target.clientWidth,
+      };
+    }
+
     logDebug("Textarea auto-resized:", {
       newHeight,
       scrollHeight: target.scrollHeight,
     });
+  };
+
+  /**
+   * EX-38: the typing fast path. A key that adds text reads clientHeight and scrollHeight (the one
+   * layout the browser needs for the paint anyway) and writes a height only when the text overflows;
+   * it never collapses the box to "auto", which is what forced a second whole-page layout per key.
+   * A key that deletes (or leaves the length as it was) schedules ONE full resize for the next idle,
+   * so the box shrinks about FAST_RESIZE_SHRINK_DELAY_MS after the last such key.
+   * Returns false when a full resize must run instead: no earlier full resize to build on, the
+   * height or flex was changed by someone else (fullscreen), the width moved, or the box is hidden.
+   * @param {HTMLTextAreaElement} target
+   * @returns {boolean} true when the fast path handled this key
+   * @private
+   */
+  proto.fastResizeOnTyping = function (target) {
+    const state = this._fastResizeState;
+    if (
+      this.isFullscreen ||
+      !state ||
+      state.target !== target ||
+      target.style.flex !== state.flex ||
+      target.style.height !== state.height
+    ) {
+      return false;
+    }
+
+    const clientHeight = target.clientHeight;
+    if (clientHeight === 0 || target.clientWidth !== state.width) return false;
+
+    // Content taller than the box: grow it to the same height the full path would choose
+    if (target.scrollHeight > clientHeight) {
+      target.style.height = `${target.scrollHeight + RESIZE_BUFFER_PX}px`;
+      state.height = target.style.height;
+    }
+
+    const length = target.value.length;
+    if (length <= state.length) {
+      clearTimeout(this._fastResizeTimer);
+      this._fastResizeTimer = setTimeout(() => {
+        this._fastResizeTimer = null;
+        this.autoResizeTextarea(target);
+      }, FAST_RESIZE_SHRINK_DELAY_MS);
+    }
+    state.length = length;
+    return true;
   };
 
   /**
@@ -447,7 +529,7 @@
     this.markConfidenceAsStale();
 
     // Auto-resize textarea to fit new content
-    this.autoResizeTextarea();
+    this.autoResizeTextarea(null, { fromTyping: true });
 
     // Get current content from textarea (may be display content with placeholders)
     const rawContent = this.elements.mmdEditorTextarea?.value || "";

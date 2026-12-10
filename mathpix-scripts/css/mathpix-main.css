@@ -4872,6 +4872,17 @@ input#custom-height {
   order: 0;
 }
 
+/* EX-37: the "Editing" badge is a ::before positioned over the pane. In Compare it
+   covered the first line of the source. Here it takes its own row above the text
+   instead (a flex item of the column container), so it never overlaps anything. */
+.mmd-content-area[data-source-first="true"][data-current-view="pdf_split"]
+  .mmd-code-container[data-editing="true"]::before {
+  position: static;
+  align-self: flex-start;
+  flex: none;
+  margin: 0.25rem 0.5rem;
+}
+
 /* The two-pane divider has no place between three panes */
 .mmd-content-area[data-source-first="true"][data-current-view="pdf_split"]
   .mmd-view-divider,
@@ -5441,4 +5452,178 @@ mjx-container[data-mathpix-enhanced]:focus-visible {
 #mathpix-app[data-mathpix-mode]:not([data-mathpix-mode="upload"]) #mathpix-pdf-interface,
 #mathpix-app[data-mathpix-mode]:not([data-mathpix-mode="upload"]) #mathpix-upload-preview {
   display: none !important;
+}
+
+/* TB-2: the page-check tab's page picture and its MathPix boxes. Every selector starts
+   #resume-panel-page-check, and the panel only exists while the trial switch is on.
+   Boxes are positioned in percentages of the page, so they follow the picture at any width.
+   The outline colour is 4.95:1 against the white page and 3.82:1 against #111111 (SC 1.4.11). */
+#resume-panel-page-check .page-check-nav {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem;
+  margin-bottom: 0.75rem;
+}
+
+#resume-panel-page-check .page-check-nav button[aria-disabled="true"] {
+  opacity: 0.7;
+  cursor: not-allowed;
+}
+
+#resume-panel-page-check #resume-page-check-stage {
+  position: relative;
+  width: 100%;
+  max-width: 60rem;
+  background: #ffffff;
+}
+
+#resume-panel-page-check #resume-page-check-canvas {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+#resume-panel-page-check #resume-page-check-boxes {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+#resume-panel-page-check .page-check-box {
+  position: absolute;
+  box-sizing: border-box;
+  border: 2px solid #d81b60;
+}
+
+/* TB-3: the list of pictures, the chosen picture's box and its detail area. Same panel gate as above.
+   The page and the detail sit side by side from 64rem, one above the other below that. The first column is
+   the same width whether or not the detail is showing, so choosing a picture never resizes the page.
+   The chosen box is told apart three ways that do not depend on colour alone: a thicker outline (0.4rem
+   against 2px), the word "Selected" and aria-pressed on its button. */
+#resume-panel-page-check .page-check-main {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 1rem;
+  align-items: start;
+}
+
+@media (min-width: 64rem) {
+  #resume-panel-page-check .page-check-main {
+    grid-template-columns: minmax(0, 60rem) minmax(16rem, 1fr);
+  }
+}
+
+#resume-panel-page-check .page-check-box--selected {
+  border-width: 0.4rem;
+  z-index: 1;
+}
+
+/* TB-4: the word sits INSIDE the box's top edge, so it never covers the handwriting above the box (it hid
+   "Georg von" on page 1 of the capacitors paper). It covers only a corner of the chosen picture's own
+   handwriting, which the detail area beside it shows in full. */
+#resume-panel-page-check .page-check-box-label {
+  position: absolute;
+  top: 0;
+  left: 0;
+  padding: 0.1rem 0.4rem;
+  background: #ad1457;
+  color: #ffffff;
+  font-size: 0.8rem;
+  font-weight: 700;
+  line-height: 1.3;
+  white-space: nowrap;
+}
+
+#resume-panel-page-check .page-check-picture-list {
+  margin: 0 0 1rem;
+  padding-left: 1.25rem;
+}
+
+#resume-panel-page-check .page-check-picture-list li {
+  margin-bottom: 0.5rem;
+}
+
+#resume-panel-page-check .page-check-picture-button {
+  text-align: start;
+}
+
+#resume-panel-page-check .page-check-picture-button[aria-pressed="true"] {
+  font-weight: 700;
+}
+
+#resume-panel-page-check .page-check-detail canvas {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  background: #ffffff;
+  margin-bottom: 0.75rem;
+}
+
+#resume-panel-page-check .page-check-value {
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+
+#resume-panel-page-check .page-check-source {
+  font-family: monospace;
+}
+
+/* TB-4: the answers. A native fieldset of radio buttons; nothing here depends on colour. */
+#resume-panel-page-check .page-check-pick-group {
+  margin: 0 0 0.75rem;
+  padding: 0.5rem 0.75rem;
+}
+
+/* TB-6: the answers-box title takes the panel's own text colour and body size, with no dark label behind it
+   (the global legend rule gives light text on a dark label in the light theme). */
+#resume-panel-page-check .page-check-pick-group legend {
+  font-weight: 700;
+  font-size: 1rem;
+  padding: 0 0.25rem;
+  color: inherit;
+  background: transparent;
+}
+
+/* TB-6: what Accept added. Each text keeps its own line breaks. */
+#resume-panel-page-check .page-check-added-item {
+  display: block;
+  white-space: pre-wrap;
+}
+
+#resume-panel-page-check .page-check-pick-option {
+  margin: 0 0 0.35rem;
+  text-align: start;
+}
+
+#resume-panel-page-check .page-check-pick-option label {
+  margin-inline-start: 0.4rem;
+}
+
+#resume-panel-page-check #resume-page-check-pick-note {
+  margin: 0.5rem 0 0;
+  text-align: start;
+}
+
+/* TB-5: typing a picture's maths out. The reason is plain text; nothing here depends on colour. */
+#resume-panel-page-check .page-check-type-box {
+  margin: 0 0 0.75rem;
+  text-align: start;
+}
+
+#resume-panel-page-check .page-check-type-box p {
+  margin: 0 0 0.5rem;
+  text-align: start;
+}
+
+#resume-panel-page-check #resume-page-check-type-text {
+  box-sizing: border-box;
+  display: block;
+  width: 100%;
+  max-width: 100%;
+  font-family: monospace;
+}
+
+#resume-panel-page-check .page-check-type-box button {
+  margin-inline-end: 0.5rem;
 }

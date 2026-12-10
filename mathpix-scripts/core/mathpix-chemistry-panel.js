@@ -337,6 +337,20 @@ class MathPixChemistryPanelImpl {
    * @param {Object} result - PubChem result with .found = true.
    * @private
    */
+  /**
+   * Phase 17-F84 (KD-84, ruled 1 December 2026): the name this structure is spoken, captioned, labelled or headed by,
+   * which is the programme's name table's or none, never PubChem's. The Name row and the download filename still read
+   * PubChem's name. Null until RDKit is warm, and for every molecule off the table.
+   *
+   * @param {Object} item - Chemistry data item.
+   * @returns {string|null}
+   * @private
+   */
+  _tableName(item) {
+    const utils = window.MathPixChemistryUtils;
+    return (item && utils?.tableNameFor?.(item.notation)) || null;
+  }
+
   _backPopulateFromPubChem(item, result) {
     const commonName = result.commonNames?.[0];
     if (commonName || result.iupacName) {
@@ -698,6 +712,9 @@ class MathPixChemistryPanelImpl {
           this._addPubChemLink(item.pubchemUrl, item.pubchemCid);
         }
 
+        // Phase 17-F84: the label, caption and announcement carry the table's name or none, never PubChem's.
+        const tableName = this._tableName(item);
+
         // Update aria-label on figure with compound name
         // (F8: not once the short description is the label)
         if (figure && utils && !this._shortLabelShown) {
@@ -705,7 +722,7 @@ class MathPixChemistryPanelImpl {
           const descData = {
             notation: item.notation,
             formula: parsed,
-            iupacName: displayName,
+            iupacName: tableName,
           };
           const description = utils.generateBasicAccessibleDescription(descData);
           figure.setAttribute("aria-label", description);
@@ -714,11 +731,11 @@ class MathPixChemistryPanelImpl {
         // Update figcaption with compound name
         const caption = this._el("chemistry-structure-caption");
         if (caption) {
-          caption.textContent = `2D structural diagram of ${displayName}`;
+          caption.textContent = tableName ? `2D structural diagram of ${tableName}` : "2D structural diagram";
         }
 
-        // Screen reader announcement
-        this._announceChemistry(`Compound identified: ${displayName}`);
+        // Screen reader announcement (none off the table: a bare "Compound identified." says nothing)
+        if (tableName) this._announceChemistry(`Compound identified: ${tableName}`);
       } else {
         // PubChem resolved but no name found
         nameEl.textContent = "Not found in PubChem";
@@ -751,12 +768,14 @@ class MathPixChemistryPanelImpl {
     // 3. Update figure aria-label with accessible description
     // Phase 7A-5b: use resolved name when available (pre-fetch cache path)
     // F8: skipped when a synchronous graph callback has already put the short description on the figure
+    // Phase 17-F84: the table's name or none, never PubChem's (_resolvedName).
+    const tableName = this._tableName(item);
     if (figure && utils && !this._shortLabelShown) {
       const parsed = item.inchi ? utils.parseInChIFormula(item.inchi) : null;
       const descData = {
         notation: item.notation,
         formula: parsed,
-        iupacName: item._resolvedName || null,
+        iupacName: tableName,
       };
       const description =
         utils.generateBasicAccessibleDescription(descData);
@@ -764,11 +783,11 @@ class MathPixChemistryPanelImpl {
     }
 
     // 4. Update figcaption
-    // Phase 7A-5b: use resolved name when available (pre-fetch cache path)
+    // Phase 7A-5b: use resolved name when available (pre-fetch cache path); Phase 17-F84: the table's name
     const caption = this._el("chemistry-structure-caption");
     if (caption) {
-      if (item._resolvedName) {
-        caption.textContent = `2D structural diagram of ${item._resolvedName}`;
+      if (tableName) {
+        caption.textContent = `2D structural diagram of ${tableName}`;
       } else {
         const parsed = item.inchi
           ? utils?.parseInChIFormula(item.inchi)
@@ -1636,15 +1655,11 @@ class MathPixChemistryPanelImpl {
         describeBtn.innerHTML = iconHtml + " Generating…";
         self._announceChemistry("Generating accessible description…");
 
-        // Build context from current panel state
-        const nameEl = this._el("chemistry-name-display");
-        const nameText = nameEl?.textContent || "";
-        const iupacName =
-          nameText !== "—" &&
-          nameText !== "Looking up…" &&
-          nameText !== "Not found in PubChem"
-            ? nameText.split(" (")[0] // Strip IUPAC secondary text
-            : null;
+        // Build context. Phase 17-F84 (KD-84): the IUPAC slot carries PubChem's systematic IUPAC name (a computed
+        // name, not a first synonym; it used to carry the Name row's common name), and the Common names line carries
+        // the table's name or nothing.
+        const iupacName = item.iupacName || null;
+        const tableName = self._tableName(item);
 
         const parsed = item.inchi
           ? utils.parseInChIFormula(item.inchi)
@@ -1654,7 +1669,7 @@ class MathPixChemistryPanelImpl {
           notation: item.notation,
           formula: parsed?.raw || null,
           iupacName: iupacName,
-          commonNames: [],
+          commonNames: tableName ? [tableName] : [],
         };
 
         try {
@@ -1916,9 +1931,10 @@ class MathPixChemistryPanelImpl {
     const heading = this._el("smiles-output-heading");
     if (!heading || !this._chemistryData?.length) return;
 
-    // Collect resolved names from _chemistryData
+    // Collect names from _chemistryData. Phase 17-F84: the table's name or none, never PubChem's, and only for a
+    // structure PubChem has answered for, so the heading still changes when it did before.
     const names = this._chemistryData
-      .map(item => item._resolvedName)
+      .map(item => (item._resolvedName ? this._tableName(item) : null))
       .filter(Boolean);
 
     if (names.length > 0) {
@@ -2003,6 +2019,9 @@ class MathPixChemistryPanelImpl {
           this._addPubChemLink(result.pubchemUrl, result.pubchemCid);
         }
 
+        // Phase 17-F84: the label, caption and announcement carry the table's name or none, never PubChem's.
+        const tableName = this._tableName(item);
+
         // Update aria-label on figure with the human-readable name
         // (F8: not once the short description is the label)
         const figure = this._el("chemistry-structure-figure");
@@ -2011,7 +2030,7 @@ class MathPixChemistryPanelImpl {
           const descData = {
             notation: item.notation,
             formula: parsed,
-            iupacName: commonName || result.iupacName,
+            iupacName: tableName,
           };
           const description = utils.generateBasicAccessibleDescription(descData);
           figure.setAttribute("aria-label", description);
@@ -2020,12 +2039,11 @@ class MathPixChemistryPanelImpl {
         // Update figcaption with human-readable name
         const caption = this._el("chemistry-structure-caption");
         if (caption) {
-          caption.textContent = `2D structural diagram of ${commonName || result.iupacName}`;
+          caption.textContent = tableName ? `2D structural diagram of ${tableName}` : "2D structural diagram";
         }
 
-        // Announce to screen readers
-        const displayName = commonName || result.iupacName;
-        this._announceChemistry(`Compound identified: ${displayName}`);
+        // Announce to screen readers (none off the table)
+        if (tableName) this._announceChemistry(`Compound identified: ${tableName}`);
 
         logInfo("PubChem lookup populated", {
           inchiKey: item.inchiKey,
@@ -2163,6 +2181,9 @@ class MathPixChemistryPanelImpl {
         const lookupBtn = this._el("chemistry-lookup-btn");
         if (lookupBtn && result.inchiKey) lookupBtn.disabled = false;
 
+        // Phase 17-F84: the label, caption and announcement carry the table's name or none, never PubChem's.
+        const tableName = this._tableName(item);
+
         // Update aria-label on figure with enriched data
         // (F8: not once the short description is the label)
         const figure = this._el("chemistry-structure-figure");
@@ -2171,7 +2192,7 @@ class MathPixChemistryPanelImpl {
           const descData = {
             notation: item.notation,
             formula: parsed,
-            iupacName: commonName || result.iupacName,
+            iupacName: tableName,
           };
           const description = utils.generateBasicAccessibleDescription(descData);
           figure.setAttribute("aria-label", description);
@@ -2180,12 +2201,11 @@ class MathPixChemistryPanelImpl {
         // Update figcaption with human-readable name
         const caption = this._el("chemistry-structure-caption");
         if (caption) {
-          caption.textContent = `2D structural diagram of ${commonName || result.iupacName}`;
+          caption.textContent = tableName ? `2D structural diagram of ${tableName}` : "2D structural diagram";
         }
 
-        // Announce to screen readers
-        const displayName = commonName || result.iupacName;
-        this._announceChemistry(`Compound identified: ${displayName}`);
+        // Announce to screen readers (none off the table)
+        if (tableName) this._announceChemistry(`Compound identified: ${tableName}`);
 
         logInfo("PubChem SMILES lookup populated and back-populated", {
           smiles: item.notation,
@@ -2288,8 +2308,8 @@ class MathPixChemistryPanelImpl {
       }
     }
 
-    // Fallback: name + formula announcement
-    const name = item._resolvedName;
+    // Fallback: name + formula announcement (Phase 17-F84: the table's name or none, never PubChem's)
+    const name = this._tableName(item);
     const parsed = item.inchi ? utils?.parseInChIFormula(item.inchi) : null;
     const formula = parsed?.raw || null;
 

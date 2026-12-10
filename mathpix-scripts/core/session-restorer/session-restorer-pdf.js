@@ -133,10 +133,200 @@
       this.elements.splitPdfToggle.hidden = true;
     }
 
+    // EX-37: with the source-first flag on, the three Compare panes scroll together.
+    // Attached on entering Compare, removed on leaving it or with the flag off. Called
+    // through the prototype, so a restorer-shaped object (the Stage 8 rows use one) works.
+    proto.updateCompareScrollSync.call(this, sourceFirst && isPdfSplit);
+
     // Update Resume file controls visibility (show in Code/Split views only)
     if (typeof updateResumeFileControlsVisibility === "function") {
       updateResumeFileControlsVisibility();
     }
+  };
+
+  // =========================================================================
+  // COMPARE: PANES SCROLL TOGETHER (EX-37, behind the source-first flag)
+  // =========================================================================
+
+  /**
+   * EX-37: how close, in pixels, a scroll position must be to the one the sync set
+   * for the event to count as the sync's own echo. Browsers round a fractional
+   * scrollTop, so an exact match is not safe.
+   */
+  const COMPARE_SYNC_ECHO_TOLERANCE_PX = 1.5;
+
+  /**
+   * EX-37: how long after a person's gesture on a pane (wheel, touch, key, pointer
+   * press) its scroll events still count as theirs. Smooth wheel, key and page-jump
+   * scrolling all finish inside this. A scroll with no gesture behind it is the page's
+   * own: the live preview re-renders about half a second after a keystroke in the
+   * source and moves itself, and that must not drag the source away from the caret.
+   */
+  const COMPARE_SYNC_INTENT_WINDOW_MS = 1000;
+
+  /** EX-37: the events on a pane that mark a person as the one scrolling it. */
+  const COMPARE_SYNC_GESTURE_EVENTS = Object.freeze([
+    "wheel",
+    "touchstart",
+    "touchmove",
+    "keydown",
+    "pointerdown",
+    "mousedown",
+    // Tabbing into the source puts its caret in view, which scrolls it (to the end, after a restore).
+    // That is the person's own move and the other panes should follow it.
+    "focusin",
+  ]);
+
+  /** EX-37: the events on the window that end a pointer press (a scrollbar drag). */
+  const COMPARE_SYNC_RELEASE_EVENTS = Object.freeze([
+    "pointerup",
+    "pointercancel",
+    "mouseup",
+  ]);
+
+  /**
+   * EX-37: the three elements that actually scroll in Compare. The source pane scrolls
+   * its `.mathpix-format-content` wrapper (the textarea grows to its full height inside
+   * it); the preview scrolls its content div; the PDF scrolls its scroll container.
+   * `zone` is the pane's whole container, where its gestures are watched (the PDF's
+   * page box and zoom buttons sit in its container, outside the scroller).
+   * @returns {Array<{key: string, el: HTMLElement, zone: HTMLElement}>}
+   * @private
+   */
+  proto.getCompareScrollPanes = function () {
+    const code = this.elements.mmdCodeContainer?.querySelector(
+      ".mathpix-format-content",
+    );
+    return [
+      { key: "code", el: code, zone: this.elements.mmdCodeContainer },
+      {
+        key: "preview",
+        el: this.elements.mmdPreviewContent,
+        zone: this.elements.mmdPreviewContainer,
+      },
+      {
+        key: "pdf",
+        el: this.elements.pdfScrollContainer,
+        zone: this.elements.mmdPdfContainer,
+      },
+    ].filter((pane) => pane.el && pane.zone);
+  };
+
+  /**
+   * EX-37: attach (active) or remove (not active) the Compare scroll sync. Attached
+   * once: a second "active" call while attached does nothing. Moves scroll positions
+   * only, by the share of each pane's scrollable length (the page markers in the
+   * source are the original document's page numbers and the preview has none, so a
+   * page anchor is not available). Follows only a scroll a person made (see
+   * COMPARE_SYNC_INTENT_WINDOW_MS). Never touches focus, the caret or the selection,
+   * announces nothing, and scrolls instantly.
+   * @param {boolean} active - true only in Compare with the flag on
+   * @private
+   */
+  proto.updateCompareScrollSync = function (active) {
+    if (!active) {
+      proto.teardownCompareScrollSync.call(this);
+      return;
+    }
+    if (this._compareScrollSync) return;
+
+    const panes = proto.getCompareScrollPanes.call(this);
+    if (panes.length < 3) {
+      // Without all three scrollers the panes simply scroll on their own, as they always have.
+      logDebug("Compare scroll sync not attached: fewer than three panes found");
+      return;
+    }
+
+    // pending: pane element -> the scrollTop the sync itself just gave it. The scroll
+    // event that move causes is the sync's own echo and must not start another round.
+    const pending = new Map();
+
+    // gesture: pane element -> { until: end of the intent window, held: a pointer is down }
+    const gesture = new Map(panes.map((pane) => [pane.el, { until: 0, held: false }]));
+    const isPersonScrolling = (pane) => {
+      const g = gesture.get(pane.el);
+      return g.held || performance.now() < g.until;
+    };
+
+    const onScroll = (source) => {
+      const echoOf = pending.get(source.el);
+      pending.delete(source.el);
+      if (
+        echoOf !== undefined &&
+        Math.abs(source.el.scrollTop - echoOf) <= COMPARE_SYNC_ECHO_TOLERANCE_PX
+      ) {
+        return;
+      }
+      // A scroll nobody made (the live preview moving itself after a re-render) is left alone.
+      if (!isPersonScrolling(source)) return;
+
+      const sourceMax = source.el.scrollHeight - source.el.clientHeight;
+      if (sourceMax <= 0) return;
+      const share = source.el.scrollTop / sourceMax;
+
+      for (const target of panes) {
+        if (target === source) continue;
+        const el = target.el;
+        // A pane with no layout box (hidden) has nothing to scroll.
+        if (el.getClientRects().length === 0) continue;
+        const targetMax = el.scrollHeight - el.clientHeight;
+        if (targetMax <= 0) continue;
+        const wanted = Math.round(share * targetMax);
+        const before = el.scrollTop;
+        if (Math.abs(before - wanted) < 1) continue;
+        el.scrollTo({ top: wanted, behavior: "instant" });
+        if (el.scrollTop !== before) pending.set(el, el.scrollTop);
+      }
+    };
+
+    const listeners = [];
+    const listen = (target, type, handler) => {
+      target.addEventListener(type, handler, { passive: true });
+      listeners.push({ target, type, handler });
+    };
+
+    panes.forEach((pane) => {
+      const g = gesture.get(pane.el);
+      listen(pane.el, "scroll", () => onScroll(pane));
+      COMPARE_SYNC_GESTURE_EVENTS.forEach((type) =>
+        listen(pane.zone, type, () => {
+          g.until = performance.now() + COMPARE_SYNC_INTENT_WINDOW_MS;
+          if (type === "pointerdown" || type === "mousedown") g.held = true;
+        }),
+      );
+    });
+    // A pointer press ends anywhere (a scrollbar drag can leave the pane); its tail still counts.
+    COMPARE_SYNC_RELEASE_EVENTS.forEach((type) =>
+      listen(window, type, () => {
+        gesture.forEach((g) => {
+          if (!g.held) return;
+          g.held = false;
+          g.until = performance.now() + COMPARE_SYNC_INTENT_WINDOW_MS;
+        });
+      }),
+    );
+
+    this._compareScrollSync = { listeners, pending, gesture };
+    logDebug(
+      "Compare scroll sync attached",
+      panes.map((pane) => pane.key),
+    );
+  };
+
+  /**
+   * EX-37: remove the Compare scroll sync. Safe to call when it is not attached.
+   * @private
+   */
+  proto.teardownCompareScrollSync = function () {
+    const sync = this._compareScrollSync;
+    if (!sync) return;
+    sync.listeners.forEach(({ target, type, handler }) =>
+      target.removeEventListener(type, handler),
+    );
+    sync.pending.clear();
+    sync.gesture.clear();
+    this._compareScrollSync = null;
+    logDebug("Compare scroll sync removed");
   };
 
   // =========================================================================
@@ -556,6 +746,24 @@
   proto.switchTab = function (tab) {
     logDebug("Switching tab to:", tab);
 
+    // TB-1: stamp, cache and wire the page-check trial tab if the switch is on (see registerPageCheckTab).
+    this.registerPageCheckTab?.();
+
+    // TB-1: the page-check trial tab. When the trial switch is off, or the tab is not in the page,
+    // go to MMD instead, with one warning. This covers _lastResumeTab (memory only, read by the
+    // mode switcher) naming a tab that is gone.
+    if (
+      tab === "pageCheck" &&
+      !(
+        window.MathPixPageCheck?.isOn?.() === true &&
+        document.getElementById("resume-tab-page-check") &&
+        document.getElementById("resume-panel-page-check")
+      )
+    ) {
+      logWarn("switchTab: the page check trial is off or absent; showing MMD instead");
+      return this.switchTab("mmd");
+    }
+
     // Phase 8A-8 Stage 2b: defensive reset. Clears any stale state inherited
     // from a previous mode (e.g. upload → resume without refresh used to
     // leave `.active` on resume tab buttons with `aria-selected="false"`,
@@ -624,6 +832,13 @@
       ai: {
         tab: liveEl(this.elements.tabAi, "resume-tab-ai"),
         panel: liveEl(this.elements.panelAi, "resume-panel-ai"),
+      },
+      // TB-1: page-check trial tab. Resume-only, only in the page while the trial switch is on
+      // (live lookups, so a tab stamped after the cache is still found). The fall-back above
+      // keeps this entry from being reached with the switch off.
+      pageCheck: {
+        tab: liveEl(this.elements.tabPageCheck, "resume-tab-page-check"),
+        panel: liveEl(this.elements.panelPageCheck, "resume-panel-page-check"),
       },
     };
 

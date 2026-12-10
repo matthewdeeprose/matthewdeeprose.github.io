@@ -3867,7 +3867,8 @@ class MathPixResultRenderer extends MathPixBaseModule {
       const descData = {
         notation: chemItem.notation || notation,
         formula: parsed,
-        iupacName: chemItem._resolvedName || null,
+        // Phase 17-F84 (KD-84): the table's name or none, never PubChem's.
+        iupacName: utils.tableNameFor?.(chemItem.notation || notation) || null,
       };
       const basic = utils.generateBasicAccessibleDescription?.(descData);
       if (basic) return basic;

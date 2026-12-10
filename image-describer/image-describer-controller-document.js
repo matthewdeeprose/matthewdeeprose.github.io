@@ -6,7 +6,7 @@
  * The document panel: open a Word or PowerPoint file, list its pictures as
  * cards, describe one at a time through the ordinary journey, keep the
  * result, write alt text by hand, or mark a picture decorative. Everything
- * is held in memory; nothing is saved to a file here (export is OA-4d).
+ * is held in memory until it is saved (image-describer-controller-document-save.js).
  *
  * Mixed into window.ImageDescriberController via Object.assign.
  * Must load AFTER image-describer-controller.js (core) and
@@ -97,7 +97,18 @@
   const OFFICE_LOAD_ORDER = Object.freeze([
     { src: "office-files/office-package.js", ready: () => !!(window.OfficeFiles && typeof window.OfficeFiles.open === "function") },
     { src: "office-files/office-pictures.js", ready: () => !!(window.OfficeFiles && typeof window.OfficeFiles.pictures === "function") },
+    // OA-4d: save and reload. office-write.js before the appendix and the record, which both use it.
+    { src: "office-files/office-write.js", ready: () => !!(window.OfficeFiles && typeof window.OfficeFiles.write === "function") },
+    { src: "office-files/office-appendix-docx.js", ready: () => !!(window.OfficeFiles && window.OfficeFiles.appendixDocx) },
+    // OA-5c: the deck appendix, after the Word module it takes its reader from. Optional: if it fails, Word still opens and a deck save is refused.
+    { src: "office-files/office-appendix-pptx.js", ready: () => !!(window.OfficeFiles && window.OfficeFiles.appendixPptx), optional: true },
+    { src: "office-files/office-registry.js", ready: () => !!(window.OfficeFiles && window.OfficeFiles.registry) },
   ]);
+
+  /** The line the existing analysis speaks after "Image loaded". Document mode silences it (ruling 32). */
+  const ANALYSIS_COMPLETE_LINE = "Analysis complete. The analysis overlay controls are now available.";
+  /** Characters per token used to fit the cloud text to a model's own context (OA-3b measured 3). */
+  const CHARS_PER_TOKEN = 3;
 
   const DOCUMENT_EXTENSION = /\.(docx|pptx)$/i;
   const PPTX_EXTENSION = /\.pptx$/i;
@@ -107,6 +118,27 @@
   const EXTENSION_BY_MIME = Object.freeze({ "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp" });
   const PNG_MIME = "image/png";
   const GIF_MIME = "image/gif";
+
+  // OA-3b: context from the document.
+  const CONTEXT_ROUTE = Object.freeze({ CLOUD: "cloud", LOCAL: "local", NONE: "none" });
+  /** The six Image Describer context fields, in page order. */
+  const CONTEXT_FIELD_IDS = Object.freeze([
+    "imgdesc-subject",
+    "imgdesc-topic",
+    "imgdesc-objective",
+    "imgdesc-module",
+    "imgdesc-audience",
+    "imgdesc-context",
+  ]);
+  /** Cloud input cut-off in characters (ruling 21; measured against the model's context in report.md). */
+  const CONTEXT_CLOUD_CHARS = 60000;
+  /** Local starting cut-off in characters; shortened to fit the model's own token count (ruling 21). */
+  const CONTEXT_LOCAL_CHARS = 9000;
+  const CONTEXT_MIN_CHARS = 1000;
+  const CONTEXT_SHRINK = 0.85;
+  const CONTEXT_FIT_ROUNDS = 12;
+  const CONTEXT_REPLY_TOKENS = 512;
+  const FOUNDRY_MODEL_PREFIX = /^azure-(openai|responses)\//;
 
   const THUMBNAIL_MAX_WIDTH_PX = 160;
   const THUMBNAIL_ROOT_MARGIN = "200px";
@@ -146,6 +178,17 @@
     NOT_A_DOCUMENT: "Choose a Word (.docx) or PowerPoint (.pptx) file.",
     LOAD_FAILED: "The document tools could not be loaded. Nothing has changed.",
     EMPTY_ALT: "Write some alt text, or mark the picture decorative.",
+    CONTEXT_WRITING: "Writing the context from the document.",
+    CONTEXT_BUSY_LINE: "Reading the document and writing the context…",
+    CONTEXT_DONE: "Context written from the document. Check it before you describe a picture.",
+    CONTEXT_UNDONE: "The context is back as it was.",
+    CONTEXT_NOTHING: "No context could be found in this document. The fields have not changed.",
+    CONTEXT_FAILED: "The context could not be written from this document. The fields have not changed.",
+    CONTEXT_READ_FAILED: "The text of this document could not be read. The fields have not changed.",
+    CONTEXT_NO_MODEL: "No model is ready. Set up a cloud key, or download a local text model, then try again.",
+    CONTEXT_LOCAL_PICTURE: "The context only helps the cloud description route. Local picture models do not use it.",
+    CHANGED_IN_WORD: "Changed in Word since you last saved here",
+    CHANGED_IN_POWERPOINT: "Changed in PowerPoint since you last saved here",
   });
 
   /** Words shown for each refusal (design section 9). */
@@ -207,8 +250,13 @@
     officeLoading = (async () => {
       for (const file of OFFICE_LOAD_ORDER) {
         if (file.ready()) continue;
-        await loadScript(file.src);
-        if (!file.ready()) throw new Error(`${file.src} loaded but did not publish what was expected`);
+        try {
+          await loadScript(file.src);
+          if (!file.ready()) throw new Error(`${file.src} loaded but did not publish what was expected`);
+        } catch (e) {
+          if (!file.optional) throw e;
+          logWarn("An optional Office file is missing; carrying on without it:", e && e.message);
+        }
       }
     })();
     officeLoading.catch(() => {
@@ -240,6 +288,17 @@
     }
     if (text !== undefined) node.textContent = text;
     return node;
+  }
+
+  /** After a full stop, hyphen, underscore or slash a line may break (a <wbr> adds no text), so a long file name wraps between its parts. */
+  function setBreakableText(node, text) {
+    node.textContent = "";
+    String(text)
+      .split(/(?<=[.\-_/])/)
+      .forEach((part, i) => {
+        if (i > 0) node.appendChild(document.createElement("wbr"));
+        node.appendChild(document.createTextNode(part));
+      });
   }
 
   /** A button whose accessible name carries the picture number, so a list of buttons is not a list of identical names. */
@@ -287,7 +346,9 @@
         input.addEventListener("change", () => {
           const file = input.files && input.files[0];
           input.value = "";
-          if (file) this.openDocument(file);
+          if (!file) return;
+          // openDocument turns away anything that is not a Word or PowerPoint file, with one error toast.
+          this.openDocument(file);
         });
       }
 
@@ -314,8 +375,14 @@
       if (discard) discard.addEventListener("click", () => this.backToPictureList());
       const close = byId("imgdesc-doc-close");
       if (close) close.addEventListener("click", () => this.closeDocument());
+      const save = byId("imgdesc-doc-save");
+      if (save) save.addEventListener("click", () => this.saveDocumentFile());
       const use = byId("imgdesc-doc-use");
       if (use) use.addEventListener("click", () => this.useForThisPicture());
+      const writeContext = byId("imgdesc-doc-context-write");
+      if (writeContext) writeContext.addEventListener("click", () => this.writeContextFromDocument());
+      const undoContext = byId("imgdesc-doc-context-undo");
+      if (undoContext) undoContext.addEventListener("click", () => this.undoContextFromDocument());
 
       const filter = byId("imgdesc-doc-filter");
       if (filter) {
@@ -373,6 +440,7 @@
 
         let pkg;
         let listing;
+        let record = null;
         try {
           const bytes = await file.arrayBuffer();
           pkg = await window.OfficeFiles.open(bytes);
@@ -382,8 +450,15 @@
           notify("notifyError", refusalWords(e));
           return false;
         }
+        // The earlier work, if this tool saved any. A record that cannot be read never stops the file opening.
+        try {
+          record = await window.OfficeFiles.registry.read(pkg);
+        } catch (e) {
+          logWarn("The earlier work could not be read:", e && e.message);
+          record = { data: null, reason: "unreadable" };
+        }
 
-        this._docStart(file, pkg, listing);
+        this._docStart(file, pkg, listing, record);
         return true;
       } finally {
         setBusy(choose, false);
@@ -391,7 +466,7 @@
       }
     },
 
-    _docStart(file, pkg, listing) {
+    _docStart(file, pkg, listing, record) {
       const entries = new Map();
       const byKey = new Map();
       listing.pictures.forEach((pic, i) => {
@@ -408,12 +483,21 @@
           model: "",
           cutOff: false,
           incomplete: false,
+          // OA-4d: what the file said when it was first opened here, and whether Word changed it since the last save.
+          originalDescr: pic.alt || "",
+          changedInWord: false,
         });
       });
+      const kind = PPTX_EXTENSION.test(file.name) ? "pptx" : "docx";
+      const reload = this._docRestore(entries, listing.pictures, record, kind);
 
       this._doc = {
         fileName: file.name,
-        kind: PPTX_EXTENSION.test(file.name) ? "pptx" : "docx",
+        file,
+        contextBusy: false,
+        contextUndo: null,
+        contextRoute: null,
+        kind,
         pkg,
         pictures: listing.pictures,
         others: listing.others,
@@ -426,6 +510,11 @@
         pendingDetail: null,
         useShown: false,
         unsaved: false,
+        saving: false,
+        // OA-4d: the record read from the file (carried forward on the next save), what reload found, and the keys ever queued for writing.
+        record: reload.found ? record.data : null,
+        reload,
+        queuedKeys: new Set(),
         thumbs: new Map(),
         thumbObserver: null,
         layoutObserver: null,
@@ -452,11 +541,15 @@
       const entry = byId("imgdesc-doc-entry");
       if (entry) entry.hidden = true;
 
+      if (reload.found) this._docRestoreContext(record.data);
       this._docRenderAll();
+      this._docRenderGone();
+      this._docShowReload();
       this.showDocumentView(VIEW.LIST);
 
       const heading = byId("imgdesc-doc-bar-heading");
       if (heading) heading.focus();
+      // One line, and the restored line replaces the usual one rather than adding to it.
       this.announceStatus(this._docOpenedLine());
       logInfo("Document opened:", d.fileName, listing.counts);
     },
@@ -465,6 +558,10 @@
       const d = this._doc;
       const total = d.pictures.length;
       if (!total) return `${d.fileName} opened. It has no pictures to describe.`;
+      if (d.reload && d.reload.found) {
+        const c = this._docCounts();
+        return `${d.fileName} opened. ${total} ${total === 1 ? "picture" : "pictures"}. Your earlier work was restored: ${c.done} done, ${c.todo} to do.`;
+      }
       const withAlt = d.pictures.filter((p) => p.alt !== "").length;
       const decorative = d.pictures.filter((p) => p.alt === "" && p.decorative).length;
       const none = total - withAlt - decorative;
@@ -499,7 +596,7 @@
       if (back) back.hidden = isList;
 
       const heading = byId("imgdesc-doc-bar-heading");
-      if (heading) heading.textContent = d.fileName;
+      if (heading && heading.textContent !== d.fileName) setBreakableText(heading, d.fileName);
 
       const summary = byId("imgdesc-doc-bar-summary");
       if (summary) {
@@ -518,6 +615,8 @@
       if (actions) actions.hidden = view !== VIEW.RESULT;
       const use = byId("imgdesc-doc-use");
       if (use) use.hidden = !d.useShown;
+      this._docRefreshSave();
+      this._docContextRefresh();
       return true;
     },
 
@@ -576,6 +675,8 @@
         currentKey: d.currentKey,
         unsaved: d.unsaved,
         useShown: d.useShown,
+        saving: d.saving,
+        reload: { ...d.reload, gone: d.reload.gone.length },
         counts: this._docCounts(),
         pictures: d.pictures.map((p) => {
           const e = d.entries.get(p.key);
@@ -671,6 +772,7 @@
         if (!pic.previewable) add(WORDS.NOT_SHOWN);
         else if (!pic.canDescribe) add(WORDS.NOT_DESCRIBABLE);
         if (pic.media && pic.media.mime === GIF_MIME && pic.canDescribe) add(WORDS.ANIMATED);
+        if (e.changedInWord) add(this._doc && this._doc.kind === "pptx" ? WORDS.CHANGED_IN_POWERPOINT : WORDS.CHANGED_IN_WORD);
         if (e.cutOff && e.source === "ai") add(WORDS.CUT_OFF);
         if (e.incomplete && e.source === "ai") add(WORDS.NO_ALT_SECTION);
         notes.hidden = !notes.children.length;
@@ -694,6 +796,7 @@
       this._docFillCard(li, d.byKey.get(key), d.entries.get(key));
       const summary = byId("imgdesc-doc-bar-summary");
       if (summary) summary.textContent = this._docSummaryText();
+      this._docRefreshSave();
     },
 
     _docCardFor(key) {
@@ -985,6 +1088,7 @@
         e.decorative = false;
         e.incomplete = false;
         e.kept = false;
+        e.changedInWord = false;
         d.unsaved = true;
       }
 
@@ -1020,7 +1124,9 @@
         blob = await new Promise((resolve) => canvas.toBlob(resolve, PNG_MIME));
         type = PNG_MIME;
       }
-      const name = `Picture ${pic.number} of ${d.pictures.length} from ${d.fileName}.${EXTENSION_BY_MIME[type]}`;
+      // Ruling 31: the name has no picture extension, so the "Image loaded" line reads "from word-basic.docx", not "word-basic.docx.png".
+      // The journey checks the type, never the extension.
+      const name = `Picture ${pic.number} of ${d.pictures.length} from ${d.fileName}`;
       return new File([blob], name, { type });
     },
 
@@ -1142,6 +1248,7 @@
       e.rawMarkdown = raw;
       e.decorative = false;
       e.kept = false;
+      e.changedInWord = false;
       d.unsaved = true;
 
       this._docLeavePicture();
@@ -1162,6 +1269,314 @@
     },
 
     // ------------------------------------------------------------------------
+    // Context from the document (OA-3b)
+    // ------------------------------------------------------------------------
+
+    /**
+     * Which route the press would take, and the model it names. Cloud when a cloud key or
+     * Foundry model is set up (the description model already chosen, never a fallback);
+     * otherwise Local when a local text model is already on this computer; otherwise none.
+     * @returns {Promise<{route: string, modelId: string, modelName: string}>}
+     */
+    async _docContextRoute() {
+      const cloudModel = typeof this.getSelectedModel === "function" ? this.getSelectedModel() : "";
+      const hasKey = !!(window.CONFIG && window.CONFIG.HAS_API_KEY);
+      const isFoundry = FOUNDRY_MODEL_PREFIX.test(cloudModel || "");
+      if (cloudModel && (hasKey || isFoundry)) {
+        const details = typeof this.getSelectedModelDetails === "function" ? this.getSelectedModelDetails() : null;
+        return { route: CONTEXT_ROUTE.CLOUD, modelId: cloudModel, modelName: (details && details.name) || cloudModel };
+      }
+      const gateway = window.LocalTextModelGateway;
+      if (gateway && typeof gateway.getAvailableModels === "function") {
+        const models = gateway.getAvailableModels() || [];
+        let cached = null;
+        for (const m of models) {
+          if (gateway.getModelStatus(m.key) === "loaded") return { route: CONTEXT_ROUTE.LOCAL, modelId: m.key, modelName: m.name || m.key };
+          if (!cached && typeof gateway.isModelCached === "function" && (await gateway.isModelCached(m.key))) cached = m;
+        }
+        if (cached) return { route: CONTEXT_ROUTE.LOCAL, modelId: cached.key, modelName: cached.name || cached.key };
+      }
+      return { route: CONTEXT_ROUTE.NONE, modelId: "", modelName: "" };
+    },
+
+    /** Shows or hides the context block and writes the plain lines under the button. Says nothing. */
+    async _docContextRefresh() {
+      const d = this._doc;
+      const block = byId("imgdesc-doc-context");
+      if (!block) return;
+      block.hidden = !d || d.view === VIEW.RESULT;
+      if (!d) return;
+      const r = await this._docContextRoute();
+      if (this._doc !== d) return;
+      d.contextRoute = r;
+      const route = byId("imgdesc-doc-context-route");
+      if (route) {
+        if (r.route === CONTEXT_ROUTE.CLOUD) route.textContent = `Sends the document's text to ${r.modelName}.`;
+        else if (r.route === CONTEXT_ROUTE.LOCAL) route.textContent = `Runs on this computer with ${r.modelName}. Nothing is sent.`;
+        else route.textContent = WORDS.CONTEXT_NO_MODEL;
+      }
+      // The local picture models ignore the context fields, so only the cloud route uses what is written.
+      const local = byId("imgdesc-doc-context-local");
+      if (local) {
+        local.hidden = r.route === CONTEXT_ROUTE.CLOUD;
+        local.textContent = r.route === CONTEXT_ROUTE.CLOUD ? "" : WORDS.CONTEXT_LOCAL_PICTURE;
+      }
+    },
+
+    /** Cuts the text at the last paragraph break at or before maxChars. */
+    _docCutAtParagraph(text, maxChars) {
+      if (text.length <= maxChars) return text;
+      const head = text.slice(0, maxChars);
+      const at = Math.max(head.lastIndexOf("\n\n"), head.lastIndexOf("\n"));
+      return (at > maxChars * 0.5 ? head.slice(0, at) : head).trim();
+    },
+
+    /** The document's text, read only on the press. */
+    async _docContextReadText(file) {
+      const reader = window.EmbedDocumentReader;
+      if (!reader || typeof reader.read !== "function") throw new Error("EmbedDocumentReader is not available");
+      const result = await reader.read(file);
+      return String((result && result.text) || "").trim();
+    },
+
+    /** One text-only cloud call, on the model already chosen. Returns the reply text. */
+    async _docContextCloudCall(systemPrompt, userPrompt, modelId) {
+      const embed = this.getOrCreateLayoutFixEmbed({ mainEmbed: { max_tokens: CONTEXT_REPLY_TOKENS }, modelId });
+      try {
+        embed.systemPrompt = systemPrompt;
+        const reply = await embed.sendRequest(userPrompt);
+        return reply && typeof reply.text === "string" ? reply.text : typeof reply === "string" ? reply : "";
+      } finally {
+        if (this.layoutFixEmbedInstance === embed) this.layoutFixEmbedInstance = null;
+      }
+    },
+
+    /** One local call. Returns the reply text. */
+    async _docContextLocalCall(systemPrompt, userPrompt, modelId) {
+      const out = await window.LocalTextModelGateway.generate(modelId, userPrompt, {
+        systemPrompt,
+        maxTokens: CONTEXT_REPLY_TOKENS,
+        temperature: 0,
+      });
+      if (!out || out.status === "error") throw new Error((out && out.error) || "The local model did not answer");
+      return out.text || "";
+    },
+
+    /**
+     * The text sent for the route, cut at a paragraph break. Cloud: CONTEXT_CLOUD_CHARS.
+     * Local: shortened until the prompt fits the model's own context, counted with its tokeniser.
+     */
+    async _docContextFit(text, schema, r) {
+      const ai = window.MathPixContextAI;
+      if (r.route !== CONTEXT_ROUTE.LOCAL) {
+        const limit = this._docContextCloudLimit(r, schema);
+        const cut = this._docCutAtParagraph(text, limit.chars);
+        return { text: cut, prompt: ai.buildPrompt(cut, schema, { sourceKind: "office" }), limit };
+      }
+      let cap = CONTEXT_LOCAL_CHARS;
+      let tokeniser = null;
+      let budget = 0;
+      try {
+        const gateway = window.LocalTextModelGateway;
+        tokeniser = (await gateway.ensureModel(r.modelId)).tokeniser;
+        budget = gateway.getMaxContext(r.modelId) - CONTEXT_REPLY_TOKENS;
+      } catch (e) {
+        logWarn("The local tokeniser was not available; using the fixed cut-off:", e && e.message);
+      }
+      for (let i = 0; i < CONTEXT_FIT_ROUNDS; i += 1) {
+        const cut = this._docCutAtParagraph(text, cap);
+        const prompt = ai.buildPrompt(cut, schema, { sourceKind: "office" });
+        if (!tokeniser || !budget) return { text: cut, prompt };
+        const tokens = this._docCountTokens(tokeniser, `${prompt.systemPrompt}\n${prompt.userPrompt}`);
+        if (tokens <= budget || cut.length < CONTEXT_MIN_CHARS) return { text: cut, prompt };
+        cap = Math.floor(cut.length * CONTEXT_SHRINK);
+      }
+      const cut = this._docCutAtParagraph(text, CONTEXT_MIN_CHARS);
+      return { text: cut, prompt: ai.buildPrompt(cut, schema, { sourceKind: "office" }) };
+    },
+
+    /**
+     * OA-4d (carried from OA-3b): the cloud cut-off fitted to the chosen model's own context length. The text, the prompt and a
+     * reply allowance must fit, at CHARS_PER_TOKEN characters a token, and it is never above CONTEXT_CLOUD_CHARS. A model whose
+     * context length is not known keeps the ordinary figure.
+     * @returns {{ chars: number, limited: boolean, modelName: string }}
+     */
+    _docContextCloudLimit(r, schema) {
+      const registry = window.modelRegistry;
+      let model = null;
+      try {
+        // getModel throws for an id the registry does not hold; that model keeps the ordinary figure.
+        model = registry && typeof registry.getModel === "function" ? registry.getModel(r.modelId) : null;
+      } catch (e) {
+        logDebug("No registry entry for", r.modelId);
+      }
+      const maxContext = model ? Number(model.maxContext) : 0;
+      if (!maxContext || !Number.isFinite(maxContext)) return { chars: CONTEXT_CLOUD_CHARS, limited: false, modelName: r.modelName };
+      const empty = window.MathPixContextAI.buildPrompt("", schema, { sourceKind: "office" });
+      const overhead = `${empty.systemPrompt}\n${empty.userPrompt}`.length;
+      const room = Math.floor((maxContext - CONTEXT_REPLY_TOKENS) * CHARS_PER_TOKEN) - overhead;
+      const chars = Math.max(CONTEXT_MIN_CHARS, Math.min(CONTEXT_CLOUD_CHARS, room));
+      return { chars, limited: chars < CONTEXT_CLOUD_CHARS, modelName: r.modelName };
+    },
+
+    _docCountTokens(tokeniser, text) {
+      if (typeof tokeniser.encode === "function") return tokeniser.encode(text).length;
+      const ids = tokeniser(text).input_ids;
+      return ids && ids.size !== undefined ? ids.size : ids.length;
+    },
+
+    /** The six fields as they are now. */
+    _docContextSnapshot() {
+      const snap = {};
+      for (const id of CONTEXT_FIELD_IDS) {
+        const node = byId(id);
+        snap[id] = node ? node.value : "";
+      }
+      return snap;
+    },
+
+    _docContextSet(node, value) {
+      node.value = value;
+      node.dispatchEvent(new Event("input", { bubbles: true }));
+      node.dispatchEvent(new Event("change", { bubbles: true }));
+    },
+
+    /** Applies the parsed MathPix fields to the six; a field left empty is left as it was. Returns how many changed. */
+    _docContextApply(parsed, schema) {
+      const field = schema.find((s) => s && s.key === "documentType");
+      const typeOption =
+        parsed.documentType && field && Array.isArray(field.options)
+          ? field.options.find((o) => String(o.value) === String(parsed.documentType))
+          : null;
+      const docType = parsed.documentType ? `Document type: ${typeOption ? typeOption.label : parsed.documentType}.` : "";
+      const wanted = {
+        "imgdesc-subject": parsed.subjectArea,
+        "imgdesc-topic": parsed.specificTopic,
+        "imgdesc-objective": parsed.learningObjective,
+        "imgdesc-module": [parsed.moduleCode, parsed.moduleName].filter(Boolean).join(": "),
+        "imgdesc-audience": parsed.audienceLevel,
+        "imgdesc-context": [docType, parsed.extraInformation].filter(Boolean).join(" "),
+      };
+      let changed = 0;
+      for (const [id, value] of Object.entries(wanted)) {
+        const node = byId(id);
+        if (!node || !value) continue;
+        if (node.tagName === "SELECT" && !Array.from(node.options).some((o) => o.value === value)) continue;
+        this._docContextSet(node, value);
+        changed += 1;
+      }
+      return changed;
+    },
+
+    /** "Write context from the document". One announcement on the press, one toast at the end. */
+    async writeContextFromDocument() {
+      const d = this._doc;
+      if (!d || d.contextBusy || d.view === VIEW.RESULT) return false;
+      const button = byId("imgdesc-doc-context-write");
+      d.contextBusy = true;
+      setBusy(button, true);
+      this.announceStatus(WORDS.CONTEXT_WRITING);
+      // A plain, non-live line so sighted people see that something is running; _docContextRefresh puts the route line back.
+      const routeLine = byId("imgdesc-doc-context-route");
+      if (routeLine) routeLine.textContent = WORDS.CONTEXT_BUSY_LINE;
+      try {
+        const r = await this._docContextRoute();
+        if (r.route === CONTEXT_ROUTE.NONE) {
+          notify("notifyError", WORDS.CONTEXT_NO_MODEL);
+          return false;
+        }
+        const schema = window.MathPixContextManager.getSchema();
+
+        let full;
+        try {
+          full = await this._docContextReadText(d.file);
+        } catch (e) {
+          logWarn("The document text could not be read:", e && e.message);
+          notify("notifyError", WORDS.CONTEXT_READ_FAILED);
+          return false;
+        }
+        if (this._doc !== d) return false;
+        if (!full) {
+          notify("notifyError", WORDS.CONTEXT_NOTHING);
+          return false;
+        }
+
+        const fit = await this._docContextFit(full, schema, r);
+        if (this._doc !== d) return false;
+        const reply =
+          r.route === CONTEXT_ROUTE.CLOUD
+            ? await this._docContextCloudCall(fit.prompt.systemPrompt, fit.prompt.userPrompt, r.modelId)
+            : await this._docContextLocalCall(fit.prompt.systemPrompt, fit.prompt.userPrompt, r.modelId);
+        if (this._doc !== d) return false;
+
+        const ai = window.MathPixContextAI;
+        const parsed = ai.coerceSelects(ai.parseResponse(reply, schema), schema);
+        const before = this._docContextSnapshot();
+        if (!this._docContextApply(parsed, schema)) {
+          notify("notifyError", WORDS.CONTEXT_NOTHING);
+          return false;
+        }
+
+        d.contextUndo = before;
+        const undo = byId("imgdesc-doc-context-undo");
+        if (undo) undo.hidden = false;
+        const cutLine = byId("imgdesc-doc-context-cut");
+        if (cutLine) {
+          const wasCut = fit.text.length < full.length;
+          cutLine.hidden = !wasCut;
+          const own = wasCut && fit.limit && fit.limit.limited ? ` ${fit.limit.modelName} can read about ${fit.limit.chars.toLocaleString("en-GB")} characters.` : "";
+          cutLine.textContent = wasCut
+            ? `Only the first part of the document was read (${fit.text.length.toLocaleString("en-GB")} of ${full.length.toLocaleString("en-GB")} characters).${own}`
+            : "";
+        }
+        notify("notifySuccess", WORDS.CONTEXT_DONE);
+        return true;
+      } catch (e) {
+        logWarn("Context from the document failed:", e && e.message);
+        notify("notifyError", WORDS.CONTEXT_FAILED);
+        return false;
+      } finally {
+        d.contextBusy = false;
+        setBusy(button, false);
+        if (this._doc === d) this._docContextRefresh();
+      }
+    },
+
+    /** Puts all six fields back as they were before the last write. Focus goes to the write button, not the hidden Undo. */
+    undoContextFromDocument() {
+      const d = this._doc;
+      if (!d || !d.contextUndo) return false;
+      for (const id of CONTEXT_FIELD_IDS) {
+        const node = byId(id);
+        if (node && id in d.contextUndo) this._docContextSet(node, d.contextUndo[id]);
+      }
+      d.contextUndo = null;
+      const undo = byId("imgdesc-doc-context-undo");
+      if (undo) undo.hidden = true;
+      const cutLine = byId("imgdesc-doc-context-cut");
+      if (cutLine) {
+        cutLine.hidden = true;
+        cutLine.textContent = "";
+      }
+      const write = byId("imgdesc-doc-context-write");
+      if (write) write.focus();
+      notify("notifySuccess", WORDS.CONTEXT_UNDONE);
+      return true;
+    },
+
+    _docContextReset() {
+      for (const id of ["imgdesc-doc-context", "imgdesc-doc-context-undo", "imgdesc-doc-context-local", "imgdesc-doc-context-cut"]) {
+        const node = byId(id);
+        if (node) node.hidden = true;
+      }
+      for (const id of ["imgdesc-doc-context-route", "imgdesc-doc-context-local", "imgdesc-doc-context-cut"]) {
+        const node = byId(id);
+        if (node) node.textContent = "";
+      }
+      setBusy(byId("imgdesc-doc-context-write"), false);
+    },
+
+    // ------------------------------------------------------------------------
     // Leaving
     // ------------------------------------------------------------------------
 
@@ -1170,7 +1585,34 @@
       const d = this._doc;
       if (!d) return false;
       if (d.unsaved) {
-        const ok = await window.safeConfirm(WORDS.CLOSE_CONFIRM, "Close document");
+        // OA-6i: after Yes, focus goes from the box straight to the image file input, with no stop on the way.
+        // Measured before this change: with animations on, focus went Yes -> main#main -> file input (the hidden
+        // Close document button was refused as the return target); with them off, Yes -> Close document -> file input.
+        // Two halves, both needed, because safeConfirm resolves AFTER the box's focus restore when animations are off
+        // and BEFORE it when they are on:
+        // 1. The return target is resolved when the box closes: Close document while the document is still open
+        //    (the "No" answer), the file input once it has gone.
+        // 2. The Yes press itself closes the document (a capture-phase listener runs before the box's own Yes
+        //    handler), so the document has gone, and the file input is showing, by the time the box restores focus
+        //    in either setting. The file input has no layout box while the document view shows, so it cannot be
+        //    focused any earlier. If the Yes button is not found by its class, the .then below closes the document
+        //    as before.
+        let closedOnYes = false;
+        const ok = await window.safeConfirm(WORDS.CLOSE_CONFIRM, "Close document", {
+          onOpen: (modalInstance) => {
+            modalInstance.modal.addEventListener(
+              "click",
+              (event) => {
+                if (!event.target.closest(".universal-confirm-yes")) return;
+                if (this._doc !== d) return;
+                closedOnYes = true;
+                this._docTearDown();
+              },
+              true,
+            );
+          },
+          returnFocusTo: () => (this._doc === d ? byId("imgdesc-doc-close") : this.elements && this.elements.fileInput),
+        });
         if (!ok) {
           setTimeout(() => {
             const close = byId("imgdesc-doc-close");
@@ -1178,10 +1620,14 @@
           }, MODAL_CLOSE_FOCUS_DELAY_MS);
           return false;
         }
-        if (this._doc !== d) return false;
-        this._docTearDown();
+        if (!closedOnYes) {
+          if (this._doc !== d) return false;
+          this._docTearDown();
+        }
+        // Backstop only: a second focus() on the element that already has focus is skipped, so nothing is re-read.
         setTimeout(() => {
-          if (this.elements && this.elements.fileInput) this.elements.fileInput.focus();
+          const input = this.elements && this.elements.fileInput;
+          if (input && document.activeElement !== input) input.focus();
         }, MODAL_CLOSE_FOCUS_DELAY_MS);
         return true;
       }
@@ -1206,12 +1652,20 @@
         root.classList.remove(ROOT_CLASS);
         root.removeAttribute(VIEW_ATTRIBUTE);
       }
-      for (const id of ["imgdesc-doc-bar", "imgdesc-doc-list", "imgdesc-doc-result-actions", "imgdesc-doc-others"]) {
+      for (const id of ["imgdesc-doc-bar", "imgdesc-doc-list", "imgdesc-doc-result-actions", "imgdesc-doc-others", "imgdesc-doc-gone", "imgdesc-doc-reload", "imgdesc-doc-save", "imgdesc-doc-save-area"]) {
         const node = byId(id);
         if (node) node.hidden = true;
       }
+      for (const id of ["imgdesc-doc-reload-line", "imgdesc-doc-save-summary", "imgdesc-doc-gone-body"]) {
+        const node = byId(id);
+        if (node) node.textContent = "";
+      }
+      // OA-6g: the save-warning line goes with the document.
+      if (typeof this._docClearSaveWarning === "function") this._docClearSaveWarning();
+      setBusy(byId("imgdesc-doc-save"), false);
       const cards = byId("imgdesc-doc-cards");
       if (cards) cards.textContent = "";
+      this._docContextReset();
       const entry = byId("imgdesc-doc-entry");
       if (entry) entry.hidden = !this._docEntryEnabled;
 
@@ -1226,8 +1680,19 @@
   // ============================================================================
 
   if (window.ImageDescriberController) {
+    // Ruling 32: with a document open, the existing "Analysis complete. The analysis overlay controls..." line is not spoken for each
+    // picture. The plain journey (no document) passes straight through to the original method, unchanged.
+    const plainAnnounceStatus = window.ImageDescriberController.announceStatus;
+    if (typeof plainAnnounceStatus === "function") {
+      methods.announceStatus = function announceStatus(message, ...rest) {
+        if (this._doc && message === ANALYSIS_COMPLETE_LINE) return undefined;
+        return plainAnnounceStatus.call(this, message, ...rest);
+      };
+    }
     Object.assign(window.ImageDescriberController, methods);
     window.ImageDescriberController.DOCUMENT_VIEW = VIEW;
+    // OA-4d (ruling 33): the "Choose a Word file" entry is on from the start. It fetches nothing until a file is chosen.
+    window.ImageDescriberController.enableDocumentEntry();
     logInfo("Document panel methods loaded");
   } else {
     logError("ImageDescriberController not found — document methods not loaded");

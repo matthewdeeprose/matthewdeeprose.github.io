@@ -3793,6 +3793,29 @@ ${fileList}
   }
 
   /**
+   * TB-4 — save the page-check answers as metadata/page-checks.json, beside the notes file. The text comes
+   * from MathPixPageCheck.savedText(): the answers when the trial is on and there is at least one, otherwise
+   * the file the restored ZIP carried, exactly as it was read; null when there is nothing, and then nothing
+   * is written, so a session without answers builds the same archive, entry for entry, as before. Never read
+   * by any export. Non-critical: a failure is logged and the archive is still made. Never throws.
+   *
+   * @param {JSZip} zip - The archive under construction
+   * @returns {void}
+   */
+  addPageChecksToArchive(zip) {
+    try {
+      const pageCheck = window.MathPixPageCheck;
+      if (!pageCheck || typeof pageCheck.savedText !== "function") return;
+      const text = pageCheck.savedText();
+      if (typeof text !== "string" || text === "") return;
+      zip.file(pageCheck.SAVED_PATH, text);
+      logDebug("Page-check answers written to metadata/page-checks.json");
+    } catch (error) {
+      logWarn("Failed to write the page-check answers to the archive (non-critical)", error);
+    }
+  }
+
+  /**
    * S6-1b — build the session archive and stop: everything createArchive did up
    * to and including generateAsync and the DL-1 picture report. It does not
    * trigger a download and raises no tail toast. (The image-block error toasts
@@ -3836,6 +3859,9 @@ ${fileList}
 
       // NS-1: the notes saved beside the text, when the open session holds any.
       this.addNotesToArchive(zip);
+
+      // TB-4: the page-check answers, when there are any (or when the ZIP carried a file to keep).
+      this.addPageChecksToArchive(zip);
 
       // Collect source files (Phase 2)
       const sourceResult = await this.collectSourceFiles(

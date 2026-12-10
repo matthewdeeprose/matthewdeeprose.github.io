@@ -203,16 +203,30 @@ window.LatexPdfApi = (function () {
     return authorised("POST", "/check", { body: sourceText, contentType: "text/plain; charset=utf-8" });
   }
 
+  /** POST /convert (6.6a): a beamer deck as a raw text body; the reply is { source, changes, leftForAPerson, refused }. */
+  function convert(sourceText) {
+    return authorised("POST", "/convert", { body: sourceText, contentType: "text/plain; charset=utf-8" });
+  }
+
   /**
    * POST /build. With `files` null it is a raw text body (no images are checked).
    * With an object, EVEN AN EMPTY ONE, it is JSON, because only a JSON body makes
    * the service compare the source's pictures with what was sent and answer
    * `missing-image` before LaTeX starts (API.md § Request bodies).
+   * `slides` ("projector") is JSON only, so it always sends JSON; null leaves the
+   * service's default, the handout (D-75).
    *
    * @param {string} sourceText
    * @param {Object<string,string>|null} files - path -> base64, or null for none
+   * @param {string|null} [slides] - "projector", or null for the default handout
    */
-  function build(sourceText, files) {
+  function build(sourceText, files, slides) {
+    if (slides) {
+      return authorised("POST", "/build", {
+        body: JSON.stringify({ source: sourceText, files: files || {}, slides: slides }),
+        contentType: "application/json",
+      });
+    }
     if (files) {
       return authorised("POST", "/build", {
         body: JSON.stringify({ source: sourceText, files: files }),
@@ -255,15 +269,16 @@ window.LatexPdfApi = (function () {
    * @param {Object<string,string>|null} files
    * @param {{onBusy?:function({attempt:number, seconds:number, maxAttempts:number}), shouldStop?:function():boolean}} [hooks]
    *   onBusy runs before each wait; the caller announces only the first.
+   * @param {string|null} [slides] - "projector", or null for the default
    * @returns {Promise<{result:Object, gaveUp:boolean, attempts:number}>}
    */
-  async function buildWithRetry(sourceText, files, hooks) {
+  async function buildWithRetry(sourceText, files, hooks, slides) {
     const h = hooks || {};
     const max = config().BUSY_MAX_ATTEMPTS;
     let attempts = 0;
     for (;;) {
       attempts += 1;
-      const result = await build(sourceText, files);
+      const result = await build(sourceText, files, slides);
       if (!isBusy(result)) return { result: result, gaveUp: false, attempts: attempts };
       if (attempts >= max) return { result: result, gaveUp: true, attempts: attempts };
       const seconds = busyWaitSeconds(result);
@@ -301,6 +316,7 @@ window.LatexPdfApi = (function () {
     wake: wake,
     readLimits: readLimits,
     check: check,
+    convert: convert,
     build: build,
     buildWithRetry: buildWithRetry,
     busyWaitSeconds: busyWaitSeconds,

@@ -1402,6 +1402,20 @@
     }
   }
 
+  /**
+   * Phase 17-F84 (KD-84, ruled 1 December 2026): the table's name for this SMILES, capitalised as an opener is, or null.
+   * Every place the panel speaks, captions, labels or heads a structure with a name asks this, never PubChem: a molecule
+   * off the table has no name there. The same InChI lookup as _sugarName, so null until RDKit is warm (the safe side).
+   *
+   * @param {string} smiles
+   * @returns {string|null}
+   */
+  function tableNameFor(smiles) {
+    if (!smiles || typeof smiles !== "string") return null;
+    const name = _sugarName({ _graphData: { _smiles: smiles } });
+    return name ? _capitaliseOpener(name) : null;
+  }
+
   function _buildOpener(pubchemData, stereoEmission, chain, adjacency, sugarName) {
     // Phase 17-F9-2 (KD-64): the name is the sugar table's entry or none, and PubChem's formula and weight are read only
     // on a table hit (a table hit takes no computed stereo prefix).
@@ -2197,6 +2211,21 @@
         // out-of-cascade → the guard defers → geometry walk preserved.
         const orderedSorted = _orderBranchPointsBySeniority(sorted, groups, ringMembers, _graphData, _adjacency);
         const branchEntries = _walkAndDescribeBranches(orderedSorted, groups, _graphData, _adjacency, ringMembers, false, namedSystemSingle, [ring]);
+        // Phase 17-R2: the ring positions, by number, on a five-membered heteroaromatic ring.
+        const fiveRingComp = _fiveRingPositionSentences(ring, sorted, orderedSorted, _graphData, _adjacency);
+        if (fiveRingComp) {
+          const fiveRingLast = intro.pop();
+          for (const s of fiveRingComp.intro) intro.push(s);
+          intro.push(fiveRingLast.replace(/:$/, ", at " + fiveRingComp.setText + ":"));
+          if (fiveRingComp.perBranch && branchEntries.length === orderedSorted.length) {
+            branchEntries.forEach((e, i) => {
+              let body = e.htmlBody.charAt(0).toLowerCase() + e.htmlBody.slice(1);
+              if (body.startsWith("from the ring, ")) body = body.slice("from the ring, ".length);
+              e.htmlBody = "At " + fiveRingComp.perBranch[i] + ", " + body;
+              e.plainLine = "Branch " + (i + 1) + ": " + e.htmlBody;
+            });
+          }
+        }
         const substitutedPos = new Set(sorted.map(b => b.attachmentVertexId));
         // Phase 11-2c: forward namedSystemSingle + [ring] so single-ring
         // pyrimidines (uracil / thymine / cytosine) get locant-bearing tail
@@ -3514,6 +3543,30 @@
     return _joinItems(facts.atomItems);
   }
 
+  // Phase 17-F42 (KD-42, D107's proposal R2): on a molecule with one ring, an atom other than carbon and hydrogen that is in no ring
+  // and that no group covers (the sulfur of thioanisole, the sulfonyl atoms of a benzenesulfonyl chloride) is said, counted by element,
+  // and placed "outside the ring", which is true by construction. The elements are ordered by name, so the order never depends on how the
+  // atoms were drawn. Null when there is nothing to say.
+  const RING_SIDE_ATOMS_RING_COUNT = 1;
+  const RING_SIDE_ATOMS_MAX_HEAVY = 40;
+  function _ringSideAtomsPhrase(analysis) {
+    const g = analysis._graphData;
+    if (!g || (analysis.rings || []).length !== RING_SIDE_ATOMS_RING_COUNT || analysis.heavyAtomCount > RING_SIDE_ATOMS_MAX_HEAVY) return null;
+    const covered = new Set();
+    for (const grp of analysis.functionalGroups || []) for (const a of grp.atoms || []) covered.add(a);
+    const counts = new Map();
+    for (const v of g.graph.vertices) {
+      const e = v.value?.element || "C";
+      if (e === "C" || e === "H" || covered.has(v.id) || (v.value && v.value.rings && v.value.rings.length > 0)) continue;
+      if (_elementWord(e) === "") continue;
+      counts.set(e, (counts.get(e) || 0) + 1);
+    }
+    const items = [...counts]
+      .sort((a, b) => (_elementWord(a[0]) < _elementWord(b[0]) ? -1 : 1))
+      .map(([e, n]) => _numberWord(n) + " " + _elementWord(e) + (n === 1 ? " atom" : " atoms"));
+    return items.length ? _joinItems(items) : null;
+  }
+
   // Two items read "a and b"; any other count goes through the list helper.
   function _joinItems(items) {
     return items.length === 2 ? items[0] + " and " + items[1] : _formatList(items);
@@ -3592,7 +3645,9 @@
     const split = _offCarbonSplit(analysis);
     if (!split) {
       const phrase = _unsaidAtomsPhrase(analysis);
-      return phrase ? { phrase } : null;
+      if (phrase) return { phrase };
+      const ringSide = _ringSideAtomsPhrase(analysis);
+      return ringSide ? { phrase: ringSide, outside: true } : null;
     }
     const host = _offCarbonHost(analysis, split);
     if (host) return { host };
@@ -3607,6 +3662,7 @@
     const c = _offCarbonContents(analysis, tier);
     if (!c) return [];
     if (c.host) return [OFF_CARBON_CLAUSE_SUBJECT[tier] + " is bonded to " + c.host.hostPhrase + " that carries " + c.host.std + "."];
+    if (c.outside) return ["Outside the ring it also contains " + c.phrase + "."];
     return ["It also contains " + c.phrase + "."];
   }
 
@@ -3616,6 +3672,7 @@
     if (!c) return last;
     const stem = last.replace(/\.$/, "");
     if (c.host) return stem + (/ with | bearing /.test(stem) ? ", bonded to " : " bonded to ") + c.host.hostPhrase + " that carries " + c.host.short + ".";
+    if (c.outside) return stem + ", plus " + c.phrase + " outside the ring.";
     return stem + ", plus " + c.phrase + ".";
   }
 
@@ -3646,6 +3703,281 @@
       comp,
     };
   }
+
+  // ===== Phase 17-R2: where a group sits on a five-membered heteroaromatic ring =====
+  // Owner's ruling 28 November 2026: ring positions on a five-membered ring are said by relation in SHORT and STANDARD and by
+  // number as well in COMPREHENSIVE (proposal B of R1, ruled 1 December 2026). The locant deferral of the Phase 17 plan (section
+  // 12) is answered by that ruling; this is its build. Everything here is computed from the heavy-atom bond graph and the
+  // elements (bond adjacency, never the order of memberVertexIds: plan I-24). It never reads which nitrogen holds a hydrogen,
+  // so the SHORT and STANDARD words are the same for every drawing of one compound by construction.
+  // Held back (the text stays as it was): an untyped ring (isoxazole, isothiazole, a triazole), a charged ring atom, both
+  // nitrogens substituted, a ring atom with a double bond to an outside atom, more than three ring substituents, fused and
+  // joined systems.
+  const FIVE_RING_POSITION_TYPES = Object.freeze(["furan", "thiophene", "pyrrole", "imidazole", "pyrazole", "thiazole", "oxazole"]);
+  const FIVE_RING_SENIORITY = Object.freeze({ O: 0, S: 1, N: 2 });
+  const FIVE_RING_SIZE = 5;
+  const FIVE_RING_MAX_SUBSTITUENTS = 3;
+  const FIVE_RING_KEY = Object.freeze({ NEXT: "next", FAR: "far", BETWEEN: "between", ONE: "one", NONE: "none", NEXT_PREFIX: "next:", ON_PREFIX: "on:" });
+  const FIVE_RING_WORDS = Object.freeze({
+    ARTICLE_ONE: "the",
+    ARTICLE_MANY: "a",
+    NEXT_TO: " carbon next to the ",
+    NOT_NEXT_TO: " carbon not next to the ",
+    TWO_NEXT_TO: "the two carbons next to the ",
+    TWO_NOT_NEXT_TO: "the two carbons not next to the ",
+    BETWEEN: "the carbon between the ",
+    BETWEEN_SAME: "two ",
+    ONLY_ONE: " carbon next to only one of the two ",
+    TWO_ONLY_ONE: "the two carbons that are each next to only one of the two ",
+    NONE: " carbon not next to ",
+    NONE_SAME: "either ",
+    BUT_NOT: " but not the ",
+    ON_THE: "the ",
+    ON_ONE_OF: "one of the ",
+    OTHER_CARBON: "the other carbon",
+    NEIGHBOURS: ", the two on neighbouring ring atoms",
+    NOT_NEIGHBOURS: ", the two on ring atoms that are not neighbours",
+    RULE_FROM: "The ring positions are numbered from the ",
+    RULE_ONE: ", which is position 1",
+    RULE_ROUND: ", round to the ",
+    RULE_AT: " at position ",
+    RULE_CARRIES: " that carries a branch",
+    RULE_OTHER: ", round to the other ",
+    RULE_HOLDS: " that holds the hydrogen",
+    MOVING_HYDROGEN: "That hydrogen can sit on either nitrogen, so a position that depends on it is given both ways.",
+  });
+
+  function _fiveRingPositions(ring, graphData, adjacency) {
+    if (!ring || ring.size !== FIVE_RING_SIZE || !ring.aromatic || !FIVE_RING_POSITION_TYPES.includes(ring.type)) return null;
+    const members = ring.memberVertexIds;
+    const set = new Set(members);
+    const vById = new Map(graphData.graph.vertices.map(v => [v.id, v]));
+    const el = id => (vById.get(id) && vById.get(id).value && vById.get(id).value.element) || "C";
+    const nbIds = id => (adjacency.get(id) || []).map(n => n.vertex.id);
+    const ringNb = id => nbIds(id).filter(x => set.has(x));
+    const exo = id => nbIds(id).filter(x => !set.has(x));
+    for (const id of members) {
+      if (ringNb(id).length !== 2) return null;
+      if (exo(id).length > 1) return null;
+      // a double bond from a ring atom to an atom outside the ring (C=O or C=N drawn on the ring): held back
+      if ((adjacency.get(id) || []).some(n => !set.has(n.vertex.id) && n.edge.bondType !== "-")) return null;
+      const v = vById.get(id);
+      if (v && v.value && v.value._rdkit && v.value._rdkit.formalCharge) return null;
+    }
+    const hetero = members.filter(id => el(id) !== "C");
+    if (hetero.length < 1 || hetero.length > 2) return null;
+    if (!hetero.every(id => el(id) in FIVE_RING_SENIORITY)) return null;
+    // the ring order, by walking bonds
+    const cyc = [members[0]];
+    let prev = null;
+    while (cyc.length < FIVE_RING_SIZE) {
+      const cur = cyc[cyc.length - 1];
+      const nx = ringNb(cur).find(x => x !== prev && !cyc.includes(x));
+      if (nx === undefined) return null;
+      prev = cur;
+      cyc.push(nx);
+    }
+    const idx = new Map(cyc.map((a, i) => [a, i]));
+    const dist = (a, b) => { const d = Math.abs(idx.get(a) - idx.get(b)); return Math.min(d, FIVE_RING_SIZE - d); };
+    const hs = hetero.slice().sort((a, b) => FIVE_RING_SENIORITY[el(a)] - FIVE_RING_SENIORITY[el(b)]);
+    const same = hs.length === 2 && el(hs[0]) === el(hs[1]);
+    if (same && hs.every(h => exo(h).length > 0)) return null;
+    const nm = id => _elementName(el(id));
+    const plural = s => s + "s";
+    const K = FIVE_RING_KEY;
+    const W = FIVE_RING_WORDS;
+    const keyOf = id => {
+      if (el(id) !== "C") return K.ON_PREFIX + el(id);
+      const adjH = hs.filter(h => dist(id, h) === 1);
+      if (hs.length === 1) return adjH.length ? K.NEXT : K.FAR;
+      if (adjH.length === 2) return K.BETWEEN;
+      if (adjH.length === 0) return K.NONE;
+      return same ? K.ONE : K.NEXT_PREFIX + el(adjH[0]);
+    };
+    const sizeOf = key => members.filter(m => keyOf(m) === key).length;
+    const hasBetween = members.some(m => keyOf(m) === K.BETWEEN);
+    const X = nm(hs[0]);
+    const Y = hs.length === 2 ? nm(hs[1]) : null;
+    // singular and plural position words for a class of ring atom
+    const words = key => {
+      const art = sizeOf(key) === 1 ? W.ARTICLE_ONE : W.ARTICLE_MANY;
+      if (key.indexOf(K.ON_PREFIX) === 0) {
+        const e = _elementName(key.slice(K.ON_PREFIX.length));
+        const n = hs.filter(h => el(h) === key.slice(K.ON_PREFIX.length)).length;
+        return { sing: n === 1 ? W.ON_THE + e : W.ON_ONE_OF + plural(e), plur: null };
+      }
+      if (key === K.NEXT) return { sing: art + W.NEXT_TO + X, plur: W.TWO_NEXT_TO + X };
+      if (key === K.FAR) return { sing: art + W.NOT_NEXT_TO + X, plur: W.TWO_NOT_NEXT_TO + X };
+      if (key === K.BETWEEN) return { sing: W.BETWEEN + (same ? W.BETWEEN_SAME + plural(X) : X + " and the " + Y), plur: null };
+      if (key === K.ONE) return { sing: art + W.ONLY_ONE + plural(X), plur: W.TWO_ONLY_ONE + plural(X) };
+      if (key === K.NONE) return { sing: art + W.NONE + (same ? W.NONE_SAME + X : "the " + X + " or the " + Y), plur: null };
+      const e = _elementName(key.slice(K.NEXT_PREFIX.length));
+      const other = e === X ? Y : X;
+      return { sing: art + W.NEXT_TO + e + (hasBetween ? W.BUT_NOT + other : ""), plur: null };
+    };
+    // numbering (the rule is the Hantzsch-Widman convention for a monocyclic five-ring; its test is the positions check)
+    const numFrom = (start, sign) => { const m = new Map(); for (let k = 0; k < FIVE_RING_SIZE; k++) m.set(cyc[(idx.get(start) + sign * k + 2 * FIVE_RING_SIZE) % FIVE_RING_SIZE], k + 1); return m; };
+    const towards = (s, o) => { const f = numFrom(s, 1); const b = numFrom(s, -1); return f.get(o) <= b.get(o) ? f : b; };
+    const subs = members.filter(m => exo(m).length > 0);
+    const loc = map => subs.map(a => map.get(a)).sort((x, y) => x - y);
+    let maps = [];
+    let tie = false;
+    let rule = "";
+    let mobile = false;
+    if (hs.length === 1) {
+      const a = numFrom(hs[0], 1);
+      const b = numFrom(hs[0], -1);
+      const la = loc(a);
+      const lb = loc(b);
+      let cmp = 0;
+      for (let i = 0; i < la.length && cmp === 0; i++) cmp = la[i] - lb[i];
+      maps = [cmp <= 0 ? a : b];
+      tie = cmp === 0 && subs.some(s => a.get(s) !== b.get(s));
+      rule = W.RULE_FROM + X + W.RULE_ONE + ".";
+    } else if (!same) {
+      maps = [towards(hs[0], hs[1])];
+      rule = W.RULE_FROM + X + W.RULE_ONE + W.RULE_ROUND + Y + W.RULE_AT + maps[0].get(hs[1]) + ".";
+    } else {
+      const sub = hs.filter(h => exo(h).length > 0);
+      if (sub.length === 1) {
+        const o = hs.find(h => h !== sub[0]);
+        maps = [towards(sub[0], o)];
+        rule = W.RULE_FROM + X + W.RULE_CARRIES + W.RULE_ONE + W.RULE_OTHER + X + W.RULE_AT + maps[0].get(o) + ".";
+      } else {
+        maps = [towards(hs[0], hs[1]), towards(hs[1], hs[0])];
+        mobile = true;
+        rule = W.RULE_FROM + X + W.RULE_HOLDS + W.RULE_ONE + W.RULE_OTHER + X + W.RULE_AT + maps[0].get(hs[1]) + ".";
+      }
+    }
+    const numsOf = atom => [...new Set(maps.map(m => m.get(atom)))].sort((x, y) => x - y);
+    const andList = ns => ns.length === 1 ? String(ns[0]) : ns.length === 2 ? ns[0] + " and " + ns[1] : ns.slice(0, -1).join(", ") + ", and " + ns[ns.length - 1];
+    const sets = [...new Set(maps.map(m => loc(m).join(",")))].sort().map(s => s.split(",").map(Number));
+    const setText = (sets[0].length === 1 ? "position " : "positions ") + sets.map(andList).join(sets[0].length === 1 ? " or " : ", or ");
+    const varies = sets.length > 1 || subs.some(s => numsOf(s).length > 1);
+    // is the neighbour relation of two attachment atoms already fixed by their two classes?
+    const pairAmbiguous = (a, b) => {
+      const ka = keyOf(a);
+      const kb = keyOf(b);
+      const seen = new Set();
+      for (const x of members) for (const y of members) {
+        if (x === y || keyOf(x) !== ka || keyOf(y) !== kb) continue;
+        seen.add(dist(x, y) === 1);
+      }
+      return seen.size > 1;
+    };
+    return {
+      set, keyOf, sizeOf, words, dist, maps, tie, mobile, rule, numsOf, setText, varies, pairAmbiguous, subs,
+    };
+  }
+
+  // The group list of SHORT ("short") or STANDARD ("std") with position words, or null when nothing would be added.
+  function _fiveRingPositionPlan(ring, ringSubstituents, sideChainFound, branchPoints, groups, graphData, adjacency, tier) {
+    const pos = _fiveRingPositions(ring, graphData, adjacency);
+    if (!pos) return null;
+    const n = ringSubstituents.length;
+    if (n > FIVE_RING_MAX_SUBSTITUENTS || branchPoints.length > FIVE_RING_MAX_SUBSTITUENTS) return null;
+    const nameOf = tier === "std" ? _groupDisplayName : _shortGroupName;
+    const ordered = _orderGroupsBySeniority(ringSubstituents);
+    const keyFor = g => {
+      if (/^[NOS]-/.test(g.shortName || "")) return null; // "an N-methyl group" already says where it is
+      if ((g.atoms || []).some(a => pos.set.has(a))) return null; // a group that is partly in the ring is not "on" it
+      return pos.keyOf(g.attachmentVertexId);
+    };
+    let said = 0;
+    // when a class holds two carbons and a second thing lands in it, say "the other carbon ..." (aromatic ring atoms
+    // carry one branch each, so the second is always the other one)
+    const used = new Map();
+    const singFor = key => {
+      const u = used.get(key) || 0;
+      used.set(key, u + 1);
+      const s = pos.words(key).sing;
+      return u === 1 && pos.sizeOf(key) === 2 ? s.replace(/^a carbon/, FIVE_RING_WORDS.OTHER_CARBON) : s;
+    };
+    const buckets = [];
+    for (const g of ordered) {
+      // Phase 17-R2-2: keyed as every other tier path keys (F12-2), so a halogen of each element is its own group.
+      const bucketKey = _collapseKey(g);
+      let b = buckets.find(x => x.bucketKey === bucketKey);
+      if (!b) { b = { bucketKey, items: [] }; buckets.push(b); }
+      b.items.push({ g, key: keyFor(g) });
+    }
+    const texts = buckets.map(b => {
+      const c = b.items.length;
+      if (c === 1) {
+        const it = b.items[0];
+        if (!it.key) return nameOf(it.g);
+        said++;
+        return nameOf(it.g) + " on " + singFor(it.key);
+      }
+      const base = nameOf(b.items[0].g).replace(/^an? /, "");
+      const head = _numberWord(c) + " " + (base.includes(" (") ? base.replace(" (", "s (") : base + "s");
+      if (b.items.some(it => !it.key)) return head;
+      const byKey = [];
+      for (const it of b.items) { let k = byKey.find(x => x.key === it.key); if (!k) { k = { key: it.key, c: 0 }; byKey.push(k); } k.c++; }
+      // a fixed order of the classes, so the sentence never depends on how the molecule was drawn
+      const isPositive = key => key === FIVE_RING_KEY.NEXT || key === FIVE_RING_KEY.BETWEEN || key === FIVE_RING_KEY.ONE
+        || key.indexOf(FIVE_RING_KEY.NEXT_PREFIX) === 0 || key.indexOf(FIVE_RING_KEY.ON_PREFIX) === 0;
+      byKey.sort((x, y) => (x.key < y.key ? -1 : x.key > y.key ? 1 : 0));
+      byKey.sort((x, y) => (isPositive(y.key) ? 1 : 0) - (isPositive(x.key) ? 1 : 0));
+      const can = k => k.c === 1 || (k.c === pos.sizeOf(k.key) && !!pos.words(k.key).plur && !used.get(k.key));
+      if (byKey.some(k => !can(k))) return head;
+      const part = k => {
+        if (k.c === 1) return singFor(k.key);
+        used.set(k.key, k.c);
+        return pos.words(k.key).plur;
+      };
+      said++;
+      if (byKey.length === 1) return head + " on " + part(byKey[0]);
+      const bits = byKey.map(k => _numberWord(k.c) + " on " + part(k));
+      return head + ", " + (bits.length === 2 ? bits[0] + " and " + bits[1] : _formatList(bits));
+    });
+    // side chain: a position only when exactly one branch carries the side-chain groups and no ring substituent shares its ring atom
+    // (two side chains: only when they sit on the two carbons of one class, "side chains on the two carbons next to ...")
+    let sideAtom = null;
+    let sideWords = null;
+    if (sideChainFound && sideChainFound.groups.length > 0) {
+      const carrying = branchPoints.filter(bp => {
+        const ids = _branchAtomIds(bp.branchRootId, pos.set, adjacency);
+        return sideChainFound.groups.some(g => (g.atoms || []).some(a => ids.has(a)));
+      });
+      const free = carrying.every(c => !ringSubstituents.some(s => s.attachmentVertexId === c.attachmentVertexId));
+      if (sideChainFound.branchCount === 1 && carrying.length === 1 && free) {
+        sideAtom = carrying[0].attachmentVertexId;
+        sideWords = singFor(pos.keyOf(sideAtom));
+        said++;
+      } else if (sideChainFound.branchCount === 2 && carrying.length === 2 && free) {
+        const k0 = pos.keyOf(carrying[0].attachmentVertexId);
+        const k1 = pos.keyOf(carrying[1].attachmentVertexId);
+        if (k0 === k1 && carrying[0].attachmentVertexId !== carrying[1].attachmentVertexId && pos.sizeOf(k0) === 2 && pos.words(k0).plur && !used.get(k0)) {
+          sideWords = pos.words(k0).plur;
+          said++;
+        }
+      }
+    }
+    // two ring substituents whose classes leave open whether they are neighbours
+    let pair = "";
+    if (n === 2 && sideAtom == null && sideChainFound.groups.length === 0) {
+      const a = ringSubstituents[0].attachmentVertexId;
+      const b = ringSubstituents[1].attachmentVertexId;
+      if (a !== b && pos.pairAmbiguous(a, b)) {
+        pair = pos.dist(a, b) === 1 ? FIVE_RING_WORDS.NEIGHBOURS : FIVE_RING_WORDS.NOT_NEIGHBOURS;
+        said++;
+      }
+    }
+    if (said === 0) return null;
+    return { texts, pair, sideWords };
+  }
+
+  // COMPREHENSIVE: the numbering sentence, the positions for the branch-count line, and a number per branch (or null).
+  function _fiveRingPositionSentences(ring, sorted, orderedSorted, graphData, adjacency) {
+    const pos = _fiveRingPositions(ring, graphData, adjacency);
+    if (!pos || sorted.length > FIVE_RING_MAX_SUBSTITUENTS) return null; // more than three branches: held back in every tier
+    const intro = [pos.rule];
+    if (pos.mobile && pos.varies) intro.push(FIVE_RING_WORDS.MOVING_HYDROGEN);
+    const perBranch = pos.tie ? null : orderedSorted.map(b => "position " + pos.numsOf(b.attachmentVertexId).join(" or "));
+    return { intro, setText: pos.setText, perBranch };
+  }
+  // ===== end of Phase 17-R2 =====
 
   function _assembleDescription(analysis, pubchemData, options) {
     const detail = options?.detail ?? "standard";
@@ -3889,7 +4221,24 @@
         _findSideChainGroups(ringMemberSet, sortedBranchPoints, groups, _graphData, _adjacency)
       );
 
-      if (ringSubstituents.length === 0 && sideChainClause) {
+      // Phase 17-R2: where a group sits on a five-membered heteroaromatic ring is said by relation.
+      const fiveRingSideFound = _findSideChainGroups(ringMemberSet, sortedBranchPoints, groups, _graphData, _adjacency);
+      const fiveRingStd = _fiveRingPositionPlan(ring, ringSubstituents, fiveRingSideFound, sortedBranchPoints, groups, _graphData, _adjacency, "std");
+      if (fiveRingStd) {
+        const fiveRingCount = ringSubstituents.length;
+        const fiveRingSide = sideChainClause
+          ? (fiveRingStd.sideWords ? sideChainClause.replace(/^(a side chain|side chains) with /, "$1 on " + fiveRingStd.sideWords + ", with ") : sideChainClause)
+          : "";
+        let fiveRingSentence = _aOrAn(heavyAtomCount) + " " + heavyAtomCount + "-atom molecule built on " + ringArticle + " " + ringPhrase + ".";
+        if (fiveRingCount === 0) {
+          fiveRingSentence += " The ring carries " + fiveRingSide + ".";
+        } else {
+          const fiveRingWord = _numberWord(fiveRingCount);
+          fiveRingSentence += " " + fiveRingWord.charAt(0).toUpperCase() + fiveRingWord.slice(1) + (fiveRingCount === 1 ? " substituent: " : " substituents: ") + _formatList(fiveRingStd.texts) + fiveRingStd.pair + ".";
+          if (fiveRingSide) fiveRingSentence += " The ring also carries " + fiveRingSide + ".";
+        }
+        parts.push(fiveRingSentence);
+      } else if (ringSubstituents.length === 0 && sideChainClause) {
         parts.push(
           _aOrAn(heavyAtomCount) + " " + heavyAtomCount + "-atom molecule built on " +
           ringArticle + " " + ringPhrase + ". The ring carries " + sideChainClause + "."
@@ -3935,7 +4284,7 @@
       // KD-38: when the sentence above already names ring substituents, the
       // side-chain groups follow it as one more sentence (the zero-substituent
       // case wrote its own above).
-      if (ringSubstituents.length > 0 && sideChainClause) {
+      if (!fiveRingStd && ringSubstituents.length > 0 && sideChainClause) {
         parts[parts.length - 1] += " The ring also carries " + sideChainClause + ".";
       }
     } else if (scaffoldType === "fused-rings") {
@@ -4301,7 +4650,16 @@
       const sideChainClauseShort = _sideChainClauseShort(sideChainFoundShort);
       const sideChainTail = sideChainClauseShort ? ", and " + sideChainClauseShort : "";
 
-      if (ringSubstituents.length === 0) {
+      // Phase 17-R2: where a group sits on a five-membered heteroaromatic ring is said by relation.
+      const fiveRingShort = _fiveRingPositionPlan(ring, ringSubstituents, sideChainFoundShort, sortedBranchPoints, groups, _graphData, _adjacency, "short");
+      if (fiveRingShort) {
+        const fiveRingSide = sideChainClauseShort
+          ? (fiveRingShort.sideWords ? sideChainClauseShort.replace(/^(a side chain|side chains) bearing /, "$1 on " + fiveRingShort.sideWords + ", bearing ") : sideChainClauseShort)
+          : "";
+        const fiveRingList = fiveRingShort.texts.length === 2 ? fiveRingShort.texts[0] + " and " + fiveRingShort.texts[1] : _formatList(fiveRingShort.texts);
+        if (ringSubstituents.length === 0) parts.push(scaffold + shortWith + fiveRingSide + ".");
+        else parts.push(scaffold + shortWith + fiveRingList + fiveRingShort.pair + (fiveRingSide ? ", and " + fiveRingSide : "") + ".");
+      } else if (ringSubstituents.length === 0) {
         parts.push(sideChainClauseShort ? scaffold + shortWith + sideChainClauseShort + "." : scaffold + ".");
       } else if (ringSubstituents.length <= 3) {
         // Phase 11-1c (N-post10-7): collapse duplicate short-form names via
@@ -4390,10 +4748,41 @@
         }
         scaffold = "A fused ring system of " + ringList;
       }
-      let suffix = "";
-      if (alkylClause) suffix = " " + alkylClause;
-      else if (nonAlkylClause) suffix = " " + nonAlkylClause;
-      parts.push(scaffold + suffix + ".");
+      // Phase 17-F111 (KD-111, KD-113; D111's pick P3h). SHORT said the alkyls and, only when there were none, the other groups, and
+      // joined its clause after the whole scaffold, so on a ring list the clause was heard on the last ring named. Now (a) the other
+      // groups are named beside the alkyls, and (b) on a ring list the clause is said of the whole system, which places nothing on a ring.
+      // A system whose label already says its groups keeps today's sentence, so every xanthine's three tiers stay byte-equal: a purine-
+      // skeleton name, and a pair of rings inside a larger system that is such a labelled system (doxofylline).
+      const isLabelledSystem = (name) => !!(name && FUSED_SYSTEM_SYSTEMATIC[name]);
+      const pairIsLabelled =
+        rings.length > 2 &&
+        rings.some((a, i) => rings.some((b, j) => j > i && isLabelledSystem(_identifyFusedSystemName([a, b], _graphData, _adjacency))));
+      const keepsLabelledSentence = isLabelledSystem(namedSystem) || pairIsLabelled || namedSystem === "purine";
+      // Held back: an imide would read "two lactams" (KD-54) and a cyclic carbamate "a lactam" (KD-108), so the clause stays as it was.
+      // Both are read from the flanking atoms the lactam record already carries.
+      const lactams = otherGroups.filter((g) => g.shortName === "lactam");
+      const lactamsShareNitrogen = lactams.some((a, i) =>
+        lactams.some((b, j) => j > i && (a.flanking || []).some((fa) => fa.element === "N" && (b.flanking || []).some((fb) => fb.vertexId === fa.vertexId))),
+      );
+      const lactamBesideOxygen = lactams.some((g) => (g.flanking || []).some((f) => f.element === "O"));
+      const namesOtherGroups = !!alkylClause && otherGroups.length > 0 && !keepsLabelledSentence && !lactamsShareNitrogen && !lactamBesideOxygen;
+      let clause = (alkylClause || nonAlkylClause).replace(/^with /, "");
+      if (namesOtherGroups) {
+        // The alkyls, counted by name in the order first met, then the other groups: up to three names, otherwise "N functional groups".
+        const alkylCounts = new Map();
+        for (const g of alkylGroups) alkylCounts.set(g.shortName, (alkylCounts.get(g.shortName) || 0) + 1);
+        const alkylItems = [...alkylCounts].map(([name, count]) => _numberWord(count) + " " + name + (count === 1 ? " group" : " groups"));
+        const groupNames = _collapseGroupListShort(otherGroups);
+        const otherItems = groupNames.length <= 3 ? groupNames : [_numberWord(otherGroups.length) + " functional groups"];
+        const items = alkylItems.concat(otherItems);
+        clause = items.length === 2 ? items[0] + " and " + items[1] : _formatList(items);
+      }
+      const WHICH_TOGETHER_CARRY = ", which together carry ";
+      if (!namedSystem && !pairIsLabelled && clause) {
+        parts.push(scaffold + WHICH_TOGETHER_CARRY + clause + ".");
+      } else {
+        parts.push(scaffold + (clause ? " with " + clause : "") + ".");
+      }
     } else if (chain && _carbonRunsSentence(analysis)) {
       // Phase 17-F15 (KD-45): carbons that another atom separates.
       parts.push(_carbonRunsSentence(analysis).short);
@@ -4554,24 +4943,20 @@
     return _assembleDescription(analysis, pubchemData, { detail: "short" });
   }
 
-  // Build a short "Name (formula)" caption from PubChem data only. Because it
-  // draws on PubChem alone — and not the parsed structure — a compound with no
-  // common name and a locant-heavy IUPAC name will show the raw IUPAC name here,
-  // whereas the prose opener can prefer a structural label because it also has
-  // the parsed structure to hand. Fallback rule intended: name and formula,
-  // else name alone, else formula alone, else null.
-  function generateChemistryCaption(pubchemData) {
-    const commonName = pubchemData?.commonNames?.[0];
-    const iupacName = pubchemData?.iupacName;
-    const name = commonName || iupacName || null;
+  // Build a short "Name (formula)" caption for the export. Phase 17-F84 (KD-84, ruled 1 December 2026): the name is the
+  // table's name for the SMILES or none, never PubChem's, and a molecule off the table gets no caption at all (null; the
+  // registry writer skips a null), as F9-2 took PubChem's formula out of the tiers off the table. On the table: the name
+  // and PubChem's formula from its InChI, else the name alone. With no PubChem data at all there is no caption, as before.
+  function generateChemistryCaption(pubchemData, smiles) {
+    if (!pubchemData) return null;
+    const name = tableNameFor(smiles);
+    if (!name) {
+      logDebug("generateChemistryCaption: not on the name table — returning null");
+      return null;
+    }
     const formula = pubchemData?.inchi ? utils.parseInChIFormula(pubchemData.inchi) : null;
     const formulaUnicode = formula ? _formatFormulaUnicode(formula.raw) : null;
-    const capitalisedName = name ? _capitaliseOpener(name) : null;
-    if (capitalisedName && formulaUnicode) return capitalisedName + " (" + formulaUnicode + ")";
-    if (capitalisedName) return capitalisedName;
-    if (formulaUnicode) return formulaUnicode;
-    logDebug("generateChemistryCaption: no name and no formula — returning null");
-    return null;
+    return formulaUnicode ? name + " (" + formulaUnicode + ")" : name;
   }
 
   /**
@@ -4675,6 +5060,8 @@
     generateComprehensiveDescription: generateComprehensiveDescription,
     generateComprehensiveDescriptionForAria: generateComprehensiveDescriptionForAria,
     generateComprehensiveDescriptionHTML: generateComprehensiveDescriptionHTML,
+    // Phase 17-F84: the table's name for a SMILES, or null.
+    tableNameFor: tableNameFor,
     internals: {
       helpers: {
         // Phase 14-1d Step 1 transit entries (7 functions + 3 constants).
@@ -4698,6 +5085,8 @@
         buildOpener: _buildOpener,
         // Phase 17-S4b: the sugar-name table, read by the sugar-names check.
         sugarNameTable: SUGAR_NAME_TABLE,
+        // Phase 17-F84: the table's name for a SMILES, or null (also on the namespace and on MathPixChemistryUtils).
+        tableNameFor: tableNameFor,
         // Phase 17-N3: the school-name table, read by the sugar-names check.
         schoolNameTable: SCHOOL_NAME_TABLE,
         buildImplicitHydrogenTail: _buildImplicitHydrogenTail,
@@ -4801,6 +5190,9 @@
   // side reads window.MathpixChemistryProse, which is undefined until the
   // namespace-export statement above runs.
   helpers = window.MathpixChemistryProse.internals.helpers;
+
+  // Phase 17-F84: the panel, the restorer, the writer and the renderer reach the table's name here.
+  if (utils) utils.tableNameFor = tableNameFor;
 
   logInfo("MathpixChemistryProse initialised (Phase 14-1d Step 1)");
 })();

@@ -629,3 +629,55 @@ pre.latex-pdf-context.code-block-container {
   }
 }
 
+/* Roadmap 6.6b (D-94): the slides panel takes the neutral panel look (it carries .latex-pdf-notes too).
+   The converter's lists are plain lists with room between items. A LaTeX word with no space in it
+   (a command, a colour name) wraps rather than pushing the page sideways at 320 px. */
+.latex-pdf-slides {
+  margin-block: 1rem;
+}
+.latex-pdf-convert-list {
+  padding-inline-start: 1.5rem;
+}
+.latex-pdf-convert-list li {
+  margin-block: 0.6rem;
+  max-width: 70ch;
+  overflow-wrap: anywhere;
+}
+
+/* Roadmap 5.4b (D-121): the bibliography panel. It reuses the picture card, chip and compact chooser. A
+   note is a plain paragraph with an icon and words; a warning has the full thick border, so the meaning
+   never rests on colour and a contrast theme keeps it. Start-aligned, and a long file name wraps at 320 px. */
+.latex-pdf-bib-card-body {
+  margin-block-start: 0.8rem;
+  min-width: 0;
+  text-align: start;
+}
+.latex-pdf-bib-card-body .latex-pdf-help {
+  overflow-wrap: anywhere;
+}
+.latex-pdf-bib-style-row {
+  margin-block: 0.6rem;
+}
+.latex-pdf-bib-note {
+  display: flex;
+  gap: 0.75rem;
+  align-items: flex-start;
+  margin-block: 1rem;
+  padding: 0.5rem 0.8rem;
+  border-inline-start: 0.4rem solid currentColor;
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+.latex-pdf-bib-note p {
+  margin: 0;
+}
+.latex-pdf-bib-note svg {
+  width: 1.4rem;
+  height: 1.4rem;
+  flex: none;
+}
+.latex-pdf-bib-note-warn {
+  border: 0.25rem solid currentColor;
+  border-radius: 0.5rem;
+}
+

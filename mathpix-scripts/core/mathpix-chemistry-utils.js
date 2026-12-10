@@ -559,7 +559,8 @@ const MathPixChemistryUtils = (function () {
       const descData = {
         notation: chemItem.notation || "",
         formula: parsed,
-        iupacName: chemItem._resolvedName || null,
+        // Phase 17-F84 (KD-84): the table's name or none, never PubChem's.
+        iupacName: MathPixChemistryUtils.tableNameFor?.(chemItem.notation) || null,
       };
       const basic = generateBasicAccessibleDescription(descData);
 

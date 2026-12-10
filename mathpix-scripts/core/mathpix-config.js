@@ -908,6 +908,58 @@ const MATHPIX_CONFIG = {
       // remembered as the last input mode. One switch for all of it. Per-browser override:
       // localStorage["mathpix-source-first-view"] = "off" | "on" (read at call time).
       SOURCE_FIRST_VIEW: true,
+      // TB-1: the page-check trial. Adds an empty "Check this page" tab after AI in Resume mode.
+      // OFF by default. Per-browser override: localStorage["mathpix-page-check-trial"] = "on" | "off"
+      // (read at call time).
+      PAGE_CHECK_TRIAL: false,
+      // EX-38: typing in the Resume source stops forcing a whole-page layout on every key, and the
+      // PDF pane draws the pages near the view first. One switch for both. Per-browser override:
+      // localStorage["mathpix-fast-resume-view"] = "off" | "on" (read at call time).
+      FAST_RESUME_VIEW: true,
+    },
+
+    /** EX-38: storage key for the fast Resume view override. */
+    FAST_RESUME_STORAGE: Object.freeze({
+      FLAG: "mathpix-fast-resume-view",
+    }),
+
+    /**
+     * EX-38: is the fast Resume view on? The override in localStorage ("on" or "off") wins over the
+     * config default; any other value falls back to the config. Read at call time, never cached.
+     * @returns {boolean}
+     */
+    isFastResumeViewOn() {
+      let override = null;
+      try {
+        override = window.localStorage?.getItem(this.FAST_RESUME_STORAGE.FLAG);
+      } catch (e) {
+        override = null;
+      }
+      if (override === "off") return false;
+      if (override === "on") return true;
+      return this.FEATURES.FAST_RESUME_VIEW === true;
+    },
+
+    /** TB-1: storage key for the page-check trial override. */
+    PAGE_CHECK_STORAGE: Object.freeze({
+      FLAG: "mathpix-page-check-trial",
+    }),
+
+    /**
+     * TB-1: is the page-check trial on? The override in localStorage ("on" or "off") wins over the
+     * config default; any other value falls back to the config. Read at call time, never cached.
+     * @returns {boolean}
+     */
+    isPageCheckTrialOn() {
+      let override = null;
+      try {
+        override = window.localStorage?.getItem(this.PAGE_CHECK_STORAGE.FLAG);
+      } catch (e) {
+        override = null;
+      }
+      if (override === "off") return false;
+      if (override === "on") return true;
+      return this.FEATURES.PAGE_CHECK_TRIAL === true;
     },
 
     /**

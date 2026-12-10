@@ -1,0 +1,1135 @@
+/**
+ * @fileoverview MathPix Page Check trial (TB-1, 8 December 2026; TB-2, 9 December 2026): stamps a "Check this
+ *   page" tab and panel into the Resume tab strip, only while the trial switch is on, and (TB-2) draws one page
+ *   of the handwritten original in the panel with every MathPix box outlined, with Previous page and Next page.
+ * @module MathPixPageCheck
+ *
+ * The trial lives in this folder so it can be removed whole. With the switch off
+ * (MATHPIX_CONFIG.MMD_PREVIEW.isPageCheckTrialOn() is false, the default) stamp() adds nothing to the
+ * document. The tab and the panel are held in <template> elements in tools.html, so with the switch off no
+ * query in the page can find them.
+ *
+ * Who calls stamp(): the session restorer's registerPageCheckTab() (session-restorer-init.js), which
+ * switchTab calls first, so the restorer finds the tab and wires it like every other Resume tab. stamp() is
+ * idempotent.
+ *
+ * TB-2: nothing is drawn until the panel is shown (a MutationObserver on the panel's hidden attribute, put
+ * there by stamp()), so a restore costs nothing extra. The page comes from the restored session's
+ * confidenceData ({ linesData, pdfBlob }), drawn with pdf.js into this panel's own canvas. This never reuses
+ * PDFConfidenceVisualiser (fixed ids, its own live region). A box is a positioned outline in percentages of
+ * the page, so it follows the picture at any width.
+ *
+ * TB-3 (9 December 2026): under the page, a list of the pictures MathPix cut out on that page (PP-4's
+ * definition of a picture). Choosing one outlines its box with a thicker outline and the word "Selected", cuts
+ * its handwriting out of the page drawing and shows it beside what the typed text holds for it (the link's alt
+ * text and the line the link is on). The picture is tied to its link by the crop numbers in the link's original
+ * address (within 12 pixels), reached through the image registry and the restorer's filename map where the text
+ * holds a blob: or images/ address. Never by nearby words. Everything is read: the registry (fresh clones, never
+ * kept), the editor text and the session's confidenceData are never written. Nothing is listed or tied until the
+ * tab is shown.
+ *
+ * TB-4 (9 December 2026): in the detail area the person says what the chosen picture is (a native fieldset of four
+ * radio buttons and a "Clear my answer" button). The answer is kept at once, shown at the end of the picture's
+ * button name, and keyed by the page number and the picture's box from linesData (not the blob: address, which
+ * does not survive a reload). It changes no text and no registry. The picks are held here and saved in the session
+ * ZIP as metadata/page-checks.json (written by the total downloader only when there is a pick; read back by the
+ * session restorer). With the switch off the file is kept as raw text and written back unchanged. The picks are
+ * not kept in the browser's own storage.
+ *
+ * TB-5 (9 December 2026): for a picture marked "Maths: type it out", a labelled box and Accept / Cancel. Nothing
+ *   changes before Accept. Accept calls the restorer's insertAfterImage (one undo step, the editor's existing save
+ *   path), which puts the typed text after the picture's block and keeps the picture and its link. The one voice is
+ *   a notifySuccess toast.
+ *
+ * @accessibility Nothing is spoken, except (TB-5) the one success toast after Accept. No announce(), no live region, no toast. The tab's own name and
+ *   selected state are what a screen reader reads, as for every other Resume tab. A page change is not
+ *   announced: the picture's text alternative and the visible "Page N of M" change. Choosing a picture moves
+ *   focus once to the detail area's heading (tabindex -1), which names the picture; "Back to the list" returns
+ *   focus to that picture's button. The buttons carry aria-pressed, one at a time.
+ */
+
+(function () {
+  "use strict";
+
+  // ============================================================================
+  // LOGGING CONFIGURATION
+  // ============================================================================
+
+  const LOG_LEVELS = {
+    ERROR: 0,
+    WARN: 1,
+    INFO: 2,
+    DEBUG: 3,
+  };
+
+  const DEFAULT_LOG_LEVEL = LOG_LEVELS.WARN;
+  const ENABLE_ALL_LOGGING = false;
+  const DISABLE_ALL_LOGGING = false;
+
+  function shouldLog(level) {
+    if (DISABLE_ALL_LOGGING) return false;
+    if (ENABLE_ALL_LOGGING) return true;
+    return level <= DEFAULT_LOG_LEVEL;
+  }
+
+  function logError(message, ...args) {
+    if (shouldLog(LOG_LEVELS.ERROR))
+      console.error(`[PageCheck] ${message}`, ...args);
+  }
+
+  function logWarn(message, ...args) {
+    if (shouldLog(LOG_LEVELS.WARN))
+      console.warn(`[PageCheck] ${message}`, ...args);
+  }
+
+  function logInfo(message, ...args) {
+    if (shouldLog(LOG_LEVELS.INFO))
+      console.log(`[PageCheck] ${message}`, ...args);
+  }
+
+  function logDebug(message, ...args) {
+    if (shouldLog(LOG_LEVELS.DEBUG))
+      console.log(`[PageCheck] ${message}`, ...args);
+  }
+
+  // ============================================================================
+  // CONSTANTS
+  // ============================================================================
+
+  const IDS = Object.freeze({
+    TAB_TEMPLATE: "page-check-tab-template",
+    PANEL_TEMPLATE: "page-check-panel-template",
+    TAB: "resume-tab-page-check",
+    PANEL: "resume-panel-page-check",
+    AFTER_TAB: "resume-tab-ai",
+    AFTER_PANEL: "resume-panel-ai",
+    MESSAGE: "resume-page-check-message",
+    VIEWER: "resume-page-check-viewer",
+    PREV: "resume-page-check-prev",
+    NEXT: "resume-page-check-next",
+    PAGE_LABEL: "resume-page-check-page-label",
+    STAGE: "resume-page-check-stage",
+    CANVAS: "resume-page-check-canvas",
+    BOXES: "resume-page-check-boxes",
+    // TB-3: the list of pictures and the detail area
+    PICTURES_HOLDER: "resume-page-check-pictures-holder",
+    NO_PICTURES: "resume-page-check-no-pictures",
+    LIST: "resume-page-check-list",
+    DETAIL: "resume-page-check-detail",
+    DETAIL_HEADING: "resume-page-check-detail-heading",
+    DETAIL_CANVAS: "resume-page-check-detail-canvas",
+    DETAIL_ALT: "resume-page-check-detail-alt",
+    DETAIL_SOURCE: "resume-page-check-detail-source",
+    DETAIL_SOURCE_ROW: "resume-page-check-detail-source-row",
+    BACK: "resume-page-check-back",
+    // TB-4: the picks
+    PICK_GROUP: "resume-page-check-pick-group",
+    PICK_LEGEND: "resume-page-check-pick-legend",
+    PICK_CLEAR: "resume-page-check-pick-clear",
+    // TB-5: typing a picture's maths out
+    TYPE_BOX: "resume-page-check-type-box",
+    TYPE_TEXT: "resume-page-check-type-text",
+    TYPE_REASON: "resume-page-check-type-reason",
+    TYPE_ACCEPT: "resume-page-check-type-accept",
+    TYPE_CANCEL: "resume-page-check-type-cancel",
+    // TB-6: what Accept added after the chosen picture
+    ADDED: "resume-page-check-added",
+    ADDED_LIST: "resume-page-check-added-list",
+    EDITOR: "resume-mmd-editor-textarea",
+  });
+
+  // TB-4: the four answers, the words each adds to a picture button's name, and where they are saved.
+  const PICK_VALUES = Object.freeze({
+    DRAWING: "drawing",
+    MATHS: "maths",
+    DRAWING_WORKING: "drawing-working",
+    SIDE_WORKING: "side-working",
+  });
+  const PICK_ENDINGS = Object.freeze({
+    [PICK_VALUES.DRAWING]: "a drawing",
+    [PICK_VALUES.MATHS]: "maths to type out",
+    [PICK_VALUES.DRAWING_WORKING]: "a drawing with working inside",
+    [PICK_VALUES.SIDE_WORKING]: "side working, to leave out",
+  });
+  // TB-6: the two picks that get the typing box, and the box's label for each.
+  const TYPE_LABELS = Object.freeze({
+    [PICK_VALUES.MATHS]: "Type the maths for this picture",
+    [PICK_VALUES.DRAWING_WORKING]: "Type the working inside this picture",
+  });
+  const TYPE_TOASTS = Object.freeze({
+    [PICK_VALUES.MATHS]: "Typed maths",
+    [PICK_VALUES.DRAWING_WORKING]: "Typed working",
+  });
+  const PICK_RADIO_NAME = "resume-page-check-pick";
+  const SAVED_PATH = "metadata/page-checks.json";
+  const SAVED_FORMAT = 1;
+  const UNNAMED_PICTURE = "(picture)";
+  const UNNAMED_PICTURE_BARE = "picture"; // TB-6: the same stand-in where the address already sits inside brackets
+
+  const BOX_CLASS = "page-check-box";
+  const BOX_SELECTED_CLASS = "page-check-box--selected";
+  const BOX_LABEL_CLASS = "page-check-box-label";
+  const PICTURE_BUTTON_CLASS = "page-check-picture-button";
+  const PICTURE_NOTE_CLASS = "page-check-picture-note";
+  const ADDED_ITEM_CLASS = "page-check-added-item";
+  const NEAR = 12; // pixels a crop may differ from the line's box and still be that box (PP-4)
+  const NAME_MAX_CHARS = 60; // longest alt text kept in a button's name, cut at a word
+  const MAX_CANVAS_PX = 1600; // widest canvas drawn, in device pixels
+  const FALLBACK_CSS_WIDTH = 320; // used only when the stage has no layout width yet
+  const FALLBACK_PDFJS_URL =
+    "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js";
+  const FALLBACK_PDFJS_WORKER_URL =
+    "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
+  const PDFJS_LOAD_TIMEOUT_MS = 10000;
+
+  const TEXT = Object.freeze({
+    NO_PAGE: "There is no page picture for this session, so there is nothing to show here.",
+    NOT_LOADED: "The page picture could not be loaded.",
+    NO_PICTURES: "No pictures on this page.",
+    NOT_FOUND: "Not found in the typed text",
+    NO_DESCRIPTION: "no description",
+    SELECTED: "Selected",
+    // TB-5
+    EMPTY_BOX: "Type the maths in the box first. Accept adds nothing while the box is empty.",
+    NO_LINK_FOR_TYPING: "This picture was not found in the typed text, so there is nowhere to add the maths after it.",
+    NOT_ADDED: "The maths could not be added after this picture. The typed text is unchanged.",
+    // TB-6
+    ALREADY_ADDED: "This maths is already added after this picture.",
+  });
+  const ACCEPT_PROBE = "\u0000page-check-probe\u0000"; // stands in for typed text when asking the restorer where a block ends
+
+  let loggedEffectiveValue = false;
+
+  function isOn() {
+    const cfg = window.MATHPIX_CONFIG && window.MATHPIX_CONFIG.MMD_PREVIEW;
+    return !!cfg && typeof cfg.isPageCheckTrialOn === "function" && cfg.isPageCheckTrialOn() === true;
+  }
+
+  /**
+   * Put the tab after the AI tab and the panel after the AI panel, once. Does nothing when the switch
+   * is off, when either template or either anchor is missing, or when they are already stamped.
+   * @returns {boolean} true when the tab and the panel are in the page after the call
+   */
+  function stamp() {
+    const on = isOn();
+    if (!loggedEffectiveValue) {
+      loggedEffectiveValue = true;
+      logInfo("Page check trial switch is", on ? "on" : "off");
+    }
+    if (!on) return false;
+
+    if (document.getElementById(IDS.TAB) && document.getElementById(IDS.PANEL)) return true;
+
+    const tabTemplate = document.getElementById(IDS.TAB_TEMPLATE);
+    const panelTemplate = document.getElementById(IDS.PANEL_TEMPLATE);
+    const afterTab = document.getElementById(IDS.AFTER_TAB);
+    const afterPanel = document.getElementById(IDS.AFTER_PANEL);
+    if (!tabTemplate || !panelTemplate || !afterTab || !afterPanel) {
+      logWarn("Page check templates or anchors missing; nothing stamped");
+      return false;
+    }
+
+    if (!document.getElementById(IDS.TAB)) {
+      afterTab.after(tabTemplate.content.cloneNode(true));
+    }
+    if (!document.getElementById(IDS.PANEL)) {
+      afterPanel.after(panelTemplate.content.cloneNode(true));
+    }
+    wirePanel();
+    logDebug("Page check tab and panel stamped");
+    return true;
+  }
+
+  /**
+   * Take the stamped tab and panel out again (used by tests and by a switch-off in the same page).
+   */
+  function unstamp() {
+    unwirePanel();
+    document.getElementById(IDS.TAB)?.remove();
+    document.getElementById(IDS.PANEL)?.remove();
+  }
+
+  // ============================================================================
+  // TB-2: THE PAGE AND ITS BOXES
+  // ============================================================================
+
+  const state = {
+    source: null, // the confidenceData object the current page state belongs to
+    page: 1,
+    numPages: 0,
+    pdfDoc: null,
+    docPromise: null,
+    seq: 0, // a later render supersedes an earlier one
+    observer: null,
+    renderPromise: Promise.resolve(),
+    // TB-3
+    pictures: [], // the pictures on the drawn page: { line, box, number, total }
+    boxFor: new Map(), // a line object -> the box element drawn for it
+    choice: null, // { number, page } while a picture is chosen
+  };
+
+  // TB-4: the answers. Held here, never in browser storage; saved only in the session ZIP.
+  let picks = new Map(); // key (page|x,y,w,h) -> { page, box: {x,y,w,h}, pick }
+  let picksOwner = null; // the restored session the picks and the carried text belong to
+  let carriedRaw = null; // the picks file as the ZIP held it, kept to be written back unchanged
+  let accepted = new Map(); // TB-6: picture key -> the texts Accept added, in order. Only candidates: the editor's text decides what is shown
+
+  const byId = (id) => document.getElementById(id);
+
+  function getConfidenceData() {
+    const rr = window.getMathPixSessionRestorer?.();
+    return rr?.restoredSession?.confidenceData || null;
+  }
+
+  /** The box for one line: its region, or the bounds of its contour; null when it has neither. */
+  function lineToBox(line) {
+    const r = line && line.region;
+    if (r && [r.top_left_x, r.top_left_y, r.width, r.height].every(Number.isFinite)) {
+      return { x: r.top_left_x, y: r.top_left_y, w: r.width, h: r.height };
+    }
+    const cnt = line && line.cnt;
+    if (Array.isArray(cnt) && cnt.length >= 3 && cnt.every((p) => Array.isArray(p) && Number.isFinite(p[0]) && Number.isFinite(p[1]))) {
+      const xs = cnt.map((p) => p[0]);
+      const ys = cnt.map((p) => p[1]);
+      const x = Math.min(...xs);
+      const y = Math.min(...ys);
+      return { x, y, w: Math.max(...xs) - x, h: Math.max(...ys) - y };
+    }
+    return null;
+  }
+
+  function pageDataFor(data, n) {
+    const pages = data && data.linesData && data.linesData.pages;
+    if (!Array.isArray(pages)) return null;
+    return pages.find((p) => p && p.page === n) || pages[n - 1] || null;
+  }
+
+  function getPdfLib() {
+    return window.pdfjsLib || null;
+  }
+
+  /** Make pdf.js available: the global when it is there, otherwise the same CDN build the visualiser loads. */
+  function ensurePdfLib() {
+    if (getPdfLib()) return Promise.resolve(getPdfLib());
+    const cfg = (window.PDF_VISUALISER_CONFIG && window.PDF_VISUALISER_CONFIG.PDFJS) || {};
+    const libUrl = cfg.LIB_URL || FALLBACK_PDFJS_URL;
+    const workerUrl = cfg.WORKER_URL || FALLBACK_PDFJS_WORKER_URL;
+    return new Promise((resolve, reject) => {
+      const script = document.createElement("script");
+      const timer = setTimeout(() => reject(new Error("pdf.js load timed out")), cfg.LOAD_TIMEOUT || PDFJS_LOAD_TIMEOUT_MS);
+      script.src = libUrl;
+      script.onload = () => {
+        clearTimeout(timer);
+        const lib = getPdfLib();
+        if (!lib) return reject(new Error("pdf.js not available after load"));
+        if (lib.GlobalWorkerOptions && !lib.GlobalWorkerOptions.workerSrc) lib.GlobalWorkerOptions.workerSrc = workerUrl;
+        resolve(lib);
+      };
+      script.onerror = () => {
+        clearTimeout(timer);
+        reject(new Error("pdf.js failed to load"));
+      };
+      document.head.appendChild(script);
+    });
+  }
+
+  function resetFor(data) {
+    state.source = data;
+    state.pictures = [];
+    state.boxFor = new Map();
+    state.choice = null;
+    state.page = 1;
+    state.numPages = 0;
+    state.docPromise = null;
+    const old = state.pdfDoc;
+    state.pdfDoc = null;
+    try {
+      old?.destroy?.();
+    } catch (e) {
+      logDebug("pdf document destroy threw", e);
+    }
+  }
+
+  function loadDocument(data) {
+    if (!state.docPromise) {
+      state.docPromise = (async () => {
+        const lib = await ensurePdfLib();
+        const buffer = await data.pdfBlob.arrayBuffer();
+        const doc = await lib.getDocument({ data: buffer }).promise;
+        state.pdfDoc = doc;
+        state.numPages = doc.numPages;
+        return doc;
+      })();
+    }
+    return state.docPromise;
+  }
+
+  function showMessage(text) {
+    const message = byId(IDS.MESSAGE);
+    const viewer = byId(IDS.VIEWER);
+    if (!message || !viewer) return;
+    message.textContent = text;
+    message.hidden = false;
+    viewer.hidden = true;
+  }
+
+  function showViewer() {
+    const message = byId(IDS.MESSAGE);
+    const viewer = byId(IDS.VIEWER);
+    if (!message || !viewer) return;
+    message.hidden = true;
+    message.textContent = "";
+    viewer.hidden = false;
+  }
+
+  /** Page label and the two buttons. aria-disabled, never disabled, so focus is never dropped to <body>. */
+  function updateNav() {
+    const label = byId(IDS.PAGE_LABEL);
+    const prev = byId(IDS.PREV);
+    const next = byId(IDS.NEXT);
+    if (!label || !prev || !next) return;
+    label.textContent = `Page ${state.page} of ${state.numPages}`;
+    prev.setAttribute("aria-disabled", state.page <= 1 ? "true" : "false");
+    next.setAttribute("aria-disabled", state.page >= state.numPages ? "true" : "false");
+  }
+
+  function drawBoxes(pageData) {
+    const holder = byId(IDS.BOXES);
+    if (!holder) return 0;
+    holder.replaceChildren();
+    state.boxFor = new Map();
+    if (!pageData || !pageData.page_width || !pageData.page_height) return 0;
+    const lines = Array.isArray(pageData.lines) ? pageData.lines : [];
+    const frag = document.createDocumentFragment();
+    let count = 0;
+    for (const line of lines) {
+      const b = lineToBox(line);
+      if (!b) continue;
+      const el = document.createElement("div");
+      el.className = BOX_CLASS;
+      el.style.left = `${(b.x / pageData.page_width) * 100}%`;
+      el.style.top = `${(b.y / pageData.page_height) * 100}%`;
+      el.style.width = `${(b.w / pageData.page_width) * 100}%`;
+      el.style.height = `${(b.h / pageData.page_height) * 100}%`;
+      frag.appendChild(el);
+      state.boxFor.set(line, el);
+      count += 1;
+    }
+    holder.appendChild(frag);
+    return count;
+  }
+
+  function figureName(count) {
+    return `Page ${state.page} of ${state.numPages} of the handwritten original, with ${count} MathPix ${count === 1 ? "box" : "boxes"} outlined`;
+  }
+
+  async function renderCurrent(token) {
+    const data = state.source;
+    if (!data || !data.pdfBlob) {
+      showMessage(TEXT.NO_PAGE);
+      return;
+    }
+    let doc;
+    try {
+      doc = await loadDocument(data);
+    } catch (e) {
+      logWarn("Page picture could not be loaded", e);
+      state.docPromise = null; // a later show tries again
+      if (token === state.seq) showMessage(TEXT.NOT_LOADED);
+      return;
+    }
+    if (token !== state.seq) return;
+    state.page = Math.min(Math.max(state.page, 1), state.numPages);
+    showViewer();
+    updateNav();
+
+    const stage = byId(IDS.STAGE);
+    const canvas = byId(IDS.CANVAS);
+    if (!stage || !canvas) return;
+    try {
+      const pageNumber = state.page;
+      const pdfPage = await doc.getPage(pageNumber);
+      const unit = pdfPage.getViewport({ scale: 1 });
+      const cssWidth = stage.clientWidth || FALLBACK_CSS_WIDTH;
+      const dpr = window.devicePixelRatio || 1;
+      const scale = Math.min(cssWidth * dpr, MAX_CANVAS_PX) / unit.width;
+      const viewport = pdfPage.getViewport({ scale });
+      canvas.width = Math.floor(viewport.width);
+      canvas.height = Math.floor(viewport.height);
+      await pdfPage.render({ canvasContext: canvas.getContext("2d"), viewport }).promise;
+      if (token !== state.seq) return;
+      const pageData = pageDataFor(data, pageNumber);
+      const count = drawBoxes(pageData);
+      stage.setAttribute("aria-label", figureName(count));
+      buildPictureList(pageData, pageNumber);
+    } catch (e) {
+      logWarn("Page could not be drawn", e);
+      if (token === state.seq) showMessage(TEXT.NOT_LOADED);
+    }
+  }
+
+  /** Draw the current page (a later call supersedes an earlier one). Resolves when this draw has finished. */
+  function render() {
+    const token = ++state.seq;
+    // One draw at a time: pdf.js refuses a second render() on the same canvas while one is running. A draw
+    // that was superseded before it began does nothing.
+    state.renderPromise = state.renderPromise
+      .catch(() => {})
+      .then(() => (token === state.seq ? renderCurrent(token) : undefined));
+    return state.renderPromise;
+  }
+
+  /** The tab was shown: a new restore starts at page 1; the same session keeps its page. */
+  function onShown() {
+    const panel = byId(IDS.PANEL);
+    if (!panel || panel.hidden) return;
+    const data = getConfidenceData();
+    if (data !== state.source) resetFor(data);
+    // TB-6: the redraw clears the chosen picture, so remember it and put it back (same session, same page only).
+    const keep = state.choice && state.choice.page === state.page ? { ...state.choice } : null;
+    const drawn = render();
+    if (!keep) return;
+    drawn.then(() => {
+      const stillSamePlace = state.choice === null && state.page === keep.page && state.source === data;
+      if (stillSamePlace && state.pictures.some((p) => p.number === keep.number)) choosePicture(keep.number, { focus: false });
+    });
+  }
+
+  function goTo(delta) {
+    const target = state.page + delta;
+    if (target < 1 || target > state.numPages) return;
+    state.page = target;
+    updateNav();
+    // The label changes at once, so the picture must not keep naming (or outlining) the old page while the
+    // new one is drawn.
+    byId(IDS.BOXES)?.replaceChildren();
+    state.boxFor = new Map();
+    clearPictures();
+    byId(IDS.STAGE)?.setAttribute("aria-label", `Page ${state.page} of ${state.numPages} of the handwritten original, being drawn`);
+    render();
+  }
+
+  // ============================================================================
+  // TB-3: THE LIST OF PICTURES
+  // ============================================================================
+  //
+  // Read-only. This reads the image registry (fresh clones each time, never kept), the Resume editor's current
+  // text and the restored session's confidenceData. It writes to none of them. Nothing here is spoken.
+
+  /** Every picture link in a text, with where it starts: markdown ![alt](url) and \includegraphics{url}. */
+  function linksIn(text) {
+    const out = [];
+    const re = /!\[([^\]]*)\]\(([^)\s]+)\)|\\includegraphics(?:\[[^\]]*\])?\{([^}]+)\}/g;
+    for (let m; (m = re.exec(text)); ) out.push({ alt: m[1] || "", url: m[2] || m[3], index: m.index });
+    return out;
+  }
+
+  /** The crop a MathPix address names (its box on the page picture), or null. */
+  function cropOf(url) {
+    if (typeof url !== "string") return null;
+    const q = (k) => {
+      const m = new RegExp(`[?&]${k}=(\\d+)`).exec(url);
+      return m ? Number(m[1]) : null;
+    };
+    const c = { x: q("top_left_x"), y: q("top_left_y"), w: q("width"), h: q("height") };
+    return [c.x, c.y, c.w, c.h].some((v) => v === null) ? null : c;
+  }
+
+  /** One of the lines PP-4 counts as a picture: a diagram, a chart or a picture link, with a box. */
+  function isPictureLine(line) {
+    if (!line || !line.conversion_output) return false;
+    const looksLikePicture = line.type === "diagram" || line.type === "chart" || String(line.text || "").trim().startsWith("![");
+    return looksLikePicture && !!lineToBox(line);
+  }
+
+  /**
+   * address -> crop, from the registry and the restorer's own maps, read fresh. This is how a link that holds a
+   * blob: or images/ address is taken back to the MathPix crop it came from. Read only.
+   */
+  function buildCropIndex() {
+    const index = new Map();
+    // TB-4: address -> the picture's file name in the ZIP (images/...), for showing a link line without a blob: address
+    const display = new Map();
+    // TB-5: address -> the picture's registry id, for the one write this tab makes (insertAfterImage)
+    const ids = new Map();
+    const rr = window.getMathPixSessionRestorer?.();
+    if (!rr) return { index, display, ids };
+    const names = rr.imageFilenameMap || {};
+    const entries = new Map();
+    for (const e of rr.imageRegistry?.getAllImages?.() || []) entries.set(e.id, e);
+    for (const id of new Set([...entries.keys(), ...Object.keys(names)])) {
+      const entry = entries.get(id);
+      const named = names[id];
+      const crop = cropOf(entry?.originalUrl) || cropOf(named?.url);
+      if (!crop) continue;
+      const shownName = named?.filename ? `images/${named.filename}` : null;
+      const addresses = [
+        entry?.originalUrl,
+        named?.url,
+        named?.filename ? `images/${named.filename}` : null,
+        entry?.originalUrl ? rr.imageBlobUrlMap?.get?.(entry.originalUrl) : null,
+        rr._archiveImageUrls?.get?.(id)?.blobUrl,
+      ];
+      for (const a of addresses) {
+        if (typeof a !== "string" || !a) continue;
+        index.set(a, crop);
+        ids.set(a, id);
+        if (shownName) display.set(a, shownName);
+      }
+    }
+    return { index, display, ids };
+  }
+
+  /** The current editor text, its links, the crop index and the display names, read now. */
+  function readTieContext() {
+    const editor = byId(IDS.EDITOR);
+    const text = editor && typeof editor.value === "string" ? editor.value : "";
+    const { index, display, ids } = buildCropIndex();
+    return { text, links: linksIn(text), index, display, ids };
+  }
+
+  /**
+   * A line of the typed text for showing to a person: every blob: address is replaced by the picture's file
+   * name (images/...) where the restorer's map holds one, or by "(picture)". Other addresses are left as they are.
+   */
+  function showableLine(line, display) {
+    // TB-6: an address inside ( ) or { } already has its brackets, so the stand-in is bare there.
+    return String(line || "").replace(/blob:[^\s)}\]]+/g, (address, offset, whole) => {
+      const named = display.get(address);
+      if (named) return named;
+      const before = whole[offset - 1];
+      return before === "(" || before === "{" ? UNNAMED_PICTURE_BARE : UNNAMED_PICTURE;
+    });
+  }
+
+  /**
+   * The link in the typed text whose crop numbers are this line's box (within NEAR pixels), or null. Never by
+   * nearby words. Two links of the same box are told apart only by the line's own link; otherwise no link.
+   */
+  function tieLink(pic, ctx) {
+    const b = pic.box;
+    const hits = ctx.links.filter((l) => {
+      const c = cropOf(l.url) || ctx.index.get(l.url);
+      return !!c && Math.abs(c.x - b.x) <= NEAR && Math.abs(c.y - b.y) <= NEAR && Math.abs(c.w - b.w) <= NEAR && Math.abs(c.h - b.h) <= NEAR;
+    });
+    const own = linksIn(String(pic.line.text || ""))[0]?.url;
+    const pick = hits.length > 1 && own ? hits.filter((l) => l.url === own) : hits;
+    return pick.length === 1 ? pick[0] : null;
+  }
+
+  /** The alt text cut at a word so it fits in a button's name. */
+  function shortAlt(alt) {
+    const text = String(alt || "").replace(/\s+/g, " ").trim();
+    if (!text) return TEXT.NO_DESCRIPTION;
+    if (text.length <= NAME_MAX_CHARS) return text;
+    const cut = text.slice(0, NAME_MAX_CHARS + 1);
+    const at = cut.lastIndexOf(" ");
+    return `${(at > 0 ? cut.slice(0, at) : cut.slice(0, NAME_MAX_CHARS)).replace(/[\s,;:.-]+$/, "")}…`;
+  }
+
+  /** The line of the text a link sits on. */
+  function sourceLineOf(text, link) {
+    const start = text.lastIndexOf("\n", link.index - 1) + 1;
+    const end = text.indexOf("\n", link.index);
+    return text.slice(start, end === -1 ? text.length : end).trim();
+  }
+
+  const pictureName = (pic, alt) => `Picture ${pic.number} of ${pic.total}: ${shortAlt(alt)}`;
+
+  // ============================================================================
+  // TB-4: THE ANSWERS
+  // ============================================================================
+
+  const currentOwner = () => window.getMathPixSessionRestorer?.()?.restoredSession || null;
+
+  /** A picture's key: the page and its box from linesData, so it survives a changed blob: address and a reload. */
+  function pickKey(page, box) {
+    return `${page}|${Math.round(box.x)},${Math.round(box.y)},${Math.round(box.w)},${Math.round(box.h)}`;
+  }
+
+  /** The picks and the carried text belong to one restored session; a different one starts empty. */
+  function ownPicks() {
+    const now = currentOwner();
+    if (picksOwner !== now) {
+      picks = new Map();
+      accepted = new Map();
+      carriedRaw = null;
+      picksOwner = now;
+    }
+    return picks;
+  }
+
+  const pickOf = (pic) => ownPicks().get(pickKey(pic.page, pic.box))?.pick || null;
+
+  /** A picture button's whole name: the picture, then the answer in words when there is one. */
+  function fullName(pic) {
+    const answer = pickOf(pic);
+    const base = pictureName(pic, pic.alt);
+    return answer ? `${base}. Marked: ${PICK_ENDINGS[answer]}` : base;
+  }
+
+  function refreshButtonName(pic) {
+    const button = byId(IDS.PICTURES_HOLDER)?.querySelector(`.${PICTURE_BUTTON_CLASS}[data-number="${pic.number}"]`);
+    if (button) button.textContent = fullName(pic);
+  }
+
+  /** Show the chosen picture's answer in the radio buttons (nothing checked when there is none). */
+  function showPick(pic) {
+    const answer = pickOf(pic);
+    for (const radio of byId(IDS.PICK_GROUP)?.querySelectorAll(`input[name="${PICK_RADIO_NAME}"]`) || []) {
+      radio.checked = radio.value === answer;
+    }
+    const legend = byId(IDS.PICK_LEGEND);
+    if (legend) legend.textContent = `What is picture ${pic.number} of ${pic.total} on page ${pic.page}?`;
+    syncTypeBox(pic, { clear: true });
+  }
+
+  /** Keep (or, with null, take back) the answer for the chosen picture. Writes nothing but the picks. */
+  function setPick(value) {
+    const pic = state.choice && state.pictures.find((p) => p.number === state.choice.number);
+    if (!pic) return;
+    const key = pickKey(pic.page, pic.box);
+    const all = ownPicks();
+    if (value && Object.values(PICK_VALUES).includes(value)) {
+      all.set(key, { page: pic.page, box: { x: Math.round(pic.box.x), y: Math.round(pic.box.y), w: Math.round(pic.box.w), h: Math.round(pic.box.h) }, pick: value });
+    } else {
+      all.delete(key);
+    }
+    refreshButtonName(pic);
+    syncTypeBox(pic, { clear: true });
+  }
+
+  // ============================================================================
+  // TB-5: TYPING A PICTURE'S MATHS OUT
+  // ============================================================================
+  //
+  // Only for a picture marked "Maths: type it out". The one write this tab makes is the restorer's own
+  // insertAfterImage (one undo step, the editor's existing save path), and only on Accept. Typing, Cancel and an
+  // empty Accept change nothing. The only voice is the toast; the reason paragraph is plain text.
+
+  function setTypeReason(text) {
+    const reason = byId(IDS.TYPE_REASON);
+    if (!reason) return;
+    reason.textContent = text;
+    reason.hidden = !text;
+  }
+
+  /**
+   * Show the box when the chosen picture is marked "maths", hide it otherwise. With { clear: true } the box is
+   * emptied and the reason removed (a new picture, a changed pick, Cancel). Writes nothing outside the box.
+   */
+  function syncTypeBox(pic, { clear }) {
+    const box = byId(IDS.TYPE_BOX);
+    const text = byId(IDS.TYPE_TEXT);
+    if (!box || !text) return;
+    // TB-6: "maths" and "a drawing with working inside" both get the box, each with its own label.
+    const answer = pic ? pickOf(pic) : null;
+    const wanted = Object.prototype.hasOwnProperty.call(TYPE_LABELS, answer);
+    if (clear || !wanted) {
+      text.value = "";
+      setTypeReason("");
+    }
+    box.hidden = !wanted;
+    const labelEl = box.querySelector("label");
+    if (wanted && labelEl) labelEl.textContent = TYPE_LABELS[answer];
+    const ctx = wanted ? readTieContext() : null;
+    const tied = wanted && !!tieLink(pic, ctx);
+    // A picture not found in the typed text has no Accept: only the plain-text reason shows.
+    const fieldsHidden = wanted && !tied;
+    text.hidden = fieldsHidden;
+    for (const row of [box.querySelector("label")?.parentElement, byId(IDS.TYPE_ACCEPT)?.parentElement]) {
+      if (row) row.hidden = fieldsHidden;
+    }
+    if (fieldsHidden) setTypeReason(TEXT.NO_LINK_FOR_TYPING);
+  }
+
+  /** The registry id of the picture's link, through the same tie the list uses; null when none. */
+  function registryIdFor(pic) {
+    const ctx = readTieContext();
+    const link = tieLink(pic, ctx);
+    return link ? ctx.ids.get(link.url) || null : null;
+  }
+
+  // ----------------------------------------------------------------------------
+  // TB-6: WHAT ACCEPT ADDED
+  // ----------------------------------------------------------------------------
+  //
+  // Read from the editor's current text each time, never from a remembered list alone: the list only says which
+  // texts to look for. A text counts as added when it sits, whole, directly after the picture's block, so an
+  // Undo (which puts the old text back) takes it out of what is shown. Read only; nothing here is spoken.
+
+  const linesOf = (text) => String(text).split("\n").map((l) => l.replace(/\r$/, ""));
+  const isBlank = (line) => line.trim() === "";
+
+  /** The lines of the typed text that follow the picture's block (leading blank lines dropped); null when the block is not found. */
+  function linesAfterBlock(pic) {
+    const rr = window.getMathPixSessionRestorer?.();
+    const id = registryIdFor(pic);
+    const editor = byId(IDS.EDITOR);
+    const entry = rr && id ? rr.imageRegistry?.getImage?.(id) : null;
+    if (!rr || !entry || !editor || typeof rr._mmdWithTextAfterPicture !== "function") return null;
+    const current = editor.value;
+    // The restorer's own pure function says where the block ends: the probe sits two line breaks after it.
+    const probe = rr._mmdWithTextAfterPicture(current, entry, ACCEPT_PROBE);
+    const at = typeof probe === "string" ? probe.indexOf(ACCEPT_PROBE) : -1;
+    if (at < 2) return null;
+    const blockText = probe.slice(0, at - 2);
+    if (!current.startsWith(blockText)) return null;
+    const rest = linesOf(current.slice(blockText.length));
+    rest.shift(); // the line break that ended the block's last line
+    while (rest.length && isBlank(rest[0])) rest.shift();
+    return rest;
+  }
+
+  /**
+   * Which of the candidate texts sit whole, one after another, directly after the picture's block. Each match is
+   * peeled off the front (the restorer puts the newest first), so a text further down the page never counts.
+   * @returns {string[]} the matched candidates, each once
+   */
+  function textsDirectlyAfter(pic, candidates) {
+    const rest = linesAfterBlock(pic);
+    if (!rest) return [];
+    const found = [];
+    let progressed = true;
+    while (progressed && rest.length) {
+      progressed = false;
+      for (const candidate of candidates) {
+        if (found.includes(candidate)) continue;
+        const want = linesOf(candidate).map((l) => l.trimEnd());
+        const same = want.every((line, i) => i < rest.length && rest[i].trimEnd() === line);
+        if (!same || (rest.length > want.length && !isBlank(rest[want.length]))) continue;
+        rest.splice(0, want.length);
+        while (rest.length && isBlank(rest[0])) rest.shift();
+        found.push(candidate);
+        progressed = true;
+        break;
+      }
+    }
+    return found;
+  }
+
+  const acceptedFor = (pic) => {
+    ownPicks(); // a different restored session starts with nothing remembered
+    return accepted.get(pickKey(pic.page, pic.box)) || [];
+  };
+
+  /** Show (or hide) the paragraph of what Accept added after this picture and is still in the typed text. */
+  function showAdded(pic) {
+    const holder = byId(IDS.ADDED);
+    const list = byId(IDS.ADDED_LIST);
+    if (!holder || !list) return;
+    const remembered = pic ? acceptedFor(pic) : [];
+    const present = pic && remembered.length ? textsDirectlyAfter(pic, remembered) : [];
+    const shown = remembered.filter((t) => present.includes(t));
+    list.replaceChildren();
+    for (const t of shown) {
+      const item = document.createElement("span");
+      item.className = ADDED_ITEM_CLASS;
+      item.textContent = t;
+      list.appendChild(item);
+    }
+    holder.hidden = shown.length === 0;
+  }
+
+  function onTypeAccept() {
+    const pic = state.choice && state.pictures.find((p) => p.number === state.choice.number);
+    const text = byId(IDS.TYPE_TEXT);
+    if (!pic || !text) return;
+    if (text.value.trim() === "") {
+      setTypeReason(TEXT.EMPTY_BOX);
+      return;
+    }
+    // TB-6: the same text already sits directly after this picture: add nothing, say why.
+    if (textsDirectlyAfter(pic, [...acceptedFor(pic), text.value]).includes(text.value)) {
+      setTypeReason(TEXT.ALREADY_ADDED);
+      return;
+    }
+    const rr = window.getMathPixSessionRestorer?.();
+    const id = registryIdFor(pic);
+    const added = !!rr && !!id && typeof rr.insertAfterImage === "function" && rr.insertAfterImage(id, text.value) === true;
+    if (!added) {
+      setTypeReason(TEXT.NOT_ADDED);
+      return;
+    }
+    const key = pickKey(pic.page, pic.box);
+    accepted.set(key, [...acceptedFor(pic).filter((t) => t !== text.value), text.value]);
+    const toastStart = TYPE_TOASTS[pickOf(pic)] || TYPE_TOASTS[PICK_VALUES.MATHS];
+    text.value = "";
+    setTypeReason("");
+    showAdded(pic);
+    // The one voice: the toast. No announce() and no live region here.
+    window.notifySuccess?.(`${toastStart} added after picture ${pic.number} on page ${pic.page}. To take it back, use Undo on the Text tab.`);
+    // Keep focus where the person pressed (the button is never disabled).
+    const accept = byId(IDS.TYPE_ACCEPT);
+    if (accept && document.activeElement !== accept) accept.focus();
+  }
+
+  function onTypeCancel() {
+    const pic = state.choice && state.pictures.find((p) => p.number === state.choice.number);
+    syncTypeBox(pic, { clear: true });
+  }
+
+  function onPickChange(event) {
+    const radio = event.target;
+    if (!radio || radio.name !== PICK_RADIO_NAME || !radio.checked) return;
+    setPick(radio.value);
+  }
+
+  function onPickClear() {
+    setPick(null);
+    const pic = state.choice && state.pictures.find((p) => p.number === state.choice.number);
+    if (pic) showPick(pic);
+  }
+
+  /**
+   * The picks as the list that is saved: [{ page, box, pick }], in page then position order. Empty when there
+   * are none, or when they belong to another session.
+   */
+  function picksForSession() {
+    return [...ownPicks().values()]
+      .map((p) => ({ page: p.page, box: { ...p.box }, pick: p.pick }))
+      .sort((a, b) => a.page - b.page || a.box.y - b.box.y || a.box.x - b.box.x);
+  }
+
+  /** A new restore starts with no picks and nothing carried; the session it belongs to is the one just restored. */
+  function beginRestore(session) {
+    picks = new Map();
+    accepted = new Map();
+    carriedRaw = null;
+    picksOwner = session === undefined ? currentOwner() : session;
+  }
+
+  /** Keep the picks file exactly as the ZIP held it, to be written back unchanged. */
+  function carryRaw(text) {
+    ownPicks();
+    carriedRaw = typeof text === "string" && text ? text : null;
+  }
+
+  /**
+   * Load a saved picks file (already parsed). A file that is not an object with a picks list is refused and
+   * nothing is held. An entry that is not understood is skipped; a higher format is read for the fields known.
+   * @returns {{ok: boolean, count?: number, reason?: string}}
+   */
+  function restoreSaved(saved) {
+    if (!saved || typeof saved !== "object" || !Array.isArray(saved.picks)) {
+      return { ok: false, reason: "no picks list" };
+    }
+    const next = new Map();
+    for (const entry of saved.picks) {
+      const b = entry && entry.box;
+      const valid =
+        entry && Number.isInteger(entry.page) && entry.page >= 1 && b && [b.x, b.y, b.w, b.h].every(Number.isFinite) &&
+        Object.values(PICK_VALUES).includes(entry.pick);
+      if (!valid) continue;
+      const box = { x: Math.round(b.x), y: Math.round(b.y), w: Math.round(b.w), h: Math.round(b.h) };
+      next.set(pickKey(entry.page, box), { page: entry.page, box, pick: entry.pick });
+    }
+    picks = next;
+    carriedRaw = null;
+    return { ok: true, count: next.size };
+  }
+
+  /**
+   * The text of metadata/page-checks.json for the session being saved, or null when nothing is to be written.
+   * Switch on: the picks, when there is at least one (else any text the ZIP carried that could not be read).
+   * Switch off: the text the ZIP carried, unchanged. Never writes an empty file.
+   */
+  function savedText() {
+    ownPicks();
+    if (isOn()) {
+      const list = picksForSession();
+      if (list.length > 0) {
+        return JSON.stringify({ format: SAVED_FORMAT, savedAt: new Date().toISOString(), picks: list }, null, 2);
+      }
+    }
+    return carriedRaw;
+  }
+
+  /** Back to nothing chosen and no list (used while a page is being drawn, and at a page change). */
+  function clearPictures() {
+    state.pictures = [];
+    state.choice = null;
+    byId(IDS.PICTURES_HOLDER)?.replaceChildren();
+    hideDetail();
+  }
+
+  function hideDetail() {
+    const detail = byId(IDS.DETAIL);
+    if (detail) detail.hidden = true;
+    for (const el of byId(IDS.BOXES)?.querySelectorAll(`.${BOX_SELECTED_CLASS}`) || []) {
+      el.classList.remove(BOX_SELECTED_CLASS);
+      el.querySelector(`.${BOX_LABEL_CLASS}`)?.remove();
+    }
+    for (const b of byId(IDS.PICTURES_HOLDER)?.querySelectorAll(`.${PICTURE_BUTTON_CLASS}`) || []) {
+      b.setAttribute("aria-pressed", "false");
+    }
+  }
+
+  /** Build the list for the page just drawn. Nothing is chosen. Nothing is spoken. */
+  function buildPictureList(pageData, pageNumber) {
+    clearPictures();
+    const holder = byId(IDS.PICTURES_HOLDER);
+    const none = byId(IDS.NO_PICTURES);
+    if (!holder) return;
+    const lines = pageData && Array.isArray(pageData.lines) ? pageData.lines.filter(isPictureLine) : [];
+    state.pictures = lines.map((line, i) => ({ line, box: lineToBox(line), number: i + 1, total: lines.length, page: pageNumber }));
+    if (none) {
+      none.textContent = TEXT.NO_PICTURES;
+      none.hidden = state.pictures.length > 0;
+    }
+    if (!state.pictures.length) return;
+
+    const ctx = readTieContext();
+    const list = document.createElement("ul");
+    list.id = IDS.LIST;
+    list.className = "page-check-picture-list";
+    for (const pic of state.pictures) {
+      const link = tieLink(pic, ctx);
+      pic.alt = link ? link.alt : "";
+      const li = document.createElement("li");
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = PICTURE_BUTTON_CLASS;
+      button.dataset.number = String(pic.number);
+      button.setAttribute("aria-pressed", "false");
+      button.textContent = fullName(pic);
+      li.appendChild(button);
+      if (!link) {
+        const note = document.createElement("span");
+        note.className = PICTURE_NOTE_CLASS;
+        note.textContent = ` ${TEXT.NOT_FOUND}`;
+        li.appendChild(note);
+      }
+      list.appendChild(li);
+    }
+    holder.appendChild(list);
+  }
+
+  function onListClick(event) {
+    const button = event.target && event.target.closest ? event.target.closest(`.${PICTURE_BUTTON_CLASS}`) : null;
+    if (!button) return;
+    choosePicture(Number(button.dataset.number));
+  }
+
+  /** Cut the picture's handwriting out of the page drawing into the detail canvas. */
+  function drawHandwriting(pic, pageData) {
+    const source = byId(IDS.CANVAS);
+    const target = byId(IDS.DETAIL_CANVAS);
+    if (!source || !target || !pageData || !source.width || !source.height) return;
+    const sx = Math.max(0, Math.floor((pic.box.x / pageData.page_width) * source.width));
+    const sy = Math.max(0, Math.floor((pic.box.y / pageData.page_height) * source.height));
+    const sw = Math.max(1, Math.min(source.width - sx, Math.ceil((pic.box.w / pageData.page_width) * source.width)));
+    const sh = Math.max(1, Math.min(source.height - sy, Math.ceil((pic.box.h / pageData.page_height) * source.height)));
+    target.width = sw;
+    target.height = sh;
+    target.getContext("2d").drawImage(source, sx, sy, sw, sh, 0, 0, sw, sh);
+  }
+
+  /**
+   * Choose one picture: outline its box, fill the detail area, move focus once to the detail's heading.
+   * With { focus: false } (putting a chosen picture back after a visit to another tab) focus is left alone.
+   */
+  function choosePicture(number, { focus = true } = {}) {
+    const pic = state.pictures.find((p) => p.number === number);
+    const detail = byId(IDS.DETAIL);
+    const heading = byId(IDS.DETAIL_HEADING);
+    if (!pic || !detail || !heading) return;
+    hideDetail();
+    state.choice = { number, page: state.page };
+
+    const ctx = readTieContext();
+    const link = tieLink(pic, ctx);
+    const name = `${pictureName(pic, link ? link.alt : "")}`;
+    const buttons = byId(IDS.PICTURES_HOLDER)?.querySelectorAll(`.${PICTURE_BUTTON_CLASS}`) || [];
+    for (const b of buttons) b.setAttribute("aria-pressed", Number(b.dataset.number) === number ? "true" : "false");
+
+    const box = state.boxFor.get(pic.line);
+    if (box) {
+      box.classList.add(BOX_SELECTED_CLASS);
+      const label = document.createElement("span");
+      label.className = BOX_LABEL_CLASS;
+      label.textContent = TEXT.SELECTED;
+      box.appendChild(label);
+    }
+
+    heading.textContent = `Picture ${pic.number} of ${pic.total} on page ${state.page}${link ? `: ${shortAlt(link.alt)}` : ""}`;
+    const canvas = byId(IDS.DETAIL_CANVAS);
+    canvas?.setAttribute("aria-label", `Handwriting for picture ${pic.number} on page ${state.page}`);
+    drawHandwriting(pic, pageDataFor(state.source, state.page));
+
+    const altEl = byId(IDS.DETAIL_ALT);
+    const sourceEl = byId(IDS.DETAIL_SOURCE);
+    const sourceRow = byId(IDS.DETAIL_SOURCE_ROW);
+    if (link) {
+      altEl.textContent = link.alt.trim() ? link.alt.trim() : TEXT.NO_DESCRIPTION;
+      sourceEl.textContent = showableLine(sourceLineOf(ctx.text, link), ctx.display);
+      sourceRow.hidden = false;
+    } else {
+      altEl.textContent = TEXT.NOT_FOUND;
+      sourceEl.textContent = "";
+      sourceRow.hidden = true;
+    }
+
+    showPick(pic);
+    showAdded(pic);
+    detail.hidden = false;
+    if (focus) heading.focus();
+    logDebug("Picture chosen", name);
+  }
+
+  /** Back to the list: focus goes to the chosen picture's button, then the choice is cleared. */
+  function backToList() {
+    const number = state.choice && state.choice.number;
+    const button = number ? byId(IDS.PICTURES_HOLDER)?.querySelector(`.${PICTURE_BUTTON_CLASS}[data-number="${number}"]`) : null;
+    button?.focus();
+    state.choice = null;
+    hideDetail();
+  }
+
+  function wirePanel() {
+    const panel = byId(IDS.PANEL);
+    if (!panel || panel.dataset.pageCheckWired === "true") return;
+    panel.dataset.pageCheckWired = "true";
+    byId(IDS.PREV)?.addEventListener("click", () => goTo(-1));
+    byId(IDS.NEXT)?.addEventListener("click", () => goTo(1));
+    byId(IDS.PICTURES_HOLDER)?.addEventListener("click", onListClick);
+    byId(IDS.BACK)?.addEventListener("click", backToList);
+    byId(IDS.PICK_GROUP)?.addEventListener("change", onPickChange);
+    byId(IDS.PICK_CLEAR)?.addEventListener("click", onPickClear);
+    byId(IDS.TYPE_ACCEPT)?.addEventListener("click", onTypeAccept);
+    byId(IDS.TYPE_CANCEL)?.addEventListener("click", onTypeCancel);
+    state.observer = new MutationObserver(onShown);
+    state.observer.observe(panel, { attributes: true, attributeFilter: ["hidden"] });
+  }
+
+  function unwirePanel() {
+    state.observer?.disconnect();
+    state.observer = null;
+    state.seq += 1;
+    resetFor(null);
+    state.renderPromise = Promise.resolve();
+  }
+
+  /** The draw in progress (or the last one): resolves when the page and its boxes are on screen. */
+  function whenRendered() {
+    return state.renderPromise;
+  }
+
+  window.MathPixPageCheck = Object.freeze({
+    stamp,
+    unstamp,
+    isOn,
+    whenRendered,
+    IDS,
+    // TB-4: the answers and their place in the session ZIP
+    SAVED_PATH,
+    SAVED_FORMAT,
+    PICK_VALUES,
+    picksForSession,
+    beginRestore,
+    carryRaw,
+    restoreSaved,
+    savedText,
+  });
+  logDebug("MathPixPageCheck loaded");
+})();

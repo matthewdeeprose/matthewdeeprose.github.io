@@ -3396,6 +3396,13 @@
       logWarn("Clear Local Saves: the notes could not be reset:", notesError);
     }
 
+    // TB-4: the page-check answers go back to the ones the ZIP itself carries (none, if it carries none).
+    try {
+      await this.extractAndRestorePageChecks?.();
+    } catch (pageChecksError) {
+      logWarn("Clear Local Saves: the page-check answers could not be reset:", pageChecksError);
+    }
+
     // Start a fresh persistence session so new edits are tracked cleanly
     this.startPersistenceSession(sourceFilename);
 

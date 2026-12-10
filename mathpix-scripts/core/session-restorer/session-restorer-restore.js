@@ -843,6 +843,58 @@
   };
 
   /**
+   * TB-4: restore the page-check answers from the session ZIP's metadata/page-checks.json.
+   *
+   * ABSENT entry → nothing is held and nothing is said (every older ZIP restores as before). PRESENT with
+   * the trial switch OFF → the file is kept as raw text, not read, not shown and not warned about, and the
+   * total downloader writes it back unchanged. PRESENT with the switch ON → read; a file that cannot be read
+   * keeps its raw text too (so a save does not lose it) and raises ONE warning toast (duration 0); the
+   * session still loads. Never throws.
+   *
+   * @returns {Promise<{branch: "skipped"|"absent"|"carried"|"held"|"refused"}>}
+   */
+  proto.extractAndRestorePageChecks = async function () {
+    try {
+      const pageCheck = window.MathPixPageCheck;
+      const zip = this.restoredSession?.zip;
+      if (!pageCheck || typeof pageCheck.restoreSaved !== "function" || !zip) {
+        return { branch: "skipped" };
+      }
+
+      // Whatever an earlier restore held is gone before this one is read.
+      pageCheck.beginRestore(this.restoredSession);
+      const file = zip.file(pageCheck.SAVED_PATH);
+      if (!file) return { branch: "absent" };
+
+      const raw = await file.async("text");
+      if (!pageCheck.isOn()) {
+        pageCheck.carryRaw(raw);
+        return { branch: "carried" };
+      }
+
+      let result;
+      try {
+        result = pageCheck.restoreSaved(JSON.parse(raw));
+      } catch (readError) {
+        result = { ok: false, reason: `unreadable (${readError.message})` };
+      }
+      if (result.ok) return { branch: "held" };
+
+      pageCheck.carryRaw(raw);
+      logWarn(`${pageCheck.SAVED_PATH} present but not loaded: ${result.reason}`);
+      const line = "This session's saved page-check answers could not be loaded, so they have been left out.";
+      this.lastPageChecksRestoreLine = line;
+      if (this._restoreQuiet !== true && typeof window.notifyWarning === "function") {
+        window.notifyWarning(line, { duration: 0 });
+      }
+      return { branch: "refused" };
+    } catch (error) {
+      logWarn("Saved page-check answers restore failed (non-fatal):", error);
+      return { branch: "skipped" };
+    }
+  };
+
+  /**
    * NS-1: the one warning for saved notes that were refused, from the ZIP or
    * from the browser's copy. A warning a person has to read stays until
    * dismissed (duration 0); the toast announces once, so nothing is announced
@@ -1022,6 +1074,11 @@
       // prototype for the same reason as the quiz step above.
       this.lastNotesRestoreLine = null;
       await MathPixSessionRestorer.prototype.extractAndRestoreNotes.call(this);
+
+      // TB-4: the page-check answers saved with the session, if any. Non-fatal. Through the prototype
+      // for the same reason as the steps above.
+      this.lastPageChecksRestoreLine = null;
+      await MathPixSessionRestorer.prototype.extractAndRestorePageChecks.call(this);
 
       // RD-3: set by the image step, read by the one outcome line at the end.
       let figuresOutcome = null;
@@ -1813,10 +1870,13 @@
         describeBtn.disabled = true;
         describeBtn.textContent = "Generating…";
         try {
+          // Phase 17-F84 (KD-84): the Common names line carries the table's name or nothing, never PubChem's synonyms;
+          // the IUPAC slot keeps PubChem's systematic IUPAC name.
+          const tableName = chemUtils.tableNameFor?.(item.notation) || null;
           const desc = await service.describe({
             notation: item.notation,
             iupacName: item.iupacName,
-            commonNames: item.commonNames,
+            commonNames: tableName ? [tableName] : [],
             formula: item.inchi ? chemUtils.parseInChIFormula(item.inchi)?.raw : null,
           });
           if (desc) {
@@ -2046,10 +2106,10 @@
     const chemUtils = window.MathPixChemistryUtils;
     const el = (id) => document.getElementById("resume-chemistry-" + id);
 
-    // Phase 8A: Update compound name heading
+    // Phase 8A: Update compound name heading (Phase 17-F84: the table's name or none, never PubChem's)
     const compoundNameEl = el("compound-name");
     if (compoundNameEl) {
-      const name = item._resolvedName || item.commonNames?.[0] || item.iupacName;
+      const name = chemUtils?.tableNameFor?.(item.notation) || null;
       if (name) {
         compoundNameEl.textContent = name.charAt(0).toUpperCase() + name.slice(1);
         compoundNameEl.style.display = "";
@@ -2173,10 +2233,11 @@
           // Re-sync all identifier fields with the now-populated item
           this._syncResumeIdentifiers(item);
 
-          // Phase 8A: Update compound name heading with resolved name
+          // Phase 8A: Update compound name heading (Phase 17-F84: the table's name or none, never PubChem's)
           const compoundNameEl = el("compound-name");
-          if (compoundNameEl && item._resolvedName) {
-            compoundNameEl.textContent = item._resolvedName.charAt(0).toUpperCase() + item._resolvedName.slice(1);
+          const headingName = chemUtils.tableNameFor?.(item.notation) || null;
+          if (compoundNameEl && headingName) {
+            compoundNameEl.textContent = headingName.charAt(0).toUpperCase() + headingName.slice(1);
             compoundNameEl.style.display = "";
           }
 
@@ -2258,12 +2319,18 @@
     if (prevBtn) prevBtn.disabled = index === 0;
     if (nextBtn) nextBtn.disabled = index === data.length - 1;
 
-    // 7. Update caption
+    // 7. Update caption. Phase 17-F84: the function takes ONE object; it was called with two strings and returned "",
+    // so the caption was always empty. The name in it is the table's or none, never PubChem's.
     const caption = el("structure-caption");
     if (caption) {
-      caption.textContent = chemUtils?.generateBasicAccessibleDescription
-        ? chemUtils.generateBasicAccessibleDescription(item.notation, item.inchi)
-        : "2D structural diagram";
+      const basic = chemUtils?.generateBasicAccessibleDescription
+        ? chemUtils.generateBasicAccessibleDescription({
+            notation: item.notation,
+            formula: item.inchi ? chemUtils.parseInChIFormula?.(item.inchi) || null : null,
+            iupacName: chemUtils.tableNameFor?.(item.notation) || null,
+          })
+        : "";
+      caption.textContent = basic || "2D structural diagram";
     }
   };
 

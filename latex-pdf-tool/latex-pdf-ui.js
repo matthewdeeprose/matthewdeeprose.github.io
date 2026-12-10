@@ -122,7 +122,32 @@ window.LatexPdfUI = (function () {
     KEPT: "latex-pdf-kept",
     KEPT_TEXT: "latex-pdf-kept-text",
     START_AGAIN_BTN: "latex-pdf-start-again-btn",
+    // 6.6b (D-94): the slides panel, the converted file and the projector PDF
+    SLIDES: "latex-pdf-slides",
+    CONVERT_BTN: "latex-pdf-convert-btn",
+    CONVERT_PROGRESS: "latex-pdf-convert-progress",
+    CONVERT_PROGRESS_TEXT: "latex-pdf-convert-progress-text",
+    CONVERT_PROGRESS_DETAIL: "latex-pdf-convert-progress-detail",
+    CONVERT_ERROR: "latex-pdf-convert-error",
+    CONVERT_ERROR_HEADING: "latex-pdf-convert-error-heading",
+    CONVERT_ERROR_BODY: "latex-pdf-convert-error-body",
+    CONVERTED: "latex-pdf-converted",
+    CONVERTED_HEADING: "latex-pdf-converted-heading",
+    CONVERTED_SUMMARY: "latex-pdf-converted-summary",
+    CONVERTED_CHANGES_LABEL: "latex-pdf-converted-changes-label",
+    CONVERTED_LIST: "latex-pdf-converted-list",
+    LEFT_SUMMARY: "latex-pdf-left-summary",
+    LEFT_LIST: "latex-pdf-left-list",
+    DOWNLOAD_CONVERTED_BTN: "latex-pdf-download-converted-btn",
+    DOWNLOAD_CONVERTED_LABEL: "latex-pdf-download-converted-label",
+    PROJECTOR: "latex-pdf-projector",
+    PROJECTOR_BTN: "latex-pdf-projector-btn",
+    DOWNLOAD_PROJECTOR_BTN: "latex-pdf-download-projector-btn",
+    DOWNLOAD_PROJECTOR_LABEL: "latex-pdf-download-projector-label",
+    PROJECTOR_OUTCOME: "latex-pdf-projector-outcome",
   });
+
+  const SLIDES_MODE = Object.freeze({ HANDOUT: "handout", PROJECTOR: "projector" });
 
   // The four alt text guidelines (Matthew's wording from 2.4d) are written once in tools.html, inside the
   // closed "How to write alt text" fold-away. Every alt text box points to that list (2.4f parcel 3).
@@ -139,8 +164,16 @@ window.LatexPdfUI = (function () {
 
   const PHASE = Object.freeze({ IDLE: "idle", CHECKING: "checking", CHECKED: "checked", BUILDING: "building", BUILT: "built" });
 
-  // The check and the build each have a progress box and a problem box under their own button.
+  // The check, the conversion and the build each have a progress box and a problem box under their own button.
   const BOX = Object.freeze({
+    CONVERT: Object.freeze({
+      progress: "CONVERT_PROGRESS",
+      progressText: "CONVERT_PROGRESS_TEXT",
+      progressDetail: "CONVERT_PROGRESS_DETAIL",
+      error: "CONVERT_ERROR",
+      errorHeading: "CONVERT_ERROR_HEADING",
+      errorBody: "CONVERT_ERROR_BODY",
+    }),
     CHECK: Object.freeze({
       progress: "PROGRESS",
       progressText: "PROGRESS_TEXT",
@@ -190,6 +223,9 @@ window.LatexPdfUI = (function () {
     builtCopy: null, // { source, applied, refused } for the last build that used a copy (D-60)
     builtSig: "", // what the last build was made from, to tell when a later change makes the PDF out of date (2.4f parcel 5)
     carry: null, // { name, refs, pool, direct, chosen, alts }: the work held for a same-named file until its check finishes (D-66)
+    beamer: false, // the last check reported rule 101: the file is beamer slides and cannot be built until converted (D-94)
+    conv: null, // { changes, left, source, name }: the last conversion this file came from, kept until another file is chosen
+    projector: null, // { blob, body }: the projector PDF built after a handout (D-75)
   };
 
   let listeners = [];
@@ -231,8 +267,19 @@ window.LatexPdfUI = (function () {
   }
 
   function toastWarning(message) {
-    if (typeof window.notifyWarning === "function") window.notifyWarning(message, { duration: 0 });
-    else logWarn(message);
+    if (typeof window.notifyWarning === "function") return window.notifyWarning(message, { duration: 0 });
+    logWarn(message);
+    return null;
+  }
+
+  // The "convert first" toast stays on screen (AGENTS.md § Notifications), so its id is kept to close it
+  // silently once the deck is converted and the message is no longer true.
+  let convertFirstToastId = null;
+
+  function dismissConvertFirstToast() {
+    if (!convertFirstToastId) return;
+    if (typeof window.dismissNotification === "function") window.dismissNotification(convertFirstToastId);
+    convertFirstToastId = null;
   }
 
   function show(id, visible) {
@@ -267,6 +314,17 @@ window.LatexPdfUI = (function () {
 
   function api() {
     return window.LatexPdfApi;
+  }
+
+  /** The bibliography panel (5.4b), in its own file. Undefined if that file did not load. */
+  function bib() {
+    return window.LatexPdfBibUI;
+  }
+
+  /** A file was added or replaced in the bibliography panel: limits and the "built before your last change" line follow. */
+  function afterBibChange() {
+    updateLimitsAndBuild();
+    updateStale();
   }
 
   function currentLimits() {
@@ -346,10 +404,11 @@ window.LatexPdfUI = (function () {
     state.timer = null;
     show(IDS.PROGRESS, false);
     show(IDS.BUILD_PROGRESS, false);
+    show(IDS.CONVERT_PROGRESS, false);
   }
 
   function setBusyButtons(busy) {
-    [IDS.CHECK_BTN, IDS.BUILD_BTN].forEach(function (id) {
+    [IDS.CHECK_BTN, IDS.BUILD_BTN, IDS.CONVERT_BTN, IDS.PROJECTOR_BTN].forEach(function (id) {
       const node = byId(id);
       if (!node) return;
       if (busy) node.setAttribute("aria-busy", "true");
@@ -372,9 +431,15 @@ window.LatexPdfUI = (function () {
     state.busyAnnounced = false;
     state.builtCopy = null;
     state.builtSig = "";
+    state.beamer = false;
+    state.projector = null;
     revokeDescribeUrls();
+    if (bib()) {
+      bib().reset();
+      bib().hideResult();
+    }
     show(IDS.KEPT, false);
-    ["ERROR", "BUILD_ERROR", "NEEDS", "FINDINGS", "IMAGES", "BUILD", "RESULT"].forEach(function (key) {
+    ["ERROR", "BUILD_ERROR", "CONVERT_ERROR", "CONVERTED", "NEEDS", "FINDINGS", "IMAGES", "BUILD", "RESULT"].forEach(function (key) {
       show(IDS[key], false);
     });
     showStepOneForm();
@@ -470,9 +535,11 @@ window.LatexPdfUI = (function () {
     const same = Boolean(file) && utils().isTexName(file.name) && file.name === lastName;
     if (same && !state.carry) state.carry = stashWork();
     if (!same) state.carry = null;
+    if (!same && bib()) bib().clearFiles(); // a different file starts without the last one's bibliography files
     resetResults();
     state.tex = null;
     state.alts = {};
+    state.conv = null; // a conversion belongs to the file it made, not to the next one (6.6b)
     if (!file) {
       setText(IDS.FILE_NAME, "No file chosen");
       return;
@@ -582,27 +649,10 @@ window.LatexPdfUI = (function () {
         showFailure(result, "check");
         return;
       }
-      state.check = result.body;
-      state.phase = PHASE.CHECKED;
-      state.refs = (result.body.images || []).filter(function (r) {
-        return r.resolvable;
-      });
-      state.unresolved = (result.body.images || []).filter(function (r) {
-        return !r.resolvable;
-      });
-      state.checkedAt = new Date().toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
-      const kept = applyCarry(); // D-66: the work held for a same-named file, put onto this check's pictures
-      renderFindings(result.body);
-      renderImages();
-      show(IDS.BUILD, true);
-      updateLimitsAndBuild();
-      renderNeeds(result.body);
-      shrinkStepOne();
-      const keptSentence = utils().keptSentence(kept.pictures, kept.alts);
-      show(IDS.KEPT, keptSentence !== "");
-      setText(IDS.KEPT_TEXT, keptSentence);
+      const keptSentence = showCheckResult(result.body);
+      renderConverted(); // nothing unless this file came from a conversion (6.6b)
       // One announcement for the whole event: the check's words, then what was kept (UX-PLAN.md § 5).
-      say(utils().checkAnnouncement(needsCounts(result.body)) + (keptSentence ? " " + keptSentence : ""));
+      say(utils().checkAnnouncement(needsCounts(result.body)) + (keptSentence ? " " + keptSentence : "") + (bib() && bib().needsSentence() ? " " + bib().needsSentence() : ""));
       focusHeading(IDS.NEEDS_HEADING);
     } finally {
       if (myRun === state.runId) {
@@ -610,6 +660,36 @@ window.LatexPdfUI = (function () {
         setBusyButtons(false);
       }
     }
+  }
+
+  /**
+   * Puts a successful /check onto the page: the cards, the pictures, the needs list, step 1's one line.
+   * It announces and moves focus nowhere; the caller does that once for the whole event (a check, or a
+   * conversion and the check that follows it). Returns the "Kept ..." sentence, or "".
+   */
+  function showCheckResult(body) {
+    state.check = body;
+    state.phase = PHASE.CHECKED;
+    state.beamer = utils().isBeamerDeck(body.findings);
+    state.refs = (body.images || []).filter(function (r) {
+      return r.resolvable;
+    });
+    state.unresolved = (body.images || []).filter(function (r) {
+      return !r.resolvable;
+    });
+    state.checkedAt = new Date().toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
+    const kept = applyCarry(); // D-66: the work held for a same-named file, put onto this check's pictures
+    renderFindings(body);
+    renderImages();
+    if (bib()) bib().setCheck(body); // the bibliography files the file names (5.4b)
+    show(IDS.BUILD, true);
+    updateLimitsAndBuild();
+    renderNeeds(body);
+    shrinkStepOne();
+    const keptSentence = utils().keptSentence(kept.pictures, kept.alts);
+    show(IDS.KEPT, keptSentence !== "");
+    setText(IDS.KEPT_TEXT, keptSentence);
+    return keptSentence;
   }
 
   // ── What your file needs ──────────────────────────────────────────────────
@@ -627,6 +707,7 @@ window.LatexPdfUI = (function () {
       pictures: placed.wanting.length + placed.ambiguous.length, // kept pictures (D-66) are already added
       noAlt: noAlt,
       fixes: utils().thingsToFix(body.findings || [], cardLines),
+      convert: state.beamer, // beamer slides: the next thing to do is to convert them (6.6b)
     };
   }
 
@@ -634,9 +715,10 @@ window.LatexPdfUI = (function () {
     const lines = utils().needsLines(needsCounts(body));
     const list = clear(IDS.NEEDS_LIST);
     show(IDS.NEEDS, true);
+    show(IDS.SLIDES, state.beamer);
     show(IDS.NEEDS_LIST, lines.length > 0);
     show(IDS.NEEDS_READY, lines.length === 0);
-    show(IDS.NEEDS_NOTE, lines.length > 0);
+    show(IDS.NEEDS_NOTE, lines.length > 0 && !state.beamer); // "You can build at any point" is untrue for beamer slides (6.6b)
     lines.forEach(function (line) {
       const icon = el("span", { "aria-hidden": "true", "data-icon": line.icon });
       list.appendChild(el("li", { class: "latex-pdf-needs-" + line.key }, [icon, " ", el("strong", { text: line.lead }), " " + line.rest]));
@@ -686,7 +768,12 @@ window.LatexPdfUI = (function () {
       return sum + card.items.length;
     }, 0);
     const one = total === 1;
-    setText(IDS.FINDINGS_SUMMARY, "The check found " + plural(total, "issue", "issues") + " to fix. Change " + (one ? "it" : "them") + " in your file, then choose the file again. Or build the PDF now and fix " + (one ? "it" : "them") + " later. The page keeps the pictures and alt text you added.");
+    if (state.beamer) {
+      // Beamer slides cannot be built, so "build now and fix later" would be untrue (6.6b).
+      setText(IDS.FINDINGS_SUMMARY, "The check found " + plural(total, "issue", "issues") + ". Convert the slides first, under What your file needs. The page then checks the converted file again.");
+    } else {
+      setText(IDS.FINDINGS_SUMMARY, "The check found " + plural(total, "issue", "issues") + " to fix. Change " + (one ? "it" : "them") + " in your file, then choose the file again. Or build the PDF now and fix " + (one ? "it" : "them") + " later. The page keeps the pictures and alt text you added.");
+    }
     cards.forEach(function (card) {
       list.appendChild(buildRuleCard(card));
     });
@@ -817,9 +904,17 @@ window.LatexPdfUI = (function () {
   }
 
   function filesForLimits(assign) {
-    return Object.keys(assign.byPath).map(function (path) {
+    const files = Object.keys(assign.byPath).map(function (path) {
       return { path: path, bytes: assign.byPath[path].upload.bytes.length };
     });
+    return files.concat(bibFiles().map(function (f) {
+      return { path: f.path, bytes: f.bytes.length };
+    }));
+  }
+
+  /** The bibliography files a build would send: [{ path, bytes }] (5.4b). */
+  function bibFiles() {
+    return bib() ? bib().sendFiles() : [];
   }
 
   // ── Describe every picture (roadmap 2.4d, D-60) ───────────────────────────
@@ -919,6 +1014,7 @@ window.LatexPdfUI = (function () {
     show(IDS.READY_LIST, Boolean(body));
     if (!body) return;
     const lines = utils().readinessLines({
+      convert: state.beamer,
       pictures: state.refs.length,
       added: added,
       noAlt: stats.total - stats.done,
@@ -940,7 +1036,7 @@ window.LatexPdfUI = (function () {
     const files = Object.keys(assign.byPath).map(function (path) {
       return { path: path, bytes: assign.byPath[path].upload.bytes };
     });
-    return { text: text, files: files, copy: copy };
+    return { text: text, files: files.concat(bibFiles()), copy: copy };
   }
 
   /** The line above the outcome when the pictures or alt text have changed since the last build (UX-PLAN.md § 3). */
@@ -1543,7 +1639,17 @@ window.LatexPdfUI = (function () {
   }
 
   // ── Build ─────────────────────────────────────────────────────────────────
-  async function onBuild() {
+  function onBuild() {
+    return buildFlow(null);
+  }
+
+  /** "Build the projector PDF too" (D-75): the same build, asking for the projector PDF. */
+  function onBuildProjector() {
+    return buildFlow(SLIDES_MODE.PROJECTOR);
+  }
+
+  /** @param {string|null} slides - "projector" for the projector PDF, or null for the default (the handout for a deck) */
+  async function buildFlow(slides) {
     if (state.working) return;
     if (!state.tex || state.phase === PHASE.IDLE) {
       toastWarning("Check a file first.");
@@ -1551,6 +1657,15 @@ window.LatexPdfUI = (function () {
     }
     if (!signedIn()) {
       toastWarning("Sign in with your University account on the Set Up page first.");
+      return;
+    }
+    // D-94: the service cannot build beamer (D-78), so a deck that has not been converted stops here, before any
+    // request. The toast is the one voice (it stays on screen and announces once); focus goes to Convert to ltx-talk.
+    if (state.beamer) {
+      // A repeat press inside the duplicate window returns null; keep the id of the toast still showing.
+      convertFirstToastId = toastWarning("Convert the slides to ltx-talk before you build. The service cannot build beamer slides.") || convertFirstToastId;
+      const convertBtn = byId(IDS.CONVERT_BTN);
+      if (convertBtn) convertBtn.focus();
       return;
     }
     const assign = computeAssignments();
@@ -1576,11 +1691,16 @@ window.LatexPdfUI = (function () {
       focusHeading(IDS.IMAGES_HEADING);
       return;
     }
+    // JSON, even with no pictures, whenever the file names a bibliography: only a JSON body makes the service
+    // compare the .bib files it names with what was sent (a missing-file answer before LaTeX starts).
     let files = null;
-    if (state.refs.length > 0) {
+    if (state.refs.length > 0 || (bib() && bib().hasBibliography())) {
       files = {};
       Object.keys(assign.byPath).forEach(function (path) {
         files[path] = utils().bytesToBase64(assign.byPath[path].upload.bytes);
+      });
+      bibFiles().forEach(function (f) {
+        files[f.path] = utils().bytesToBase64(f.bytes);
       });
     }
     // D-60: with confirmed alt text the page builds from a copy that carries it. The person's own text is
@@ -1592,15 +1712,17 @@ window.LatexPdfUI = (function () {
     const myRun = ++state.runId;
     state.busyAnnounced = false;
     show(IDS.BUILD_ERROR, false);
-    show(IDS.RESULT, false);
+    // The projector PDF is built beside the handout, so the handout's result stays on screen while it builds.
+    if (!slides) show(IDS.RESULT, false);
+    const priorPhase = state.phase;
     state.phase = PHASE.BUILDING;
     const cfg = window.LatexPdfConfig.CONFIG;
     startProgress(
       BOX.BUILD,
-      "Building the PDF.",
+      slides ? "Building the projector PDF." : "Building the PDF.",
       "The service may take about " + cfg.COLD_START_SECONDS + " seconds to start, then about " + cfg.BUILD_SECONDS_FROM + " to " + cfg.BUILD_SECONDS_TO + " seconds to build.",
     );
-    say("Building your PDF. This can take up to a minute.");
+    say(slides ? "Building your projector PDF. This can take up to a minute." : "Building your PDF. This can take up to a minute.");
     try {
       const outcome = await api().buildWithRetry(sendText, files, {
         onBusy: function (info) {
@@ -1614,22 +1736,28 @@ window.LatexPdfUI = (function () {
         shouldStop: function () {
           return myRun !== state.runId;
         },
-      });
+      }, slides);
       if (myRun !== state.runId) return;
       stopProgress();
       const result = outcome.result;
       if (outcome.gaveUp) {
-        state.phase = PHASE.CHECKED;
+        state.phase = slides ? priorPhase : PHASE.CHECKED;
         toastWarning(
-          "The service is still busy after " + outcome.attempts + " tries. Press Build PDF to try again.",
+          "The service is still busy after " + outcome.attempts + " tries. Press " + (slides ? "Build the projector PDF too" : "Build PDF") + " to try again.",
         );
         return;
       }
       if (!result.ok) {
-        state.phase = PHASE.CHECKED;
+        state.phase = slides ? priorPhase : PHASE.CHECKED;
         showFailure(result, "build");
         return;
       }
+      if (slides) {
+        finishProjector(result.body);
+        state.phase = priorPhase;
+        return;
+      }
+      state.projector = null; // a new handout makes an older projector PDF out of date
       state.build = result.body;
       state.builtCopy = copy.applied.length > 0 || copy.refused.length > 0 ? copy : null;
       state.builtSig = utils().buildSignature(sendText, currentBuildInputs().files);
@@ -1654,7 +1782,9 @@ window.LatexPdfUI = (function () {
   }
 
   function announceResult(body) {
-    say(utils().outcomeSummary(body.validation).announcement);
+    // One announcement for the build: the outcome, then (only when the references came out wrong) what BibTeX or Biber did.
+    const extra = bib() ? bib().resultSentence(body) : "";
+    say(utils().outcomeSummary(body.validation).announcement + (extra ? " " + extra : ""));
   }
 
   // ── Result ────────────────────────────────────────────────────────────────
@@ -1816,6 +1946,7 @@ window.LatexPdfUI = (function () {
     // The outcome and the downloads come first; the failed checks sit straight under the outcome box.
     renderOutcome(v);
     renderFailedRules(clear(IDS.FAILED), v);
+    if (bib()) bib().renderResult(body); // what BibTeX did: a failed step is still a built PDF that passed (5.4a, Finding 3)
     renderChecks(out, body);
     renderContents(out, body);
     renderNotes(out, body);
@@ -1823,6 +1954,7 @@ window.LatexPdfUI = (function () {
     const pdf = body.pdf || {};
     const label = byId(IDS.DOWNLOAD_LABEL);
     if (label) label.textContent = "Download " + U.downloadName(state.tex.name) + " (" + U.formatBytes(pdf.bytes || 0) + ")";
+    renderProjectorOffer(body);
     updateStale();
   }
 
@@ -1862,6 +1994,171 @@ window.LatexPdfUI = (function () {
     saveBlob(new Blob([state.builtCopy.source], { type: "text/plain;charset=utf-8" }), window.LatexPdfDrafts.correctedTexName(state.tex.name));
   }
 
+  // ── Slides: the converted file, and the projector PDF (6.6b, D-94, D-75) ──
+  /** One list item of the converter's words: the line in bold, then what it found and why, then "(Rule N)". */
+  function convertItem(item) {
+    const parts = utils().convertItemParts(item);
+    const children = [];
+    if (parts.lead) children.push(el("strong", { text: parts.lead }), " ");
+    children.push(parts.rest);
+    return el("li", {}, children);
+  }
+
+  /**
+   * What the converter changed and what it left for the person (D-95): both lists, and the download. Written
+   * from state.conv; nothing is shown when this file did not come from a conversion.
+   */
+  function renderConverted() {
+    const conv = state.conv;
+    show(IDS.CONVERTED, Boolean(conv));
+    if (!conv) return;
+    setText(IDS.CONVERTED_SUMMARY, plural(conv.changes.length, "change was", "changes were") + " made to your slides. Your beamer file is not changed. This page now works on the converted file, " + conv.name + ".");
+    setText(IDS.CONVERTED_CHANGES_LABEL, "The " + plural(conv.changes.length, "change", "changes"));
+    const changes = clear(IDS.CONVERTED_LIST);
+    conv.changes.forEach(function (item) {
+      changes.appendChild(convertItem(item));
+    });
+    setText(
+      IDS.LEFT_SUMMARY,
+      conv.left.length === 0
+        ? "Nothing was left for you to decide."
+        : plural(conv.left.length, "issue was", "issues were") + " found that the converter could not decide for you. Each line number is in the converted file.",
+    );
+    const left = clear(IDS.LEFT_LIST);
+    show(IDS.LEFT_LIST, conv.left.length > 0);
+    conv.left.forEach(function (item) {
+      left.appendChild(convertItem(item));
+    });
+    setText(IDS.DOWNLOAD_CONVERTED_LABEL, "Download the converted file (" + conv.name + ")");
+  }
+
+  function onDownloadConverted() {
+    if (!state.conv) return;
+    saveBlob(new Blob([state.conv.source], { type: "text/plain;charset=utf-8" }), state.conv.name);
+  }
+
+  /** The panel's problem box: the converter's own words for a refusal, or the failure's. Focus goes to its heading. */
+  function showConvertProblem(message) {
+    toastError(message); // the toast is the one voice; the box below is for reading
+    showConvertBox(message);
+  }
+
+  function showConvertBox(message) {
+    const body = clear(IDS.CONVERT_ERROR_BODY);
+    show(IDS.CONVERT_ERROR, true);
+    body.appendChild(el("p", { text: message }));
+    focusHeading(IDS.CONVERT_ERROR_HEADING);
+  }
+
+  /**
+   * "Convert to ltx-talk": POST /convert, then the check on the converted source, as one event with one
+   * announcement. If the conversion is refused or either call fails, the file stays as it was.
+   */
+  async function onConvert() {
+    if (state.working) return;
+    if (!state.tex || !state.beamer) return;
+    if (!signedIn()) {
+      toastWarning("Sign in with your University account on the Set Up page first.");
+      return;
+    }
+    state.working = true;
+    setBusyButtons(true);
+    const myRun = ++state.runId;
+    show(IDS.CONVERT_ERROR, false);
+    startProgress(
+      BOX.CONVERT,
+      "Converting " + state.tex.name + ".",
+      "If the service has been idle it may take about 30 seconds to start; the conversion itself takes a moment.",
+    );
+    say("Converting your slides.");
+    try {
+      const converted = await api().convert(state.tex.text);
+      if (myRun !== state.runId) return;
+      if (!converted.ok) {
+        stopProgress();
+        showFailure(converted, "convert");
+        return;
+      }
+      const reply = converted.body || {};
+      if (reply.refused) {
+        stopProgress();
+        showConvertProblem(String(reply.refused)); // the file stays as it was
+        return;
+      }
+      if (typeof reply.source !== "string" || !Array.isArray(reply.changes) || !Array.isArray(reply.leftForAPerson)) {
+        stopProgress();
+        showFailure({ ok: false, status: converted.status, body: null, failure: null, headers: {} }, "convert");
+        return;
+      }
+      // The converted file is checked before the page takes it, so a failed check leaves the beamer file as it was.
+      const checked = await api().check(reply.source);
+      if (myRun !== state.runId) return;
+      stopProgress();
+      if (!checked.ok) {
+        showFailure(checked, "convert");
+        return;
+      }
+      // Hold the pictures and alt text for the converted file's check (D-66), then make the converted file the working one.
+      state.carry = stashWork();
+      const name = utils().convertedName(state.tex.name);
+      const size = new Blob([reply.source]).size;
+      const input = byId(IDS.FILE_INPUT);
+      if (input) input.value = ""; // so choosing the beamer file again is a change the page hears
+      resetResults();
+      state.alts = {};
+      state.tex = { name: name, text: reply.source, size: size };
+      state.conv = { changes: reply.changes, left: reply.leftForAPerson, source: reply.source, name: name };
+      setText(IDS.FILE_NAME, name + " (" + utils().formatBytes(size) + ")");
+      const keptSentence = showCheckResult(checked.body);
+      renderConverted();
+      dismissConvertFirstToast(); // the "convert first" message is no longer true; closing it says nothing
+      // One announcement for the whole event: the conversion's counts, then the check's words and what was kept.
+      // The check that follows does not announce on its own (D-94, point 2).
+      say(
+        utils().convertedAnnouncement(reply.changes.length, reply.leftForAPerson.length) + " " + utils().checkAnnouncement(needsCounts(checked.body)) + (keptSentence ? " " + keptSentence : ""),
+      );
+      focusHeading(IDS.CONVERTED_HEADING);
+    } finally {
+      if (myRun === state.runId) {
+        state.working = false;
+        setBusyButtons(false);
+      }
+    }
+  }
+
+  /** After a handout of a slide deck builds: offer the projector PDF, and clear any projector PDF of an earlier build. */
+  function renderProjectorOffer(body) {
+    const offer = Boolean(body && body.slides && body.slides.mode === SLIDES_MODE.HANDOUT);
+    show(IDS.PROJECTOR, offer);
+    show(IDS.DOWNLOAD_PROJECTOR_BTN, false);
+    show(IDS.PROJECTOR_OUTCOME, false);
+  }
+
+  /** The projector PDF has built: keep it for download, say so once, and put focus on its download button. */
+  function finishProjector(body) {
+    let blob;
+    try {
+      blob = utils().base64ToBlob(body.pdf.base64, body.pdf.mediaType || "application/pdf");
+    } catch (error) {
+      logError("Projector PDF could not be decoded", error);
+      toastError("The service built the projector PDF but this page could not read it. Try again.");
+      return;
+    }
+    state.projector = { blob: blob, body: body };
+    setText(IDS.DOWNLOAD_PROJECTOR_LABEL, "Download " + utils().projectorName(state.tex.name) + " (" + utils().formatBytes((body.pdf || {}).bytes || 0) + ")");
+    show(IDS.DOWNLOAD_PROJECTOR_BTN, true);
+    setText(IDS.PROJECTOR_OUTCOME, "The projector PDF: " + utils().outcomeSummary(body.validation).lead);
+    show(IDS.PROJECTOR_OUTCOME, true);
+    say("The projector PDF is built.");
+    const download = byId(IDS.DOWNLOAD_PROJECTOR_BTN);
+    if (download) download.focus();
+  }
+
+  function onDownloadProjector() {
+    if (!state.projector || !state.tex) return;
+    saveBlob(state.projector.blob, utils().projectorName(state.tex.name));
+  }
+
   // ── Failures ──────────────────────────────────────────────────────────────
   /**
    * Plain words for everything that can go wrong (API.md § Errors). A short
@@ -1895,6 +2192,13 @@ window.LatexPdfUI = (function () {
           message: "The service refused the picture " + (err.path || "") + ": " + (err.message || "it was not accepted") + ".",
           detail: [["Picture", err.path], ["Why", err.reason], ["Looks like", err.looksLike], ["Name says", err.extensionSays]],
         };
+      case "bad-file":
+        return {
+          message: "The service refused the file " + (err.path || "") + ": " + (err.message || "it was not accepted") + ".",
+          detail: [["File", err.path], ["Why", err.reason], ["Looks like", err.looksLike], ["Name says", err.extensionSays]],
+        };
+      case "missing-file":
+        return { message: bib() ? bib().missingMessage(err.missing) : "The service needs bibliography files you have not added.", missingFiles: err.missing || [] };
       case "origin-not-allowed":
         return { message: "The service does not accept requests from this page's address." };
       case "too-large":
@@ -1926,6 +2230,10 @@ window.LatexPdfUI = (function () {
     const info = describe(result, phase);
     if (!info) return;
     toastError(info.message);
+    if (phase === "convert") {
+      showConvertBox(info.message); // the slides panel's own problem box (6.6b)
+      return;
+    }
 
     // The problem shows under the button that started the run: the check's, or the build's.
     const box = phase === "build" ? BOX.BUILD : BOX.CHECK;
@@ -1973,12 +2281,21 @@ window.LatexPdfUI = (function () {
       renderImages();
     }
 
+    if (info.missingFiles) {
+      const ul = el("ul");
+      info.missingFiles.forEach(function (m) {
+        ul.appendChild(el("li", { text: "Line " + m.line + ": " + (m.file || m.target) + ". Add it in the bibliography step." }));
+      });
+      body.appendChild(ul);
+    }
+
     // The checker's own suggestions travel on a build error too (API.md § Errors).
     if (result.body && result.body.findings && !state.check) {
       renderFindings(result.body);
     }
 
-    focusHeading(info.missing ? IDS.IMAGES_HEADING : IDS[box.errorHeading]);
+    if (info.missingFiles && bib()) bib().focusHeading();
+    else focusHeading(info.missing ? IDS.IMAGES_HEADING : IDS[box.errorHeading]);
   }
 
   // ── Wiring ────────────────────────────────────────────────────────────────
@@ -1992,8 +2309,13 @@ window.LatexPdfUI = (function () {
     on(zone, "dragleave", onTexDragLeave);
     on(zone, "drop", onTexDrop);
     on(byId(IDS.BATCH_INPUT), "change", onBatchChosen);
+    if (bib()) bib().init({ onChange: afterBibChange });
     wireDrop(byId(IDS.ADD_AREA), addPictureFiles); // D-65: a drop gives Add pictures the same files a chooser would
     on(byId(IDS.BUILD_BTN), "click", onBuild);
+    on(byId(IDS.CONVERT_BTN), "click", onConvert);
+    on(byId(IDS.DOWNLOAD_CONVERTED_BTN), "click", onDownloadConverted);
+    on(byId(IDS.PROJECTOR_BTN), "click", onBuildProjector);
+    on(byId(IDS.DOWNLOAD_PROJECTOR_BTN), "click", onDownloadProjector);
     on(byId(IDS.DOWNLOAD_BTN), "click", onDownload);
     on(byId(IDS.DOWNLOAD_TEX_BTN), "click", onDownloadTex);
     on(byId(IDS.GOTO_SETUP), "click", gotoSetUp);
@@ -2023,6 +2345,7 @@ window.LatexPdfUI = (function () {
     stopProgress();
     revokeDescribeUrls();
     if (window.LatexPdfDraftsUI) window.LatexPdfDraftsUI.reset();
+    if (bib()) bib().cleanup();
     if (window.LatexPdfApi) window.LatexPdfApi.cancelAll();
     listeners.forEach(function (l) {
       l.target.removeEventListener(l.type, l.fn);

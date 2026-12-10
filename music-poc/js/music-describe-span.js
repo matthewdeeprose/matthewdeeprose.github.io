@@ -6,7 +6,9 @@
 // summary of ONE BAR RANGE as a string, and spanModelOf(model, fromIndex,
 // toIndex), which returns the sub-model that summary is composed from. The second
 // is public because the per-page screenshot work needs the SAME selection, and two
-// independent selections would drift.
+// independent selections would drift. Since Stage 96 it also exposes
+// excerptAltText, the screenshot maker's alt text; spanSummary is unchanged and
+// still serves the talking-score per-page alts in music-pdf.js.
 //
 // It is the nearest sibling of music-render-summary.js and follows that file's
 // composition pattern deliberately — a sentence list, one clause per fact, each
@@ -65,6 +67,8 @@ const MusicDescribeSpan = (function () {
     keySignatureName() { return null; },
     clefName() { return null; },
     endingName() { return null; },
+    dynamicName() { return null; },
+    noteValueName() { return null; },
   };
 
   // The per-bar structural fields this module merges across parts. Held as an
@@ -227,13 +231,19 @@ const MusicDescribeSpan = (function () {
   // Each structural sentence below reads the MERGED ROWS and nothing else. The
   // clause order follows barLabelOf in music-render-text.js — rehearsal, ending,
   // key, clef, repeat — so a reader meeting both surfaces hears the same order.
-  function structureSentences(rows) {
+  //
+  // The optional skip object ({ rehearsal: true, key: true }) leaves those two
+  // families out. spanSummary passes nothing and so keeps its output exactly;
+  // excerptAltText skips both, because it drops rehearsal marks deliberately and
+  // voices key changes in its own wording.
+  function structureSentences(rows, skip) {
     const sentences = [];
+    const omit = skip || {};
 
     const marks = rows.filter(function (row) {
       return typeof row.rehearsal === "string" && row.rehearsal.trim() !== "";
     });
-    if (marks.length > 0) {
+    if (!omit.rehearsal && marks.length > 0) {
       // The engraver's own text, carried VERBATIM — not trimmed to a shape, not
       // mapped — so the Joplin's "B.1" reads as "B.1". A rehearsal mark is an
       // OPEN set, which is why no music-names lookup exists for it.
@@ -268,7 +278,7 @@ const MusicDescribeSpan = (function () {
     }
 
     const keyChanges = rows.filter(function (row) { return row.keyChange; });
-    if (keyChanges.length > 0) {
+    if (!omit.key && keyChanges.length > 0) {
       const phrases = keyChanges.map(function (row) {
         const name = names.keySignatureName(row.keyChange.fifths);
         const at = speakableNumber(row.number);
@@ -369,6 +379,242 @@ const MusicDescribeSpan = (function () {
       return sentences.join(" ");
     } catch (e) {
       logError("spanSummary failed and returned null", e);
+      return null;
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // excerptAltText (Stage 96). The alt text for a screenshot of a bar range,
+  // written from the template two music academics produced when they rewrote the
+  // screenshot maker's alt text (evidence: alt-text-review/candidates.md and
+  // feasibility.md). They kept the bar range and the pitch range, dropped
+  // rehearsal marks and "mostly [value]", and added staves and instruments, key
+  // signature, time signature, tempo and dynamics with their bars.
+  //
+  // It is a SEPARATE function from spanSummary on purpose: music-pdf.js uses
+  // spanSummary for the talking-score per-page alts, and those must not move.
+  // ---------------------------------------------------------------------------
+
+  const NUMBER_WORDS = Object.freeze(["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine"]);
+  const EXCERPT_LIST_CAP = 5;
+  const MAX_KEY_FIFTHS = 7;
+
+  // The same closed set music-render-summary.js keeps privately for naming the
+  // tempo's beat unit. A PRIVATE COPY, like dominantNoteValue: nothing keeps the
+  // two in step, so an edit to either must be checked against the other. The
+  // matching BEAT_UNIT_TYPES in music-render-summary.js names this file, as the
+  // STEP_INDEX copies in music-model-walk.js and music-transpose.js name each other.
+  const BEAT_UNIT_TYPES = Object.freeze({ 1: "whole", 2: "half", 4: "quarter", 8: "eighth", 16: "16th", 32: "32nd" });
+
+  // A count as a word for one to nine, and as digits beyond that.
+  function wordOf(count) {
+    return count >= 1 && count <= 9 ? NUMBER_WORDS[count] : String(count);
+  }
+
+  function capitalise(text) {
+    return text.charAt(0).toUpperCase() + text.slice(1);
+  }
+
+  function hasName(part) {
+    return !!part && typeof part.name === "string" && part.name.trim() !== "";
+  }
+
+  // "no sharps or flats", "one sharp", "two flats"; null for a value that is not
+  // a key signature, so no sentence is made for it. Never a key NAME: the
+  // reviewers asked for the signature, because the model carries no mode.
+  function keySignatureText(fifths) {
+    if (!Number.isInteger(fifths) || Math.abs(fifths) > MAX_KEY_FIFTHS) return null;
+    if (fifths === 0) return "no sharps or flats";
+    const count = Math.abs(fifths);
+    return wordOf(count) + (fifths > 0 ? " sharp" : " flat") + (count === 1 ? "" : "s");
+  }
+
+  // "F sharp 4" -> "F-sharp 4", "B double flat 3" -> "B-double-flat 3". The
+  // hyphenation is applied to the sentence only: MusicModelWalk.pitchLabel keeps
+  // its spaced form, which the note list and the existing summaries depend on.
+  function hyphenatedPitch(label) {
+    const match = /^([A-G]) (.+) (-?\d+)$/.exec(String(label));
+    if (!match) return label;
+    return match[1] + "-" + match[2].replace(/ /g, "-") + " " + match[3];
+  }
+
+  // The whole-piece summary's tempo wording, reproduced exactly. Only the FIRST
+  // tempo is modelled by the parser, so a tempo change later in the piece is not
+  // heard here.
+  function tempoSentence(model) {
+    if (model.tempo === null || model.tempo === undefined) return null;
+    const beatType = model.time ? model.time.beatType : null;
+    const beatUnitName = names.noteValueName(Object.prototype.hasOwnProperty.call(BEAT_UNIT_TYPES, beatType) ? BEAT_UNIT_TYPES[beatType] : undefined);
+    if (!beatUnitName) return "The tempo is " + model.tempo + " beats per minute.";
+    const beatsPerMinute = (model.tempo * beatType) / 4;
+    if (Number.isInteger(beatsPerMinute)) {
+      return "The tempo is " + beatsPerMinute + " " + beatUnitName + " beats per minute.";
+    }
+    return "The tempo is about " + Math.round(beatsPerMinute) + " " + beatUnitName + " beats per minute.";
+  }
+
+  // excerptAltText(model, fromIndex, toIndex): pure; NEVER throws. Returns null
+  // exactly where spanModelOf does. Sentences, in order, each omitted when its
+  // data is absent: bar range, staves and parts, key signature in force, later
+  // key changes, time signature, tempo, dynamics, hairpins, pitch range, clef
+  // changes / endings / repeats, lyrics.
+  function excerptAltText(model, fromIndex, toIndex) {
+    try {
+      const spanModel = spanModelOf(model, fromIndex, toIndex);
+      if (!spanModel) return null;
+
+      const spanParts = spanModel.parts;
+      const barCount = spanParts[0] && Array.isArray(spanParts[0].measures) ? spanParts[0].measures.length : 0;
+      if (barCount === 0) return null;
+
+      const rows = [];
+      for (let i = 0; i < barCount; i++) rows.push(structureAt(spanModel, i));
+
+      const sentences = [namingSentence(rows)];
+
+      // b. Staves and parts. Never guess an instrument: names are spoken only
+      // when EVERY part has one, and verbatim.
+      let staffCount = 0;
+      for (const part of spanParts) {
+        staffCount += part && part.clefs && typeof part.clefs === "object" ? Object.keys(part.clefs).length : 0;
+      }
+      if (staffCount > 0) {
+        let staffSentence = capitalise(wordOf(staffCount)) + (staffCount === 1 ? " staff" : " staves");
+        if (spanParts.every(hasName)) staffSentence += ", for " + joinList(spanParts.map(function (part) { return part.name; }));
+        sentences.push(staffSentence + ".");
+      }
+
+      // c. The key signature IN FORCE at the first bar: the piece's key, then the
+      // last key change over bars 0..fromIndex inclusive, merged across parts.
+      let fifths = model.key && Number.isInteger(model.key.fifths) ? model.key.fifths : null;
+      for (let i = 0; i <= fromIndex; i++) {
+        const change = structureAt(model, i).keyChange;
+        if (change && Number.isInteger(change.fifths)) fifths = change.fifths;
+      }
+      const inForce = keySignatureText(fifths);
+      if (inForce) sentences.push("The key signature has " + inForce + ".");
+
+      // d. Changes AFTER the first bar of the span. The first bar's own change is
+      // already part of the key in force.
+      for (let i = 1; i < rows.length; i++) {
+        const change = rows[i].keyChange;
+        const text = change ? keySignatureText(change.fifths) : null;
+        if (!text) continue;
+        const at = speakableNumber(rows[i].number);
+        sentences.push("The key signature changes to " + text + (at ? " at bar " + at : "") + ".");
+      }
+
+      // e. The time signature as printed. Later meter changes are not modelled by
+      // the parser, so only the opening meter can be voiced here.
+      if (model.time && model.time.beats !== null && model.time.beats !== undefined &&
+          model.time.beatType !== null && model.time.beatType !== undefined) {
+        sentences.push("The time signature is " + model.time.beats + "/" + model.time.beatType + ".");
+      }
+
+      // f. Tempo, in the whole-piece summary's wording. Only the first tempo is
+      // modelled by the parser.
+      const tempo = tempoSentence(model);
+      if (tempo) sentences.push(tempo);
+
+      // g. Dynamics with their bars: bar order, then part order, one entry per
+      // distinct (bar, marking) so a marking printed in two parts is said once.
+      // A RUN of the same marking is merged into one item ("piano in bars 1, 3, 4
+      // and 6"); a different marking between two of the same keeps them apart, so
+      // the order a listener hears is the order on the page.
+      const seen = {};
+      const dynamicItems = [];
+      for (let i = 0; i < barCount; i++) {
+        for (const part of spanParts) {
+          const measure = part && Array.isArray(part.measures) ? part.measures[i] : null;
+          const notes = measure && Array.isArray(measure.notes) ? measure.notes : [];
+          for (const note of notes) {
+            if (!note || note.dynamic === null || note.dynamic === undefined) continue;
+            const key = i + "|" + note.dynamic;
+            if (seen[key]) continue;
+            seen[key] = true;
+            const name = names.dynamicName(note.dynamic);
+            if (!name) continue;
+            const at = speakableNumber(rows[i].number);
+            const last = dynamicItems.length > 0 ? dynamicItems[dynamicItems.length - 1] : null;
+            if (last && last.name === name) {
+              if (at) last.bars.push(at);
+              continue;
+            }
+            dynamicItems.push({ name: name, bars: at ? [at] : [] });
+          }
+        }
+      }
+      if (dynamicItems.length > 0) {
+        const spoken = dynamicItems.map(function (item) {
+          if (item.bars.length === 0) return item.name;
+          return item.name + (item.bars.length === 1 ? " in bar " : " in bars ") + joinList(item.bars);
+        });
+        const shown = spoken.slice(0, EXCERPT_LIST_CAP);
+        const extra = spoken.length - shown.length;
+        const body = extra > 0
+          ? shown.join(", ") + ", and " + wordOf(extra) + " more dynamic marking" + (extra === 1 ? "" : "s")
+          : joinList(shown);
+        sentences.push("Dynamic markings: " + body + ".");
+      }
+
+      // h. Hairpins, from the STARTS only: a stop can land in an earlier bar than
+      // the span, and a start is the change a listener hears. The parser emits
+      // each start as the PLAIN STRING "crescendo" or "diminuendo", not an object
+      // (music-parse.js, note.shaping = { starts: pendingWedges, stops: [] }).
+      const hairpinBars = { crescendo: [], diminuendo: [] };
+      for (let i = 0; i < barCount; i++) {
+        const at = speakableNumber(rows[i].number);
+        if (!at) continue;
+        for (const part of spanParts) {
+          const measure = part && Array.isArray(part.measures) ? part.measures[i] : null;
+          const notes = measure && Array.isArray(measure.notes) ? measure.notes : [];
+          for (const note of notes) {
+            const starts = note && note.shaping && Array.isArray(note.shaping.starts) ? note.shaping.starts : [];
+            for (const start of starts) {
+              const bars = typeof start === "string" && Object.prototype.hasOwnProperty.call(hairpinBars, start) ? hairpinBars[start] : null;
+              if (bars && bars.indexOf(at) === -1) bars.push(at);
+            }
+          }
+        }
+      }
+      for (const type of ["crescendo", "diminuendo"]) {
+        const bars = hairpinBars[type];
+        if (bars.length === 0) continue;
+        if (bars.length === 1) {
+          sentences.push("A " + type + " starts in bar " + bars[0] + ".");
+          continue;
+        }
+        const shown = bars.slice(0, EXCERPT_LIST_CAP);
+        const extra = bars.length - shown.length;
+        const list = extra > 0 ? shown.join(", ") + ", and " + wordOf(extra) + " more" : joinList(shown);
+        sentences.push(capitalise(type) + "s start in bars " + list + ".");
+      }
+
+      // i. Pitch range, with the accidental hyphenated at sentence level only.
+      const range = walk.pitchRange(spanModel);
+      if (range && range.lowest && range.highest) {
+        if (range.lowest === range.highest) sentences.push("All notes are at " + hyphenatedPitch(range.lowest) + ".");
+        else sentences.push("The pitch range is " + hyphenatedPitch(range.lowest) + " to " + hyphenatedPitch(range.highest) + ".");
+      }
+
+      // j. Clef changes, endings and repeats in the existing wording. Rehearsal
+      // marks are omitted deliberately and key changes were voiced above.
+      for (const sentence of structureSentences(rows, { rehearsal: true, key: true })) sentences.push(sentence);
+
+      // k. Lyrics: name the parts only when every part that carries lyrics has a name.
+      const lyricParts = spanParts.filter(function (part) { return walk.hasLyrics({ parts: [part] }); });
+      if (lyricParts.length > 0) {
+        if (lyricParts.every(hasName)) {
+          sentences.push("Lyrics are printed under the " + joinList(lyricParts.map(function (part) { return part.name; })) +
+            (lyricParts.length === 1 ? " part." : " parts."));
+        } else {
+          sentences.push("Lyrics are printed under the notes.");
+        }
+      }
+
+      return sentences.join(" ");
+    } catch (e) {
+      logError("excerptAltText failed and returned null", e);
       return null;
     }
   }
@@ -498,7 +744,7 @@ const MusicDescribeSpan = (function () {
     const clauseNamingSurvivesEmptyContent = restsText === "Bars 1 to 2.";
 
     const DYNAMICS = modelOf([
-      bar("1", [note("C", 4, { dynamic: "p", shaping: { starts: [{ type: "crescendo" }], stops: [] } })]),
+      bar("1", [note("C", 4, { dynamic: "p", shaping: { starts: ["crescendo"], stops: [] } })]),
       bar("2", [note("D", 4, { dynamic: "f" })]),
     ]);
     const clauseDynamicsPresent =
@@ -663,8 +909,246 @@ const MusicDescribeSpan = (function () {
       spanSummary(TEN, 5, 9).indexOf("The pitch ranges from A4 to E5.") !== -1 &&
       spanSummary(STRUCTURE, 0, 1).indexOf("The clef changes to bass at bar 2.") !== -1;
 
+    // EXCERPT ROWS (Stage 96) -----------------------------------------------
+    // Every assertion of an ABSENCE is paired with a control in which the same
+    // text is present, so a row cannot pass because the instrument is blind.
+    function xpart(id, name, staffCount, measures) {
+      const clefs = {};
+      for (let s = 1; s <= staffCount; s++) clefs[String(s)] = { sign: "G", line: 2 };
+      return { id: id, name: name, clefs: clefs, measures: measures };
+    }
+    function xmodel(parts, extra) {
+      return Object.assign(
+        { workTitle: "Excerpt fixture", key: { fifths: 0 }, time: { beats: 3, beatType: 4 }, tempo: null, parts: parts },
+        extra || {}
+      );
+    }
+    function oneBar(number, structure, noteExtra, pitch) {
+      const p = pitch || ["C", 4];
+      return bar(number, [note(p[0], p[1], noteExtra)], structure);
+    }
+    function excerptOf(model, from, to) { return excerptAltText(model, from, to) || ""; }
+    function countOf(text, needle) { return text.split(needle).length - 1; }
+
+    // The running key: a change at index 1, spanned from index 2.
+    const keyBars = function (withChange) {
+      return [
+        oneBar("1"), oneBar("2", withChange ? { keyChange: { fifths: -1 } } : null), oneBar("3"), oneBar("4"),
+      ];
+    };
+    const runKeyText = excerptOf(xmodel([xpart("P1", "Piano", 2, keyBars(true))]), 2, 3);
+    const runKeyControlText = excerptOf(xmodel([xpart("P1", "Piano", 2, keyBars(false))]), 2, 3);
+    const excerptRunningKey =
+      runKeyText.indexOf("The key signature has one flat.") !== -1 &&
+      runKeyText.indexOf("no sharps or flats") === -1 &&
+      runKeyControlText.indexOf("The key signature has no sharps or flats.") !== -1 &&
+      runKeyControlText.indexOf("one flat") === -1;
+
+    // A change INSIDE the span: sentence (d), and never a key name.
+    const insideKeyModel = xmodel([xpart("P1", "Piano", 2, [
+      oneBar("53"), oneBar("54"), oneBar("55", { keyChange: { fifths: -1 } }), oneBar("56"),
+    ])]);
+    const insideKeyText = excerptOf(insideKeyModel, 0, 3);
+    const excerptKeyChangeInside =
+      insideKeyText.indexOf("The key signature has no sharps or flats.") !== -1 &&
+      insideKeyText.indexOf("The key signature changes to one flat at bar 55.") !== -1 &&
+      insideKeyText.indexOf("F major") === -1 &&
+      spanSummary(insideKeyModel, 0, 3).indexOf("The key changes to F major at bar 55.") !== -1;
+
+    // Hyphenation lives in the sentence only; the label keeps its spaces.
+    const hyphenLow = excerptOf(xmodel([xpart("P1", "Piano", 1, [
+      bar("1", [note("D", 2), note("F", 4, { alter: 1 })]),
+    ])]), 0, 0);
+    const hyphenHigh = excerptOf(xmodel([xpart("P1", "Piano", 1, [
+      bar("1", [note("F", 4, { alter: 1 }), note("B", 5, { alter: -1 })]),
+    ])]), 0, 0);
+    const hyphenDouble = excerptOf(xmodel([xpart("P1", "Piano", 1, [
+      bar("1", [note("B", 3, { alter: -2 })]),
+    ])]), 0, 0);
+    const excerptHyphenation =
+      hyphenLow.indexOf("The pitch range is D2 to F-sharp 4.") !== -1 &&
+      hyphenHigh.indexOf("The pitch range is F-sharp 4 to B-flat 5.") !== -1 &&
+      hyphenDouble.indexOf("All notes are at B-double-flat 3.") !== -1 &&
+      hyphenLow.indexOf("F sharp 4") === -1 &&
+      typeof walk.pitchLabel === "function" && walk.pitchLabel("F", 4, 1) === "F sharp 4" &&
+      spanSummary(xmodel([xpart("P1", "Piano", 1, [bar("1", [note("D", 2), note("F", 4, { alter: 1 })])])]), 0, 0)
+        .indexOf("The pitch ranges from D2 to F sharp 4.") !== -1;
+
+    // Dynamics: deduplicated across parts in one bar, bar order, and the cap.
+    const dynTwoParts = excerptOf(xmodel([
+      xpart("P1", "Right hand", 1, [oneBar("54", null, { dynamic: "ff" })]),
+      xpart("P2", "Left hand", 1, [oneBar("54", null, { dynamic: "ff" })]),
+    ]), 0, 0);
+    const dynOrdered = excerptOf(xmodel([xpart("P1", "Piano", 1, [
+      oneBar("5", null, { dynamic: "mp" }), oneBar("6"), oneBar("7", null, { dynamic: "f" }), oneBar("8", null, { dynamic: "mp" }),
+    ])]), 0, 3);
+    const sevenCodes = ["p", "mp", "mf", "f", "ff", "pp", "p"];
+    const dynSeven = excerptOf(xmodel([xpart("P1", "Piano", 1, sevenCodes.map(function (code, i) {
+      return oneBar(String(i + 1), null, { dynamic: code });
+    }))]), 0, 6);
+    const dynFive = excerptOf(xmodel([xpart("P1", "Piano", 1, sevenCodes.slice(0, 5).map(function (code, i) {
+      return oneBar(String(i + 1), null, { dynamic: code });
+    }))]), 0, 4);
+    const excerptDynamicsDeduplicated =
+      countOf(dynTwoParts, "in bar 54") === 1 && dynTwoParts.indexOf("Dynamic markings: fortissimo in bar 54.") !== -1 &&
+      dynOrdered.indexOf("Dynamic markings: mezzo-piano in bar 5, forte in bar 7 and mezzo-piano in bar 8.") !== -1;
+    // Merging: a RUN of one marking is one item (Palestrina 1-6: p in bars 1, 3, 4, 6);
+    // the Joplin pattern (mp, f, mp) is NOT merged, and the cap counts merged items.
+    const dynRun = excerptOf(xmodel([xpart("P1", "Piano", 1, [
+      oneBar("1", null, { dynamic: "p" }), oneBar("2"), oneBar("3", null, { dynamic: "p" }),
+      oneBar("4", null, { dynamic: "p" }), oneBar("5"), oneBar("6", null, { dynamic: "p" }),
+    ])]), 0, 5);
+    const dynSingle = excerptOf(xmodel([xpart("P1", "Piano", 1, [oneBar("1", null, { dynamic: "pp" }), oneBar("2"), oneBar("3"), oneBar("4")])]), 0, 3);
+    const dynLongRun = excerptOf(xmodel([xpart("P1", "Piano", 1, sevenCodes.map(function (code, i) {
+      return oneBar(String(i + 1), null, { dynamic: "p" });
+    }))]), 0, 6);
+    const excerptDynamicsMerged =
+      dynRun.indexOf("Dynamic markings: piano in bars 1, 3, 4 and 6.") !== -1 &&
+      dynSingle.indexOf("Dynamic markings: pianissimo in bar 1.") !== -1 &&
+      countOf(dynOrdered, "mezzo-piano") === 2 &&
+      dynLongRun.indexOf("Dynamic markings: piano in bars 1, 2, 3, 4, 5, 6 and 7.") !== -1 &&
+      dynLongRun.indexOf("more dynamic") === -1;
+    const excerptDynamicsCap =
+      dynSeven.indexOf("Dynamic markings: piano in bar 1, mezzo-piano in bar 2, mezzo-forte in bar 3, forte in bar 4, fortissimo in bar 5, and two more dynamic markings.") !== -1 &&
+      dynSeven.indexOf("pianissimo in bar 6") === -1 &&
+      dynFive.indexOf("more dynamic") === -1 && dynFive.indexOf("fortissimo in bar 5.") !== -1;
+
+    // Hairpins: STARTS are voiced, stops are ignored.
+    const hairBars = function (stopOrStart) {
+      return [
+        oneBar("1"),
+        oneBar("2", null, stopOrStart === "start"
+          ? { shaping: { starts: ["crescendo"], stops: [] } }
+          : { shaping: { starts: [], stops: ["crescendo"] } }),
+        oneBar("3"), oneBar("4"), oneBar("5"),
+        oneBar("6", null, { shaping: { starts: ["crescendo"], stops: [] } }),
+      ];
+    };
+    const hairStopText = excerptOf(xmodel([xpart("P1", "Piano", 1, hairBars("stop"))]), 0, 5);
+    const hairStartText = excerptOf(xmodel([xpart("P1", "Piano", 1, hairBars("start"))]), 0, 5);
+    const hairPlural = excerptOf(xmodel([
+      xpart("P1", "Right hand", 1, [
+        oneBar("13", null, { shaping: { starts: ["crescendo"], stops: [] } }),
+        oneBar("15", null, { shaping: { starts: ["crescendo"], stops: [] } }),
+        oneBar("17", null, { shaping: { starts: ["crescendo", "diminuendo"], stops: [] } }),
+      ]),
+      xpart("P2", "Left hand", 1, [
+        oneBar("13", null, { shaping: { starts: ["crescendo"], stops: [] } }), oneBar("15"), oneBar("17"),
+      ]),
+    ]), 0, 2);
+    const excerptHairpinStartsOnly =
+      hairStopText.indexOf("A crescendo starts in bar 6.") !== -1 &&
+      hairStopText.indexOf("bar 2") === -1 &&
+      hairStartText.indexOf("Crescendos start in bars 2 and 6.") !== -1 &&
+      hairPlural.indexOf("Crescendos start in bars 13, 15 and 17.") !== -1 &&
+      hairPlural.indexOf("A diminuendo starts in bar 17.") !== -1;
+
+    // The REAL shape. Stage 96's first build tested starts written as objects
+    // ({ type: "crescendo" }), a shape no real file produces, so the row passed
+    // while excerptAltText said nothing on every score. This fixture copies what
+    // MusicParse printed for Joplin bars 6 and 8 (note.shaping, 8 December 2026):
+    // a start is the plain string, on one note, and the stop is a later note.
+    // The control is the same model with its starts emptied: if starts were
+    // ignored the two texts would be equal, and the first row would fail.
+    const realShape = function (withStarts) {
+      return xmodel([xpart("P1", "Piano", 1, [
+        oneBar("5"),
+        bar("6", [
+          note("C", 4), note("D", 4, { shaping: { starts: withStarts ? ["crescendo"] : [], stops: [] } }),
+          note("E", 4), note("F", 4), note("G", 4), note("A", 4),
+          note("B", 4, { shaping: { starts: [], stops: ["crescendo"] } }),
+        ]),
+        oneBar("7"),
+        bar("8", [
+          note("C", 4), note("D", 4),
+          note("E", 4, { shaping: { starts: withStarts ? ["diminuendo"] : [], stops: [] } }),
+          note("F", 4, { shaping: { starts: [], stops: ["diminuendo"] } }),
+        ]),
+      ])]);
+    };
+    const realText = excerptOf(realShape(true), 0, 3);
+    const controlText = excerptOf(realShape(false), 0, 3);
+    const objectShaped = excerptOf(xmodel([xpart("P1", "Piano", 1, [
+      oneBar("1", null, { shaping: { starts: [{ type: "crescendo" }], stops: [] } }),
+    ])]), 0, 0);
+    const excerptHairpinRealShape =
+      realText.indexOf("A crescendo starts in bar 6. A diminuendo starts in bar 8.") !== -1 &&
+      controlText.indexOf("starts in bar") === -1 &&
+      realText !== controlText &&
+      objectShaped.indexOf("starts in bar") === -1;
+
+    // Staves and parts: never a guessed instrument.
+    const satb = excerptOf(xmodel(["Soprano", "Alto", "Tenor", "Bass"].map(function (name, i) {
+      return xpart("P" + (i + 1), name, 1, [oneBar("1")]);
+    })), 0, 0);
+    const namedPiano = excerptOf(xmodel([xpart("P1", "Piano", 2, [oneBar("1")])]), 0, 0);
+    const unnamedPiano = excerptOf(xmodel([xpart("P1", null, 2, [oneBar("1")])]), 0, 0);
+    const oneUnnamedOfTwo = excerptOf(xmodel([
+      xpart("P1", "Soprano", 1, [oneBar("1")]), xpart("P2", "  ", 1, [oneBar("1")]),
+    ]), 0, 0);
+    const excerptStavesAndParts =
+      satb.indexOf("Four staves, for Soprano, Alto, Tenor and Bass.") !== -1 &&
+      namedPiano.indexOf("Two staves, for Piano.") !== -1 &&
+      unnamedPiano.indexOf("Two staves.") !== -1 && unnamedPiano.indexOf(", for") === -1 &&
+      oneUnnamedOfTwo.indexOf("Two staves.") !== -1 && oneUnnamedOfTwo.indexOf(", for") === -1;
+
+    // Lyrics: parts named only when every lyric-bearing part has a name.
+    const lyricNamed = excerptOf(xmodel([
+      xpart("P1", "Soprano", 1, [oneBar("1", null, { lyric: "la" })]),
+      xpart("P2", "Alto", 1, [oneBar("1", null, { lyric: "la" })]),
+      xpart("P3", "Piano", 1, [oneBar("1")]),
+    ]), 0, 0);
+    const lyricUnnamed = excerptOf(xmodel([
+      xpart("P1", null, 1, [oneBar("1", null, { lyric: "la" })]),
+      xpart("P2", "Piano", 1, [oneBar("1")]),
+    ]), 0, 0);
+    const lyricNone = excerptOf(xmodel([xpart("P1", "Piano", 1, [oneBar("1")])]), 0, 0);
+    const excerptLyrics =
+      lyricNamed.indexOf("Lyrics are printed under the Soprano and Alto parts.") !== -1 &&
+      lyricUnnamed.indexOf("Lyrics are printed under the notes.") !== -1 &&
+      lyricUnnamed.indexOf("parts.") === -1 &&
+      lyricNone.indexOf("Lyrics") === -1;
+
+    // Time and tempo, in the whole-piece summary's wording.
+    const timeCrotchet = excerptOf(xmodel([xpart("P1", "Piano", 1, [oneBar("1")])], { tempo: 76 }), 0, 0);
+    const timeInvalid = excerptOf(xmodel([xpart("P1", "Piano", 1, [oneBar("1")])], { time: { beats: 3, beatType: 6 }, tempo: 76 }), 0, 0);
+    const timeAbsent = excerptOf(xmodel([xpart("P1", "Piano", 1, [oneBar("1")])], { time: null }), 0, 0);
+    const excerptTimeAndTempo =
+      timeCrotchet.indexOf("The time signature is 3/4. The tempo is 76 crotchet beats per minute.") !== -1 &&
+      timeInvalid.indexOf("The time signature is 3/6. The tempo is 76 beats per minute.") !== -1 &&
+      timeAbsent.indexOf("time signature") === -1 && timeAbsent.indexOf("tempo") === -1;
+
+    // Structure: clef, ending and repeat wording kept; rehearsal marks and the
+    // old key wording dropped; "mostly" gone.
+    const STRUCTURE_RICH = modelOf([
+      bar("1", [note("C", 4, { dynamic: "p", shaping: { starts: ["crescendo"], stops: [] }, lyric: "la" })],
+        { rehearsal: "A", keyChange: { fifths: 1 } }),
+      bar("2", [note("D", 4, { dynamic: "f" })], { clefChange: { sign: "F", line: 4 }, repeatTo: "1", endingStart: "1" }),
+      bar("3", [note("E", 4)]), bar("4", [note("F", 4)]),
+    ], { hasRepeat: true, hasKeyChange: true, hasClefChange: true });
+    const richText = excerptOf(STRUCTURE_RICH, 0, 1);
+    const excerptStructure =
+      richText.indexOf("The clef changes to bass at bar 2.") !== -1 &&
+      richText.indexOf("There is a first-time ending at bar 2.") !== -1 &&
+      richText.indexOf("The music repeats from bar 2 back to bar 1.") !== -1 &&
+      richText.indexOf("Rehearsal") === -1 && richText.indexOf("The key changes") === -1 &&
+      richText.indexOf("mostly") === -1 &&
+      spanSummary(STRUCTURE_RICH, 0, 1).indexOf("Rehearsal mark A at bar 1.") !== -1;
+
+    const excerptNullMatchesSpanModelOf =
+      excerptAltText(TEN, 10, 12) === null && spanModelOf(TEN, 10, 12) === null &&
+      excerptAltText(TEN, 6, 2) === null && excerptAltText(null, 0, 1) === null &&
+      excerptAltText(TEN, 0, 1) !== null;
+
+    // spanSummary must not move: these are the exact strings it gave before Stage 96.
+    const spanSummaryUnchanged =
+      spanSummary(TEN, 5, 9) === "Bars 6 to 10. The pitch ranges from A4 to E5. The notes are mostly crotchets." &&
+      spanSummary(STRUCTURE_RICH, 0, 1) === "Bars 1 to 2. The pitch ranges from C4 to D4. The notes are mostly crotchets. The dynamics run from piano to forte, with 1 gradual change in volume. Rehearsal mark A at bar 1. There is a first-time ending at bar 2. The key changes to G major at bar 1. The clef changes to bass at bar 2. The music repeats from bar 2 back to bar 1. It has lyrics." &&
+      spanSummary(STRUCTURE_RICH, 2, 3) === "Bars 3 to 4. The pitch ranges from E4 to F4. The notes are mostly crotchets.";
+
     const results = {
       hasSpanSummary: typeof spanSummary === "function",
+      hasExcerptAltText: typeof excerptAltText === "function",
       hasSpanModelOf: typeof spanModelOf === "function",
       hasSelfTest: typeof selfTest === "function",
 
@@ -734,13 +1218,28 @@ const MusicDescribeSpan = (function () {
       stubPitchRangeNoClause: stubPitchRangeNoClause,
       stubClefNameStillSpeaks: stubClefNameStillSpeaks,
       stubSwapsRestored: stubSwapsRestored,
+
+      excerptRunningKey: excerptRunningKey,
+      excerptKeyChangeInside: excerptKeyChangeInside,
+      excerptHyphenation: excerptHyphenation,
+      excerptDynamicsDeduplicated: excerptDynamicsDeduplicated,
+      excerptDynamicsMerged: excerptDynamicsMerged,
+      excerptDynamicsCap: excerptDynamicsCap,
+      excerptHairpinStartsOnly: excerptHairpinStartsOnly,
+      excerptHairpinRealShape: excerptHairpinRealShape,
+      excerptStavesAndParts: excerptStavesAndParts,
+      excerptLyrics: excerptLyrics,
+      excerptTimeAndTempo: excerptTimeAndTempo,
+      excerptStructure: excerptStructure,
+      excerptNullMatchesSpanModelOf: excerptNullMatchesSpanModelOf,
+      spanSummaryUnchanged: spanSummaryUnchanged,
     };
 
     console.table(results);
     return results;
   }
 
-  return { spanSummary, spanModelOf, selfTest };
+  return { spanSummary, excerptAltText, spanModelOf, selfTest };
 })();
 
 window.MusicDescribeSpan = MusicDescribeSpan;

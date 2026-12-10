@@ -565,8 +565,27 @@
       const containerWidth = scrollContainer?.clientWidth || 600;
       const devicePixelRatio = window.devicePixelRatio || 1;
 
+      // EX-38: with the fast Resume view on, every page box is made at its final size at once and
+      // the pages are drawn nearest to the view first. Off: the one-after-another loop below.
+      const nearViewFirst =
+        window.MATHPIX_CONFIG?.MMD_PREVIEW?.isFastResumeViewOn?.() === true;
+      if (nearViewFirst) {
+        const finished = await this.renderPDFPagesNearViewFirst(
+          pdfDocument,
+          pagesContainer,
+          scrollContainer,
+          containerWidth,
+        );
+        // A newer render took over the container: leave its state alone
+        if (!finished) return;
+      }
+
       // Render each page
-      for (let pageNum = 1; pageNum <= pdfDocument.numPages; pageNum++) {
+      for (
+        let pageNum = 1;
+        !nearViewFirst && pageNum <= pdfDocument.numPages;
+        pageNum++
+      ) {
         const page = await pdfDocument.getPage(pageNum);
 
         // Calculate scale to fit container width (with some padding)
@@ -628,6 +647,144 @@
       </div>
     `;
     }
+  };
+
+  // EX-38: how long a far-away page may wait for the browser to be idle before it is drawn
+  const PDF_IDLE_TIMEOUT_MS = 250;
+  // Placeholder text for a page box that is not drawn yet (plain text, nothing moves, nothing is spoken)
+  const PDF_PLACEHOLDER_CLASS = "mmd-pdf-page-placeholder";
+
+  const waitForIdle = () =>
+    new Promise((resolve) => {
+      if (typeof window.requestIdleCallback === "function") {
+        window.requestIdleCallback(() => resolve(), {
+          timeout: PDF_IDLE_TIMEOUT_MS,
+        });
+      } else {
+        setTimeout(resolve, 0);
+      }
+    });
+
+  /**
+   * EX-38: the entry whose page box is nearest to the visible part of the scroll container.
+   * In view is distance 0; ties go to the lower page. With no layout (a hidden pane) it is page order.
+   * "near" means within one pane height of the view.
+   * @param {Array<{wrapper: HTMLElement}>} pending - undrawn entries in page order
+   * @param {HTMLElement|null} scrollContainer
+   * @returns {{index: number, near: boolean}}
+   * @private
+   */
+  const pickNearestPage = (pending, scrollContainer) => {
+    const viewHeight = scrollContainer ? scrollContainer.clientHeight : 0;
+    if (!viewHeight) return { index: 0, near: true };
+
+    const containerTop = scrollContainer.getBoundingClientRect().top;
+    const viewTop = scrollContainer.scrollTop;
+    const viewBottom = viewTop + viewHeight;
+    let bestIndex = 0;
+    let bestDistance = Infinity;
+
+    pending.forEach((entry, index) => {
+      const rect = entry.wrapper.getBoundingClientRect();
+      const top = rect.top - containerTop + viewTop;
+      const bottom = top + rect.height;
+      let distance = 0;
+      if (bottom < viewTop) distance = viewTop - bottom;
+      else if (top > viewBottom) distance = top - viewBottom;
+      if (distance < bestDistance) {
+        bestDistance = distance;
+        bestIndex = index;
+      }
+    });
+
+    return { index: bestIndex, near: bestDistance <= viewHeight };
+  };
+
+  /**
+   * EX-38: build every page box at its final size at once, then draw the pages nearest to the view
+   * first. The pane's scroll length is final from the first moment (the Compare scroll sync works by
+   * the share of each pane's length), this.pdfDocument is set before any page is drawn, and each box
+   * keeps its "Page N of M" label. A page not yet drawn shows plain placeholder text. Nothing is announced.
+   * @param {Object} pdfDocument - loaded PDF.js document
+   * @param {HTMLElement} pagesContainer - emptied container for the page boxes
+   * @param {HTMLElement|null} scrollContainer - the pane that scrolls (for "near the view")
+   * @param {number} containerWidth - width used to fit pages
+   * @returns {Promise<boolean>} true when every page is drawn; false when a newer render took over
+   * @private
+   */
+  proto.renderPDFPagesNearViewFirst = async function (
+    pdfDocument,
+    pagesContainer,
+    scrollContainer,
+    containerWidth,
+  ) {
+    const totalPages = pdfDocument.numPages;
+    const devicePixelRatio = window.devicePixelRatio || 1;
+    const runId = (this._pdfDrawRunId = (this._pdfDrawRunId || 0) + 1);
+    const isSuperseded = () =>
+      runId !== this._pdfDrawRunId || !pagesContainer.isConnected;
+
+    // The page box and the Previous/Next page controls read this
+    this.pdfDocument = pdfDocument;
+
+    // Every box at its final size, put in together so the scroll length never grows
+    const fragment = document.createDocumentFragment();
+    const pending = [];
+    for (let pageNum = 1; pageNum <= totalPages; pageNum++) {
+      const page = await pdfDocument.getPage(pageNum);
+      const unscaledViewport = page.getViewport({ scale: 1 });
+      const scale = (containerWidth - 40) / unscaledViewport.width;
+      const viewport = page.getViewport({ scale: scale * devicePixelRatio });
+
+      const wrapper = document.createElement("div");
+      wrapper.className = "mmd-pdf-page";
+      wrapper.setAttribute("data-page", pageNum);
+      wrapper.setAttribute("aria-label", `Page ${pageNum} of ${totalPages}`);
+      wrapper.style.position = "relative";
+
+      const canvas = document.createElement("canvas");
+      canvas.className = "mmd-pdf-canvas";
+      canvas.style.width = `${viewport.width / devicePixelRatio}px`;
+      canvas.style.height = `${viewport.height / devicePixelRatio}px`;
+
+      const placeholder = document.createElement("div");
+      placeholder.className = PDF_PLACEHOLDER_CLASS;
+      placeholder.setAttribute("aria-hidden", "true");
+      placeholder.textContent = `Page ${pageNum}, drawing…`;
+      placeholder.style.cssText =
+        "position:absolute;inset:0;display:flex;align-items:center;justify-content:center;pointer-events:none;";
+
+      wrapper.appendChild(canvas);
+      wrapper.appendChild(placeholder);
+      fragment.appendChild(wrapper);
+      pending.push({ pageNum, page, viewport, wrapper, canvas, placeholder });
+    }
+    if (isSuperseded()) return false;
+    pagesContainer.appendChild(fragment);
+
+    // Draw the nearest page to the view first, one at a time; a far page waits for an idle moment
+    while (pending.length) {
+      let pick = pickNearestPage(pending, scrollContainer);
+      if (!pick.near) {
+        await waitForIdle();
+        if (isSuperseded()) return false;
+        pick = pickNearestPage(pending, scrollContainer);
+      }
+
+      const [entry] = pending.splice(pick.index, 1);
+      entry.canvas.width = entry.viewport.width;
+      entry.canvas.height = entry.viewport.height;
+      await entry.page.render({
+        canvasContext: entry.canvas.getContext("2d"),
+        viewport: entry.viewport,
+      }).promise;
+      entry.placeholder.remove();
+      entry.page = null;
+      logDebug(`Rendered page ${entry.pageNum}/${totalPages}`);
+      if (isSuperseded()) return false;
+    }
+
+    return true;
   };
 
   /**

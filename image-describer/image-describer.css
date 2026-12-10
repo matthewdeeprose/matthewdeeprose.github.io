@@ -3837,3 +3837,124 @@
     border-width: 2px;
   }
 }
+
+/* OA-3b: context from the document. Plain text lines under the button; start-aligned so they can wrap. */
+.imgdesc-doc-context {
+  margin-block-end: 1rem;
+  text-align: start;
+}
+
+.imgdesc-doc-context[hidden],
+.imgdesc-doc-context [hidden] {
+  display: none;
+}
+
+.imgdesc-doc-context p {
+  margin: 0.5rem 0 0;
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 480px) {
+  .imgdesc-doc-context .imgdesc-button-group button {
+    width: 100%;
+  }
+}
+
+/* OA-4d: save and reload in the document bar. Plain text lines, start-aligned so they can wrap. */
+.imgdesc-doc-reload,
+.imgdesc-doc-save-area {
+  text-align: start;
+}
+
+.imgdesc-doc-reload[hidden],
+.imgdesc-doc-save-area[hidden],
+.imgdesc-doc-reload p[hidden],
+.imgdesc-doc-link-option[hidden],
+.imgdesc-doc-bar-actions button[hidden] {
+  display: none;
+}
+
+.imgdesc-doc-reload p,
+.imgdesc-doc-save-summary,
+.imgdesc-doc-link-option {
+  margin: 0.5rem 0 0;
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+
+/* OA-6g: the save warning. Text, icon and the start edge all use the page's own text colour, so contrast is the page's and the
+   border survives forced colours. Start-aligned so a long sentence wraps. */
+.imgdesc-doc-save-warning {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.5rem;
+  margin: 0.75rem 0 0;
+  padding: 0.5rem 0.75rem;
+  border: 0.15rem solid currentColor;
+  border-inline-start-width: 0.5rem;
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+
+.imgdesc-doc-save-warning[hidden] {
+  display: none;
+}
+
+.imgdesc-doc-save-warning [data-icon] {
+  flex: none;
+}
+
+.imgdesc-doc-save-warning span:last-child {
+  min-width: 0;
+}
+
+.imgdesc-doc-link-option {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.5rem;
+}
+
+.imgdesc-doc-link-option label {
+  min-width: 0;
+}
+
+/* OA-4d, the two look faults found in OA-2 at 320 wide. The "Generated Description" heading overflows the same way with no
+   document open, so it is fixed in document mode only. Result buttons start-align so wrapped text is not centred. */
+.imgdesc-doc-mode .imgdesc-output-section > h2 {
+  overflow-wrap: anywhere;
+}
+
+.imgdesc-doc-result-actions button,
+.imgdesc-doc-bar-actions button,
+.imgdesc-doc-context .imgdesc-button-group button {
+  text-align: start;
+}
+
+@media (max-width: 480px) {
+  .imgdesc-doc-mode .imgdesc-output-section > h2 {
+    font-size: 1.5rem;
+  }
+}
+
+/* OA-5c: the file name in the bar breaks between its parts (the controller puts a break point after . - _ and /), starts at the
+   start edge, and at narrow widths is smaller so a name such as report.docx is not cut mid-word. A name with no break point at all
+   still wraps rather than overflow (overflow-wrap above). */
+.imgdesc-doc-bar #imgdesc-doc-bar-heading {
+  text-align: start;
+}
+
+@media (max-width: 480px) {
+  .imgdesc-doc-bar #imgdesc-doc-bar-heading {
+    font-size: 1.25rem;
+  }
+}
+
+/* OA-5c: in the RESULT view at 320 wide the picture line and the result buttons centred text that wrapped onto a second line.
+   Start-aligned in document mode only; the plain page is as it was. */
+.imgdesc-doc-mode .imgdesc-file-info,
+.imgdesc-doc-mode .imgdesc-output-section button,
+.imgdesc-doc-mode #imgdesc-save-audio-label,
+.imgdesc-doc-mode .imgdesc-debug-copy-btn {
+  text-align: start;
+}

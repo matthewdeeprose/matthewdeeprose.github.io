@@ -87,10 +87,15 @@ const MusicApp = (function () {
     selfTest() {},
   };
 
-  // Span descriptions: spanSummary gives the short prose for the image's alt, and
-  // spanModelOf gives a sub-model the note-list outline builder can walk. Both
-  // no-op to null so a missing module costs the descriptions, never the image.
-  const describeSpan = window.MusicDescribeSpan || { spanSummary() { return null; }, spanModelOf() { return null; } };
+  // Span descriptions: excerptAltText gives the short prose for the image's alt
+  // (spanSummary is its fallback), and spanModelOf gives a sub-model the note-list
+  // outline builder can walk. All no-op to null so a missing module costs the
+  // descriptions, never the image.
+  const describeSpan = window.MusicDescribeSpan || {
+    spanSummary() { return null; },
+    excerptAltText() { return null; },
+    spanModelOf() { return null; },
+  };
 
   const els = {};
   const state = { filename: null, text: null, offset: { octaves: 0, steps: 0, semitones: 0 } };
@@ -110,6 +115,9 @@ const MusicApp = (function () {
     els.captureFrom = document.getElementById("captureFrom");
     els.captureTo = document.getElementById("captureTo");
     els.captureButton = document.getElementById("captureButton");
+    // Stage 97: the source and teaching-point fields (static HTML, same section).
+    els.captureSource = document.getElementById("captureSource");
+    els.capturePurpose = document.getElementById("capturePurpose");
     els.captureStatus = document.getElementById("captureStatus");
     els.captureResults = document.getElementById("captureResults");
     // Stage 88: the crop trims and the re-crop button. Cached with the rest of
@@ -202,7 +210,10 @@ const MusicApp = (function () {
 
   // Render every output from one uploaded source. The visual score is handed the raw MusicXML (OSMD
   // parses it itself); every other output is driven by our own parsed model, parsed once here and shared.
-  function renderOutputs(xmlText, filename) {
+  // options.newFile is true only when the file picker supplied this text. The
+  // source field is refilled then and ONLY then: a transpose also comes through
+  // here, and it must not overwrite a composer the author has typed.
+  function renderOutputs(xmlText, filename, options) {
     // Stop any audio still playing from a previous upload before rendering afresh.
     audio.stop();
     // Clear the play-along cursor and note highlight before rendering the new/transposed score.
@@ -233,6 +244,21 @@ const MusicApp = (function () {
     // renderOutputs, this is what makes the PDF follow a transpose.
     state.currentXml = xmlText;
     state.currentModel = model;
+
+    // Stage 98: a held capture describes the model it was captured from, so ANY
+    // change to the music (a new file or a transposition) removes it.
+    clearHeldCapture();
+
+    // Stage 97: a newly loaded file replaces whatever was in the source field
+    // with its own title, or empties it when the score has none. The teaching
+    // point belongs to one piece, so it clears too. Transposition keeps both.
+    if (options && options.newFile) {
+      if (els.captureSource) {
+        els.captureSource.value = model.workTitle || "";
+        logDebug("Source field set from the loaded score: " + JSON.stringify(els.captureSource.value));
+      }
+      if (els.capturePurpose) els.capturePurpose.value = "";
+    }
 
     if (els.noteListMount) renderText.render(model, els.noteListMount);
     else logWarn("Note list mount #noteListMount not found; skipping the note list");
@@ -267,7 +293,7 @@ const MusicApp = (function () {
     // returns immediately; the visual score appears when OSMD resolves.
     loadFile(file).then(function (loaded) {
       if (!loaded) return; // read failed; loadFile already reported it
-      renderOutputs(loaded.text, loaded.filename);
+      renderOutputs(loaded.text, loaded.filename, { newFile: true });
     });
   }
 
@@ -807,8 +833,129 @@ const MusicApp = (function () {
     return lines.join("\n");
   }
 
+  // Stage 97: the capture alt text is built in layers, source then base then
+  // teaching point. The BASE is what the tool reads from the score (Stage 96) and
+  // is the only part the tool writes; the other two are the author's. PURE: no
+  // DOM, so selfTest drives it directly. Each part is trimmed and an empty one is
+  // dropped. The source and the teaching point get a full stop when they do not
+  // already end in one of . ! ?; the base is never touched, so it stays
+  // byte-identical to Stage 96 when both author fields are empty.
+  const SENTENCE_END = /[.!?]$/;
+
+  function composeAltText(source, base, purpose) {
+    const trimmed = function (part) { return typeof part === "string" ? part.trim() : ""; };
+    const sentence = function (part) { return part && !SENTENCE_END.test(part) ? part + "." : part; };
+    const src = sentence(trimmed(source));
+    const facts = trimmed(base);
+    const point = sentence(trimmed(purpose));
+    if (!src && !point) return facts ? base : "";
+    return [src, facts, point].filter(Boolean).join(" ");
+  }
+
+  // The composed text for the CURRENT field values, read live. One place for the
+  // two fields, so capture, re-crop and the input listeners cannot disagree.
+  function currentAltText(base) {
+    return composeAltText(
+      els.captureSource ? els.captureSource.value : "",
+      base,
+      els.capturePurpose ? els.capturePurpose.value : ""
+    );
+  }
+
+  // Stage 98: what the author has not yet supplied. PURE, so selfTest drives it
+  // with no DOM. Every input is trimmed; the three rules run in this order.
+  const REMINDER_NO_SOURCE = "No source added. Add the composer and title in the Source field.";
+  const REMINDER_SOURCE_IS_TITLE = "The source is the title only. Add the composer in the Source field.";
+  const REMINDER_NO_PURPOSE =
+    "No teaching point added. If this image is there to show something, add one sentence in the Teaching point field. The alt text updates straight away.";
+
+  function reminderLines(source, workTitle, purpose) {
+    const trimmed = function (part) { return typeof part === "string" ? part.trim() : ""; };
+    const src = trimmed(source);
+    const title = trimmed(workTitle);
+    const point = trimmed(purpose);
+    const lines = [];
+    if (!src) lines.push(REMINDER_NO_SOURCE);
+    else if (title && src === title) lines.push(REMINDER_SOURCE_IS_TITLE);
+    if (!point) lines.push(REMINDER_NO_PURPOSE);
+    return lines;
+  }
+
+  // Stage 98: redraw #captureReminders from the CURRENT field values and keep the
+  // alt text field's aria-describedby in step. The single place that does it, used
+  // by the two input listeners, by renderCaptureResults (capture and re-crop) and
+  // by clearHeldCapture. A no-op while no capture has built the region.
+  // aria-describedby is added to, and removed from, any existing value rather
+  // than replacing it. No live region: the author is typing in these fields and
+  // the lines are read on demand, as a description of the alt text.
+  function updateReminders() {
+    const box = document.getElementById("captureReminders");
+    if (!box) return;
+    const area = document.getElementById("captureAltText");
+    const model = state.currentModel;
+    const lines = reminderLines(
+      els.captureSource ? els.captureSource.value : "",
+      model ? model.workTitle : "",
+      els.capturePurpose ? els.capturePurpose.value : ""
+    );
+    box.innerHTML = "";
+    lines.forEach(function (line) {
+      const p = document.createElement("p");
+      p.textContent = line;
+      box.appendChild(p);
+    });
+    box.hidden = lines.length === 0;
+    if (area) {
+      const tokens = (area.getAttribute("aria-describedby") || "").split(/\s+/).filter(function (t) {
+        return t && t !== "captureReminders";
+      });
+      if (lines.length) tokens.push("captureReminders");
+      if (tokens.length) area.setAttribute("aria-describedby", tokens.join(" "));
+      else area.removeAttribute("aria-describedby");
+    }
+    logDebug("Reminders updated: " + lines.length + " line(s)");
+  }
+
+  // Stage 98: remove the held capture. Empties the results, drops lastCapture,
+  // revokes the preview's object URL and puts Re-crop back to its shipped
+  // disabled state. Focus is moved to the Capture button FIRST if it sat on
+  // Re-crop or anywhere in the results, because removing or disabling a focused
+  // control drops focus to the body. Not DOM-free, so the browser check is its
+  // instrument rather than a selfTest row.
+  function clearHeldCapture() {
+    const active = document.activeElement;
+    const heldFocus = !!active && (
+      active === els.recropButton || (els.captureResults && els.captureResults.contains(active))
+    );
+    if (heldFocus && els.captureButton) els.captureButton.focus();
+    if (els.captureResults) els.captureResults.innerHTML = "";
+    lastCapture = null;
+    if (capturePngUrl) {
+      URL.revokeObjectURL(capturePngUrl);
+      capturePngUrl = null;
+    }
+    if (els.recropButton) els.recropButton.disabled = true;
+    updateReminders();
+    logDebug("Held capture cleared; focus moved: " + heldFocus);
+  }
+
+  // Typing in either field updates the held description in place: the preview's
+  // alt and the readonly textarea. It does not rebuild the region and does not
+  // announce, because the author is mid-sentence and the text is theirs.
+  function handleAltFieldInput() {
+    updateReminders();
+    if (!lastCapture || !lastCapture.altText) return;
+    const composed = currentAltText(lastCapture.altText);
+    const img = els.captureResults ? els.captureResults.querySelector("img") : null;
+    const area = document.getElementById("captureAltText");
+    if (img) img.alt = composed;
+    if (area) area.value = composed;
+    logDebug("Alt text recomposed: " + composed.length + " characters");
+  }
+
   // Build the results region. The ONLY dynamic markup in this section: an image,
-  // a download link and two labelled readonly textareas. Ids are needed because
+  // a download link, the reminders div (Stage 98) and two labelled readonly
+  // textareas. Ids are needed because
   // each textarea needs a label, so they are generated once per capture and the
   // region is rebuilt wholesale rather than patched.
   function renderCaptureResults(pngUrl, filename, dims, altText, longText) {
@@ -816,7 +963,9 @@ const MusicApp = (function () {
     if (!region) return false;
     region.innerHTML = "";
 
-    // The preview. Its alt IS the span summary, so a screen reader meets the same
+    // The preview. Its alt IS the composed alt text (Stage 97: source, then the
+    // Stage 96 base, then the teaching point; the span summary is only the base's
+    // fallback), so a screen reader meets the same
     // sentence a sighted reader sees below — the image is not decorative and must
     // never carry an empty alt here.
     const figure = document.createElement("figure");
@@ -845,10 +994,18 @@ const MusicApp = (function () {
     // The two descriptions, each a labelled readonly textarea so the text can be
     // read, selected and copied. readonly rather than disabled, because a
     // disabled control is skipped by keyboard navigation and could not be read.
+    // Stage 98: the reminders sit immediately before the alt-text field, so they
+    // are met just ahead of the text they are about. Built empty and hidden; the
+    // update below fills it from the current field values.
+    const reminders = document.createElement("div");
+    reminders.id = "captureReminders";
+    reminders.hidden = true;
+    region.appendChild(reminders);
     region.appendChild(buildDescriptionField("captureAltText", "Image description (alt text)", altText, 3));
     region.appendChild(
       buildDescriptionField("captureLongText", "Long description of these bars", longText, 12)
     );
+    updateReminders();
     return true;
   }
 
@@ -894,6 +1051,10 @@ const MusicApp = (function () {
   // because the PNG on disk may itself be cropped; it is the measured dimensions
   // of the file plus the trims that produced it, which is exact integer
   // arithmetic rather than an estimate off the SVG's own units.
+  //
+  // Stage 97: altText here is the BASE (the Stage 96 facts), never the composed
+  // text. The composed text is derived from it and the two author fields on every
+  // use, so it can never go stale.
   //
   // altText and longText are held UNCHANGED across a re-crop and are deliberately
   // not recomputed: they describe the BARS, not the pixels, so cutting whitespace
@@ -991,7 +1152,7 @@ const MusicApp = (function () {
       capturePngUrl = URL.createObjectURL(new Blob([bytes], { type: "image/png" }));
       lastCapture.trims = trims;
       renderCaptureResults(
-        capturePngUrl, lastCapture.filename, dims, lastCapture.altText, lastCapture.longText
+        capturePngUrl, lastCapture.filename, dims, currentAltText(lastCapture.altText), lastCapture.longText
       );
 
       const done = "Re-cropped to " + dims.w + " by " + dims.h + " pixels.";
@@ -1097,7 +1258,9 @@ const MusicApp = (function () {
       // Descriptions. Both are best-effort: a missing description costs the text
       // but never the image, so each falls back to a plain range sentence.
       const rangeSentence = "Bars " + from + " to " + to + ".";
-      const altText = describeSpan.spanSummary(state.currentModel, fromIndex, toIndex) || rangeSentence;
+      // The BASE: the facts the tool reads from the score (Stage 96).
+      const altText = describeSpan.excerptAltText(state.currentModel, fromIndex, toIndex) ||
+        describeSpan.spanSummary(state.currentModel, fromIndex, toIndex) || rangeSentence;
       const sub = describeSpan.spanModelOf(state.currentModel, fromIndex, toIndex);
       const longText = outlineToText(sub ? renderText.outlineOf(sub) : null) || rangeSentence;
 
@@ -1108,7 +1271,8 @@ const MusicApp = (function () {
       if (capturePngUrl) URL.revokeObjectURL(capturePngUrl);
       capturePngUrl = URL.createObjectURL(new Blob([bytes], { type: "image/png" }));
       const filename = captureFilename(state.filename, from, to);
-      renderCaptureResults(capturePngUrl, filename, dims, altText, longText);
+      // The author's fields are read here, at click time, and layered round the base.
+      renderCaptureResults(capturePngUrl, filename, dims, currentAltText(altText), longText);
 
       // Hold the SVG and its descriptions so a re-crop needs neither the slicer
       // nor the engraver. fullDims adds back the trims just applied, so it is the
@@ -1179,6 +1343,12 @@ const MusicApp = (function () {
     // enables it once there is a held image to re-crop.
     if (els.recropButton) els.recropButton.addEventListener("click", handleRecrop);
     else logWarn("Re-crop button #recropButton not found; the crop is capture-time only");
+    // Stage 97: the source and teaching-point fields. One input listener on each
+    // recomposes the held description in place; nothing is rebuilt or announced.
+    if (els.captureSource) els.captureSource.addEventListener("input", handleAltFieldInput);
+    else logWarn("Source field #captureSource not found; the source is not added to the alt text");
+    if (els.capturePurpose) els.capturePurpose.addEventListener("input", handleAltFieldInput);
+    else logWarn("Teaching point field #capturePurpose not found; it is not added to the alt text");
     // Stage 91: the large-print settings. ONE change listener on the fieldset
     // (change bubbles, and the three groups need no separate handling) persists
     // the choice; the reset button puts the defaults back and forgets the record.
@@ -1936,6 +2106,54 @@ const MusicApp = (function () {
     results.withWorkTitleMalformedUnchanged =
       withWorkTitle("not xml at all", "Nope") === "not xml at all";
 
+    // --- Stage 97: composeAltText (pure, no DOM) ---------------------------
+    const altBase = "Bars 1 to 4. Two staves, for Piano. The time signature is 3/4.";
+    results.composeAltAllPartsPresent =
+      composeAltText("Satie, Gymnopédie No. 1", altBase, "The left hand alternates a bass note and a chord") ===
+      "Satie, Gymnopédie No. 1. " + altBase + " The left hand alternates a bass note and a chord.";
+    results.composeAltSourceOnly =
+      composeAltText("Joplin, The Entertainer", altBase, "") === "Joplin, The Entertainer. " + altBase;
+    results.composeAltPurposeOnly =
+      composeAltText("", altBase, "Note the syncopation") === altBase + " Note the syncopation.";
+    results.composeAltBothEmptyReturnsBase =
+      composeAltText("", altBase, "") === altBase && composeAltText("  ", altBase, "\n") === altBase;
+    results.composeAltKeepsTerminalPunctuation =
+      composeAltText("Is this Satie?", altBase, "Look here!") === "Is this Satie? " + altBase + " Look here!" &&
+      composeAltText("Satie.", altBase, "Look here.") === "Satie. " + altBase + " Look here.";
+    results.composeAltTrimsWhitespace =
+      composeAltText("  Satie  ", "  " + altBase + "  ", "\n point \n") === "Satie. " + altBase + " point.";
+    results.composeAltAllEmptyReturnsEmpty =
+      composeAltText("", "", "") === "" && composeAltText(null, "", undefined) === "";
+    // The Stage 96 text for Satie bars 1 to 4, held as a literal, comes back
+    // byte for byte when the author fields are empty.
+    const stage96Base =
+      "Bars 1 to 4. Two staves, for Piano. The key signature has two sharps. The time signature is 3/4. " +
+      "The tempo is 76 crotchet beats per minute. Dynamic markings: pianissimo in bar 1. The pitch range is D2 to F-sharp 4.";
+    results.composeAltBaseUnalteredWhenFieldsEmpty = composeAltText("", stage96Base, "") === stage96Base;
+
+    // --- Stage 98: reminderLines (pure, no DOM) ----------------------------
+    const joined = function (lines) { return lines.join("|"); };
+    results.reminderMissingSourceAlone =
+      joined(reminderLines("", "Gymnopédie", "A point")) === REMINDER_NO_SOURCE;
+    results.reminderSourceIsTitleAlone =
+      joined(reminderLines("Gymnopédie", "Gymnopédie", "A point")) === REMINDER_SOURCE_IS_TITLE;
+    results.reminderMissingPurposeAlone =
+      joined(reminderLines("Satie, Gymnopédie", "Gymnopédie", "")) === REMINDER_NO_PURPOSE;
+    results.reminderSourceEqualsTitleAfterTrim =
+      joined(reminderLines("  Gymnopédie \n", " Gymnopédie ", "x")) === REMINDER_SOURCE_IS_TITLE;
+    results.reminderDifferentSourceGivesNoComposerLine =
+      reminderLines("Satie, Gymnopédie", "Gymnopédie", "x").length === 0;
+    results.reminderNoWorkTitleGivesNoComposerLine =
+      reminderLines("Gymnopédie", "", "x").length === 0 &&
+      reminderLines("Gymnopédie", null, "x").length === 0 &&
+      reminderLines("Gymnopédie", undefined, "x").length === 0;
+    results.reminderAllSatisfiedIsEmpty =
+      Array.isArray(reminderLines("Satie, Gymnopédie", "Gymnopédie", "x")) &&
+      reminderLines("Satie, Gymnopédie", "Gymnopédie", "x").length === 0;
+    results.reminderOrderingComposerThenTeaching =
+      joined(reminderLines("Gymnopédie", "Gymnopédie", " ")) === REMINDER_SOURCE_IS_TITLE + "|" + REMINDER_NO_PURPOSE &&
+      joined(reminderLines("", "Gymnopédie", "")) === REMINDER_NO_SOURCE + "|" + REMINDER_NO_PURPOSE;
+
     console.table(results);
     return results;
   }
@@ -1944,7 +2162,7 @@ const MusicApp = (function () {
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", init);
   else init();
 
-  return { init, getLoaded, selfTest };
+  return { init, getLoaded, selfTest, composeAltText, reminderLines };
 })();
 
 window.MusicApp = MusicApp;

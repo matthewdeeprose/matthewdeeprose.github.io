@@ -10596,6 +10596,178 @@ Science,91</pre
                 </div>
               </section>
 
+              <!--
+                TB-1: the page-check trial's tab and panel, held as TEMPLATES so nothing here is in the document
+                (no query, no accessibility tree, no tab list) while the trial switch is off. Stamped by
+                mathpix-scripts/page-check/mathpix-page-check.js, called from the session restorer's cacheElements(),
+                only when MATHPIX_CONFIG.MMD_PREVIEW.isPageCheckTrialOn() is true: the tab after the AI tab, the panel
+                after the AI panel. Resume-only, with no data-format, so the upload-mode showFormat system and its
+                tab group have no counterpart (the mode-switcher invariant). Registered in session-restorer-init.js
+                and session-restorer-pdf.js. Nothing in either is spoken.
+              -->
+              <template id="page-check-tab-template">
+                <button
+                  id="resume-tab-page-check"
+                  type="button"
+                  class="mathpix-tab-header"
+                  role="tab"
+                  aria-selected="false"
+                  aria-controls="resume-panel-page-check"
+                  tabindex="-1"
+                >
+                  Check this page
+                </button>
+              </template>
+              <template id="page-check-panel-template">
+                <div
+                  id="resume-panel-page-check"
+                  class="mathpix-tab-panel"
+                  role="tabpanel"
+                  aria-labelledby="resume-tab-page-check"
+                  hidden
+                >
+                  <h4 id="resume-page-check-heading">Check this page</h4>
+                  <p id="resume-page-check-intro">
+                    A trial. See the page beside the typed version, and say
+                    what each picture MathPix cut out is. Your answers change
+                    nothing in your text. Only Accept, for maths you type out,
+                    adds to your text, and Undo on the Text tab takes it back.
+                  </p>
+                  <!--
+                    TB-2: the handwritten page with every MathPix box outlined. Filled by mathpix-page-check.js
+                    only when this tab is shown. Nothing here is a live region: a page change is read from the
+                    picture's name and the visible "Page N of M", never announced.
+                  -->
+                  <p id="resume-page-check-message" hidden></p>
+                  <div id="resume-page-check-viewer" hidden>
+                    <div class="page-check-nav">
+                      <button type="button" id="resume-page-check-prev">
+                        Previous page
+                      </button>
+                      <span id="resume-page-check-page-label"></span>
+                      <button type="button" id="resume-page-check-next">
+                        Next page
+                      </button>
+                    </div>
+                    <div id="resume-page-check-main" class="page-check-main">
+                      <div id="resume-page-check-stage" role="img">
+                        <canvas id="resume-page-check-canvas"></canvas>
+                        <div id="resume-page-check-boxes"></div>
+                      </div>
+                      <!--
+                        TB-3: what the chosen picture is. Hidden until a picture is chosen; focus moves to its
+                        heading once. Not a live region and not a landmark.
+                      -->
+                      <div id="resume-page-check-detail" class="page-check-detail" hidden>
+                        <h5 id="resume-page-check-detail-heading" tabindex="-1"></h5>
+                        <canvas id="resume-page-check-detail-canvas" role="img"></canvas>
+                        <p>
+                          <span>Alt text in the typed text:</span>
+                          <span id="resume-page-check-detail-alt" class="page-check-value"></span>
+                        </p>
+                        <p id="resume-page-check-detail-source-row">
+                          <span>Line it is on:</span>
+                          <span id="resume-page-check-detail-source" class="page-check-value page-check-source"></span>
+                        </p>
+                        <!--
+                          TB-6: what Accept added after this picture, read from the typed text each time. Plain
+                          text: not a live region, never announced. Hidden when there is none.
+                        -->
+                        <p id="resume-page-check-added" hidden>
+                          <span>Added after this picture:</span>
+                          <span id="resume-page-check-added-list" class="page-check-value page-check-source"></span>
+                        </p>
+                        <!--
+                          TB-4: what the chosen picture is. A native fieldset of radio buttons, no ARIA. Choosing
+                          one keeps it at once; nothing else happens and nothing is spoken but the control itself.
+                          The legend is filled in by mathpix-page-check.js with the picture's number and page.
+                        -->
+                        <fieldset
+                          id="resume-page-check-pick-group"
+                          class="page-check-pick-group"
+                        >
+                          <legend id="resume-page-check-pick-legend"></legend>
+                          <p class="page-check-pick-option">
+                            <input
+                              type="radio"
+                              name="resume-page-check-pick"
+                              id="resume-page-check-pick-drawing"
+                              value="drawing"
+                            />
+                            <label for="resume-page-check-pick-drawing">A drawing</label>
+                          </p>
+                          <p class="page-check-pick-option">
+                            <input
+                              type="radio"
+                              name="resume-page-check-pick"
+                              id="resume-page-check-pick-maths"
+                              value="maths"
+                            />
+                            <label for="resume-page-check-pick-maths">Maths: type it out</label>
+                          </p>
+                          <p class="page-check-pick-option">
+                            <input
+                              type="radio"
+                              name="resume-page-check-pick"
+                              id="resume-page-check-pick-drawing-working"
+                              value="drawing-working"
+                            />
+                            <label for="resume-page-check-pick-drawing-working">A drawing with working inside</label>
+                          </p>
+                          <p class="page-check-pick-option">
+                            <input
+                              type="radio"
+                              name="resume-page-check-pick"
+                              id="resume-page-check-pick-side-working"
+                              value="side-working"
+                            />
+                            <label for="resume-page-check-pick-side-working">Side working: leave it out (recorded only for now)</label>
+                          </p>
+                          <p>
+                            <button type="button" id="resume-page-check-pick-clear">
+                              Clear my answer
+                            </button>
+                          </p>
+                          <p id="resume-page-check-pick-note">
+                            Your answers are kept when you save the session ZIP.
+                          </p>
+                        </fieldset>
+                        <!--
+                          TB-5: shown only when the chosen picture is marked "Maths: type it out". Nothing changes
+                          until Accept. The reason paragraph is plain text, not a live region; the one voice after
+                          Accept is the toast.
+                        -->
+                        <div id="resume-page-check-type-box" class="page-check-type-box" hidden>
+                          <p>
+                            <label for="resume-page-check-type-text">Type the maths for this picture</label>
+                          </p>
+                          <p id="resume-page-check-type-help">
+                            Put maths between $ and $ inside a line, or between
+                            $$ and $$ on its own line, as the typed text does.
+                          </p>
+                          <textarea
+                            id="resume-page-check-type-text"
+                            rows="4"
+                            aria-describedby="resume-page-check-type-help"
+                          ></textarea>
+                          <p id="resume-page-check-type-reason" hidden></p>
+                          <p>
+                            <button type="button" id="resume-page-check-type-accept">Accept</button>
+                            <button type="button" id="resume-page-check-type-cancel">Cancel</button>
+                          </p>
+                        </div>
+                        <button type="button" id="resume-page-check-back">
+                          Back to the list
+                        </button>
+                      </div>
+                    </div>
+                    <h5 id="resume-page-check-pictures-heading">Pictures on this page</h5>
+                    <p id="resume-page-check-no-pictures" hidden></p>
+                    <div id="resume-page-check-pictures-holder"></div>
+                  </div>
+                </div>
+              </template>
+
               <!-- Download Updated ZIP -->
               <div class="resume-download-all-section">
                 <button
@@ -15539,13 +15711,36 @@ Science,91</pre
             <h2 id="imgdesc-doc-bar-heading" tabindex="-1"></h2>
             <p id="imgdesc-doc-bar-summary" class="imgdesc-doc-bar-summary"></p>
             <h3 id="imgdesc-doc-bar-picture" class="imgdesc-doc-bar-picture" tabindex="-1" hidden></h3>
+            <!-- OA-4d: plain lines about the earlier work found in the file. Not live regions. -->
+            <div id="imgdesc-doc-reload" class="imgdesc-doc-reload" hidden>
+              <p id="imgdesc-doc-reload-line"></p>
+              <p id="imgdesc-doc-reload-rebuild" hidden>
+                The long descriptions section is rebuilt each time you save; edits made to it in Word are not kept.
+              </p>
+            </div>
             <div class="imgdesc-button-group imgdesc-doc-bar-actions">
+              <!-- The label reads "Save PowerPoint file" for a deck (set by the controller). -->
+              <button type="button" id="imgdesc-doc-save" aria-describedby="imgdesc-doc-save-summary" hidden>
+                <span aria-hidden="true" data-icon="disk"></span> Save Word file
+              </button>
               <button type="button" id="imgdesc-doc-back" hidden>
                 <span aria-hidden="true" data-icon="undo"></span> Back to picture list
               </button>
               <button type="button" id="imgdesc-doc-close">
                 <span aria-hidden="true" data-icon="close"></span> Close document
               </button>
+            </div>
+            <!-- OA-6g: what a save could not do, as a plain line under the buttons. Not a live region: the controller speaks it once. -->
+            <p id="imgdesc-doc-save-warning" class="imgdesc-doc-save-warning" hidden>
+              <span aria-hidden="true" data-icon="warning"></span>
+              <span id="imgdesc-doc-save-warning-text"></span>
+            </p>
+            <div id="imgdesc-doc-save-area" class="imgdesc-doc-save-area" hidden>
+              <p id="imgdesc-doc-save-summary" class="imgdesc-doc-save-summary"></p>
+              <p class="imgdesc-doc-link-option">
+                <input type="checkbox" id="imgdesc-doc-link" checked />
+                <label for="imgdesc-doc-link">Add a link under each picture to its long description</label>
+              </p>
             </div>
           </div>
 
@@ -15573,6 +15768,11 @@ Science,91</pre
                 <details id="imgdesc-doc-others" class="imgdesc-doc-others" hidden>
                   <summary id="imgdesc-doc-others-summary"></summary>
                   <div id="imgdesc-doc-others-body"></div>
+                </details>
+                <!-- OA-4d: earlier work whose picture is no longer in the file. -->
+                <details id="imgdesc-doc-gone" class="imgdesc-doc-others" hidden>
+                  <summary id="imgdesc-doc-gone-summary"></summary>
+                  <div id="imgdesc-doc-gone-body"></div>
                 </details>
               </div>
               <!-- Section 1: Image Upload -->
@@ -16269,6 +16469,39 @@ Science,91</pre
                 <!-- Section 2: Context -->
                 <section class="imgdesc-section">
                   <h2>Add Context</h2>
+
+                  <!-- OA-3b: hidden until a Word or PowerPoint file is open. No live
+                       region here: the press says one line through the shared
+                       announcer and the outcome is one toast. The lines below are
+                       plain text. -->
+                  <div
+                    id="imgdesc-doc-context"
+                    class="imgdesc-doc-context"
+                    hidden
+                  >
+                    <div class="imgdesc-button-group">
+                      <button type="button" id="imgdesc-doc-context-write">
+                        Write context from the document
+                      </button>
+                      <button type="button" id="imgdesc-doc-context-undo" hidden>
+                        Undo
+                      </button>
+                    </div>
+                    <p
+                      id="imgdesc-doc-context-route"
+                      class="imgdesc-hint-text"
+                    ></p>
+                    <p
+                      id="imgdesc-doc-context-local"
+                      class="imgdesc-hint-text"
+                      hidden
+                    ></p>
+                    <p
+                      id="imgdesc-doc-context-cut"
+                      class="imgdesc-hint-text"
+                      hidden
+                    ></p>
+                  </div>
 
                   <details class="imgdesc-options-group" open>
                     <summary>Educational Context</summary>
@@ -23153,6 +23386,34 @@ Science,91</pre
             hidden
           >
             <h2 id="latex-pdf-needs-heading" tabindex="-1">What your file needs</h2>
+            <!-- Roadmap 6.6b (D-94): shown only when the check reports rule 101, beamer slides.
+                 A plain panel, not a live region: the check's one announcement says it. -->
+            <div id="latex-pdf-slides" class="latex-pdf-slides latex-pdf-notes" hidden>
+              <p id="latex-pdf-slides-text">
+                These are beamer slides. The service builds accessible slides
+                with ltx-talk, and this page can convert the deck for you.
+              </p>
+              <p class="latex-pdf-actions">
+                <button type="button" id="latex-pdf-convert-btn">
+                  Convert to ltx-talk
+                </button>
+              </p>
+              <div id="latex-pdf-convert-progress" class="latex-pdf-progress" hidden>
+                <p id="latex-pdf-convert-progress-text"></p>
+                <p id="latex-pdf-convert-progress-detail" class="latex-pdf-help"></p>
+              </div>
+              <section
+                id="latex-pdf-convert-error"
+                class="latex-pdf-error"
+                aria-labelledby="latex-pdf-convert-error-heading"
+                hidden
+              >
+                <h3 id="latex-pdf-convert-error-heading" tabindex="-1">
+                  The slides were not converted
+                </h3>
+                <div id="latex-pdf-convert-error-body"></div>
+              </section>
+            </div>
             <ul id="latex-pdf-needs-list" class="latex-pdf-needs-list"></ul>
             <p id="latex-pdf-needs-ready" hidden>
               <strong>Your file is ready to build.</strong>
@@ -23173,6 +23434,34 @@ Science,91</pre
                 </button>
               </p>
             </div>
+          </section>
+
+          <!-- Roadmap 6.6b (D-94): what the converter did to a beamer deck. Written by
+               latex-pdf-ui.js after a conversion. Focus goes to the first heading. None
+               of it is a live region. -->
+          <section
+            id="latex-pdf-converted"
+            class="latex-pdf-step"
+            aria-labelledby="latex-pdf-converted-heading"
+            hidden
+          >
+            <h2 id="latex-pdf-converted-heading" tabindex="-1">
+              What the converter changed
+            </h2>
+            <p id="latex-pdf-converted-summary"></p>
+            <details id="latex-pdf-converted-changes" class="latex-pdf-fold">
+              <summary id="latex-pdf-converted-changes-label">The changes</summary>
+              <ul id="latex-pdf-converted-list" class="latex-pdf-convert-list"></ul>
+            </details>
+            <h3 id="latex-pdf-left-heading">Left for you to decide</h3>
+            <p id="latex-pdf-left-summary"></p>
+            <ul id="latex-pdf-left-list" class="latex-pdf-convert-list"></ul>
+            <p class="latex-pdf-actions">
+              <button type="button" id="latex-pdf-download-converted-btn">
+                <span aria-hidden="true" data-icon="download"></span>
+                <span id="latex-pdf-download-converted-label">Download the converted file</span>
+              </button>
+            </p>
           </section>
 
           <section
@@ -23254,6 +23543,28 @@ Science,91</pre
             <div id="latex-pdf-limits" class="latex-pdf-limits" hidden></div>
           </section>
 
+          <!-- Roadmap 5.4b (D-121): the bibliography files a paper names. Written by
+               latex-pdf-bib-ui.js after a check, shown only when the check lists any.
+               Not numbered, so Steps 3 and 4 keep their numbers. None of it is a live
+               region: the page announces a file being added once, and the check's and
+               build's own announcements carry the Biber and BibTeX sentences. -->
+          <section
+            id="latex-pdf-bib"
+            class="latex-pdf-step"
+            aria-labelledby="latex-pdf-bib-heading"
+            hidden
+          >
+            <h2 id="latex-pdf-bib-heading" tabindex="-1">
+              Add your bibliography files
+            </h2>
+            <p id="latex-pdf-bib-intro"></p>
+            <ul id="latex-pdf-bib-list" class="latex-pdf-ref-list"></ul>
+            <div id="latex-pdf-bib-bbl"></div>
+            <div id="latex-pdf-bib-style" hidden></div>
+            <div id="latex-pdf-bib-biber" class="latex-pdf-bib-note latex-pdf-bib-note-warn" hidden></div>
+            <div id="latex-pdf-bib-unresolved" hidden></div>
+          </section>
+
           <section
             id="latex-pdf-findings"
             class="latex-pdf-step"
@@ -23312,6 +23623,9 @@ Science,91</pre
             </p>
             <div id="latex-pdf-outcome" class="latex-pdf-verdict"></div>
             <div id="latex-pdf-failed"></div>
+            <!-- Roadmap 5.4b: what BibTeX did, straight under the outcome, because a failed
+                 BibTeX step is still a built PDF that passed. Plain paragraphs, not live. -->
+            <div id="latex-pdf-bib-result" hidden></div>
             <p class="latex-pdf-actions">
               <button type="button" id="latex-pdf-download-btn">
                 <span aria-hidden="true" data-icon="download"></span>
@@ -23326,6 +23640,24 @@ Science,91</pre
             </p>
             <div id="latex-pdf-alt-copy" hidden>
               <p id="latex-pdf-alt-copy-note" class="latex-pdf-help"></p>
+            </div>
+            <!-- Roadmap 6.6b (D-75): after a slide handout builds, the projector PDF is offered.
+                 Plain text and buttons, not a live region. -->
+            <div id="latex-pdf-projector" hidden>
+              <p id="latex-pdf-projector-note">
+                The PDF you just built is the handout, and it is the accessible
+                one. The projector PDF is for presenting.
+              </p>
+              <p class="latex-pdf-actions">
+                <button type="button" id="latex-pdf-projector-btn">
+                  Build the projector PDF too
+                </button>
+                <button type="button" id="latex-pdf-download-projector-btn" hidden>
+                  <span aria-hidden="true" data-icon="download"></span>
+                  <span id="latex-pdf-download-projector-label">Download the projector PDF</span>
+                </button>
+              </p>
+              <p id="latex-pdf-projector-outcome" class="latex-pdf-help" hidden></p>
             </div>
             <div id="latex-pdf-result-body"></div>
           </section>
@@ -24127,6 +24459,7 @@ Science,91</pre
     <script src="latex-pdf-tool/latex-pdf-drafts.js"></script>
     <script src="latex-pdf-tool/latex-pdf-drafts-ui.js"></script>
     <script src="latex-pdf-tool/latex-pdf-api.js"></script>
+    <script src="latex-pdf-tool/latex-pdf-bib-ui.js"></script>
     <script src="latex-pdf-tool/latex-pdf-ui.js"></script>
     <script src="latex-pdf-tool/latex-pdf-index.js"></script>
     <script
@@ -24406,6 +24739,8 @@ Science,91</pre
     <script src="mathpix-scripts/ai-enhancement/mathpix-quiz-editor.js?v=1.1"></script>
     <!-- QZ-7: the Quiz tab (window.MathPixQuizTab) — the form, the write button, the read-only result. Reads the writer, the store, the registry and ProviderSwitcher at CALL time; placed after them. Sends nothing until the person presses Write. -->
     <script src="mathpix-scripts/ai-enhancement/mathpix-quiz-tab.js?v=1.2"></script>
+    <!-- TB-1: the page-check trial (window.MathPixPageCheck) — stamps an empty "Check this page" tab and panel into the Resume strip ONLY while the trial switch is on; with it off it adds nothing. Called from the session restorer's cacheElements(), so it must be loaded before the restorer initialises; reads the switch at CALL time. -->
+    <script src="mathpix-scripts/page-check/mathpix-page-check.js?v=1.0"></script>
     <!-- Phase 2 Stage 1: Context auto-fill preflight harness (window.runContextAITests) -->
     <script
       type="application/dev-test"
@@ -25189,6 +25524,8 @@ Science,91</pre
     <script src="image-describer/image-describer-description-parts.js"></script>
     <!-- OA-2: document panel (Word and PowerPoint pictures). Loads office-files/ only when a document is chosen. -->
     <script src="image-describer/image-describer-controller-document.js"></script>
+    <!-- OA-5c: save and reload, split from the file above. -->
+    <script src="image-describer/image-describer-controller-document-save.js"></script>
 
     <!-- Image Describer Test Harness (after controller) -->
     <script

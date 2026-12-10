@@ -799,14 +799,16 @@
       }
 
       // ---- TITLE / CAPTION (C-P5: synthesise into an empty title only) ----
-      // Fills an empty caption from PubChem name and formula. Never overwrites an
-      // existing caption — a real caption from the source document, or a prior
-      // synthesis — and freezes any title the floor protects. Writes nothing when
-      // the helper returns null (no name and no formula). Needs no RDKit.
+      // Fills an empty caption from the name table's name and PubChem's formula
+      // (Phase 17-F84: the table's name or no caption, never PubChem's name).
+      // Never overwrites an existing caption — a real caption from the source
+      // document, or a prior synthesis — and freezes any title the floor
+      // protects. Writes nothing when the helper returns null (off the table, or
+      // no PubChem data). The table lookup needs RDKit warm, as the drawing does.
       const titleFrozen = isFrozenSource(img.titleSource);
       const titleEmpty = !(img.title && img.title.trim());
       if (titleEmpty && !titleFrozen) {
-        const caption = utils.generateChemistryCaption(pubchem);
+        const caption = utils.generateChemistryCaption(pubchem, smiles);
         if (caption) {
           registry.updateTitle(img.id, caption, "algo-generated");
           res.titleWritten = true;

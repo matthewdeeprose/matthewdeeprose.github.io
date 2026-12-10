@@ -56,6 +56,9 @@ const MusicRenderSummary = (function () {
   // maps a NUMBER to a type string, which is a different job from naming a type,
   // and music-names holds the naming. It lives here rather than there because one
   // file per stage is a hard rule and this stage's file is this one.
+  // COPIED in music-describe-span.js (excerptAltText's tempo sentence) as its own
+  // BEAT_UNIT_TYPES. Nothing keeps the two in step, so an edit to either must be
+  // checked against the other, as for the STEP_INDEX copies.
   const BEAT_UNIT_TYPES = { 1: "whole", 2: "half", 4: "quarter", 8: "eighth", 16: "16th", 32: "32nd" };
 
   // Find the note-value name with the highest count in a counts object, or null

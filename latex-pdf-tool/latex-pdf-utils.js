@@ -526,20 +526,78 @@ window.LatexPdfUtils = (function () {
         key: "fixes",
         icon: "pencil",
         lead: countPhrase(counts.fixes, "issue", "issues") + " to fix in your file.",
-        rest: "The build carries on without " + (counts.fixes === 1 ? "it" : "them") + ".",
+        // Beamer slides cannot be built (D-78), so "the build carries on" would be untrue for them (6.6b).
+        rest: counts.convert ? "Convert the slides first. The check then runs again by itself." : "The build carries on without " + (counts.fixes === 1 ? "it" : "them") + ".",
       });
     }
     return out;
   }
 
-  /** The one announcement when a check finishes. */
+  /** The one announcement when a check finishes. A beamer deck adds the one thing to do next (6.6b). */
   function checkAnnouncement(counts) {
     const parts = [];
     if (counts.pictures > 0) parts.push(countPhrase(counts.pictures, "picture", "pictures") + " to add");
     if (counts.noAlt > 0) parts.push(counts.noAlt + (counts.noAlt === 1 ? " needs" : " need") + " alt text");
     if (counts.fixes > 0) parts.push(countPhrase(counts.fixes, "issue", "issues") + " to fix in your file");
-    if (parts.length === 0) return "Check finished. Your file is ready to build.";
-    return "Check finished. " + parts.join(", ") + ".";
+    const next = counts.convert ? " These are beamer slides. Convert them to ltx-talk before you build." : "";
+    if (parts.length === 0) return "Check finished. Your file is ready to build." + next;
+    return "Check finished. " + parts.join(", ") + "." + next;
+  }
+
+  // ── Slides (6.6b, D-94): the beamer panel, the converted file, the projector PDF ──
+
+  /** The rule the check reports for a deck that uses the beamer class (check.mjs, CLASS). */
+  const BEAMER_RULE = 101;
+
+  /** True when the check's findings include rule 101, "Slides that use beamer". */
+  function isBeamerDeck(findings) {
+    return (findings || []).some(function (f) {
+      return f.rule === BEAMER_RULE;
+    });
+  }
+
+  /** "talk.tex" gives "talk-ltx-talk.tex"; a name that already ends that way keeps it. */
+  function convertedName(texName) {
+    const last = lastPart(texName || "");
+    const base = last.replace(/\.tex$/i, "") || "slides";
+    return (/-ltx-talk$/i.test(base) ? base : base + "-ltx-talk") + ".tex";
+  }
+
+  /** "talk-ltx-talk.tex" gives "talk-ltx-talk-projector.pdf". */
+  function projectorName(texName) {
+    return downloadName(texName).replace(/\.pdf$/i, "") + "-projector.pdf";
+  }
+
+  /** The words of the one announcement after a conversion. The check that follows adds its own sentence to it. */
+  function convertedAnnouncement(changes, left) {
+    return "Converted to ltx-talk. " + countPhrase(changes, "change", "changes") + " made, " + left + " left for you to decide.";
+  }
+
+  /**
+   * One line of the converter's lists for a person to read, as parts so the page can set the line number in bold.
+   * `leftForAPerson` items carry `outputLine`, the line in the CONVERTED file (the one the person now holds), and
+   * `line`, the line in the beamer file; the page shows `outputLine` only (D-95). A `changes` item has no
+   * `outputLine`, so it shows no line at all rather than a line in the wrong file. `what` can be null, and then
+   * only `why` is shown. `rule` 0 means no rule of the check names it, and then no "(Rule N)" is written.
+   *
+   * @param {{rule?:number, outputLine?:number, what?:string|null, why?:string|null}} item
+   * @returns {{lead:string, rest:string}} lead is "Line 57." or ""; rest is the words and the rule number
+   */
+  function convertItemParts(item) {
+    const it = item || {};
+    const lead = typeof it.outputLine === "number" ? "Line " + it.outputLine + "." : "";
+    const words = [];
+    if (it.what) words.push(/[.!?]$/.test(it.what) ? it.what : it.what + ".");
+    if (it.why) words.push(it.why);
+    const tag = it.rule > 0 ? " (Rule " + it.rule + ")" : "";
+    return { lead: lead, rest: capitaliseFirst(words.join(" ")) + tag };
+  }
+
+  /** A sentence starts with a capital on the page (6.6c). A backslash start is LaTeX and stays as written. */
+  function capitaliseFirst(text) {
+    const s = String(text || "");
+    if (s === "" || s.charAt(0) === "\\") return s;
+    return s.charAt(0).toUpperCase() + s.slice(1);
   }
 
   // ── Parcel 7: stop a build for a missing picture (D-64), keep work across a same-named file (D-66) ──
@@ -622,6 +680,14 @@ window.LatexPdfUtils = (function () {
    */
   function readinessLines(c) {
     const out = [];
+    if (c.convert) {
+      out.push({
+        key: "convert",
+        icon: "warning",
+        lead: "Convert the slides to ltx-talk first.",
+        rest: "The service cannot build beamer slides. Use Convert to ltx-talk under What your file needs.",
+      });
+    }
     if (c.pictures > c.added) {
       out.push({
         key: "pictures",
@@ -901,6 +967,12 @@ window.LatexPdfUtils = (function () {
     ruleCards: ruleCards,
     needsLines: needsLines,
     checkAnnouncement: checkAnnouncement,
+    isBeamerDeck: isBeamerDeck,
+    convertedName: convertedName,
+    projectorName: projectorName,
+    convertedAnnouncement: convertedAnnouncement,
+    convertItemParts: convertItemParts,
+    capitaliseFirst: capitaliseFirst,
     missingPicturesMessage: missingPicturesMessage,
     keptSentence: keptSentence,
     mapByRef: mapByRef,

@@ -1,0 +1,540 @@
+/**
+ * ═══════════════════════════════════════════════════════════════
+ * IMAGE DESCRIBER CONTROLLER — DOCUMENT SAVE AND RELOAD (OA-4d, split at OA-5c)
+ * ═══════════════════════════════════════════════════════════════
+ *
+ * Saving a document panel's work into a new "-described" file, and putting
+ * earlier work back when that file is opened again. Split out of
+ * image-describer-controller-document.js so neither file nears 2,000 lines.
+ *
+ * Mixed into window.ImageDescriberController via Object.assign.
+ * Must load AFTER image-describer-controller-document.js.
+ *
+ * VERSION: 1.0.0
+ * DATE: 8 December 2026
+ * PHASE: OA-5c
+ * ═══════════════════════════════════════════════════════════════
+ */
+
+(function () {
+  "use strict";
+
+  // ============================================================================
+  // LOGGING CONFIGURATION
+  // ============================================================================
+
+  const LOG_LEVELS = {
+    ERROR: 0,
+    WARN: 1,
+    INFO: 2,
+    DEBUG: 3,
+  };
+
+  const DEFAULT_LOG_LEVEL = LOG_LEVELS.WARN;
+  const ENABLE_ALL_LOGGING = false;
+  const DISABLE_ALL_LOGGING = false;
+
+  function shouldLog(level) {
+    if (DISABLE_ALL_LOGGING) return false;
+    if (ENABLE_ALL_LOGGING) return true;
+    return level <= DEFAULT_LOG_LEVEL;
+  }
+
+  function logError(message, ...args) {
+    if (shouldLog(LOG_LEVELS.ERROR))
+      console.error(`[IDC-DocumentSave] ${message}`, ...args);
+  }
+
+  function logWarn(message, ...args) {
+    if (shouldLog(LOG_LEVELS.WARN))
+      console.warn(`[IDC-DocumentSave] ${message}`, ...args);
+  }
+
+  function logInfo(message, ...args) {
+    if (shouldLog(LOG_LEVELS.INFO))
+      console.log(`[IDC-DocumentSave] ${message}`, ...args);
+  }
+
+  function logDebug(message, ...args) {
+    if (shouldLog(LOG_LEVELS.DEBUG))
+      console.log(`[IDC-DocumentSave] ${message}`, ...args);
+  }
+
+  // ============================================================================
+  // CONSTANTS
+  // ============================================================================
+
+  const SAVED_SUFFIX = "-described";
+  const DOCUMENT_EXTENSION = /\.(docx|pptx)$/i;
+  const PPTX_EXTENSION = /\.pptx$/i;
+  const KIND = Object.freeze({ DOCX: "docx", PPTX: "pptx" });
+  const SAVED_EXTENSION = Object.freeze({ docx: ".docx", pptx: ".pptx" });
+  const SAVED_MIME = Object.freeze({
+    docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    pptx: "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+  });
+  const REBUILD_NOTE = Object.freeze({
+    docx: "The long descriptions section is rebuilt each time you save; edits made to it in Word are not kept.",
+    pptx: "The long description slides are rebuilt each time you save; edits made to them in PowerPoint are not kept.",
+  });
+  const SAVE_LABEL =Object.freeze({ docx: "Word", pptx: "PowerPoint" });
+  const LONG_DESCRIPTIONS_PLACE = Object.freeze({ docx: "in a section at the end", pptx: "on slides at the end" });
+  const DOWNLOAD_REVOKE_DELAY_MS = 4000;
+  /**
+   * OA-6g § 6: how long the warning's announcement waits after "Saved …". The announcer blanks its one polite region on every call and
+   * writes in the next frame, so two calls in one tick leave only the last one. 1500 ms is long enough for a screen reader to start
+   * and finish a short "Saved name.pptx." line, and short enough that the warning still reads as part of the same save.
+   */
+  const SAVE_WARNING_ANNOUNCE_DELAY_MS = 1500;
+  /** What the record stores for a picture's state, and what a reload turns it back into. */
+  const RECORD_STATUS = Object.freeze({ NONE: "none", DESCRIBED: "described", EDITED: "edited", DECORATIVE: "decorative", KEPT: "kept" });
+  /** The record's context object uses these short names for the six page fields. */
+  const CONTEXT_RECORD_KEYS = Object.freeze({
+    "imgdesc-subject": "subject",
+    "imgdesc-topic": "topic",
+    "imgdesc-objective": "objective",
+    "imgdesc-module": "module",
+    "imgdesc-audience": "audience",
+    "imgdesc-context": "context",
+  });
+  /** The six Image Describer context fields, in page order (the same list as the main document file). */
+  const CONTEXT_FIELD_IDS = Object.freeze([
+    "imgdesc-subject",
+    "imgdesc-topic",
+    "imgdesc-objective",
+    "imgdesc-module",
+    "imgdesc-audience",
+    "imgdesc-context",
+  ]);
+  /** What the status line of a card can say (the same words as the main document file). */
+  const STATUS = Object.freeze({
+    NONE: "No alt text",
+    HAS: "Has alt text",
+    DESCRIBED: "Described",
+    EDITED: "Edited",
+    DECORATIVE: "Decorative",
+  });
+
+  const WORDS = Object.freeze({
+    SAVE_REFUSED: "This file could not be saved, so nothing was downloaded. Your work is still here.",
+    SAVE_APPENDIX_UNSAFE:
+      "Your alt text was saved, but the long descriptions could not be added. The file has a section that this tool cannot replace safely. Open it in Word, remove the Long descriptions section, and save here again.",
+    // OA-6a, ruling 40: a deck names PowerPoint and its slides, not Word and a section.
+    SAVE_APPENDIX_UNSAFE_DECK:
+      "Your alt text was saved, but the long descriptions could not be added. The file has description slides that this tool cannot replace safely. Open it in PowerPoint, delete the Long descriptions slides and the Description slides after them, and save here again.",
+    RELOAD_FOUND: "Your earlier work was found in this file and restored.",
+    RELOAD_UNREADABLE: "Your earlier work in this file could not be read, so it has opened as a fresh file.",
+  });
+
+  // ============================================================================
+  // SMALL HELPERS
+  // ============================================================================
+
+  const byId = (id) => document.getElementById(id);
+
+  /** Takes the pointer sentence off a picture's description with the module that wrote it. A deck uses its own module when it is loaded. */
+  function stripPointerFor(kind, text) {
+    const OF = window.OfficeFiles;
+    const module = kind === KIND.PPTX && OF && OF.appendixPptx ? OF.appendixPptx : OF && OF.appendixDocx;
+    return module ? module.stripPointer(text || "") : text || "";
+  }
+
+  function notify(kind, message, options) {
+    const fn = window[kind];
+    if (typeof fn === "function") return fn(message, options);
+    logWarn(`${kind} is not available; message not shown:`, message);
+    return undefined;
+  }
+
+  function setBusy(button, busy) {
+    if (!button) return;
+    if (busy) button.setAttribute("aria-busy", "true");
+    else button.removeAttribute("aria-busy");
+  }
+
+  function el(tag, attrs, text) {
+    const node = document.createElement(tag);
+    if (attrs) {
+      for (const [k, v] of Object.entries(attrs)) {
+        if (v === false || v === null || v === undefined) continue;
+        if (k === "class") node.className = v;
+        else node.setAttribute(k, v === true ? "" : String(v));
+      }
+    }
+    if (text !== undefined) node.textContent = text;
+    return node;
+  }
+
+  // ============================================================================
+  // METHODS MIXED INTO THE CONTROLLER
+  // ============================================================================
+
+  const methods = {
+    // ------------------------------------------------------------------------
+    // Reload (OA-4d): earlier work found in the file
+    // ------------------------------------------------------------------------
+
+    /**
+     * Matches the file's record to the listed pictures and puts each matched picture's work back (design section 6).
+     * Rules C and D mean the alt text was changed in Word: the file's text wins and the card says so (ruling 16).
+     * @returns {{ found: boolean, unreadable: boolean, restored: number, fresh: number, gone: object[], changed: number }}
+     */
+    _docRestore(entries, pictures, record, kind) {
+      const none = { found: false, unreadable: false, restored: 0, fresh: 0, gone: [], changed: 0 };
+      if (!record) return none;
+      if (!record.data) return { ...none, unreadable: !!record.reason && record.reason !== "none" };
+
+      const OF = window.OfficeFiles;
+      const result = OF.registry.match(record.data.pictures, pictures);
+      let changed = 0;
+      for (const m of result.matched) {
+        const e = entries.get(m.picture.key);
+        const rec = m.entry;
+        const source = rec.source === "ai" || rec.source === "hand" ? rec.source : null;
+        const str = (v) => (typeof v === "string" ? v : "");
+        e.originalDescr = typeof rec.originalDescr === "string" ? rec.originalDescr : e.originalDescr;
+        // The file is the truth for the decorative mark: a mark changed in Word alone does not move the description.
+        e.decorative = !!m.picture.decorative;
+        e.title = str(rec.title);
+        e.longDescription = str(rec.longDescription);
+        e.textInImage = str(rec.textInImage);
+        e.model = str(rec.model);
+        e.cutOff = !!rec.cutOff;
+
+        const plainFile = stripPointerFor(kind, m.picture.descr || "");
+        if (m.changedInWord && plainFile) {
+          e.source = "hand";
+          e.alt = plainFile;
+          e.changedInWord = true;
+          e.kept = false;
+          e.incomplete = false;
+          changed += 1;
+          continue;
+        }
+        e.source = source;
+        e.alt = str(rec.alt);
+        e.kept = rec.status === RECORD_STATUS.KEPT;
+        e.incomplete = source === "ai" && !e.alt;
+      }
+      // An entry with nothing in it (a picture that was never worked on) is not worth showing as lost.
+      const gone = result.gone.map((x) => x.entry).filter((x) => x && (x.alt || x.longDescription));
+      return { found: true, unreadable: false, restored: result.matched.length, fresh: result.fresh.length, gone, changed };
+    },
+
+    /** The six context fields, put back from the record. A field the record leaves empty is left as it is. */
+    _docRestoreContext(data) {
+      const context = data && data.context && typeof data.context === "object" ? data.context : {};
+      for (const id of CONTEXT_FIELD_IDS) {
+        const value = context[CONTEXT_RECORD_KEYS[id]];
+        const node = byId(id);
+        if (!node || typeof value !== "string" || value === "") continue;
+        if (node.tagName === "SELECT" && !Array.from(node.options).some((o) => o.value === value)) continue;
+        this._docContextSet(node, value);
+      }
+      const link = byId("imgdesc-doc-link");
+      if (link && data && data.options && typeof data.options.linkFromPicture === "boolean") link.checked = data.options.linkFromPicture;
+    },
+
+    /** The plain lines in the bar about what was found. Not a live region; the open line is the one spoken. */
+    _docShowReload() {
+      const d = this._doc;
+      const box = byId("imgdesc-doc-reload");
+      const line = byId("imgdesc-doc-reload-line");
+      const rebuild = byId("imgdesc-doc-reload-rebuild");
+      if (!box || !line || !rebuild) return;
+      const r = d && d.reload;
+      box.hidden = !(r && (r.found || r.unreadable));
+      rebuild.hidden = !(r && r.found);
+      // Plain text, not a live region. The Word wording is what the page carries; a deck says slides and PowerPoint.
+      if (d) rebuild.textContent = REBUILD_NOTE[d.kind];
+      if (!r || !(r.found || r.unreadable)) {
+        line.textContent = "";
+        return;
+      }
+      if (r.unreadable) {
+        line.textContent = WORDS.RELOAD_UNREADABLE;
+        return;
+      }
+      const parts = [WORDS.RELOAD_FOUND];
+      if (r.fresh) parts.push(`${r.fresh} ${r.fresh === 1 ? "picture is" : "pictures are"} new.`);
+      if (r.gone.length) parts.push(`${r.gone.length} ${r.gone.length === 1 ? "picture is" : "pictures are"} no longer in the file.`);
+      line.textContent = parts.join(" ");
+    },
+
+    /** A closed group at the end of the list for earlier work whose picture is gone. Text can be copied; it is not saved again (ruling 17). */
+    _docRenderGone() {
+      const d = this._doc;
+      const details = byId("imgdesc-doc-gone");
+      const summary = byId("imgdesc-doc-gone-summary");
+      const body = byId("imgdesc-doc-gone-body");
+      if (!details || !summary || !body) return;
+      body.textContent = "";
+      const gone = d && d.reload ? d.reload.gone : [];
+      details.hidden = !gone.length;
+      details.open = false;
+      if (!gone.length) return;
+      summary.textContent = `No longer in the file (${gone.length})`;
+      body.appendChild(el("p", null, "These pictures are not in the file now. Copy any text you want to keep; it is not saved again."));
+      const list = el("ul", { class: "imgdesc-doc-others-list" });
+      gone.forEach((rec, i) => {
+        const li = el("li");
+        li.appendChild(el("strong", null, rec.title ? `${rec.title}` : `Earlier picture ${i + 1}`));
+        if (rec.alt) li.appendChild(el("p", null, `Alt text: ${rec.alt}`));
+        if (rec.longDescription) li.appendChild(el("p", null, `Long description: ${rec.longDescription}`));
+        list.appendChild(li);
+      });
+      body.appendChild(list);
+    },
+
+    // ------------------------------------------------------------------------
+    // Save (OA-4d): Word files only
+    // ------------------------------------------------------------------------
+
+    _docPlainAlt(pic, e) {
+      const fromFile = stripPointerFor(this._doc && this._doc.kind, pic.descr || "");
+      return e.source && e.alt ? e.alt : fromFile;
+    },
+
+    /** What a save would write, counted from the cards as they are now. */
+    _docSavePlan() {
+      const d = this._doc;
+      const plan = { alt: [], long: [], decorative: 0, none: 0 };
+      for (const pic of d.pictures) {
+        const e = d.entries.get(pic.key);
+        if (e.decorative) {
+          if (!pic.decorative) plan.decorative += 1;
+          continue;
+        }
+        if (this._docStatusOf(pic, e) === STATUS.NONE) plan.none += 1;
+        if (e.source && e.alt) plan.alt.push(pic.key);
+        if (e.source && e.longDescription.trim() && this._docPlainAlt(pic, e)) plan.long.push(pic.key);
+      }
+      return plan;
+    },
+
+    _docSaveSummaryText() {
+      const plan = this._docSavePlan();
+      const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+      const parts = [];
+      if (plan.alt.length) parts.push(`alt text on ${plural(plan.alt.length, "picture", "pictures")}`);
+      if (plan.long.length) parts.push(`${plural(plan.long.length, "long description", "long descriptions")} ${LONG_DESCRIPTIONS_PLACE[this._doc.kind]}`);
+      if (plan.decorative) parts.push(`${plural(plan.decorative, "picture", "pictures")} marked decorative`);
+      const head = parts.length ? `Saving will write: ${parts.join(", ")}.` : "Saving will write nothing new to the pictures.";
+      const tail = plan.none ? ` ${plural(plan.none, "picture still has", "pictures still have")} no alt text.` : "";
+      return head + tail;
+    },
+
+    /** Shows the Save button and its summary for a Word file or a deck, hides them with no document, and keeps the line current. */
+    _docRefreshSave() {
+      const d = this._doc;
+      const save = byId("imgdesc-doc-save");
+      const area = byId("imgdesc-doc-save-area");
+      const summary = byId("imgdesc-doc-save-summary");
+      const link = byId("imgdesc-doc-link");
+      const open = !!d;
+      if (save) {
+        save.hidden = !open;
+        // The label is the button's last text node, so the markup around it is as it was.
+        if (open) {
+          const text = Array.from(save.childNodes).filter((n) => n.nodeType === Node.TEXT_NODE && n.textContent.trim()).pop();
+          if (text) text.textContent = text.textContent.replace(/Save (Word|PowerPoint) file/, `Save ${SAVE_LABEL[d.kind]} file`);
+        }
+      }
+      if (area) area.hidden = !open;
+      // No link under a deck's pictures (ruling 14), so the tick box is not offered.
+      if (link && link.parentElement) link.parentElement.hidden = open && d.kind === KIND.PPTX;
+      if (summary) summary.textContent = open ? this._docSaveSummaryText() : "";
+    },
+
+    _docSavedName(fileName) {
+      const base = String(fileName || "document").replace(DOCUMENT_EXTENSION, "");
+      const kind = PPTX_EXTENSION.test(String(fileName || "")) ? KIND.PPTX : KIND.DOCX;
+      return (new RegExp(`${SAVED_SUFFIX}$`, "i").test(base) ? base : base + SAVED_SUFFIX) + SAVED_EXTENSION[kind];
+    },
+
+    /** Puts every picture's wanted state in the file's write queue. One setter per picture, so an older queued value never lingers. */
+    _docQueueEdits() {
+      const d = this._doc;
+      const OF = window.OfficeFiles;
+      for (const pic of d.pictures) {
+        const e = d.entries.get(pic.key);
+        if (e.decorative) {
+          OF.setDecorative(d.pkg, pic.key, true);
+          d.queuedKeys.add(pic.key);
+        } else if (e.source && e.alt) {
+          OF.setAlt(d.pkg, pic.key, e.alt);
+          d.queuedKeys.add(pic.key);
+        } else if (d.queuedKeys.has(pic.key) || e.decorative !== !!pic.decorative) {
+          OF.setDecorative(d.pkg, pic.key, false);
+        }
+      }
+    },
+
+    _docRecordStatus(e) {
+      if (e.decorative) return RECORD_STATUS.DECORATIVE;
+      if (e.source === "ai") return RECORD_STATUS.DESCRIBED;
+      if (e.source === "hand") return RECORD_STATUS.EDITED;
+      return e.kept ? RECORD_STATUS.KEPT : RECORD_STATUS.NONE;
+    },
+
+    /** The record's data: the context, and one entry per listed picture. write() adds the rest (key positions, hashes, dates). */
+    _docRecordData() {
+      const d = this._doc;
+      const context = {};
+      for (const id of CONTEXT_FIELD_IDS) {
+        const node = byId(id);
+        context[CONTEXT_RECORD_KEYS[id]] = node ? node.value : "";
+      }
+      const pictures = d.pictures.map((pic) => {
+        const e = d.entries.get(pic.key);
+        return {
+          key: pic.key,
+          status: this._docRecordStatus(e),
+          source: e.source || "",
+          model: e.model,
+          alt: e.alt,
+          title: e.title,
+          longDescription: e.longDescription,
+          textInImage: e.textInImage,
+          decorative: e.decorative,
+          cutOff: e.cutOff,
+          originalDescr: e.originalDescr,
+        };
+      });
+      const earlier = d.record || {};
+      return { ...earlier, context, options: { ...(earlier.options || {}) }, pictures };
+    },
+
+    _docAppendixEntries() {
+      const d = this._doc;
+      return this._docSavePlan().long.map((key) => {
+        const e = d.entries.get(key);
+        return { key, longDescription: e.longDescription, textInImage: e.textInImage, title: e.title || undefined, decorative: false };
+      });
+    },
+
+    /** Hands the bytes to the browser as a download. A seam of its own so a test can catch it. */
+    _docDownload(bytes, name) {
+      const url = URL.createObjectURL(new Blob([bytes], { type: SAVED_MIME[this._doc && this._doc.kind ? this._doc.kind : KIND.DOCX] }));
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = name;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), DOWNLOAD_REVOKE_DELAY_MS);
+    },
+
+    /** "Save Word file". Word only; the same save as saveDocumentFile. */
+    saveWordFile() {
+      return this._doc && this._doc.kind === KIND.DOCX ? this.saveDocumentFile() : Promise.resolve(false);
+    },
+
+    /** "Save PowerPoint file". A deck only; the same save as saveDocumentFile. */
+    savePowerPointFile() {
+      return this._doc && this._doc.kind === KIND.PPTX ? this.saveDocumentFile() : Promise.resolve(false);
+    },
+
+    /**
+     * OA-6g, ruling 43: what a save could not do is a plain line under the Save button, not a toast (a toast covered the focused
+     * button at 320 wide, OA-6d). The line is not a live region, so it is spoken here, once, as one line, through the shared announcer.
+     */
+    _docShowSaveWarning(sentences) {
+      const box = byId("imgdesc-doc-save-warning");
+      const text = byId("imgdesc-doc-save-warning-text");
+      if (!box || !text || !sentences.length) return;
+      const line = sentences.join(" ");
+      text.textContent = line;
+      box.hidden = false;
+      if (window.IconLibrary && typeof window.IconLibrary.populateIcons === "function") window.IconLibrary.populateIcons(box);
+      // The line shows at once; only its spoken announcement waits, so "Saved …" is heard first. The sequence number, the open document
+      // and the line's own text must all be unchanged when the timer fires, or nothing is spoken (a close or a new save moves the number).
+      this._docWarnSeq = (this._docWarnSeq || 0) + 1;
+      const seq = this._docWarnSeq;
+      const d = this._doc;
+      setTimeout(() => {
+        if (this._docWarnSeq !== seq || this._doc !== d) return;
+        const current = byId("imgdesc-doc-save-warning-text");
+        if (!current || current.textContent !== line) return;
+        const announcer = window.accessibilityHelpers;
+        if (announcer && typeof announcer.announce === "function") announcer.announce(line, "polite");
+      }, SAVE_WARNING_ANNOUNCE_DELAY_MS);
+    },
+
+    /** Hides the warning line and empties it. Called when the next save starts and when the document closes. */
+    _docClearSaveWarning() {
+      this._docWarnSeq = (this._docWarnSeq || 0) + 1; // cancels a warning announcement still waiting
+      const box = byId("imgdesc-doc-save-warning");
+      const text = byId("imgdesc-doc-save-warning-text");
+      if (box) box.hidden = true;
+      if (text) text.textContent = "";
+    },
+
+    /** "Save Word file" or "Save PowerPoint file". The original is never changed: a new file named -described downloads. */
+    async saveDocumentFile() {
+      const d = this._doc;
+      if (!d || d.saving) return false;
+      const button = byId("imgdesc-doc-save");
+      d.saving = true;
+      setBusy(button, true);
+      this._docClearSaveWarning();
+      try {
+        const OF = window.OfficeFiles;
+        this._docQueueEdits();
+        const link = byId("imgdesc-doc-link");
+        // A deck gets no link under its pictures (ruling 14), so it passes no linkFromPicture.
+        const appendix = { entries: this._docAppendixEntries() };
+        if (d.kind === KIND.DOCX) appendix.linkFromPicture = link ? link.checked : true;
+        const options = {
+          date: new Date(),
+          appendix,
+          registry: { data: this._docRecordData() },
+        };
+        this._docLastWriteOptions = options;
+        let result;
+        try {
+          result = await OF.write(d.pkg, options);
+        } catch (e) {
+          logWarn("The file could not be written:", e && e.code, e && e.message);
+          notify("notifyError", WORDS.SAVE_REFUSED);
+          return false;
+        }
+        if (this._doc !== d) return false;
+
+        const name = this._docSavedName(d.fileName);
+        this._docDownload(result.bytes, name);
+        d.unsaved = false;
+        notify("notifySuccess", `Saved ${name}.`);
+
+        // OA-6g: every warning goes into one plain line under the Save button, spoken once as one line (no toast).
+        const warnings = [];
+        if (result.skipped && result.skipped.length) {
+          const named = result.skipped.map((s) => {
+            const pic = d.byKey.get(s.key);
+            return pic ? `picture ${pic.number}` : "a picture";
+          });
+          warnings.push(`These pictures could not be written and were left as they were in the file: ${named.join(", ")}. Everything else was saved.`);
+        }
+        if (result.appendix && result.appendix.ok === false) {
+          warnings.push(d.kind === KIND.PPTX ? WORDS.SAVE_APPENDIX_UNSAFE_DECK : WORDS.SAVE_APPENDIX_UNSAFE);
+        }
+        this._docShowSaveWarning(warnings);
+        return true;
+      } finally {
+        d.saving = false;
+        setBusy(button, false);
+      }
+    },
+  };
+
+  // ============================================================================
+  // MIX INTO CONTROLLER
+  // ============================================================================
+
+  if (window.ImageDescriberController) {
+    Object.assign(window.ImageDescriberController, methods);
+    logInfo("Document save and reload methods loaded");
+  } else {
+    logError("ImageDescriberController not found — document save methods not loaded");
+  }
+})();

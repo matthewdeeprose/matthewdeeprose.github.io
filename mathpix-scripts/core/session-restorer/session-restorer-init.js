@@ -343,6 +343,37 @@
   };
 
   /**
+   * TB-1: stamp the page-check trial's tab and panel (only while the trial switch is on), cache them and
+   * wire their click and keydown, once. Idempotent and cheap with the switch off. It is called from
+   * switchTab, NOT from cacheElements: the restorer initialises about 0.8 s into a page load but
+   * MATHPIX_CONFIG (the switch) arrives about 4 s in, when MathPix mode is first chosen (MEASURED, TB-1),
+   * so at init time the switch cannot be read. switchTab is where Resume mode shown and a finished
+   * restore both end, so the tab exists before anyone can see the strip.
+   * @returns {boolean} true when the tab and panel are in the page and wired
+   */
+  proto.registerPageCheckTab = function () {
+    window.MathPixPageCheck?.stamp?.();
+    const tab = document.getElementById("resume-tab-page-check");
+    const panel = document.getElementById("resume-panel-page-check");
+    if (!this.elements) return false;
+    if (!tab || !panel) {
+      // Not in the page (switch off, or taken out again): never leave a removed element cached.
+      this.elements.tabPageCheck = null;
+      this.elements.panelPageCheck = null;
+      return false;
+    }
+
+    this.elements.tabPageCheck = tab;
+    this.elements.panelPageCheck = panel;
+    if (tab.dataset.pageCheckWired !== "true") {
+      tab.dataset.pageCheckWired = "true";
+      tab.addEventListener("click", () => this.switchTab("pageCheck"));
+      tab.addEventListener("keydown", (e) => this.handleResumeTabKeydown(e));
+    }
+    return true;
+  };
+
+  /**
    * Cache all resume-prefixed DOM elements
    * @private
    */
@@ -380,6 +411,7 @@
       tabContext: document.getElementById("resume-tab-context"), // Stage 7
       tabQuiz: document.getElementById("resume-tab-quiz"), // QZ-7 (Resume-only)
       tabAi: document.getElementById("resume-tab-ai"), // S6-3a (Resume-only)
+      tabPageCheck: document.getElementById("resume-tab-page-check"), // TB-1 (Resume-only, trial; null while the switch is off)
       panelMmd: document.getElementById("resume-panel-mmd"),
       panelConfidence: document.getElementById("resume-panel-confidence"),
       panelAnalysis: document.getElementById("resume-panel-analysis"),
@@ -387,6 +419,7 @@
       panelContext: document.getElementById("resume-panel-context"), // Stage 7
       panelQuiz: document.getElementById("resume-panel-quiz"), // QZ-7
       panelAi: document.getElementById("resume-panel-ai"), // S6-3a
+      panelPageCheck: document.getElementById("resume-panel-page-check"), // TB-1
 
       // MMD view controls
       mmdViewCodeBtn: document.getElementById("resume-mmd-view-code-btn"),
@@ -596,6 +629,7 @@
         this.switchTab("ai"),
       );
     }
+    // TB-1: the page-check trial tab is wired by registerPageCheckTab (called from switchTab).
 
     // Stage 7 equalisation: a scoped keydown handler on each resume tab button
     // so arrows ACTIVATE (automatic-activation model), matching the upload
@@ -846,6 +880,7 @@
       { name: "context", element: this.elements.tabContext },
       { name: "quiz", element: this.elements.tabQuiz },
       { name: "ai", element: this.elements.tabAi },
+      { name: "pageCheck", element: this.elements.tabPageCheck }, // TB-1
     ].filter((t) => t.element);
 
     // Restrict to VISIBLE tabs, mirroring handleTabKeydown's getComputedStyle
