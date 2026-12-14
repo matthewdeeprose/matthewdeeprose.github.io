@@ -440,6 +440,7 @@
   // =========================================================================
   function _normaliseNamedSystem(namedSystem) {
     if (namedSystem === "pyrimidin-2(1H)-one") return "pyrimidine-4-one";
+    if (namedSystem === "uric acid" || namedSystem === "purine-2,6,8-trione") return "xanthine"; // Phase 17-F116: same numbering, same atoms
     return namedSystem;
   }
 

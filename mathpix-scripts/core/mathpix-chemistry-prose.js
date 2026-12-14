@@ -230,6 +230,7 @@
   // "purine" stand on their own, so no parenthetical is emitted for them.
   const FUSED_SYSTEM_SYSTEMATIC = {
     xanthine: "purine-2,6-dione",
+    "uric acid": "purine-2,6,8-trione",
   };
 
   // Phase 15-2c (LOCK 3): amine subtype labels. Emitted at sites that
@@ -287,6 +288,148 @@
       : "";
   }
 
+  // ---- Phase 17-B1C1 (KD-117, KD-118): a fused system says only its own rings; a further ring is said apart, with its link ----
+  // The rings of a fused-rings molecule, split into the fused system (the largest set of rings that share atoms and holds a fused
+  // pair) and every other ring system. When every ring is in one system, `extra` is empty and the molecule reads as before.
+  function _splitFusedSystem(rings) {
+    const none = { main: rings, extra: [] };
+    if (!rings || rings.length < 2) return none;
+    const parent = rings.map((_, i) => i);
+    const find = (i) => { while (parent[i] !== i) i = parent[i]; return i; };
+    for (let i = 0; i < rings.length; i++) {
+      const s = new Set(rings[i].memberVertexIds);
+      for (let j = i + 1; j < rings.length; j++) if (rings[j].memberVertexIds.some(id => s.has(id))) parent[find(j)] = find(i);
+    }
+    const comps = new Map();
+    rings.forEach((r, i) => { const k = find(i); if (!comps.has(k)) comps.set(k, []); comps.get(k).push(r); });
+    const list = [...comps.values()];
+    let main = null;
+    for (const c of list) if (c.some(r => r.isFused) && (!main || c.length > main.length)) main = c;
+    if (!main || list.length === 1) return none;
+    return { main, extra: list.filter(c => c !== main) };
+  }
+  function _fusedSystemOf(rings) { return _splitFusedSystem(rings).main; }
+  // A joined ring's words: the joined-rings arm's own name for it ("a benzene ring"), with that arm's two guards; otherwise the
+  // size-and-heteroatom phrase the fused list uses.
+  function _furtherRingWords(r, graphData, adjacency) {
+    const members = new Set(r.memberVertexIds);
+    const nbOf = id => adjacency.get(id) || [];
+    const elementOf = id => { const v = (graphData.graph.vertices || []).find(x => x.id === id); return v && v.value ? v.value.element : "C"; };
+    let typed = !!r.type && !/-membered$/.test(r.type) && r.size <= 8;
+    if (typed && r.type === "pyrimidine") {
+      const ns = r.memberVertexIds.filter(id => elementOf(id) === "N");
+      typed = ns.length === 2 && nbOf(ns[0]).some(a => members.has(a.vertex.id) && nbOf(a.vertex.id).some(b => b.vertex.id === ns[1]));
+    }
+    if (typed && r.type === "cyclohexane") {
+      typed = !r.memberVertexIds.some(id => nbOf(id).some(a => members.has(a.vertex.id) && a.edge.bondType === "="));
+    }
+    if (typed) return _aOrAnWord(r.type) + " " + r.type + " ring" + _ringBondClause(r, graphData, false);
+    return "a " + _numberWord(r.size) + "-membered ring" + _ringHeteroClause(r) + _ringBondClause(r, graphData, _ringHeteroClause(r) !== "");
+  }
+  // How one further ring is linked to the fused system: one direct bond, or one path through atoms that are in no ring. Null otherwise.
+  function _furtherRingLink(rings, main, comp, graphData, adjacency) {
+    const nbOf = id => adjacency.get(id) || [];
+    const elementOf = id => { const v = (graphData.graph.vertices || []).find(x => x.id === id); return v && v.value ? v.value.element : "C"; };
+    const allRing = new Set(); for (const r of rings) for (const id of r.memberVertexIds) allRing.add(id);
+    const mainSet = new Set(); for (const r of main) for (const id of r.memberVertexIds) mainSet.add(id);
+    const target = new Set(); for (const r of comp) for (const id of r.memberVertexIds) target.add(id);
+    const direct = []; const via = [];
+    for (const a of mainSet) for (const n of nbOf(a)) {
+      const nid = n.vertex.id;
+      if (target.has(nid)) { direct.push(n.edge.bondType); continue; }
+      if (allRing.has(nid)) continue;
+      const walk = (cur, path, seen) => {
+        for (const m of nbOf(cur)) {
+          const mid = m.vertex.id;
+          if (seen.has(mid)) continue;
+          if (target.has(mid)) { via.push(path.slice()); continue; }
+          if (allRing.has(mid)) continue;
+          seen.add(mid); path.push(mid); walk(mid, path, seen); path.pop(); seen.delete(mid);
+        }
+      };
+      walk(nid, [nid], new Set([a, nid]));
+    }
+    if (direct.length === 1 && via.length === 0) return "by a " + (BOND_NAMES[direct[0]] || "single") + " bond";
+    if (direct.length !== 0 || via.length !== 1) return null;
+    const path = via[0];
+    if (path.length === 1) {
+      const el = elementOf(path[0]);
+      const nb = nbOf(path[0]);
+      if (el !== "C") { const nm = _elementName(el); return nm ? "through " + _aOrAnElement(nm) + " " + nm + " atom" : null; }
+      if (nb.some(m => m.edge.bondType === "=" && elementOf(m.vertex.id) === "O")) return "through a carbonyl group";
+      if (nb.length === 2 && nb.every(m => m.edge.bondType === "-")) return "through a CH₂ group";
+      return "through a carbon atom";
+    }
+    const els = [...new Set(path.map(elementOf))];
+    if (els.length === 1) { const nm = _elementName(els[0]); return nm ? "through a chain of " + _numberWord(path.length) + " " + nm + " atoms" : null; }
+    return "through a chain of " + _numberWord(path.length) + " atoms";
+  }
+  // Identical ring words are counted ("two benzene rings"), as the joined-rings arm counts them; a word that ends in a clause is repeated.
+  const _countedRingList = (raw) => {
+    const items = [];
+    for (const wd of raw) {
+      const n = raw.filter(x => x === wd).length;
+      if (n > 1 && / ring$/.test(wd)) { const t = _numberWord(n) + " " + wd.replace(/^an? /, "") + "s"; if (!items.includes(t)) items.push(t); }
+      else items.push(wd);
+    }
+    return items.length === 1 ? items[0] : items.length === 2 ? items[0] + " and " + items[1] : _formatList(items);
+  };
+  // A further ring SYSTEM of two or more rings is said with its own name when the namer has one, otherwise with its ring list (the
+  // fused list's own words and hold-back). "fused" is said of it only when every ring in it is fused to another.
+  function _furtherSystemWords(c, graphData, adjacency) {
+    if (c.length === 1) return _furtherRingWords(c[0], graphData, adjacency);
+    const allFused = c.every(r => r.isFused);
+    const name = allFused ? _identifyFusedSystemName(c, graphData, adjacency) : null;
+    const head = allFused ? "a second fused ring system" : "a second ring system";
+    if (name) return head + " (" + (FUSED_SYSTEM_SYSTEMATIC[name] ? name + ", " + FUSED_SYSTEM_SYSTEMATIC[name] : name) + ")";
+    return head + " of " + _countedRingList(_fusedRingDescs(c, graphData));
+  }
+  // SHORT and STANDARD: the words that follow the fused system. Null when there is no further ring. With one further ring and a link that is
+  // one bond or one path, the link is said ("joined by a single bond to a benzene ring"); otherwise the ring is said as "not fused to it".
+  function _furtherRingClause(rings, graphData, adjacency, afterList) {
+    const { main, extra } = _splitFusedSystem(rings);
+    if (extra.length === 0) return null;
+    const words = extra.map(c => _furtherSystemWords(c, graphData, adjacency));
+    if (extra.length === 1) {
+      const link = _furtherRingLink(rings, main, extra[0], graphData, adjacency);
+      if (link) return (afterList ? "," : "") + " joined " + link + " to " + words[0];
+    }
+    return ", and " + _countedRingList(words) + (words.length === 1 ? " that is not fused to it" : " that are not fused to it");
+    // (two or more further rings: "two benzene rings that are not fused to it")
+  }
+  // COMPREHENSIVE: the sentences that follow the fused system's own.
+  function _furtherRingSentences(rings, graphData, adjacency) {
+    const { main, extra } = _splitFusedSystem(rings);
+    if (extra.length === 0) return "";
+    const compDesc = r => { const t = _isTaughtAromatic(r, graphData, adjacency); return "a" + (t ? "n aromatic " : " ") + (SIZE_WORDS[r.size] || String(r.size)) + "-membered ring"; };
+    const sysWords = c => { const n = c.every(r => r.isFused) ? _identifyFusedSystemName(c, graphData, adjacency) : null; return (c.every(r => r.isFused) ? "a second fused ring system of " : "a second ring system of ") + _countedRingList(c.map(compDesc)) + (n ? " (" + n + ")" : ""); };
+    const words = extra.map(c => c.length === 1 ? compDesc(c[0]) : sysWords(c));
+    const single = extra.length === 1 && extra[0].length === 1;
+    const out = [];
+    let link = null;
+    if (extra.length === 1) link = _furtherRingLink(rings, main, extra[0], graphData, adjacency);
+    if (link) out.push((single ? "A further ring, " : "A further ring system, ") + words[0] + ", is joined to this system " + link + ".");
+    else if (words.length === 1) out.push("The molecule has one further " + (single ? "ring" : "ring system") + " that is not fused to this system: " + words[0] + ".");
+    else out.push("The molecule has " + _numberWord(words.length) + " further " + (extra.every(c => c.length === 1) ? "rings" : "ring systems") + " that are not fused to this system: " + _countedRingList(words) + ".");
+    if (single) {
+      out.push("This further ring contains " + _ringComposition(extra[0][0]) + ".");
+      const bondSentence = _ringBondSentence(extra[0][0], graphData);
+      if (bondSentence) out.push(bondSentence.replace(/^The ring has /, "This further ring has "));
+    }
+    else for (const c of extra) for (const r of c) {
+      const s = "The further " + compDesc(r).replace(/^an? /, "") + " contains " + _ringComposition(r) + ".";
+      if (out.includes(s)) continue;
+      out.push(s);
+      const bondSentence = _ringBondSentence(r, graphData);
+      if (bondSentence) out.push(bondSentence);
+    }
+    return " " + out.join(" ");
+  }
+  // The COMPREHENSIVE branch walk's fall-back names a lone carbon "a methyl group"; not when that carbon is bonded to a second ring atom.
+  function _isRingLink(steps, attachId, adjacency) {
+    return steps.some(s => (adjacency.get(s.vertexId) || []).some(n => n.vertex.id !== attachId && (n.vertex.value && n.vertex.value.rings && n.vertex.value.rings.length > 0)));
+  }
+
   /**
    * 29 Nov 2026 (Phase 17-F7, KD-40): the fused ring list for SHORT and STANDARD.
    * Each ring is "a six-membered ring" plus its heteroatom clause. Hold-back:
@@ -311,7 +454,7 @@
       const el = elementOf(id);
       if (n > 1 && el && el !== "C") sharedHetero = true;
     }
-    return rings.map(r => "a " + _numberWord(r.size) + "-membered ring" + (sharedHetero ? "" : _ringHeteroClause(r)));
+    return rings.map(r => { const hc = sharedHetero ? "" : _ringHeteroClause(r); return "a " + _numberWord(r.size) + "-membered ring" + hc + _ringBondClause(r, graphData, hc !== ""); });
   }
 
   /** Build a ring composition clause, e.g. "one nitrogen atom, and five carbon atoms". */
@@ -565,6 +708,8 @@
         subject = "The " + aromaticPrefix + sizeWord + "-membered ring contains ";
       }
       parts.push(subject + compDesc + ".");
+      const bondSentence = _ringGroupBondSentence(group, graphData, group.length === rings.length ? "rings" : aromaticPrefix + sizeWord + "-membered rings");
+      if (bondSentence) parts.push(bondSentence);
     }
     return parts.join(" ");
   }
@@ -628,6 +773,8 @@
       } else {
         parts.push("Each ring contains " + _ringComposition(sample) + ".");
       }
+      const bondSentence = _ringGroupBondSentence(rings, graphData, "rings");
+      if (bondSentence) parts.push(bondSentence);
     } else {
       const ringDescs = rings.map(r => {
         const sizeWord = SIZE_WORDS[r.size] || String(r.size);
@@ -639,6 +786,8 @@
         const sizeWord = SIZE_WORDS[r.size] || String(r.size);
         const aromaticPrefix = taughtAromatic(r) ? "aromatic " : "";
         parts.push("The " + aromaticPrefix + sizeWord + "-membered ring contains " + _ringComposition(r) + ".");
+        const bondSentence = _ringBondSentence(r, graphData);
+        if (bondSentence) parts.push(bondSentence);
       }
     }
     return { text: parts.join(" "), coversImplicitHydrogens };
@@ -699,7 +848,7 @@
     }
     const countWord = helpers.numberWord(rings.length);
     const capitalised = countWord.charAt(0).toUpperCase() + countWord.slice(1);
-    return capitalised + " " + sample.type + " rings joined by " + bondPhrase;
+    return capitalised + " " + sample.type + " rings" + _ringBondWordsList(rings, graphData) + " joined by " + bondPhrase;
   }
 
   /**
@@ -814,7 +963,7 @@
     }
 
     // Ring names: counted when identical, ordered by the ring's own name.
-    const ringName = r => (/-membered$/.test(r.type) ? r.type + " ring" + _ringHeteroClause(r) : r.type + " ring");
+    const ringName = r => (/-membered$/.test(r.type) ? r.type + " ring" + _ringHeteroClause(r) + _ringBondClause(r, graphData, _ringHeteroClause(r) !== "") : r.type + " ring" + _ringBondClause(r, graphData, false));
     const tally = new Map();
     for (const r of rings) {
       const key = ringName(r);
@@ -822,7 +971,7 @@
       tally.get(key).count++;
     }
     // Order: rings that need a heteroatom clause come last (so the clause ends the list), then by the ring's own name.
-    const hasHeteroClause = r => /-membered$/.test(r.type) && r.heteroatoms && r.heteroatoms.length > 0;
+    const hasHeteroClause = r => (/-membered$/.test(r.type) && r.heteroatoms && r.heteroatoms.length > 0) || _ringHasBonds(r, graphData);
     const entries = [...tally.values()].sort((a, b) => {
       const ca = hasHeteroClause(a.ring) ? 1 : 0;
       const cb = hasHeteroClause(b.ring) ? 1 : 0;
@@ -832,7 +981,8 @@
     const phrase = e => {
       if (e.count === 1) return _aOrAnWord(e.ring.type) + " " + e.key;
       const clause = _ringHeteroClause(e.ring).replace(/^ containing/, " each containing");
-      return _numberWord(e.count) + " " + e.ring.type + " rings" + (/-membered$/.test(e.ring.type) ? clause : "");
+      const bondClause = _ringHasBonds(e.ring, graphData) ? (clause ? ", and each with " : " each with ") + _ringBondWords(_ringBondCounts(e.ring, graphData)) + " in the ring" : "";
+      return _numberWord(e.count) + " " + e.ring.type + " rings" + (/-membered$/.test(e.ring.type) ? clause : "") + bondClause;
     };
     const phrases = entries.map(phrase);
     const cap = s => s.charAt(0).toUpperCase() + s.slice(1);
@@ -863,6 +1013,7 @@
       elementOf(id) === "N" && nbOf(id).some(m => elementOf(m.vertex.id) === "N"));
     const sayable = (groups || []).filter(g => {
       if (isAcetalOxygen(g) || isHydrazineAmine(g)) return false;
+      if (_ringBondCovers(g, rings, graphData)) return false;
       if (linkAtoms && linkAtoms.size === 1 && (g.atoms || []).some(id => linkAtoms.has(id))) return false;
       // An alkyl "group" made only of the link's own atoms is the bridge itself, not a substituent.
       if (linkAtoms && _isAlkylShortName(g.shortName) && (g.atoms || []).length > 0 && g.atoms.every(id => linkAtoms.has(id))) return false;
@@ -1340,6 +1491,12 @@
       "uracil",
     "InChI=1S/CH4N2O/c2-1(3)4/h(H4,2,3,4)":
       "urea",
+    "InChI=1S/HNO3/c2-1(3)4/h(H,2,3,4)":
+      "nitric acid",
+    "InChI=1S/H2O4S/c1-5(2,3)4/h(H2,1,2,3,4)":
+      "sulfuric acid",
+    "InChI=1S/H4N2O2S/c1-5(2,3)4/h(H4,1,2,3,4)":
+      "sulfamide",
   });
   // SUGAR-NAME-TABLE-END
 
@@ -1709,6 +1866,8 @@
         desc += " This forms " + _joinSideChainNames(names) + ".";
       } else if (associatedGroup) {
         desc += " This forms " + helpers.groupDisplayName(associatedGroup) + ".";
+      } else if (steps.every(s => s.element === "C") && subNeighbours.length === 0 && _isRingLink(steps, br.attachmentVertexId, adjacency)) {
+        desc += " This carbon is also bonded to another ring."; // Phase 17-B1C1 (KD-118): a link between rings is said as what it is, never as a methyl or an ethyl
       } else if (steps.length === 1 && steps[0].element === "C" && subNeighbours.length === 0) {
         desc += " This forms a methyl group (–CH₃).";
       } else if (steps.length === 2 && steps[0].element === "O" && steps[1].element === "C" && subNeighbours.length === 0) {
@@ -1953,6 +2112,8 @@
    * appends it to the tail paragraph.
    */
   function _buildComprehensiveSections(analysis, pubchemData) {
+    analysis = _ionView(analysis);
+    analysis = _ringBondView(analysis);
     // Phase 15-2c (LOCK 5): centralHeteroatom + bridgedAcyclic added.
     const { rings, functionalGroups, chain, heavyAtomCount, scaffoldType, stereoEmission,
             centralHeteroatom, bridgedAcyclic, _graphData, _adjacency } = analysis;
@@ -1962,6 +2123,7 @@
     const intro = [];
     if (opener) intro.push(opener);
 
+    { const carbonFree = _carbonFreeAtoms(analysis); if (carbonFree) { intro.push(...carbonFree.comp); return { singleParagraph: intro }; } }
     if (heavyAtomCount > 40) {
       intro.push("A complex molecule with " + heavyAtomCount + " heavy atoms. The structure is too large for a detailed diagram walkthrough.");
       return { singleParagraph: intro };
@@ -1976,7 +2138,11 @@
     // consistency invariant).
 
     if (scaffoldType === "fused-rings") {
-      intro.push(_describeFusedRingSystem(rings, _graphData, _adjacency));
+      // Phase 17-B1C1 (KD-117): the opening describes the fused system's own rings; a further ring follows in its own sentences. With a
+      // further ring in the molecule "Each ring contains ..." reads "Each fused ring contains ...", since it is said of the fused rings only.
+      const furtherTail = _furtherRingSentences(rings, _graphData, _adjacency);
+      const fusedHead = _describeFusedRingSystem(_fusedSystemOf(rings), _graphData, _adjacency);
+      intro.push((furtherTail ? fusedHead.split("Each ring contains ").join("Each fused ring contains ") : fusedHead) + furtherTail);
       const allRingMembers = new Set();
       for (const ring of rings) for (const id of ring.memberVertexIds) allRingMembers.add(id);
       const branchPoints = _enumerateRingBranchPoints(allRingMembers, _adjacency);
@@ -1988,7 +2154,7 @@
       // Phase 11-2b: derive namedSystem so the locant table can substitute
       // positional openers ("From N3 of the ring") for the legacy element-
       // only form on xanthine / purine fused systems.
-      const namedSystem = _identifyFusedSystemName(rings, _graphData, _adjacency);
+      const namedSystem = _identifyFusedSystemName(_fusedSystemOf(rings), _graphData, _adjacency);
       // Phase 17 (KD-14): reorder the branch walk by cascade seniority for
       // in-cascade lists (naproxen: acid branch before methoxy branch) so COMP
       // agrees with STD/SHORT. Each branch's locant is atom-derived, not
@@ -2176,6 +2342,10 @@
       } else {
         intro.push("The structure is centred on " + ringDesc + ".");
       }
+
+      // 12 Dec 2026 (Phase 17-F48, KD-48): the ring's own double and triple bonds, counted.
+      const ringBondSentence = _ringBondSentence(ring, _graphData);
+      if (ringBondSentence) intro.push(ringBondSentence);
 
       const branchPoints = _enumerateRingBranchPoints(ringMembers, _adjacency);
       if (branchPoints.length > 0) {
@@ -2473,11 +2643,13 @@
 
   function _assembleComprehensiveDescription(analysis, pubchemData, smiles) {
     const sections = _buildComprehensiveSections(analysis, pubchemData);
-    if (sections.singleParagraph) return _finaliseDescription(sections.singleParagraph, smiles);
+    const ionSentence = _ionSentence(analysis);
+    if (sections.singleParagraph) return _finaliseDescription(ionSentence && sections.singleParagraph.length ? [...sections.singleParagraph, ionSentence] : sections.singleParagraph, smiles);
     const flat = [
       ...sections.intro,
       ...sections.branches.map(b => b.plainLine),
       ...sections.tail,
+      ...(ionSentence ? [ionSentence] : []),
     ];
     return _finaliseDescription(flat, smiles);
   }
@@ -2495,13 +2667,15 @@
   function _assembleComprehensiveDescriptionHTML(analysis, pubchemData, smiles) {
     const sections = _buildComprehensiveSections(analysis, pubchemData);
 
+    const ionSentence = _ionSentence(analysis);
     if (sections.singleParagraph) {
-      const plain = _finaliseDescription(sections.singleParagraph, smiles);
+      const plain = _finaliseDescription(ionSentence && sections.singleParagraph.length ? [...sections.singleParagraph, ionSentence] : sections.singleParagraph, smiles);
       return plain ? "<p>" + _escapeHtml(plain) + "</p>" : "";
     }
 
     const stereoCount = _countStereocenters(smiles);
     const tail = sections.tail.slice();
+    if (ionSentence) tail.push(ionSentence);
     if (stereoCount > 0) {
       tail.push("Contains " + helpers.numberWord(stereoCount) +
         " defined stereocenter" + (stereoCount !== 1 ? "s" : "") + ".");
@@ -2724,6 +2898,7 @@
    * @private
    */
   function _groupDisplayName(group) {
+    if (group && group._ionDisplay) return group._ionDisplay.std;
     const names = {
       acid: "a carboxylic acid group",
       ester: "an ester group",
@@ -2812,6 +2987,7 @@
    * @private
    */
   function _shortGroupName(group) {
+    if (group && group._ionDisplay) return group._ionDisplay.short;
     const names = {
       acid: "a carboxylic acid",
       ester: "an ester",
@@ -3050,6 +3226,11 @@
     for (const g of groups || []) {
       const sn = g && g.shortName;
       if (_isPrefixSubstituent(sn)) continue;
+      const ionParent = _ionParentOf(sn);
+      if (ionParent !== null) {
+        if (PCG_CASCADE.indexOf(ionParent) >= 0) continue;
+        return true; // a charged group whose parent is out of the cascade defers, as its parent does
+      }
       if (PCG_CASCADE.indexOf(sn) >= 0) continue;
       return true; // out-of-cascade principal group → defer
     }
@@ -3068,6 +3249,8 @@
    */
   function _seniorityRank(group) {
     const sn = group && group.shortName;
+    const ionParent = _ionParentOf(sn);
+    if (ionParent !== null && PCG_CASCADE.indexOf(ionParent) >= 0) return PCG_CASCADE.indexOf(ionParent) - 0.5;
     const idx = PCG_CASCADE.indexOf(sn);
     if (idx >= 0) return idx;
     return PCG_CASCADE.length + 1; // prefixes + defensive tail after principals
@@ -3979,7 +4162,345 @@
   }
   // ===== end of Phase 17-R2 =====
 
+  // ===== Phase 17-F48 (KD-48): a non-aromatic ring says its ring double and triple bonds, counted =====
+  // The classifier types any non-aromatic six-carbon ring "cyclohexane", so cyclohexene and the benzoquinones read "A cyclohexane ring."
+  // A ring with a ring double or triple bond is said by its size, as every other ring size already is, and the bonds are counted:
+  // SHORT and STANDARD "A six-membered ring with one double bond in the ring.", COMPREHENSIVE "The ring has one double bond, between
+  // two carbon atoms." Aromatic rings and rings with only single bonds are untouched. The analysis itself is never changed; the three
+  // assemblers read a view of it (D48 proposal R48b, measured 11 December 2026).
+  function _ringBondCounts(ring, graphData) {
+    const out = { double: 0, triple: 0, pairs: [] };
+    if (!ring || ring.aromatic || !graphData) return out;
+    const members = new Set(ring.memberVertexIds);
+    const byId = new Map(graphData.graph.vertices.map((v) => [v.id, v]));
+    const elementOf = (v) => (v && v.value && v.value.element) || "C";
+    for (const e of graphData.graph.edges) {
+      if (!members.has(e.sourceId) || !members.has(e.targetId) || e.isPartOfAromaticRing) continue;
+      if (e.bondType !== "=" && e.bondType !== "#") continue;
+      if (e.bondType === "=") out.double++; else out.triple++;
+      out.pairs.push({ bond: e.bondType, ends: [elementOf(byId.get(e.sourceId)), elementOf(byId.get(e.targetId))].sort() });
+    }
+    return out;
+  }
+
+  function _ringBondWords(counts) {
+    const items = [];
+    if (counts.double) items.push(_numberWord(counts.double) + (counts.double === 1 ? " double bond" : " double bonds"));
+    if (counts.triple) items.push(_numberWord(counts.triple) + (counts.triple === 1 ? " triple bond" : " triple bonds"));
+    return items.join(" and ");
+  }
+
+  // SHORT and STANDARD: the clause that follows the ring noun ("" when the ring has no ring double or triple bond).
+  function _ringBondClause(ring, graphData, afterHeteroClause) {
+    const counts = _ringBondCounts(ring, graphData);
+    if (!counts.double && !counts.triple) return "";
+    return (afterHeteroClause ? ", with " : " with ") + _ringBondWords(counts) + " in the ring";
+  }
+
+  // COMPREHENSIVE: one sentence, naming the elements at the ends of the bonds where every bond joins the same pair (or null).
+  function _ringBondSentence(ring, graphData) {
+    const counts = _ringBondCounts(ring, graphData);
+    if (!counts.double && !counts.triple) return null;
+    const endWords = (p) => (p.ends[0] === p.ends[1]
+      ? "two " + _elementWord(p.ends[0]) + " atoms"
+      : _aOrAnElement(_elementWord(p.ends[0])) + " " + _elementWord(p.ends[0]) + " atom and " + _aOrAnElement(_elementWord(p.ends[1])) + " " + _elementWord(p.ends[1]) + " atom");
+    const kinds = [...new Set(counts.pairs.map(endWords))];
+    const total = counts.double + counts.triple;
+    const between = kinds.length === 1 ? (total === 1 ? ", between " + kinds[0] : ", each between " + kinds[0]) : "";
+    return "The ring has " + _ringBondWords(counts) + between + ".";
+  }
+
+  // The view every assembler reads: a "cyclohexane" ring with a ring double or triple bond is typed by its size instead.
+  function _ringBondView(analysis) {
+    if (!analysis || analysis._ringBondView) return analysis;
+    const view = Object.assign({}, analysis, { _ringBondView: true });
+    view.rings = (analysis.rings || []).map((r) => {
+      if (r.type !== "cyclohexane") return r;
+      const counts = _ringBondCounts(r, analysis._graphData);
+      if (!counts.double && !counts.triple) return r;
+      return Object.assign({}, r, { type: "six-membered" });
+    });
+    return view;
+  }
+  // ===== end of Phase 17-F48 =====
+
+  // ===== Phase 17-F128 (KD-128): a ring bond inside a joined, fused or bridged system is said, per ring, in every tier =====
+  // F48 said a ring's double and triple bonds only at the three single-ring sites. A ring of a joined, fused or bridged system now carries the
+  // same words: "with one double bond in the ring" in SHORT and STANDARD, F48's own sentence after the ring's sentence in COMPREHENSIVE. An
+  // alkene or alkyne group that a ring phrase now says is dropped from the group list, only where a ring list is shown (D128's variant A).
+  function _ringHasBonds(ring, graphData) {
+    const c = _ringBondCounts(ring, graphData);
+    return c.double + c.triple > 0;
+  }
+
+  // An alkene or alkyne group whose atoms all lie in one non-aromatic ring of `rings` that has a ring bond: that ring's phrase says it.
+  function _ringBondCovers(g, rings, graphData) {
+    if (!g || (g.shortName !== "alkene" && g.shortName !== "alkyne")) return false;
+    const atoms = g.atoms || [];
+    if (atoms.length < 2) return false;
+    return rings.some((r) => !r.aromatic && atoms.every((a) => r.memberVertexIds.includes(a)) && _ringHasBonds(r, graphData));
+  }
+
+  // COMPREHENSIVE: the bond sentence(s) for rings the caller has just described together; `noun` names the group ("rings"). Null when none has a ring bond.
+  function _ringGroupBondSentence(group, graphData, noun) {
+    const sents = group.map((r) => _ringBondSentence(r, graphData));
+    if (sents.every((s) => s === null)) return null;
+    if (group.length === 1) return sents[0];
+    const tail = (s) => s.replace(/^The ring has /, "");
+    const distinct = [...new Set(sents.filter((s) => s !== null))];
+    if (distinct.length === 1 && sents.every((s) => s !== null)) return "Each ring has " + tail(distinct[0]);
+    const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
+    return distinct.map((s) => {
+      const m = sents.filter((x) => x === s).length;
+      const of = " of the " + _numberWord(group.length) + " " + noun;
+      return (m === 1 ? "One" + of + " has " : cap(_numberWord(m)) + of + " each have ") + tail(s);
+    }).join(" ");
+  }
+
+  // SHORT and STANDARD fall-back for rings that share atoms: ", one with one double bond in the ring," ("" when no ring has a ring bond).
+  function _ringBondWordsList(rings, graphData) {
+    const groups = new Map();
+    for (const r of rings) {
+      const c = _ringBondCounts(r, graphData);
+      if (!c.double && !c.triple) continue;
+      const k = _ringBondWords(c);
+      groups.set(k, (groups.get(k) || 0) + 1);
+    }
+    if (groups.size === 0) return "";
+    const items = [...groups].map(([k, n]) => (n === rings.length ? "each" : _numberWord(n)) + " with " + k + " in the ring");
+    return ", " + (items.length === 2 ? items[0] + " and " + items[1] : _formatList(items)) + ",";
+  }
+  // ===== end of Phase 17-F128 =====
+
+  // =========================================================================
+  // Phase 17-F47 (KD-47, 12 December 2026): an ion says its charge and names its charged group; a charged oxygen is never "a hydroxyl".
+  //
+  // Cause (D48, mathpix-chemistry-classify.js analyseStructure): the catalogue's carboxylic-acid and hydroxyl rows need the hydrogen, so for
+  // an ion the legacy graph-walk detector runs and names the neutral parent ("a carboxylic acid" for acetate, "a hydroxyl group" for an
+  // O-). The prose now reads the formal charge off the graph and (1) says it, (2) names the charged group, (3) withdraws "hydroxyl"
+  // from any one-connected O-. The analysis itself (and so the data field) is never changed: every assembler reads a VIEW of it.
+  //
+  // A charge is read out only on an atom with no oppositely charged neighbour to cancel it. A nitro group, an N-oxide, an azide, a diazo
+  // group, an isocyanide, carbon monoxide and ozone are drawing conventions and are never read out (their charges are paired).
+  //
+  // Group order (seat ruling, 12 December 2026): a charged group takes the place of its neutral parent in the seniority order, just ahead
+  // of it: carboxylate before carboxylic acid, ammonium before amine, sulfonate before sulfonic acid (an anion before a cation). See
+  // _ionParentOf, which _seniorityRank and _shouldDeferGroupOrder read.
+  // =========================================================================
+  const ION_MINUS = "−";
+  function _ionElem(v) { return (v && v.value && v.value.element) || "C"; }
+  function _ionCharge(v) { return (v && v.value && v.value._rdkit && v.value._rdkit.formalCharge) || 0; }
+  function _ionHCount(v) { return (v && v.value && v.value.bracket && v.value.bracket.hcount) || 0; }
+  function _ionJoin(items) { return items.length === 2 ? items[0] + " and " + items[1] : _formatList(items); }
+
+  // The number of separate pieces the graph is drawn in (a salt is more than one).
+  function _ionFragmentCount(analysis) {
+    const g = analysis._graphData, adj = analysis._adjacency;
+    const seen = new Set();
+    let n = 0;
+    for (const v of g.graph.vertices) {
+      if (seen.has(v.id)) continue;
+      n++;
+      const stack = [v.id];
+      while (stack.length) {
+        const id = stack.pop();
+        if (seen.has(id)) continue;
+        seen.add(id);
+        for (const m of adj.get(id) || []) if (!seen.has(m.vertex.id)) stack.push(m.vertex.id);
+      }
+    }
+    return n;
+  }
+
+  // The charged atoms that are an ion's charge, or null. A positive atom bonded to negative atoms that cancel it exactly is a drawing
+  // convention and is left out (with the atoms that cancel it).
+  function _ionCharges(analysis) {
+    const g = analysis._graphData, adj = analysis._adjacency;
+    if (!g || !adj) return null;
+    const charged = g.graph.vertices.filter((v) => _ionCharge(v) !== 0);
+    if (!charged.length) return null;
+    const paired = new Set();
+    for (const v of charged) {
+      const q = _ionCharge(v);
+      if (q <= 0) continue;
+      const picks = [];
+      let left = q;
+      for (const m of adj.get(v.id) || []) {
+        const mq = _ionCharge(m.vertex);
+        if (left > 0 && mq < 0 && !paired.has(m.vertex.id) && -mq <= left) { picks.push(m.vertex.id); left += mq; }
+      }
+      if (left === 0) { paired.add(v.id); for (const id of picks) paired.add(id); }
+    }
+    const ionic = charged.filter((v) => !paired.has(v.id));
+    if (!ionic.length) return null;
+    return { ionic, net: ionic.reduce((s, v) => s + _ionCharge(v), 0), fragments: _ionFragmentCount(analysis) };
+  }
+
+  // The charge items, one per kind of charged atom: "a negative charge on an oxygen atom", "positive charges on two ring nitrogen atoms".
+  function _ionChargeItems(analysis, atoms) {
+    const g = analysis._graphData;
+    const totals = new Map();
+    for (const v of g.graph.vertices) totals.set(_ionElem(v), (totals.get(_ionElem(v)) || 0) + 1);
+    const buckets = new Map();
+    for (const v of atoms) {
+      const q = _ionCharge(v);
+      const inRing = !!(v.value && v.value.rings && v.value.rings.length);
+      const key = [q, _ionElem(v), inRing ? "r" : ""].join("|");
+      if (!buckets.has(key)) buckets.set(key, { q, el: _ionElem(v), inRing, n: 0 });
+      buckets.get(key).n++;
+    }
+    const out = [];
+    for (const b of buckets.values()) {
+      const word = _elementWord(b.el);
+      if (word === "") continue;
+      const sign = b.q > 0 ? "positive" : "negative";
+      const only = totals.get(b.el) === 1;
+      const noun = (b.inRing && !only ? "ring " : "") + word + " atom";
+      if (Math.abs(b.q) !== 1) out.push((b.n === 1 ? "a charge of " : "charges of ") + Math.abs(b.q) + (b.q > 0 ? "+" : ION_MINUS) + " on " + (b.n === 1 ? (only ? "the " : _aOrAnElement(noun) + " ") + noun : _numberWord(b.n) + " " + noun + "s"));
+      else if (b.n === 1) out.push("a " + sign + " charge on " + (only ? "the " : _aOrAnElement(noun) + " ") + noun);
+      else out.push(sign + " charges on " + _numberWord(b.n) + " " + noun + "s");
+    }
+    return out;
+  }
+  function _ionNetWords(net) { return net === 0 ? "no overall charge" : "an overall charge of " + Math.abs(net) + (net > 0 ? "+" : ION_MINUS); }
+
+  // STANDARD and COMPREHENSIVE: one sentence, or null.
+  function _ionSentence(analysis) {
+    const ions = _ionCharges(analysis);
+    if (!ions) return null;
+    const items = _ionChargeItems(analysis, ions.ionic);
+    if (!items.length) return null;
+    if (ions.net !== 0) return "This is an ion: it carries " + _ionJoin(items) + ", giving " + _ionNetWords(ions.net) + ".";
+    if (ions.fragments > 1) return "It is drawn as separate ions: " + _ionJoin(items) + ", with no overall charge.";
+    return "It is a zwitterion: it carries " + _ionJoin(items) + ", and has no overall charge.";
+  }
+
+  // SHORT: a clause joined to the last sentence, for the charged atoms no charged-group word already says. `spoken` is the whole SHORT text so far:
+  // a group says its charge only if its word is in it, plural or not (SHORT hides every group's name behind "four functional groups" past three, and then says no charge).
+  function _ionShortClause(analysis, last, spoken) {
+    const ions = _ionCharges(analysis);
+    if (!ions) return last;
+    const said = new Set();
+    for (const grp of analysis.functionalGroups || []) if (grp._ionDisplay && spoken.includes(grp._ionDisplay.short.replace(/^an? /, ""))) for (const a of grp.atoms || []) said.add(a);
+    const items = _ionChargeItems(analysis, ions.ionic.filter((v) => !said.has(v.id)));
+    if (!items.length) return last;
+    return last.replace(/\.$/, "") + ", with " + _ionJoin(items) + ".";
+  }
+
+  // The neutral parent a charged-group shortName takes its place beside in the seniority order, or null for any other name.
+  function _ionParentOf(shortName) {
+    if (typeof shortName !== "string") return null;
+    if (shortName === "ion-carboxylate") return "acid";
+    if (shortName === "ion-sulfonate") return "sulfonic acid";
+    if (shortName === "ion-oxygen-minus") return "hydroxyl";
+    if (shortName === "ion-sulfur-minus") return "thiol";
+    if (/^ion-ammonium-\d$/.test(shortName)) return "amine";
+    return null;
+  }
+
+  // The group list an ion's sentences take, { groups, changed }: a neutral group word on a charged atom is withdrawn and the charged
+  // group is named in its place (carboxylate, sulfonate, a charged oxygen or sulfur atom, ammonium). A "hydroxyl" on ANY one-connected
+  // O- is withdrawn, also where the charge is a drawing convention (an N-oxide, a charge-separated sulfoxide, a nitronate); the oxygen is
+  // then counted by the existing atom clauses.
+  function _ionGroups(analysis) {
+    let groups = analysis.functionalGroups || [];
+    let oxideChanged = false;
+    if (analysis._graphData) {
+      const minus = new Set(analysis._graphData.graph.vertices.filter((v) => _ionElem(v) === "O" && _ionCharge(v) === -1).map((v) => v.id));
+      const keptX = groups.filter((grp) => !(grp.shortName === "hydroxyl" && (grp.atoms || []).some((a) => minus.has(a))));
+      if (keptX.length !== groups.length) { groups = keptX; oxideChanged = true; }
+    }
+    const ions = _ionCharges(analysis);
+    if (!ions) return { groups, changed: oxideChanged };
+    const g = analysis._graphData, adj = analysis._adjacency;
+    const NEUTRAL_WORDS = new Set(["acid", "hydroxyl", "amine", "sulfonic acid", "thiol", "aldehyde", "ketone"]);
+    let kept = groups.slice();
+    const added = [];
+    const dropHolding = (atomIds, names) => { kept = kept.filter((grp) => !(names.has(grp.shortName) && (grp.atoms || []).some((a) => atomIds.includes(a)))); };
+    const claimedByOther = (id) => kept.concat(added).some((grp) => (grp.atoms || []).includes(id));
+    for (const v of ions.ionic) {
+      const el = _ionElem(v), q = _ionCharge(v);
+      const inRing = !!(v.value && v.value.rings && v.value.rings.length);
+      const nbs = adj.get(v.id) || [];
+      if (inRing) continue; // a charged ring atom: the ring's own words stay (urate), the charge sentence says the charge
+      if ((el === "O" || el === "S") && q === -1 && nbs.length === 1 && nbs[0].edge.bondType === "-") {
+        dropHolding([v.id], NEUTRAL_WORDS);
+        const host = nbs[0].vertex;
+        const hostNbs = adj.get(host.id) || [];
+        const dblO = hostNbs.filter((m) => m.edge.bondType === "=" && _ionElem(m.vertex) === "O" && _ionCharge(m.vertex) === 0);
+        if (el === "O" && _ionElem(host) === "C" && dblO.length === 1) {
+          dropHolding([host.id, dblO[0].vertex.id], new Set(["aldehyde", "ketone"]));
+          if (!claimedByOther(host.id) && !claimedByOther(dblO[0].vertex.id)) {
+            added.push({ name: "carboxylate", shortName: "ion-carboxylate", shorthand: null, atoms: [host.id, dblO[0].vertex.id, v.id], _ionDisplay: { std: "a negatively charged carboxylate group (–COO⁻)", short: "a negatively charged carboxylate group" } });
+            continue;
+          }
+        }
+        if (el === "O" && _ionElem(host) === "S" && dblO.length === 2 && hostNbs.some((m) => _ionElem(m.vertex) === "C") && !claimedByOther(host.id)) {
+          added.push({ name: "sulfonate", shortName: "ion-sulfonate", shorthand: null, atoms: [host.id, dblO[0].vertex.id, dblO[1].vertex.id, v.id], _ionDisplay: { std: "a negatively charged sulfonate group (–SO₃⁻)", short: "a negatively charged sulfonate group" } });
+          continue;
+        }
+        const word = _elementWord(el);
+        added.push({ name: "charged " + word, shortName: "ion-" + word + "-minus", shorthand: null, atoms: [v.id], _ionDisplay: { std: "a negatively charged " + word + " atom (–" + el + "⁻)", short: "a negatively charged " + word + " atom" } });
+        continue;
+      }
+      if (el === "N" && q === 1 && nbs.every((m) => m.edge.bondType === "-")) {
+        dropHolding([v.id], NEUTRAL_WORDS);
+        const h = _ionHCount(v);
+        if (h >= 1 && nbs.some((m) => _ionElem(m.vertex) === "C")) {
+          const glyph = h === 3 ? "–NH₃⁺" : h === 2 ? "–NH₂⁺–" : "–NH⁺<";
+          added.push({ name: "ammonium", shortName: "ion-ammonium-" + h, shorthand: null, atoms: [v.id], _ionDisplay: { std: "a positively charged ammonium group (" + glyph + ")", short: "a positively charged ammonium group" } });
+        }
+        continue;
+      }
+    }
+    const changed = oxideChanged || kept.length !== groups.length || added.length > 0;
+    return { groups: changed ? kept.concat(added) : groups, changed };
+  }
+
+  // The view every assembler reads (the analysis itself is never changed).
+  function _ionView(analysis) {
+    if (!analysis || analysis._ionView) return analysis;
+    const view = Object.assign({}, analysis, { _ionView: true });
+    const ig = _ionGroups(analysis);
+    if (ig.changed) {
+      view.functionalGroups = ig.groups;
+      // The two-ends arms read a neutral amine or ether at the centre; an ion takes the open-chain sentences.
+      if (view.scaffoldType === "central-heteroatom" || view.scaffoldType === "bridged-acyclic") { view.scaffoldType = "chain"; view.centralHeteroatom = null; view.bridgedAcyclic = null; }
+    }
+    return view;
+  }
+
+  // =========================================================================
+  // Phase 17-F35 (KD-35, D48's proposal A35): a molecule with no carbon says its atoms, counted, hydrogens included, in all four text forms:
+  // "A carbon-free structure of one nitrogen atom, three oxygen atoms, and one hydrogen atom." (SHORT and STANDARD) and "The structure contains no
+  // carbon atoms. It is made of ..." (COMPREHENSIVE). It says nothing of how the atoms are joined (seat ruling: A35, not B35).
+  // It stays empty for: water (ruled), a drawing in two or more pieces (a salt: ruled for sodium chloride), a ring (a carbon-free ring keeps its ring
+  // arm, e.g. cyclo-octasulfur), and an element the engine has no word for. The atoms are listed alphabetically by element word, hydrogens last.
+  // An ion's charge is said by the F47 sentence (STANDARD, COMPREHENSIVE) or clause (SHORT), exactly as for any ion.
+  // =========================================================================
+  function _carbonFreeAtomWord(word, n) { return _numberWord(n) + " " + word + (n === 1 ? " atom" : " atoms"); }
+  function _carbonFreeAtoms(analysis) {
+    const g = analysis._graphData, adj = analysis._adjacency;
+    if (!g || !adj || (analysis.rings || []).length > 0) return null;
+    const vs = g.graph.vertices;
+    if (!vs.length || vs.some((v) => _ionElem(v) === "C")) return null;
+    if (_ionFragmentCount(analysis) > 1) return null; // a salt: stays empty (ruled for sodium chloride)
+    const heavy = vs.filter((v) => _ionElem(v) !== "H");
+    const hydrogens = vs.reduce((s, v) => s + _ionHCount(v), 0) + (vs.length - heavy.length);
+    if (heavy.some((v) => _elementWord(_ionElem(v)) === "")) return null;
+    if (heavy.length === 1 && _ionElem(heavy[0]) === "O" && _ionCharge(heavy[0]) === 0 && hydrogens === 2) return null; // water: ruled empty
+    const counts = new Map();
+    for (const v of heavy) counts.set(_ionElem(v), (counts.get(_ionElem(v)) || 0) + 1);
+    const items = [...counts].sort((a, b) => (_elementWord(a[0]) < _elementWord(b[0]) ? -1 : 1)).map(([e, n]) => _carbonFreeAtomWord(_elementWord(e), n));
+    if (hydrogens > 0) items.push(_carbonFreeAtomWord("hydrogen", hydrogens));
+    if (!items.length) return null;
+    const body = "A carbon-free structure of " + _ionJoin(items) + ".";
+    return { short: body, std: body, comp: ["The structure contains no carbon atoms.", "It is made of " + _ionJoin(items) + "."] };
+  }
+
   function _assembleDescription(analysis, pubchemData, options) {
+    analysis = _ionView(analysis);
+    analysis = _ringBondView(analysis);
     const detail = options?.detail ?? "standard";
     const maxWords = options?.maxWords ?? 150;
     // Phase 15-2c (LOCK 5): centralHeteroatom + bridgedAcyclic added to
@@ -4035,6 +4556,7 @@
       parts.push(opener + ".");
     }
 
+    { const carbonFree = _carbonFreeAtoms(analysis); if (carbonFree) { parts.push(carbonFree.std); const ionSentence = _ionSentence(analysis); if (ionSentence) parts.push(ionSentence); return parts.join(" ").trim(); } }
     // --- 5. Complexity cutoff ---
     if (heavyAtomCount > 40) {
       const seen = new Set();
@@ -4075,6 +4597,7 @@
         display = _groupDisplayName(g);
       }
       parts.push("A methyl group bonded to " + display + ".");
+      { const ionSentence = _ionSentence(analysis); if (ionSentence) parts.push(ionSentence); }
       return parts.join(" ").replace(/\.\./g, ".").trim();
     }
 
@@ -4175,6 +4698,8 @@
       if (!namedRingPattern && /-membered$/.test(ring.type)) {
         ringNoun += _ringHeteroClause(ring);
       }
+      // 12 Dec 2026 (Phase 17-F48, KD-48): the ring's own double and triple bonds, counted.
+      ringNoun += _ringBondClause(ring, _graphData, !namedRingPattern && /-membered$/.test(ring.type) && _ringHeteroClause(ring) !== "");
       const ringPhrase = namedRingPattern
         ? ringNoun + " (" + namedRingPattern + ")"
         : ringNoun;
@@ -4291,7 +4816,7 @@
       // Fused ring system — describe each ring by size
       // 29 Nov 2026 (Phase 17-F7, KD-40): each ring says its heteroatoms
       // (held back when a heteroatom is shared between rings).
-      const ringDescs = _fusedRingDescs(rings, _graphData);
+      const ringDescs = _fusedRingDescs(_fusedSystemOf(rings), _graphData);
       // Phase 9-1: ring-system atom count is the union of ring member vertex IDs
       // (m + n − k for two fused rings; generalises to arbitrary fusion counts).
       // heavyAtomCount would include exocyclic substituents and is therefore wrong.
@@ -4341,7 +4866,9 @@
       // byte-for-byte. Subsumes the recon's unwired-SHORT-arm "fourth fork" but
       // corrects to seniority rather than matching a wrong geometry order.
       const seniorityOrderedGroups = _orderGroupsBySeniority(sortedGroups);
-      const { alkylGroups, otherGroups } = _partitionAlkylGroups(seniorityOrderedGroups);
+      const { alkylGroups, otherGroups: allOtherGroups } = _partitionAlkylGroups(seniorityOrderedGroups);
+      const ringListShown = !_identifyFusedSystemName(_fusedSystemOf(rings), _graphData, _adjacency);
+      const otherGroups = ringListShown ? allOtherGroups.filter(g => !_ringBondCovers(g, rings, _graphData)) : allOtherGroups;
       const alkylClause = _buildAlkylScaffoldClause(alkylGroups);
 
       // Phase 10-4 (G3 + G4): if this is a recognised named fused system
@@ -4357,18 +4884,21 @@
       // instead of the ring system's own atom count (which differed in 7 of 16
       // fixtures). ringSystemAtomCount is still computed above; it is no longer
       // spoken.
-      const namedSystem = _identifyFusedSystemName(rings, _graphData, _adjacency);
+      const namedSystem = _identifyFusedSystemName(_fusedSystemOf(rings), _graphData, _adjacency);
       let scaffoldSentence =
         _aOrAn(heavyAtomCount) + " " + heavyAtomCount +
         "-atom molecule built on a fused ring system";
       if (namedSystem) {
         const systematic = FUSED_SYSTEM_SYSTEMATIC[namedSystem];
         const parenLabel = systematic ? namedSystem + ", " + systematic : namedSystem;
-        scaffoldSentence += " (" + parenLabel + ")";
-        if (alkylClause) scaffoldSentence += " " + alkylClause;
+        // Phase 17-B1C1 (KD-117): a ring outside the fused system is said apart; the group clause then speaks of the whole, as in SHORT.
+        const furtherClause = _furtherRingClause(rings, _graphData, _adjacency, false);
+        scaffoldSentence += " (" + parenLabel + ")" + (furtherClause || "");
+        if (alkylClause) scaffoldSentence += furtherClause !== null ? ", which together carry " + alkylClause.replace(/^with /, "") : " " + alkylClause;
       } else {
-        scaffoldSentence += " with " + _formatList(ringDescs);
-        if (alkylClause) scaffoldSentence += ", " + alkylClause;
+        const furtherClause = _furtherRingClause(rings, _graphData, _adjacency, true);
+        scaffoldSentence += " with " + _formatList(ringDescs) + (furtherClause || "");
+        if (alkylClause) scaffoldSentence += furtherClause !== null ? ", which together carry " + alkylClause.replace(/^with /, "") : ", " + alkylClause;
       }
       parts.push(scaffoldSentence + ".");
 
@@ -4468,6 +4998,7 @@
     // Phase 17-F105 (KD-105): a group on a non-carbon atom is said on that atom.
     parts.push(..._offCarbonClause(analysis, OFF_CARBON_CLAUSE_TIER.STANDARD));
 
+    { const ionSentence = _ionSentence(analysis); if (ionSentence && parts.length) parts.push(ionSentence); }
     // --- 6. Element list (Phase 8C-2) ---
     if (formula && formula.elements) {
       const elementNames = Object.keys(formula.elements)
@@ -4497,6 +5028,8 @@
    * @private
    */
   function _assembleShortDescription(analysis, pubchemData) {
+    analysis = _ionView(analysis);
+    analysis = _ringBondView(analysis);
     // Phase 15-2c (LOCK 5): centralHeteroatom + bridgedAcyclic added (matches
     // _assembleDescription's destructure for tier-consistency).
     const { rings, functionalGroups, chain, heavyAtomCount, scaffoldType, stereoEmission,
@@ -4536,6 +5069,7 @@
       parts.push(opener);
     }
 
+    { const carbonFree = _carbonFreeAtoms(analysis); if (carbonFree) { parts.push(_ionShortClause(analysis, carbonFree.short, carbonFree.short)); return parts.join(" ").trim(); } }
     // --- 2. Scaffold + groups sentence ---
     if (scaffoldType === "joined-rings") {
       // Phase 15-1a (KD-1 SHORT): joined non-fused rings (e.g. biphenyl).
@@ -4639,8 +5173,10 @@
       const shortHeteroClause = !pyrimidinePatternShort && /-membered$/.test(ring.type)
         ? _ringHeteroClause(ring)
         : "";
-      const shortWith = shortHeteroClause ? ", with " : " with ";
-      let scaffold = ringNoun + shortHeteroClause;
+      // 12 Dec 2026 (Phase 17-F48, KD-48): the ring's own double and triple bonds, counted.
+      const ringBondClause = _ringBondClause(ring, _graphData, shortHeteroClause !== "");
+      const shortWith = ringBondClause ? ", and " : shortHeteroClause ? ", with " : " with ";
+      let scaffold = ringNoun + shortHeteroClause + ringBondClause;
       if (pyrimidinePatternShort) scaffold += " (" + pyrimidinePatternShort + ")";
 
       // 28 Nov 2026 (Phase 17-F5, KD-38): groups one atom further out than the
@@ -4702,7 +5238,9 @@
       // Phase 17 (KD-14): normalise to cascade seniority so SHORT fused-rings
       // agrees with STD/COMP on in-cascade lists (naproxen already acid >
       // methoxy here, so it stays put); defers on the xanthine class.
-      const { alkylGroups, otherGroups } = _partitionAlkylGroups(_orderGroupsBySeniority(groups));
+      const { alkylGroups, otherGroups: allOtherGroups } = _partitionAlkylGroups(_orderGroupsBySeniority(groups));
+      const ringListShown = !_identifyFusedSystemName(_fusedSystemOf(rings), _graphData, _adjacency);
+      const otherGroups = ringListShown ? allOtherGroups.filter(g => !_ringBondCovers(g, rings, _graphData)) : allOtherGroups;
       const alkylClause = _buildAlkylScaffoldClause(alkylGroups);
 
       let nonAlkylClause = "";
@@ -4731,7 +5269,7 @@
       // / theobromine this becomes "A fused ring system (xanthine,
       // purine-2,6-dione) with three N-methyl groups." — comfortably under
       // the 125-char cap and differentiating the two compounds.
-      const namedSystem = _identifyFusedSystemName(rings, _graphData, _adjacency);
+      const namedSystem = _identifyFusedSystemName(_fusedSystemOf(rings), _graphData, _adjacency);
       let scaffold;
       if (namedSystem) {
         const systematic = FUSED_SYSTEM_SYSTEMATIC[namedSystem];
@@ -4739,7 +5277,7 @@
         scaffold = "A fused ring system (" + parenLabel + ")";
       } else {
         // 29 Nov 2026 (Phase 17-F7, KD-40): as STANDARD's fused list.
-        const ringDescs = _fusedRingDescs(rings, _graphData);
+        const ringDescs = _fusedRingDescs(_fusedSystemOf(rings), _graphData);
         let ringList;
         if (ringDescs.length === 2) {
           ringList = ringDescs[0] + " and " + ringDescs[1];
@@ -4778,7 +5316,11 @@
         clause = items.length === 2 ? items[0] + " and " + items[1] : _formatList(items);
       }
       const WHICH_TOGETHER_CARRY = ", which together carry ";
-      if (!namedSystem && !pairIsLabelled && clause) {
+      // Phase 17-B1C1 (KD-117): a ring outside the fused system is said apart, with its link, and the clause then speaks of the whole.
+      const furtherClause = _furtherRingClause(rings, _graphData, _adjacency, !namedSystem);
+      if (furtherClause !== null) {
+        parts.push(scaffold + furtherClause + (clause ? WHICH_TOGETHER_CARRY + clause : "") + ".");
+      } else if (!namedSystem && !pairIsLabelled && clause) {
         parts.push(scaffold + WHICH_TOGETHER_CARRY + clause + ".");
       } else {
         parts.push(scaffold + (clause ? " with " + clause : "") + ".");
@@ -4858,6 +5400,7 @@
     // Phase 17-A95 (KD-95): an atom no group covers is said, counted by element, after the groups.
     // Phase 17-F105 (KD-105): a group on a non-carbon atom is said on that atom.
     if (parts.length) parts[parts.length - 1] = _offCarbonShort(analysis, parts[parts.length - 1]);
+    if (parts.length > (name ? 1 : 0)) parts[parts.length - 1] = _ionShortClause(analysis, parts[parts.length - 1], parts.join(" "));
 
     return parts.join(" ").replace(/\.\./g, ".").trim();
   }

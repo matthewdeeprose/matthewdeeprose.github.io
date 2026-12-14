@@ -5986,6 +5986,143 @@ Native is recommended for mathematics documents. Mistral OCR suits scanned docum
       }
     }
 
+    // ==========================================================================
+    // LT-2b: LINE TIES, behind the page-check trial switch
+    // ==========================================================================
+    // With the switch on, the request carries part markers (MathPixLineTies) on a
+    // COPY of the text; the reply's markers are read and stripped straight after
+    // processResponse, so every step after that sees exactly today's text; the
+    // ties are mapped onto the final text and staged; Apply records them. With
+    // the switch off none of this runs and no MathPixLineTies function is called.
+    // The person never sees a marker. Every helper here never throws.
+
+    /** LT-2b: is the page-check trial on? Read at call time, never cached. */
+    lineTiesTrialOn() {
+      const cfg = window.MATHPIX_CONFIG && window.MATHPIX_CONFIG.MMD_PREVIEW;
+      return !!cfg && typeof cfg.isPageCheckTrialOn === "function" && cfg.isPageCheckTrialOn() === true;
+    }
+
+    /**
+     * LT-2b: the user prompt the correction sends. Switch off: exactly
+     * buildUserPrompt(mmd, pages), as before. Switch on: the prompt is built on a
+     * marked copy, then the unmarked prompt is built again so the instance's
+     * analyses (the dialog's "Total lines") are the unmarked text's. If marking
+     * fails or places nothing, the unmarked prompt is sent and no tie is read.
+     *
+     * @param {string} mmd the text to correct (never changed)
+     * @param {Array|null} attachedPages
+     * @returns {string}
+     */
+    buildRequestPrompt(mmd, attachedPages) {
+      this._lineTieRun = null;
+      this._stagedLineTies = null;
+      if (!this.lineTiesTrialOn()) return this.buildUserPrompt(mmd, attachedPages);
+
+      let placed = null;
+      const ties = window.MathPixLineTies;
+      try {
+        if (ties && typeof ties.placeLineMarkers === "function" && typeof ties.stripLineMarkers === "function") {
+          placed = ties.placeLineMarkers({ linesData: this.getLinesData(), originalMMD: mmd });
+        }
+      } catch (error) {
+        logWarn("Line ties: could not place the markers; the request goes unmarked:", error);
+        placed = null;
+      }
+      if (!placed || !Array.isArray(placed.hosts) || placed.hosts.length === 0) {
+        return this.buildUserPrompt(mmd, attachedPages);
+      }
+
+      const markedPrompt = this.buildUserPrompt(placed.text, attachedPages);
+      this.buildUserPrompt(mmd, attachedPages);
+      // The module is kept with the run, so the reply is stripped by the same module that marked the request.
+      this._lineTieRun = { ties, hosts: placed.hosts, sent: placed.hosts.length, read: null, markedReply: null };
+      return markedPrompt;
+    }
+
+    /**
+     * LT-2b: read the ties on the reply, then take every part marker out. With no
+     * marked request this returns the reply untouched and calls nothing.
+     *
+     * @param {string} replyMMD the reply as processResponse returned it
+     * @returns {string} the reply with no part marker in it
+     */
+    takeLineTiesFromReply(replyMMD) {
+      const run = this._lineTieRun;
+      if (!run) return replyMMD;
+      const ties = run.ties;
+      try {
+        run.read = ties.readLineMarkers(run.hosts, replyMMD);
+        run.markedReply = replyMMD;
+      } catch (error) {
+        logWarn("Line ties: could not read the reply's markers:", error);
+        run.read = null;
+      }
+      return ties.stripLineMarkers(replyMMD);
+    }
+
+    /**
+     * LT-2b: map the ties read on the reply onto the final text and stage them,
+     * as the notes are staged: nothing is recorded until Apply. Nothing is staged
+     * for a run cancelled after its reply arrived.
+     */
+    stageLineTies() {
+      this._stagedLineTies = null;
+      const run = this._lineTieRun;
+      if (!run || !run.read || this._cancelRequested) return;
+      try {
+        const mapped = run.ties.mapLineTies({
+          rows: run.read.rows,
+          markedReply: run.markedReply,
+          finalText: this.enhancedMMD,
+        });
+        this._stagedLineTies = {
+          sent: run.sent,
+          returnedOnce: run.read.rows.filter((row) => row.once).length,
+          extra: run.read.extra.slice(),
+          ties: mapped.ties,
+          tally: mapped.tally,
+        };
+      } catch (error) {
+        logWarn("Line ties: could not map the ties onto the final text:", error);
+        this._stagedLineTies = null;
+      }
+    }
+
+    /**
+     * LT-2b: at Apply, the staged ties become `appliedLineTies` (frozen, with the
+     * text they belong to). Never throws and says nothing.
+     */
+    recordStagedLineTies() {
+      const staged = this._stagedLineTies;
+      this._stagedLineTies = null;
+      this._lineTieRun = null;
+      if (!staged) return;
+      try {
+        const deepFreeze = (value) => {
+          if (value && typeof value === "object" && !Object.isFrozen(value)) {
+            Object.values(value).forEach(deepFreeze);
+            Object.freeze(value);
+          }
+          return value;
+        };
+        this._appliedLineTies = deepFreeze({ ...staged, text: this.enhancedMMD, appliedAt: Date.now() });
+      } catch (error) {
+        logWarn("Line ties: could not record the ties:", error);
+      }
+    }
+
+    /**
+     * LT-2b: the line ties of the last applied correction, frozen, or null.
+     * Read-only (no setter). `ties[i]` is { marker, kind, lineIds, tied,
+     * startLine, endLine (1-based lines of `text`), untiedBecause }. Kept in
+     * memory only; keeping them with the session is LT-2c.
+     *
+     * @returns {object|null}
+     */
+    get appliedLineTies() {
+      return this._appliedLineTies || null;
+    }
+
     /**
      * NS-3: the slip check's cost term for the estimate, or null when the module
      * or the model's price is absent. Pure: reads and sends nothing.
@@ -7370,7 +7507,10 @@ Native is recommended for mathematics documents. Mistral OCR suits scanned docum
         // Yield — CRITICAL: let "Enhancing..." render before the API call
         await new Promise((r) => setTimeout(r, 0));
 
-        const userPrompt = this.buildUserPrompt(
+        // LT-2b: with the trial switch on, the prompt carries part markers on a
+        // copy of the text; this.originalMMD is never marked. Switch off: the
+        // same buildUserPrompt call as before.
+        const userPrompt = this.buildRequestPrompt(
           this.originalMMD,
           this._lastAttachedPages ?? null,
         );
@@ -7472,11 +7612,17 @@ Native is recommended for mathematics documents. Mistral OCR suits scanned docum
         // instance — the completeness check below runs before the reply
         // becomes state, so a refused reply leaves this.enhancedMMD at the ""
         // openModal reset it to, and applyEnhancement has nothing to apply.
-        const replyMMD = this.processResponse(response);
+        let replyMMD = this.processResponse(response);
 
         if (!replyMMD || replyMMD.trim().length === 0) {
           throw new Error("Empty response from AI");
         }
+
+        // LT-2b: read the line ties on the reply and strip every part marker
+        // BEFORE any check, so the length check, the guards, the note clean-up
+        // and every later step see exactly the text they see without the trial.
+        // Without a marked request this returns the reply untouched.
+        replyMMD = this.takeLineTiesFromReply(replyMMD);
 
         // AW-23: refuse a reply the provider SAID it cut off. This is the
         // direct evidence; it runs first. AW-15 measured four such replies
@@ -7769,6 +7915,10 @@ Native is recommended for mathematics documents. Mistral OCR suits scanned docum
         if (this.abortController && this.abortController.signal.aborted) {
           throw new Error("Cancelled");
         }
+
+        // LT-2b: the text is final; map the ties onto it and stage them. They
+        // are recorded only at Apply, like the notes.
+        this.stageLineTies();
 
         // Phase 7.2: Capture end time and calculate processing duration
         if (this.stats) {
@@ -9439,6 +9589,8 @@ Native is recommended for mathematics documents. Mistral OCR suits scanned docum
         // (not instead of) aiMetadata.uncertaintyAnnotations above.
         // NS-3: the slips staged with them are recorded here too, and counted.
         const recordedSlips = this.recordStagedNotes();
+        // LT-2b: the staged line ties are recorded here too (appliedLineTies).
+        this.recordStagedLineTies();
 
         // Close modal
         this.closeModal();

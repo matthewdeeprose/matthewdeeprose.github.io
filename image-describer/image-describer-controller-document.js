@@ -91,12 +91,18 @@
     DECORATIVE: "Decorative",
   });
 
+  /** IDUX-5: the state a card shows in its badge (data-status on the card), and the icon that goes with it. */
+  const CARD_STATE = Object.freeze({ DONE: "done", TODO: "todo", DECORATIVE: "decorative" });
+  const CARD_STATE_ICON = Object.freeze({ done: "check", todo: "warning", decorative: "eyeOff" });
+
   const FILTER = Object.freeze({ ALL: "all", TODO: "todo", DONE: "done" });
 
   /** The files loaded the first time a document is chosen, in this order. */
   const OFFICE_LOAD_ORDER = Object.freeze([
     { src: "office-files/office-package.js", ready: () => !!(window.OfficeFiles && typeof window.OfficeFiles.open === "function") },
     { src: "office-files/office-pictures.js", ready: () => !!(window.OfficeFiles && typeof window.OfficeFiles.pictures === "function") },
+    // OA-7c: what the file says about each picture. Optional: if it fails, the document still opens and the notes box stays empty.
+    { src: "office-files/office-context.js", ready: () => !!(window.OfficeFiles && typeof window.OfficeFiles.pictureContext === "function"), optional: true },
     // OA-4d: save and reload. office-write.js before the appendix and the record, which both use it.
     { src: "office-files/office-write.js", ready: () => !!(window.OfficeFiles && typeof window.OfficeFiles.write === "function") },
     { src: "office-files/office-appendix-docx.js", ready: () => !!(window.OfficeFiles && window.OfficeFiles.appendixDocx) },
@@ -190,6 +196,46 @@
     CHANGED_IN_WORD: "Changed in Word since you last saved here",
     CHANGED_IN_POWERPOINT: "Changed in PowerPoint since you last saved here",
   });
+
+  // OA-7c: "What the file says about this picture" (docs/office-files/office-picture-job-design.md § 5 and § 7).
+  const NOTES_ID = Object.freeze({
+    PANEL: "imgdesc-doc-notes",
+    BOX: "imgdesc-doc-notes-text",
+    LINE: "imgdesc-doc-notes-line",
+    RESET: "imgdesc-doc-notes-reset",
+  });
+  const NOTES_WORDS = Object.freeze({
+    NOTHING: "Nothing from the document is sent with this picture.",
+    LOCAL: "Local picture models do not use these notes. Nothing is sent.",
+    PUT_BACK: "The notes are back as the file has them.",
+    NOT_SENT: "These notes are for you to read. They are not sent with the picture.",
+  });
+  // Ruling 47 (11 December 2026), on OA-7e4 and OA-7e5: readers preferred descriptions written without the notes. false = the notes are never sent.
+  const NOTES_SENT_TO_MODEL = false;
+  const NUMBER_LOCALE = "en-GB";
+
+  // OA-7d (docs/office-files/office-picture-job-design.md § 4): "This may be decorative" and "Use picture N's description".
+  // The thresholds are ASSUMED from one built file each. The tool never marks a picture decorative and never copies a description
+  // by itself: the line is plain text on the card and the copy is a button the person presses.
+  const HINT_RULE = Object.freeze({
+    USES: 3, // the same picture used this many times or more
+    CORNER_SLIDES: 2, // on this many slides or more, in the same corner...
+    CORNER_MAX_AREA: 0.02, // ...each under this share of the slide
+    BAND_RATIO: 8, // at least this many times wider than tall, or this many times taller than wide
+  });
+  const HINT_PREFIX = "This may be decorative: ";
+  const HINT_BY = Object.freeze({
+    HEADER_FOOTER: (kind) => `${HINT_PREFIX}it is in the ${kind}.`,
+    USES: (count) => `${HINT_PREFIX}the same picture is used ${count} times.`,
+    CORNER: (slides) => `${HINT_PREFIX}it sits in the same corner of ${slides} slides.`,
+    BAND: `${HINT_PREFIX}it is a thin band.`,
+  });
+  const HEADER_FOOTER_KINDS = Object.freeze(["header", "footer"]);
+  const COPY_ACT = "copy";
+  const COPY_LABEL = (number) => `Use picture ${number}'s description`;
+  const COPY_DONE = (from, to, done, total) => `Description copied from picture ${from} to picture ${to}. ${done} of ${total} done.`;
+  const COPY_REPLACE_CONFIRM = (number) => `Replace the alt text you edited for picture ${number}?`;
+  const COPY_SOURCES = Object.freeze(["ai", "hand"]);
 
   /** Words shown for each refusal (design section 9). */
   const REFUSAL_WORDS = Object.freeze({
@@ -301,6 +347,38 @@
       });
   }
 
+  /** Which quarter of the slide a picture's centre is in. position is the reader's share of the slide (x, y, w, h). */
+  function slideQuarter(position) {
+    const horizontal = position.x + position.w / 2 < 0.5 ? "left" : "right";
+    const vertical = position.y + position.h / 2 < 0.5 ? "top" : "bottom";
+    return `${horizontal}-${vertical}`;
+  }
+
+  /**
+   * The one "This may be decorative" line for a picture, or "". Worked out from what the reader returns about the file (no model).
+   * The first rule that holds wins, in the order of the design's table. Smallness alone is never a reason.
+   * @param {object} entry   one entry of OfficeFiles.pictureContext
+   * @param {Map<number, object>} byNumber  every entry of that read, by picture number
+   */
+  function decorativeHintFor(entry, byNumber) {
+    if (HEADER_FOOTER_KINDS.includes(entry.place.kind)) return HINT_BY.HEADER_FOOTER(entry.place.kind);
+
+    const sameNumbers = [...entry.sameStoredFileAs, ...entry.sameContentAs];
+    const group = [entry, ...sameNumbers.map((n) => byNumber.get(n)).filter(Boolean)];
+    if (group.length >= HINT_RULE.USES) return HINT_BY.USES(group.length);
+
+    const small = (e) => e.place.kind === "slide" && e.position && e.size.areaShare !== null && e.size.areaShare < HINT_RULE.CORNER_MAX_AREA;
+    if (small(entry)) {
+      const corner = slideQuarter(entry.position);
+      const slides = new Set(group.filter((e) => small(e) && slideQuarter(e.position) === corner).map((e) => e.place.slideNumber));
+      if (slides.size >= HINT_RULE.CORNER_SLIDES) return HINT_BY.CORNER(slides.size);
+    }
+
+    const ratio = entry.size.widthOverHeight;
+    if (ratio !== null && (ratio >= HINT_RULE.BAND_RATIO || ratio <= 1 / HINT_RULE.BAND_RATIO)) return HINT_BY.BAND;
+    return "";
+  }
+
   /** A button whose accessible name carries the picture number, so a list of buttons is not a list of identical names. */
   function actionButton(act, label, number, extra) {
     const b = el("button", { type: "button", "data-act": act, ...(extra || {}) });
@@ -330,9 +408,19 @@
     enableDocumentEntry() {
       this._docEntryEnabled = true;
       this._docBind();
-      const entry = byId("imgdesc-doc-entry");
-      if (entry && !this._doc) entry.hidden = false;
+      this._docSyncEntry();
       return true;
+    },
+
+    /**
+     * IDUX-7: the entry belongs to the empty start screen. It shows only while the entry is switched on, no
+     * document is open and no picture is loaded; once a picture is chosen (configure or result view) it is hidden,
+     * and it returns when the tool is empty again. Called wherever the picture is set or cleared.
+     */
+    _docSyncEntry() {
+      const entry = byId("imgdesc-doc-entry");
+      if (!entry) return;
+      entry.hidden = !(this._docEntryEnabled && !this._doc && !this.currentFile);
     },
 
     _docBind() {
@@ -383,6 +471,10 @@
       if (writeContext) writeContext.addEventListener("click", () => this.writeContextFromDocument());
       const undoContext = byId("imgdesc-doc-context-undo");
       if (undoContext) undoContext.addEventListener("click", () => this.undoContextFromDocument());
+      const notesBox = byId(NOTES_ID.BOX);
+      if (notesBox) notesBox.addEventListener("input", () => this._docNotesEdited());
+      const notesReset = byId(NOTES_ID.RESET);
+      if (notesReset) notesReset.addEventListener("click", () => this.putBackDocumentNotes());
 
       const filter = byId("imgdesc-doc-filter");
       if (filter) {
@@ -405,7 +497,7 @@
       }
 
       // Hide "Use for this picture" the moment another run starts; the hook shows it again when that run is ready.
-      for (const id of ["imgdesc-generate", "imgdesc-regenerate", "imgdesc-redescribe"]) {
+      for (const id of ["imgdesc-generate", "imgdesc-generate-local", "imgdesc-regenerate", "imgdesc-redescribe"]) {
         const b = byId(id);
         if (b) b.addEventListener("click", () => this._docHideUse());
       }
@@ -515,6 +607,15 @@
         record: reload.found ? record.data : null,
         reload,
         queuedKeys: new Set(),
+        // OA-7c: the listing (passed to pictureContext), what the file says (read once, on the first picture opened), each picture's
+        // block, and the person's edits. Edits last while the document is open and are never written to the reload record.
+        listing,
+        notesContext: null,
+        notesBlocks: new Map(),
+        notesEdits: new Map(),
+        // OA-7d: the decorative hint for each key and, for a picture stored twice under two names, the number of its first twin.
+        hints: new Map(),
+        contentSame: new Map(),
         thumbs: new Map(),
         thumbObserver: null,
         layoutObserver: null,
@@ -546,6 +647,8 @@
       this._docRenderGone();
       this._docShowReload();
       this.showDocumentView(VIEW.LIST);
+      // OA-7d: the hints and the content matches need the reader, so they arrive after the list is shown. Nothing is announced.
+      this._docLoadHints();
 
       const heading = byId("imgdesc-doc-bar-heading");
       if (heading) heading.focus();
@@ -610,6 +713,10 @@
         pictureHeading.hidden = isList || !pic;
         pictureHeading.textContent = pic ? `Picture ${pic.number} of ${d.pictures.length}. ${placeWords(pic.place)}` : "";
       }
+
+      // OA-7c: the notes panel shows only on the picture view, for the picture open there.
+      const notesPanel = byId(NOTES_ID.PANEL);
+      if (notesPanel) notesPanel.hidden = view !== VIEW.PICTURE || !d.currentKey;
 
       const actions = byId("imgdesc-doc-result-actions");
       if (actions) actions.hidden = view !== VIEW.RESULT;
@@ -732,6 +839,8 @@
       if (pic.canDescribe) actions.appendChild(actionButton("describe", "Describe this picture", n));
       actions.appendChild(actionButton("edit", "Edit by hand", n, { "aria-expanded": "false" }));
       actions.appendChild(actionButton("decorative", "Decorative", n, { "aria-pressed": "false" }));
+      // OA-7d: shown by _docFillCard only when the picture this one repeats has a description.
+      actions.appendChild(actionButton(COPY_ACT, COPY_LABEL(n), n, { hidden: true }));
       actions.appendChild(actionButton("keep", "Keep this alt text", n));
       body.appendChild(actions);
 
@@ -751,14 +860,39 @@
         if (node) node.textContent = text;
       };
 
-      set("status", status === STATUS.DECORATIVE ? "Decorative. No alt text will be written." : status);
+      // IDUX-5: the card's state for the stylesheet, and one aria-hidden icon before the status words. No word changes.
+      // The words are one text node after the icon span, so changing them never removes the span.
+      const statusWords = status === STATUS.DECORATIVE ? "Decorative. No alt text will be written." : status;
+      const cardState = e.decorative ? CARD_STATE.DECORATIVE : this._docIsDone(pic, e) ? CARD_STATE.DONE : CARD_STATE.TODO;
+      if (li.dataset.status !== cardState) li.dataset.status = cardState;
+      const statusNode = li.querySelector("[data-role='status']");
+      if (statusNode) {
+        let icon = statusNode.querySelector(":scope > span[data-status-icon]");
+        if (!icon) {
+          statusNode.textContent = "";
+          icon = document.createElement("span");
+          icon.setAttribute("aria-hidden", "true");
+          icon.setAttribute("data-status-icon", "");
+          statusNode.appendChild(icon);
+          statusNode.appendChild(document.createTextNode(statusWords));
+        } else if (statusNode.lastChild.nodeType === Node.TEXT_NODE) {
+          if (statusNode.lastChild.data !== statusWords) statusNode.lastChild.data = statusWords;
+        }
+        const iconName = CARD_STATE_ICON[cardState];
+        if (icon.getAttribute("data-icon") !== iconName || !icon.firstChild) {
+          icon.setAttribute("data-icon", iconName);
+          icon.textContent = "";
+          if (window.IconLibrary && window.IconLibrary.populateIcons) window.IconLibrary.populateIcons(icon);
+        }
+      }
       set("infile", pic.decorative ? "Marked decorative" : pic.alt || "none");
       set("newalt", e.source && e.alt ? e.alt : "");
       set("long", e.source ? (e.longDescription ? "yes" : "no") : "");
       const newRow = li.querySelector("[data-fact='newalt']");
-      if (newRow) newRow.hidden = !(e.source && e.alt);
+      // IDUX-F: a card marked decorative hides both rows; unmarking brings them back with the same text.
+      if (newRow) newRow.hidden = e.decorative || !(e.source && e.alt);
       const longRow = li.querySelector("[data-fact='long']");
-      if (longRow) longRow.hidden = !e.source;
+      if (longRow) longRow.hidden = e.decorative || !e.source;
 
       const notes = li.querySelector("[data-role='notes']");
       if (notes) {
@@ -768,6 +902,9 @@
           const other = d.byKey.get(pic.sameMediaAs);
           if (other) add(`Same picture as picture ${other.number}`);
         }
+        // OA-7d: one plain line, never on a card the person has marked decorative. Not a live region: nothing is announced.
+        const hint = d.hints.get(pic.key);
+        if (hint && !e.decorative) add(hint);
         if (pic.inGroup) add(WORDS.GROUP);
         if (!pic.previewable) add(WORDS.NOT_SHOWN);
         else if (!pic.canDescribe) add(WORDS.NOT_DESCRIBABLE);
@@ -787,6 +924,74 @@
       if (dec) dec.setAttribute("aria-pressed", e.decorative ? "true" : "false");
       const keep = li.querySelector("[data-act='keep']");
       if (keep) keep.hidden = !(status === STATUS.HAS && !e.kept);
+
+      const copy = li.querySelector(`[data-act='${COPY_ACT}']`);
+      if (copy) {
+        const source = this._docCopySource(pic);
+        copy.hidden = !source;
+        if (source) copy.firstChild.textContent = COPY_LABEL(source.number);
+      }
+    },
+
+    /** Fills every card again, in place. Used when the hints arrive, which is after the cards are built. */
+    _docRefillCards() {
+      const d = this._doc;
+      const cards = byId("imgdesc-doc-cards");
+      if (!d || !cards) return;
+      Array.from(cards.children).forEach((li) => {
+        const key = li.getAttribute("data-key");
+        const pic = d.byKey.get(key);
+        if (pic) this._docFillCard(li, pic, d.entries.get(key));
+      });
+    },
+
+    /** Reads the hints once the reader has the file. A failed read leaves the cards as they were: no hint, and the stored-name button still works. */
+    async _docLoadHints() {
+      const d = this._doc;
+      let entries = null;
+      try {
+        entries = await this._docNotesEntries();
+      } catch (e) {
+        logWarn("The decorative hints could not be worked out:", e && e.message);
+        return;
+      }
+      if (!entries || this._doc !== d) return;
+
+      const byNumber = new Map([...entries.values()].map((entry) => [entry.number, entry]));
+      for (const entry of entries.values()) {
+        const hint = decorativeHintFor(entry, byNumber);
+        if (hint) d.hints.set(entry.key, hint);
+        // Only an earlier picture, as with a stored-name repeat, which names the first use.
+        const twin = entry.sameContentAs.filter((n) => n < entry.number).sort((a, b) => a - b)[0];
+        if (twin) d.contentSame.set(entry.key, twin);
+      }
+      this._docRefillCards();
+    },
+
+    /**
+     * The picture whose description this one may take: the one the card's "Same picture as picture N" line names, or, for a picture
+     * stored twice under two names, its first twin. Null unless that picture has a description of its own (alt text, from a model or by hand).
+     */
+    _docCopySource(pic) {
+      const d = this._doc;
+      let other = pic.sameMediaAs ? d.byKey.get(pic.sameMediaAs) : null;
+      if (!other && d.contentSame.has(pic.key)) other = d.pictures[d.contentSame.get(pic.key) - 1];
+      if (!other || other.key === pic.key) return null;
+      const from = d.entries.get(other.key);
+      if (!from || !COPY_SOURCES.includes(from.source) || !from.alt) return null;
+      return { key: other.key, number: other.number };
+    },
+
+    /** A picture's card changed, so the cards that offer to copy from it are filled again. */
+    _docRefillDependents(key) {
+      const d = this._doc;
+      const number = d.byKey.get(key).number;
+      d.pictures.forEach((p) => {
+        if (p.key === key) return;
+        if (p.sameMediaAs !== key && d.contentSame.get(p.key) !== number) return;
+        const li = this._docCardFor(p.key);
+        if (li) this._docFillCard(li, p, d.entries.get(p.key));
+      });
     },
 
     _docUpdateCard(key) {
@@ -794,6 +999,7 @@
       const li = this._docCardFor(key);
       if (!d || !li) return;
       this._docFillCard(li, d.byKey.get(key), d.entries.get(key));
+      this._docRefillDependents(key);
       const summary = byId("imgdesc-doc-bar-summary");
       if (summary) summary.textContent = this._docSummaryText();
       this._docRefreshSave();
@@ -975,6 +1181,9 @@
         case "keep":
           this._docKeep(key);
           break;
+        case COPY_ACT:
+          this._docCopyDescription(key);
+          break;
         case "save":
           this._docCloseEditor(key, { save: true });
           break;
@@ -1006,6 +1215,69 @@
       this._docApplyFilter(key);
       const heading = li && li.querySelector("[data-role='heading']");
       if (heading) heading.focus();
+    },
+
+    /**
+     * "Use picture N's description": copies the other picture's description to this one, as "Use for this picture" does with a result.
+     * Speech (AGENTS.md § Announcements, question 1): a toast already fires, so the toast is the one voice and nothing else is added.
+     * After a "Yes" to the replace question the toast waits past the modal close and the focus restore (question 3).
+     * Focus: the button stays shown (the other picture still has its description), so focus stays on it.
+     */
+    async _docCopyDescription(key) {
+      const d = this._doc;
+      const pic = d && d.byKey.get(key);
+      const source = pic && this._docCopySource(pic);
+      if (!source) return false;
+      const e = d.entries.get(key);
+      const li = this._docCardFor(key);
+      const button = li && li.querySelector(`[data-act='${COPY_ACT}']`);
+
+      let asked = false;
+      if (e.source === "hand") {
+        asked = true;
+        const ok = await window.safeConfirm(COPY_REPLACE_CONFIRM(pic.number), "Replace alt text", { returnFocusTo: () => button });
+        if (!ok) {
+          // The box puts focus back on the button; this is the backstop for a box that does not.
+          setTimeout(() => {
+            if (button && this._doc === d && document.activeElement !== button) button.focus();
+          }, MODAL_CLOSE_FOCUS_DELAY_MS);
+          return false;
+        }
+        if (this._doc !== d) return false;
+      }
+
+      // The other picture may have changed while the box was open.
+      const from = d.entries.get(source.key);
+      if (!COPY_SOURCES.includes(from.source) || !from.alt) return false;
+
+      e.source = from.source;
+      e.alt = from.alt;
+      e.title = from.title;
+      e.longDescription = from.longDescription;
+      e.textInImage = from.textInImage;
+      e.model = from.model;
+      e.cutOff = from.cutOff;
+      e.incomplete = from.incomplete;
+      e.rawMarkdown = from.rawMarkdown || "";
+      e.decorative = false;
+      e.kept = false;
+      e.changedInWord = false;
+      d.unsaved = true;
+
+      this._docUpdateCard(key);
+      this._docApplyFilter(key);
+
+      const counts = this._docCounts();
+      const message = COPY_DONE(source.number, pic.number, counts.done, counts.total);
+      if (!asked) notify("notifySuccess", message);
+      else {
+        setTimeout(() => {
+          if (this._doc === d) notify("notifySuccess", message);
+        }, MODAL_CLOSE_FOCUS_DELAY_MS);
+      }
+
+      if (button && document.activeElement !== button && !asked) button.focus();
+      return true;
     },
 
     // ------------------------------------------------------------------------
@@ -1153,6 +1425,9 @@
       d.currentKey = key;
       d.pendingDetail = null;
       d.useShown = false;
+      // OA-7c: the box is filled before the view shows and before focus lands, and says nothing.
+      await this._docNotesFill(key);
+      if (this._doc !== d || d.currentKey !== key) return false;
       this.showConfigurationUI();
       this.showDocumentView(VIEW.PICTURE);
       await this.handleFileSelect(file);
@@ -1198,6 +1473,7 @@
       d.currentKey = null;
       d.pendingDetail = null;
       d.useShown = false;
+      this._docNotesClear();
       this.resetForNewImage();
       this.showDocumentView(VIEW.LIST);
     },
@@ -1269,6 +1545,112 @@
     },
 
     // ------------------------------------------------------------------------
+    // What the file says about this picture (OA-7c)
+    // ------------------------------------------------------------------------
+
+    /** What the file says about every listed picture, read once per document and kept with it. Resolves to a Map by key, or null. */
+    _docNotesEntries() {
+      const d = this._doc;
+      const OF = window.OfficeFiles;
+      if (!d || !OF || typeof OF.pictureContext !== "function") return Promise.resolve(null);
+      if (!d.notesContext) {
+        d.notesContext = OF.pictureContext(d.pkg, { listing: d.listing }).then((r) => new Map(r.entries.map((e) => [e.key, e])));
+        // A failed read is tried again on the next picture rather than kept.
+        d.notesContext.catch(() => {
+          if (this._doc === d) d.notesContext = null;
+        });
+      }
+      return d.notesContext;
+    },
+
+    /** Puts the picture's notes in the box (the person's edit if there is one) and sets the slot. Says nothing and moves no focus. */
+    async _docNotesFill(key) {
+      const d = this._doc;
+      let block = "";
+      try {
+        const entries = await this._docNotesEntries();
+        const entry = entries && entries.get(key);
+        if (entry) block = window.OfficeFiles.pictureContextBlock(entry);
+      } catch (e) {
+        logWarn("What the file says about this picture could not be read:", e && e.message);
+      }
+      if (this._doc !== d || d.currentKey !== key) return;
+      d.notesBlocks.set(key, block);
+      const box = byId(NOTES_ID.BOX);
+      if (box) box.value = d.notesEdits.has(key) ? d.notesEdits.get(key) : block;
+      this._docNotesSync();
+    },
+
+    /** The notes as they will be sent: the box's text as it is now. */
+    _docNotesText() {
+      const box = byId(NOTES_ID.BOX);
+      return box ? box.value : "";
+    },
+
+    /** Sets the slot the cloud request reads from the box, and the line under the box. */
+    _docNotesSync() {
+      const d = this._doc;
+      const job = window.ImageDescriberDocumentJob;
+      const section = d && d.currentKey && job ? job.buildSection({ kind: d.kind, notes: this._docNotesText() }) : "";
+      this.documentPictureNotes = NOTES_SENT_TO_MODEL ? section || null : null;
+      this._docNotesLine();
+    },
+
+    /** Test hook: whether the notes are sent to the model (read-only). */
+    _docNotesSentToModel() {
+      return NOTES_SENT_TO_MODEL;
+    },
+
+    /** The plain line under the box (design § 5). Not a live region, and written only when it changes. */
+    _docNotesLine() {
+      const line = byId(NOTES_ID.LINE);
+      if (!line) return;
+      const d = this._doc;
+      let text = "";
+      if (d && d.currentKey && !NOTES_SENT_TO_MODEL) {
+        text = NOTES_WORDS.NOT_SENT;
+      } else if (d && d.currentKey) {
+        const notes = this._docNotesText().trim();
+        const r = d.contextRoute;
+        if (!r || r.route !== CONTEXT_ROUTE.CLOUD) text = NOTES_WORDS.LOCAL;
+        else if (!notes) text = NOTES_WORDS.NOTHING;
+        else text = `Sent with this picture to ${r.modelName}: the notes in this box (${notes.length.toLocaleString(NUMBER_LOCALE)} characters).`;
+      }
+      if (line.textContent !== text) line.textContent = text;
+    },
+
+    /** The person typed in the box: the change lasts while the document is open, for this picture only. */
+    _docNotesEdited() {
+      const d = this._doc;
+      const box = byId(NOTES_ID.BOX);
+      if (!d || !d.currentKey || !box) return;
+      d.notesEdits.set(d.currentKey, box.value);
+      this._docNotesSync();
+    },
+
+    /** "Put back what the file says": the file's notes again, one toast, and focus stays on the button, which stays enabled. */
+    putBackDocumentNotes() {
+      const d = this._doc;
+      if (!d || !d.currentKey) return false;
+      const key = d.currentKey;
+      d.notesEdits.delete(key);
+      const box = byId(NOTES_ID.BOX);
+      if (box) box.value = d.notesBlocks.get(key) || "";
+      this._docNotesSync();
+      notify("notifySuccess", NOTES_WORDS.PUT_BACK);
+      return true;
+    },
+
+    /** Empties the box and the line and sets the slot back to null. */
+    _docNotesClear() {
+      this.documentPictureNotes = null;
+      const box = byId(NOTES_ID.BOX);
+      if (box) box.value = "";
+      const line = byId(NOTES_ID.LINE);
+      if (line) line.textContent = "";
+    },
+
+    // ------------------------------------------------------------------------
     // Context from the document (OA-3b)
     // ------------------------------------------------------------------------
 
@@ -1321,6 +1703,8 @@
         local.hidden = r.route === CONTEXT_ROUTE.CLOUD;
         local.textContent = r.route === CONTEXT_ROUTE.CLOUD ? "" : WORDS.CONTEXT_LOCAL_PICTURE;
       }
+      // OA-7c: the notes line names the same route.
+      this._docNotesLine();
     },
 
     /** Cuts the text at the last paragraph break at or before maxChars. */
@@ -1666,8 +2050,14 @@
       const cards = byId("imgdesc-doc-cards");
       if (cards) cards.textContent = "";
       this._docContextReset();
-      const entry = byId("imgdesc-doc-entry");
-      if (entry) entry.hidden = !this._docEntryEnabled;
+      // OA-7c: the notes go with the document, and the panel is closed again for the next one.
+      this._docNotesClear();
+      const notesPanel = byId(NOTES_ID.PANEL);
+      if (notesPanel) {
+        notesPanel.hidden = true;
+        notesPanel.open = false;
+      }
+      this._docSyncEntry();
 
       // resetForNewImage clears the picture and puts focus on the image file input.
       this.resetForNewImage();

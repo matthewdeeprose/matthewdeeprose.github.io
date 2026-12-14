@@ -247,6 +247,9 @@
         this._resetTextChoice();
         this._showTextChoice(true);
 
+        // IDUX-7: the document entry belongs to the empty start screen only
+        if (typeof this._docSyncEntry === "function") this._docSyncEntry();
+
         // Start background analysis immediately (runs while user fills in form)
         this.startBackgroundAnalysis();
 
@@ -422,6 +425,7 @@
       // Clear file data
       this.currentFile = null;
       this.currentBase64 = null;
+      if (typeof this._docSyncEntry === "function") this._docSyncEntry();
 
       if (this.elements.fileInput) {
         this.elements.fileInput.value = "";
@@ -867,6 +871,12 @@
         this.elements.generateArea.hidden = false;
       }
 
+      // IDUX-7: put the restored-analysis banner back if it was showing before the result view hid it.
+      // Its text is cleared whenever it is meant to stay gone, so text present means it was showing.
+      const recallBanner = this.elements.cacheRecallBanner;
+      const recallText = this.elements.cacheRecallText;
+      if (recallBanner && recallText && recallText.textContent.trim()) recallBanner.hidden = false;
+
       // Restore camera section visibility (Phase 5E fix)
       const cameraSection = document.getElementById("imgdesc-camera-section");
       if (cameraSection) cameraSection.hidden = false;
@@ -1011,6 +1021,10 @@
         logDebug("Preview moved into output section");
       }
 
+      // IDUX-7: the restored-analysis banner belongs to the setup view. Hidden here without clearing its text
+      // (no write, so nothing is spoken); showConfigurationUI puts it back if it was showing.
+      if (this.elements.cacheRecallBanner) this.elements.cacheRecallBanner.hidden = true;
+
       // Show output section
       if (this.elements.outputSection) {
         this.showOutputSection();
@@ -1139,6 +1153,9 @@
 
       // Show configuration UI
       this.showConfigurationUI();
+
+      // IDUX-7: the tool is empty again, so the document entry comes back
+      if (typeof this._docSyncEntry === "function") this._docSyncEntry();
 
       // Update button states
       this.updateButtonStates();

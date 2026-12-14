@@ -150,7 +150,7 @@
 }
 
 .imgdesc-model-count {
-  color: #9fb1bd;
+  color: #e1e8ec;
 }
 .imgdesc-expert-subsection {
   border-top: 1px solid #e1e8ec;
@@ -2588,7 +2588,7 @@ input#resume-mmd-split-show-pdf:focus-visible {
 .imgdesc-health-indicator.health-degraded {
   background-color: #00131d;
   border-color: #fcbc00;
-  color: #fcbc00;
+  color: #fff4dd;
 }
 
 /* Unhealthy state - red */
@@ -8276,4 +8276,26 @@ pre.language-json {
 /* The rule above each step takes the accent. */
 #latex-pdf-app .latex-pdf-step:not(.latex-pdf-drop) {
   border-block-start-color: #c1d100;
+}
+
+/* IDUX-2 (13 December 2026): Image Describer state colours, used by image-describer.css. Every text pair scores WCAG 4.5:1 and APCA Lc 75 or more: .claude/measurements/idux-1-presentation-critique/score-pairs.py. Brand: Forest, Horizon, Cool Neutral, University, Marine, Light and Sky Blue. */
+:root {
+  --imgdesc-done-bg: #111111;
+  --imgdesc-done-fg: #83dbd2;
+  --imgdesc-todo-bg: #111111;
+  --imgdesc-todo-fg: #fff4dd;
+  --imgdesc-quiet-bg: #111111;
+  --imgdesc-quiet-fg: #fafafa;
+  --imgdesc-primary-bg: #91dcf4;
+  --imgdesc-primary-fg: #111111;
+  --imgdesc-pressed-bg: #111111;
+  --imgdesc-pressed-fg: #cbebfd;
+  --imgdesc-pressed-edge: #91dcf4;
+  --imgdesc-rule: #91dcf4;
+  --imgdesc-surface: #111111;
+}
+
+/* IDUX-8 (13 December 2026): dark small text raised to APCA Lc 75, IDUX-1 R15. The Voice Settings link took the global `a` colour #fcbc00 (Lc 70.5). Hover and focus keep their own colours. */
+#image-describe-app a.tts-settings-link:not(:hover):not(:focus) {
+  color: #fff4dd;
 }

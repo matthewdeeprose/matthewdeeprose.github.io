@@ -298,17 +298,17 @@ window.LatexPdfUtils = (function () {
   function limitProblems(sourceText, files, limits) {
     const problems = [];
     const sourceBytes = utf8Length(sourceText);
+    // B2c (D-151): each message says which limit it is and its size, in the words tooLargeSentence uses for the service's own 413.
     if (sourceBytes > limits.UPLOAD_BYTES) {
       problems.push({
         code: "source-too-large",
-        message:
-          "The .tex file is " + formatBytes(sourceBytes) + ". The service takes at most " + formatBytes(limits.UPLOAD_BYTES) + ".",
+        message: "The main .tex file is " + formatBytes(sourceBytes) + ", over its limit of " + formatLimit(limits.UPLOAD_BYTES) + ".",
       });
     }
     if (files.length > limits.MAX_FILES) {
       problems.push({
         code: "too-many-files",
-        message: "There are " + files.length + " pictures. The service takes at most " + limits.MAX_FILES + ".",
+        message: "You have added " + files.length + " files. The limit is " + limits.MAX_FILES + " files in all.",
       });
     }
     const filesTotal = files.reduce(function (sum, f) {
@@ -317,8 +317,7 @@ window.LatexPdfUtils = (function () {
     if (filesTotal > limits.FILES_TOTAL_BYTES) {
       problems.push({
         code: "files-too-large",
-        message:
-          "The pictures come to " + formatBytes(filesTotal) + ". The service takes at most " + formatBytes(limits.FILES_TOTAL_BYTES) + " together.",
+        message: "All the added files together come to " + formatBytes(filesTotal) + ", over their limit of " + formatLimit(limits.FILES_TOTAL_BYTES) + ".",
       });
     }
     files.forEach(function (f) {
@@ -326,7 +325,7 @@ window.LatexPdfUtils = (function () {
         problems.push({
           code: "path-too-long",
           path: f.path,
-          message: "The picture path " + f.path.slice(0, 40) + "… is " + f.path.length + " characters. The service takes at most " + limits.PATH_CHARS + ".",
+          message: "The file path " + f.path.slice(0, 40) + "… is " + f.path.length + " characters. The service takes at most " + limits.PATH_CHARS + ".",
         });
       }
     });
@@ -334,11 +333,55 @@ window.LatexPdfUtils = (function () {
     if (body > limits.BODY_BYTES) {
       problems.push({
         code: "body-too-large",
-        message:
-          "Sent together, the file and pictures come to " + formatBytes(body) + ". The service takes at most " + formatBytes(limits.BODY_BYTES) + " in one request.",
+        message: "The whole upload comes to " + formatBytes(body) + ", over its limit of " + formatLimit(limits.BODY_BYTES) + ".",
       });
     }
     return problems;
+  }
+
+  /** A limit in megabytes, as a whole number where it is one: "1 MB", "40 MB", "56 MB". */
+  function formatLimit(n) {
+    const mb = n / 1048576;
+    return (Number.isInteger(mb) ? String(mb) : mb.toFixed(1)) + " MB";
+  }
+
+  /**
+   * Which limit the service's 413 `too-large` refused, in plain words (API.md § Errors: `limitBytes`, or `limit` for the
+   * number of files). The figure is read against the limits the page was told, so a service with other limits is still
+   * named correctly, and a figure that matches none is said as it is and never taken for another limit.
+   *
+   * @param {{limitBytes?:number, limit?:number}} err
+   * @param {{UPLOAD_BYTES:number, FILES_TOTAL_BYTES:number, BODY_BYTES:number}} limits
+   */
+  function tooLargeSentence(err, limits) {
+    const e = err || {};
+    const l = limits || {};
+    if (typeof e.limitBytes === "number") {
+      if (e.limitBytes === l.UPLOAD_BYTES) return "The main .tex file is over its limit of " + formatLimit(e.limitBytes) + ".";
+      if (e.limitBytes === l.FILES_TOTAL_BYTES) return "All the added files together are over their limit of " + formatLimit(e.limitBytes) + ".";
+      if (e.limitBytes === l.BODY_BYTES) return "The whole upload is over its limit of " + formatLimit(e.limitBytes) + ".";
+      return "The service says this is too large (limit " + formatLimit(e.limitBytes) + ").";
+    }
+    if (typeof e.limit === "number") return "You added more files than the limit of " + e.limit + " files in all.";
+    return "The service says this is too large.";
+  }
+
+  /** The rule that checks the \DocumentMetadata line (the service's rule 1). */
+  const DOCUMENT_METADATA_RULE = 1;
+
+  /**
+   * What to say about a PDF the service built with no tags at all (`tags.tagged === false`), and where to look. It is an
+   * untagged PDF, not a tagging attempt that failed (D-143: all 15 such builds in B2e). Points at the \DocumentMetadata
+   * finding when the check gave one.
+   *
+   * @param {Array<{rule:number}>} findings - the check's findings
+   */
+  function untaggedNote(findings) {
+    const lead = "The PDF has no tags at all, so a screen reader cannot read its structure. ";
+    const given = (findings || []).some(function (f) {
+      return f.rule === DOCUMENT_METADATA_RULE;
+    });
+    return lead + (given ? "The check found a \\DocumentMetadata problem, listed in Step 3. Fix that first." : "Tagging is switched on by a \\DocumentMetadata line at the top of your file.");
   }
 
   /** "3.2 MB", "840 KB", "12 bytes". */
@@ -451,8 +494,19 @@ window.LatexPdfUtils = (function () {
   function listedFindings(findings, cardLines) {
     const cards = cardLines || [];
     return (findings || []).filter(function (f) {
-      return !(f.rule === ALT_RULE && cards.indexOf(f.line) !== -1);
+      // A picture's card is in the main file's list, so a finding in an added file (it names its file) is never that card's.
+      return !(f.rule === ALT_RULE && !f.file && cards.indexOf(f.line) !== -1);
     });
+  }
+
+  /** Where a finding sorts: the main file first (no `file`), then each added file by name. */
+  function fileOrder(a, b) {
+    const x = a.file || "";
+    const y = b.file || "";
+    if (x === y) return 0;
+    if (!x) return -1;
+    if (!y) return 1;
+    return x < y ? -1 : 1;
   }
 
   /**
@@ -483,7 +537,7 @@ window.LatexPdfUtils = (function () {
       .map(function (rule) {
         const card = byRule[rule];
         card.items.sort(function (a, b) {
-          return (a.line || 0) - (b.line || 0);
+          return fileOrder(a, b) || (a.line || 0) - (b.line || 0);
         });
         return card;
       })
@@ -496,11 +550,23 @@ window.LatexPdfUtils = (function () {
     return n + " " + (n === 1 ? one : many);
   }
 
+  /** The bibliography panel's heading in tools.html (5.4b), named by the needs list's lines. */
+  const BIB_PANEL_NAME = "Add your bibliography files";
+
+  /** The other-files panel's heading (B2c, latex-pdf-files-ui.js), named by the needs list's lines and the refusal's. */
+  const FILES_PANEL_NAME = "Add your paper's other files";
+
   /**
    * The short list under "What your file needs": one entry for each thing that
    * applies, in the order the steps follow. Empty when nothing applies.
    *
-   * @param {{pictures:number, noAlt:number, fixes:number}} counts
+   * The bibliography lines (4.18) sit between the pictures and the fixes, because the bibliography panel
+   * sits between the pictures step and step 3. They are plain list items: the check's one announcement
+   * already carries the bibliography sentence, so nothing here is spoken by itself.
+   *
+   * @param {{pictures:number, noAlt:number, fixes:number, bibFiles?:number, biber?:boolean}} counts
+   *   bibFiles: .bib files the source names that are not added yet (0 when a .bbl is added);
+   *   biber: the source needs Biber and no .bbl is added.
    * @returns {Array<{key:string, icon:string, lead:string, rest:string}>}
    */
   function needsLines(counts) {
@@ -519,6 +585,32 @@ window.LatexPdfUtils = (function () {
         icon: "missingAlt",
         lead: countPhrase(counts.noAlt, "picture needs", "pictures need") + " alt text.",
         rest: "You can write it here.",
+      });
+    }
+    if (counts.bibFiles > 0) {
+      const one = counts.bibFiles === 1;
+      out.push({
+        key: "bib",
+        icon: "upload",
+        lead: countPhrase(counts.bibFiles, "bibliography file", "bibliography files") + " to add.",
+        rest: "Add the .bib " + (one ? "file" : "files") + " your file names, or a .bbl file instead, under " + BIB_PANEL_NAME + ".",
+      });
+    }
+    if (counts.biber) {
+      out.push({
+        key: "biber",
+        icon: "warning",
+        lead: "Your file needs Biber.",
+        rest: "This tool cannot run Biber yet. Add the .bbl file Biber makes, under " + BIB_PANEL_NAME + ", or the PDF builds with its citations missing.",
+      });
+    }
+    if (counts.otherFiles > 0) {
+      const one = counts.otherFiles === 1;
+      out.push({
+        key: "files",
+        icon: "upload",
+        lead: countPhrase(counts.otherFiles, "other file", "other files") + " to add.",
+        rest: "Your file names " + (one ? "it" : "them") + ", and the service does not have " + (one ? "it" : "them") + ". Add " + (one ? "it" : "them") + " under " + FILES_PANEL_NAME + ".",
       });
     }
     if (counts.fixes > 0) {
@@ -646,8 +738,9 @@ window.LatexPdfUtils = (function () {
     Object.keys(byOldIndex || {}).forEach(function (key) {
       const old = (oldRefs || [])[Number(key)];
       if (!old) return;
+      // B2c: a picture in an added .tex names that file, so the same line and path in another file is another picture.
       const same = function (r) {
-        return r.target === old.target;
+        return r.target === old.target && (r.file || "") === (old.file || "");
       };
       let at = (newRefs || []).findIndex(function (r, i) {
         return !taken.has(i) && r.line === old.line && same(r);
@@ -673,9 +766,10 @@ window.LatexPdfUtils = (function () {
    * The short list above the Build button: what is and is not ready, one entry for each thing that
    * applies, or the one "Everything is in place." entry when nothing does.
    *
-   * @param {{pictures:number, added:number, noAlt:number, fixes:number}} c
+   * @param {{pictures:number, added:number, noAlt:number, fixes:number, bibTotal?:number, bibMissing?:number, biber?:boolean}} c
    *   pictures: how many the file uses; added: how many of those have a file; noAlt: how many still have no
-   *   alt text; fixes: things left to fix in the person's own file.
+   *   alt text; fixes: things left to fix in the person's own file; bibTotal: .bib files the source names;
+   *   bibMissing: how many of those are not added (0 when a .bbl is added); biber: needs Biber and no .bbl.
    * @returns {Array<{key:string, icon:string, lead:string, rest:string}>}
    */
   function readinessLines(c) {
@@ -702,6 +796,34 @@ window.LatexPdfUtils = (function () {
         icon: "missingAlt",
         lead: countPhrase(c.noAlt, "picture still has", "pictures still have") + " no alt text.",
         rest: "You can still build.",
+      });
+    }
+    // 4.18b: the bibliography, as in the needs list (4.18), after the alt text line and before the fixes line.
+    // A .bib the source names and the person has not added stops the build (the service refuses it, 422); a Biber
+    // source with no .bbl still builds, with its citations missing. Measured against the local service, 11 December 2026.
+    if (c.bibMissing > 0) {
+      out.push({
+        key: "bib",
+        icon: "upload",
+        lead: c.bibTotal - c.bibMissing + " of " + countPhrase(c.bibTotal, "bibliography file", "bibliography files") + " added.",
+        rest: "The build stops if a bibliography file is missing. A .bbl file can stand in for them.",
+      });
+    }
+    if (c.biber) {
+      out.push({
+        key: "biber",
+        icon: "warning",
+        lead: "Your file needs Biber.",
+        rest: "The PDF builds with its citations missing unless you add the .bbl file Biber makes, under " + BIB_PANEL_NAME + ".",
+      });
+    }
+    // B2c: the other files the check asked for. The service refuses a build with one missing (422 missing-file).
+    if (c.filesMissing > 0) {
+      out.push({
+        key: "files",
+        icon: "upload",
+        lead: c.filesTotal - c.filesMissing + " of " + countPhrase(c.filesTotal, "other file", "other files") + " added.",
+        rest: "The build stops if one is missing.",
       });
     }
     if (c.fixes > 0) {
@@ -750,30 +872,35 @@ window.LatexPdfUtils = (function () {
    * The outcome box at the top of "Your PDF". Words and an icon, never colour alone.
    *
    * @param {{status:string, failedRules:Array}} validation
-   * @returns {{key:string, icon:string, lead:string, rest:string, announcement:string}}
+   * @param {{tagged?:boolean}} [tags] - the build's `tags`; with `tagged === false` the announcement adds that the PDF has no tags (B2c)
+   * @returns {{key:string, icon:string, lead:string, rest:string, announcement:string, untagged:boolean}}
    */
-  function outcomeSummary(validation) {
+  function outcomeSummary(validation, tags) {
     const v = validation || {};
     const failed = (v.failedRules || []).length;
+    const untagged = Boolean(tags) && tags.tagged === false;
+    const noTags = untagged ? " The PDF has no tags at all." : "";
     if (v.status === "PASSED") {
       return {
         key: "passed",
         icon: "checkCircle",
         lead: "Built. It passed the PDF/UA-2 machine checks.",
         rest: "A pass is not a screen reader test. Check the lists below yourself.",
-        announcement: "PDF built. It passed the PDF/UA-2 machine checks. This is not a screen reader test.",
+        announcement: "PDF built. It passed the PDF/UA-2 machine checks. This is not a screen reader test." + noTags,
+        untagged: untagged,
       };
     }
     if (v.status === "FAILED") {
       const lead = "Built, but it failed " + countPhrase(failed, "PDF/UA-2 machine check", "PDF/UA-2 machine checks") + ".";
-      return { key: "failed", icon: "warning", lead: lead, rest: "The checks it failed are listed below.", announcement: "PDF built, but it failed " + countPhrase(failed, "PDF/UA-2 machine check", "PDF/UA-2 machine checks") + "." };
+      return { key: "failed", icon: "warning", lead: lead, rest: "The checks it failed are listed below.", announcement: "PDF built, but it failed " + countPhrase(failed, "PDF/UA-2 machine check", "PDF/UA-2 machine checks") + "." + noTags, untagged: untagged };
     }
     return {
       key: "skipped",
       icon: "warning",
       lead: "Built. The PDF/UA-2 checker was not available, so the PDF was not checked.",
       rest: "Check the lists below yourself.",
-      announcement: "PDF built. The PDF/UA-2 checker was not available, so it was not checked.",
+      announcement: "PDF built. The PDF/UA-2 checker was not available, so it was not checked." + noTags,
+      untagged: untagged,
     };
   }
 
@@ -955,6 +1082,9 @@ window.LatexPdfUtils = (function () {
     base64Length: base64Length,
     estimateBodyBytes: estimateBodyBytes,
     limitProblems: limitProblems,
+    tooLargeSentence: tooLargeSentence,
+    untaggedNote: untaggedNote,
+    FILES_PANEL_NAME: FILES_PANEL_NAME,
     formatBytes: formatBytes,
     groupFindings: groupFindings,
     isTexName: isTexName,

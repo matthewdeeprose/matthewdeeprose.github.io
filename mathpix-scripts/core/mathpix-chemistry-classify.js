@@ -1848,6 +1848,8 @@
         if (chainAtoms.length >= ALKYL_NAMES.length) { valid = false; break; }
 
         const neighbours = adjacency.get(currentId) || [];
+        // Phase 17-B1C1 (KD-118, KD-81): a branch carbon bonded to a second ring atom links two rings; it is not a methyl or an ethyl.
+        if (neighbours.some(n => n.vertex.id !== prevId && ringMembers.has(n.vertex.id))) { valid = false; break; }
         const onward = neighbours.filter(
           n => n.vertex.id !== prevId && !walkSeen.has(n.vertex.id) && !ringMembers.has(n.vertex.id),
         );
@@ -2462,10 +2464,17 @@
   /**
    * Phase 10-4 (CT-4d-named): identify common named fused ring systems.
    * Returns the common name (e.g. "naphthalene", "indole", "quinoline",
-   * "isoquinoline", "purine", "xanthine") or null. Xanthine = purine + two
+   * "isoquinoline", "purine", "xanthine", "uric acid") or null. Xanthine = purine + two
    * exocyclic C=O on the six-ring (purine-2,6-dione), so `graphData` and
    * `adjacency` are required for that refinement — without them the xanthine
    * check is skipped and a purine skeleton still returns "purine".
+   *
+   * Phase 17-F116 (KD-116): the xanthine refinement also asks the five-ring.
+   * With a third exocyclic C=O there (C8) the system is a purine-2,6,8-trione,
+   * uric acid's skeleton, and is named "uric acid"; before F116 it was called
+   * "xanthine" in all three tiers. A uric acid DRAWN with an 8-hydroxyl has no
+   * C=O at 8 and is still a xanthine drawing: the label is a fact about the
+   * drawing (D116, ruled by the design seat).
    *
    * Phase 17-5c (KD-27): the indole arm now needs those two parameters as
    * well, to test WHERE the five-ring nitrogen sits rather than only how many
@@ -2485,6 +2494,13 @@
    * _identifyTricyclicSystemName, which names anthracene, phenanthrene and
    * carbazole. Two-ring behaviour below is byte-identical by construction, and
    * 0, 1 and 4-or-more rings still return null exactly as before.
+   *
+   * Phase 17-F124 (KD-124): the 5+6 four-nitrogen arm names a system "purine"
+   * (and "xanthine" or "uric acid") only when the nitrogens sit as a purine's do:
+   * none on a fusion atom, none bonded to another, the six-ring's two one carbon
+   * apart. Any other four-nitrogen 6+5 system (allopurinol, sildenafil's
+   * pyrazolo[4,3-d]pyrimidine core) returns null and takes the unlabelled fused
+   * sentence. This needs `graphData` and `adjacency`; without them the old test stands.
    *
    * Relocated from mathpix-chemistry-comprehensive.js so both the standard
    * tier (`_assembleDescription`) and the comprehensive tier can call it
@@ -2527,9 +2543,25 @@
     }
     if (aromatic && sizes[0] === 5 && sizes[1] === 6 && heteros.length === 4 && heteros.every(h => h === "N")) {
       if (graphData && adjacency) {
+        // Phase 17-F124 (KD-124): the purine skeleton, not only its atom count. Four ring nitrogens also sit in allopurinol
+        // (a pyrazolo[3,4-d]pyrimidine) and in sildenafil's core, which are not purines. A purine has no nitrogen on a fusion atom,
+        // no nitrogen bonded to a nitrogen, and its six-ring's two nitrogens one carbon apart. Anything else is not named.
+        const p6 = rings.find(r => r.size === 6); const p5 = rings.find(r => r.size === 5);
+        const pEl = id => { const v = graphData.graph.vertices.find(x => x.id === id); return v && v.value ? v.value.element : "C"; };
+        const s6 = new Set(p6.memberVertexIds); const s5 = new Set(p5.memberVertexIds);
+        const pNs = [...new Set([...p6.memberVertexIds, ...p5.memberVertexIds])].filter(id => pEl(id) === "N");
+        const pFusionN = pNs.some(id => s6.has(id) && s5.has(id));
+        const pNN = pNs.some(a => (adjacency.get(a) || []).some(n => pNs.includes(n.vertex.id)));
+        const n6 = p6.memberVertexIds.filter(id => pEl(id) === "N");
+        const pOneThree = n6.length === 2 && (adjacency.get(n6[0]) || []).some(c => s6.has(c.vertex.id) && (adjacency.get(c.vertex.id) || []).some(x => x.vertex.id === n6[1]));
+        if (pNs.length !== 4 || pFusionN || pNN || !pOneThree) return null;
         const sixRing = rings.find(r => r.size === 6);
         if (sixRing && _countExocyclicCarbonyls(sixRing, graphData, adjacency) === 2) {
-          return "xanthine";
+          // Phase 17-F116 (KD-116): a carbonyl on the five-membered ring as well (C8) makes a
+          // purine-2,6,8-trione, which is uric acid's skeleton, not a xanthine.
+          const fiveRing = rings.find(r => r.size === 5);
+          if (_countExocyclicCarbonyls(fiveRing, graphData, adjacency) === 0) return "xanthine";
+          return "uric acid";
         }
       }
       return "purine";

@@ -164,7 +164,7 @@ const MusicApp = (function () {
         state.text = text;
         state.offset = { octaves: 0, steps: 0, semitones: 0 }; // each new file starts at the original pitch
         logInfo("Loaded " + file.name + " (" + text.length + " characters)");
-        notify.info("Loaded " + file.name + " (" + text.length + " characters)");
+        notify.info("Loaded " + file.name + ".");
         resolve({ filename: file.name, text: text });
       };
       if (isMxl) reader.readAsArrayBuffer(file);
@@ -696,10 +696,32 @@ const MusicApp = (function () {
   // follows a transpose) under the given engraving profile and download it. The
   // label words the user-facing messages so both buttons read naturally. Private,
   // async, and never throws out: every failure path logs, sets pdfStatus and
-  // notifies. Both PDF buttons are disabled for the whole compile and re-enabled
-  // together, so a large-print compile cannot leave the standard button stuck and
-  // vice versa.
+  // notifies. Both PDF buttons are marked aria-disabled for the whole compile and
+  // released together, so a large-print compile cannot leave the standard button
+  // stuck and vice versa. The native disabled attribute is never used: it would
+  // drop focus from the pressed button onto the page.
+  const ARIA_DISABLED = "aria-disabled";
+
+  // Mark both PDF buttons busy or available. Attribute only, so focus stays put.
+  function setPdfBusy(isBusy) {
+    [els.pdfButton, els.pdfLargePrintButton].forEach((button) => {
+      if (!button) return;
+      if (isBusy) button.setAttribute(ARIA_DISABLED, "true");
+      else button.removeAttribute(ARIA_DISABLED);
+    });
+    logInfo("PDF buttons " + (isBusy ? "busy" : "available"));
+  }
+
   async function handlePdf(profile, label) {
+    // Ignore a press while a build is already running (aria-disabled keeps focus,
+    // so the button still receives the click).
+    const pressed = [els.pdfButton, els.pdfLargePrintButton].some(
+      (button) => button && button.getAttribute(ARIA_DISABLED) === "true"
+    );
+    if (pressed) {
+      logDebug("PDF press ignored: a build is already running");
+      return;
+    }
     // Sentence-case the label for the start-of-sentence success message.
     const Label = label.charAt(0).toUpperCase() + label.slice(1);
 
@@ -712,9 +734,8 @@ const MusicApp = (function () {
     }
 
     if (els.pdfStatus) els.pdfStatus.textContent = "Generating the " + label + " PDF. This can take a few seconds.";
-    // Block a second concurrent compile from either button.
-    if (els.pdfButton) els.pdfButton.disabled = true;
-    if (els.pdfLargePrintButton) els.pdfLargePrintButton.disabled = true;
+    // Block a second concurrent compile from either button (focus stays put).
+    setPdfBusy(true);
 
     try {
       // Read the level HERE, at generate time, so the radio the user has left
@@ -775,9 +796,8 @@ const MusicApp = (function () {
       if (els.pdfStatus) els.pdfStatus.textContent = "The " + label + " PDF could not be generated.";
       notify.error("The " + label + " PDF could not be generated.");
     } finally {
-      // Re-enable BOTH buttons so neither is left stranded by the other's compile.
-      if (els.pdfButton) els.pdfButton.disabled = false;
-      if (els.pdfLargePrintButton) els.pdfLargePrintButton.disabled = false;
+      // Release BOTH buttons so neither is left stranded by the other's compile.
+      setPdfBusy(false);
     }
   }
 
@@ -1100,6 +1120,10 @@ const MusicApp = (function () {
   // result is left exactly as it stands: nothing is cleared before the new bytes
   // are in hand, so a user who over-trims still has the image they had.
   async function handleRecrop() {
+    if (captureIsBusy()) {
+      logDebug("Re-crop press ignored: a capture or re-crop is already running");
+      return;
+    }
     if (!lastCapture) {
       // Not normally reachable: the button ships disabled and is enabled only
       // after a capture succeeds. Kept because a disabled button is a UI state,
@@ -1116,14 +1140,11 @@ const MusicApp = (function () {
     }
 
     if (els.captureStatus) els.captureStatus.textContent = "Re-cropping the image.";
-    // Disabling a FOCUSED button drops focus to the body, and a keyboard user
-    // pressing Enter here is doing so repeatedly while they tune the four trims —
-    // so whether the button held focus is remembered and given back in the
-    // finally, after it is enabled again. Measured 29 August 2026: without this,
-    // document.activeElement was <body> after every keyboard re-crop.
-    const hadFocus = document.activeElement === els.recropButton;
-    if (els.recropButton) els.recropButton.disabled = true;
-    if (els.captureButton) els.captureButton.disabled = true;
+    // Marked aria-disabled, never natively disabled: a keyboard user pressing
+    // Enter here does so repeatedly while tuning the four trims, and a natively
+    // disabled button drops focus to the body (measured 29 August 2026). With the
+    // attribute the button keeps focus throughout, so nothing needs restoring.
+    setCaptureBusy(true);
 
     try {
       let bytes = null;
@@ -1163,10 +1184,28 @@ const MusicApp = (function () {
       if (els.captureStatus) els.captureStatus.textContent = "The image could not be re-cropped.";
       notify.error("The image could not be re-cropped.");
     } finally {
-      if (els.recropButton) els.recropButton.disabled = false;
-      if (els.captureButton) els.captureButton.disabled = false;
-      if (hadFocus && els.recropButton) els.recropButton.focus();
+      setCaptureBusy(false);
     }
+  }
+
+  // Mark Capture and Re-crop busy or available together. Attribute only, so the
+  // pressed button keeps focus. The native disabled on Re-crop before the first
+  // capture is separate and stays: it only ever goes disabled to enabled.
+  function setCaptureBusy(isBusy) {
+    [els.captureButton, els.recropButton].forEach((button) => {
+      if (!button) return;
+      if (isBusy) button.setAttribute(ARIA_DISABLED, "true");
+      else button.removeAttribute(ARIA_DISABLED);
+    });
+    logInfo("Capture buttons " + (isBusy ? "busy" : "available"));
+  }
+
+  // True while either capture button is busy, so a press on one is ignored
+  // whichever of the two is working.
+  function captureIsBusy() {
+    return [els.captureButton, els.recropButton].some(
+      (button) => button && button.getAttribute(ARIA_DISABLED) === "true"
+    );
   }
 
   // handleCapture — the handlePdf shape: guard on loaded state, status line,
@@ -1174,6 +1213,10 @@ const MusicApp = (function () {
   // reach the console unhandled; every failure has its OWN status message, so a
   // user is told which step declined rather than "something went wrong".
   async function handleCapture() {
+    if (captureIsBusy()) {
+      logDebug("Capture press ignored: a capture or re-crop is already running");
+      return;
+    }
     if (!state.currentModel || !state.currentXml) {
       const msg = "Load a score before capturing bars.";
       if (els.captureStatus) els.captureStatus.textContent = msg;
@@ -1208,13 +1251,10 @@ const MusicApp = (function () {
     }
 
     if (els.captureStatus) els.captureStatus.textContent = "Capturing bars " + from + " to " + to + ".";
-    // The SIBLING of the re-crop button restore below. Disabling a focused button
-    // drops focus to the body, so a keyboard user who presses Enter here is
-    // returned to the top of the document; the fault was found on the re-crop
-    // button and is fixed on both, because this one predates it and behaves
-    // identically. Measured 29 August 2026 on both buttons.
-    const hadFocus = document.activeElement === els.captureButton;
-    if (els.captureButton) els.captureButton.disabled = true;
+    // aria-disabled rather than native disabled, same as the re-crop button: a
+    // natively disabled focused button drops focus to the body (measured
+    // 29 August 2026), and the attribute keeps it where it is.
+    setCaptureBusy(true);
 
     try {
       // Slice state.currentXml, not the original upload, so a transposition
@@ -1298,8 +1338,7 @@ const MusicApp = (function () {
       if (els.captureStatus) els.captureStatus.textContent = "Bars " + from + " to " + to + " could not be captured.";
       notify.error("The bars could not be captured.");
     } finally {
-      if (els.captureButton) els.captureButton.disabled = false;
-      if (hadFocus && els.captureButton) els.captureButton.focus();
+      setCaptureBusy(false);
     }
   }
 
@@ -1866,6 +1905,40 @@ const MusicApp = (function () {
       capHadFocus &&
       capFocusStatus === "Bars 1 to 2 could not be taken from this score." &&
       document.activeElement === els.captureButton;
+    // DURING the work: the slicer is swapped for a probe that records the
+    // button's state at the moment the handler is mid-flight, then returns null so
+    // the drive takes the same cheap failure path as above. The original is put
+    // back in a finally. The button must keep focus, report aria-disabled="true",
+    // and never carry the native disabled attribute.
+    let capDuring = null;
+    const capOriginalSlice = excerpt.sliceXml;
+    excerpt.sliceXml = function () {
+      capDuring = {
+        focused: document.activeElement === els.captureButton,
+        ariaDisabled: els.captureButton ? els.captureButton.getAttribute("aria-disabled") : null,
+        nativeDisabled: els.captureButton ? els.captureButton.disabled : null,
+      };
+      return null;
+    };
+    if (els.captureButton) els.captureButton.focus();
+    try {
+      await driveCapture("1", "2");
+    } finally {
+      excerpt.sliceXml = capOriginalSlice;
+    }
+    results.captureKeepsFocusAndReportsAriaDisabledWhileBusy =
+      !!capDuring && capDuring.focused && capDuring.ariaDisabled === "true" && capDuring.nativeDisabled === false;
+    results.captureReleasesAriaDisabledAfterwards =
+      !!els.captureButton && !els.captureButton.hasAttribute("aria-disabled") &&
+      !!els.recropButton && !els.recropButton.hasAttribute("aria-disabled");
+
+    // A press while busy does nothing: mark busy, drive, and the status line must
+    // not move, because the handler returns before it writes anything.
+    setCaptureBusy(true);
+    const capBusyStatusBefore = els.captureStatus ? els.captureStatus.textContent : "";
+    const capBusyStatusAfter = await driveCapture("1", "99");
+    setCaptureBusy(false);
+    results.captureIgnoresPressWhileBusy = capBusyStatusAfter === capBusyStatusBefore;
     if (capFocusPrior && typeof capFocusPrior.focus === "function") capFocusPrior.focus();
 
     // The bar lookup itself: a string match, never a parse. "01" must NOT resolve
@@ -1982,13 +2055,16 @@ const MusicApp = (function () {
     results.recropPassesSizeCheckWhenTrimsFit =
       (els.captureStatus ? els.captureStatus.textContent : "") !== CROP_EMPTY_MESSAGE;
 
-    // Focus survives a re-crop. The handler disables the button while it works,
-    // and a disabled button loses focus to the body — which a keyboard user
-    // meets on EVERY press, because tuning four trims means pressing this button
-    // repeatedly. Driven on the seeded junk SVG so it costs no engraving, and
-    // through the FAILING path deliberately: the finally is the only place the
-    // restore can live, so a restore written on the success path alone would
-    // read green here and strand a real user on the commonest gesture.
+    // Focus survives a re-crop, and is never lost in the first place. The handler
+    // marks the button aria-disabled while it works (a natively disabled button
+    // loses focus to the body, which a keyboard user would meet on EVERY press,
+    // because tuning four trims means pressing this button repeatedly). Driven on
+    // the seeded junk SVG so it costs no engraving, and through the FAILING path
+    // deliberately: the finally is the only place the busy state is released, so
+    // a release written on the success path alone would read green on a happy
+    // drive and leave the button stuck after a failure. The handler is called
+    // without awaiting so the state can be read while it is mid-flight: it runs
+    // synchronously as far as the raster await.
     lastCapture = {
       svg: "not an svg at all",
       filename: "selftest.png",
@@ -2002,9 +2078,20 @@ const MusicApp = (function () {
       els.recropButton.focus();
     }
     const recropHadFocus = document.activeElement === els.recropButton;
-    await handleRecrop();
+    const recropPending = handleRecrop();
+    const recropDuring = {
+      focused: document.activeElement === els.recropButton,
+      ariaDisabled: els.recropButton ? els.recropButton.getAttribute("aria-disabled") : null,
+      nativeDisabled: els.recropButton ? els.recropButton.disabled : null,
+      captureAriaDisabled: els.captureButton ? els.captureButton.getAttribute("aria-disabled") : null,
+    };
+    await recropPending;
+    results.recropKeepsFocusAndReportsAriaDisabledWhileBusy =
+      recropHadFocus && recropDuring.focused && recropDuring.ariaDisabled === "true" &&
+      recropDuring.nativeDisabled === false && recropDuring.captureAriaDisabled === "true";
     results.recropReturnsFocusToItsButton =
-      recropHadFocus && document.activeElement === els.recropButton;
+      recropHadFocus && document.activeElement === els.recropButton &&
+      !els.recropButton.hasAttribute("aria-disabled") && !els.captureButton.hasAttribute("aria-disabled");
 
     // With NO held capture the handler refuses on its own guard, so a disabled
     // button is never the only thing standing between a click and a null read.

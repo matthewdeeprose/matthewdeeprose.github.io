@@ -643,25 +643,25 @@
       const statusConfig = {
         healthy: {
           class: "health-healthy",
-          icon: "🟢",
+          icon: "checkCircle",
           text: "Connection: Good",
           ariaLabel: "Connection status: Good",
         },
         degraded: {
           class: "health-degraded",
-          icon: "🟡",
+          icon: "warning",
           text: "Connection: Slow",
           ariaLabel: "Connection status: Degraded - requests may be slower",
         },
         unhealthy: {
           class: "health-unhealthy",
-          icon: "🔴",
+          icon: "error",
           text: "Connection: Issues",
           ariaLabel: "Connection status: Unstable - requests may fail",
         },
         unknown: {
           class: "health-unknown",
-          icon: "⚪",
+          icon: "circle",
           text: "Connection: Checking...",
           ariaLabel: "Connection status: Checking",
         },
@@ -678,7 +678,11 @@
       const textSpan = indicator.querySelector(".imgdesc-health-text");
 
       if (iconSpan) {
-        iconSpan.textContent = config.icon;
+        // State swap: the library replaces any SVG already in the span
+        iconSpan.setAttribute("data-icon", config.icon);
+        if (window.IconLibrary && window.IconLibrary.populateIcons) {
+          window.IconLibrary.populateIcons(iconSpan);
+        }
       }
       if (textSpan) {
         textSpan.textContent = config.text;
@@ -1151,11 +1155,29 @@
      * @param {string} type - Status type: 'processing', 'success', 'error'
      */
     showStatus(message, type = "info") {
-      if (!this.elements.status) return;
+      const status = this.elements.status;
+      if (!status) return;
 
-      this.elements.status.textContent = message;
-      this.elements.status.className = `imgdesc-status imgdesc-status-${type}`;
-      this.elements.status.hidden = false;
+      // IDUX-6: success and error carry one decorative icon before the words (the line is
+      // not a live region and the toast speaks, so the words and the accessible text are unchanged).
+      const STATUS_ICONS = Object.freeze({ success: "check", error: "warning" });
+      const iconName = STATUS_ICONS[type];
+
+      // Clearing first removes any icon left by the previous message.
+      status.textContent = "";
+      if (iconName) {
+        const icon = document.createElement("span");
+        icon.setAttribute("aria-hidden", "true");
+        icon.setAttribute("data-icon", iconName);
+        status.appendChild(icon);
+      }
+      status.appendChild(document.createTextNode(message));
+      status.className = `imgdesc-status imgdesc-status-${type}`;
+      status.hidden = false;
+
+      if (iconName && window.IconLibrary && window.IconLibrary.populateIcons) {
+        window.IconLibrary.populateIcons(status);
+      }
 
       logDebug("Status updated:", message, type);
     },

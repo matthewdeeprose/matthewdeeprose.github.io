@@ -44,6 +44,28 @@
   margin-block: 1.6rem;
 }
 
+/* 4.10b (D-125): Build PDF and Stop the build side by side; on a narrow screen one column, each full width.
+   The line under them is a plain paragraph with the job's stage and time so far. */
+.latex-pdf-build-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 0.75rem;
+}
+.latex-pdf-build-actions [hidden] {
+  display: none;
+}
+@media (max-width: 40rem) {
+  .latex-pdf-build-actions {
+    flex-direction: column;
+    align-items: stretch;
+  }
+}
+.latex-pdf .latex-pdf-build-stage {
+  margin-block: 1rem;
+  text-align: start;
+}
+
 .latex-pdf label {
   display: block;
   font-weight: 600;
@@ -161,6 +183,12 @@
 .latex-pdf-upload-compact svg {
   width: 1.4rem;
   height: 1.4rem;
+}
+/* B2c: a chooser named for a file whose name is a path (sections/method.tex) wraps at 320 px, as a card's title does,
+   rather than being clipped at the edge of its box. */
+.latex-pdf-upload-compact .latex-pdf-upload-text {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 .latex-pdf-card.is-dragover .latex-pdf-upload-compact {
   border-style: solid;
@@ -497,6 +525,42 @@ pre.latex-pdf-context.code-block-container {
   cursor: pointer;
 }
 
+/* B2c2: which file is the paper's main file. One radio to a line, every line start-aligned, long paths broken anywhere. */
+.latex-pdf-main-ask {
+  margin-block: 0.8rem;
+  padding: 0.6rem 1rem;
+  border: 0.1rem solid currentColor;
+  border-radius: 0.4rem;
+  text-align: start;
+  min-inline-size: 0;
+}
+.latex-pdf-main-ask > legend {
+  padding-inline: 0.4rem;
+  font-weight: 700;
+}
+.latex-pdf-main-choice {
+  display: flex;
+  align-items: baseline; /* the radio sits on the first line of its label, however many lines the label wraps to */
+  gap: 0.6rem;
+  margin-block: 0;
+  padding-block: 0.6rem; /* a row is at least 24 px tall (WCAG 2.2 target size) */
+  min-block-size: 2.8rem;
+  text-align: start;
+}
+.latex-pdf-main-choice input[type="radio"] {
+  flex: none;
+  margin: 0;
+}
+.latex-pdf-main-choice label {
+  margin: 0;
+  overflow-wrap: anywhere;
+  text-align: start;
+}
+#latex-pdf-project-notsent-list li {
+  overflow-wrap: anywhere;
+  text-align: start;
+}
+
 /* ── Roadmap 2.4f parcel 6: the look (UX-PLAN.md § 4) ──────────────────────────────────────────
    Scale and spacing are here; the few colour rules are in light.css and dark.css, as for every
    tool. The selectors start at .latex-pdf so they beat main.css's bare h2 { 2.3rem } and friends. */
@@ -545,6 +609,13 @@ pre.latex-pdf-context.code-block-container {
 }
 .latex-pdf button {
   min-block-size: 2.4rem;
+}
+/* Roadmap 4.18: a button's label lines up at the start, as all the tool's other text does. The browser centres a
+   button's text by default, and at 320 px "Download main.pdf (40 KB)" and "Choose a different file" run to two
+   lines (three under forced colours); centred text that wraps is harder to read. A one-line label looks the same,
+   because each button is only as wide as its label. */
+.latex-pdf button {
+  text-align: start;
 }
 
 /* The card's own boxes. */

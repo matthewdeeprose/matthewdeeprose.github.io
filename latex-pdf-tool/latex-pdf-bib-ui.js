@@ -180,7 +180,33 @@ window.LatexPdfBibUI = (function () {
     state.styles = distinctByFile(list.filter(function (e) { return e.kind === KIND.BST && e.resolvable; }));
     state.biberResources = list.filter(function (e) { return e.kind === KIND.RESOURCE && e.note === NOTE.BIBER; });
     state.unresolved = list.filter(function (e) { return !e.resolvable; });
+    takeFromZip();
     render();
+  }
+
+  /**
+   * B2c2: the paper's ZIP offers its .bib, .bst and .bbl files, and each takes the place of one the person would have added:
+   * a .bib or .bst whose path is the one the paper names (or the only file of that name), and a .bbl made for the main file
+   * when the ZIP holds none of the .bib files the paper names. A file the person added is never replaced.
+   */
+  function takeFromZip() {
+    const project = window.LatexPdfProjectUI;
+    if (!project || !project.hasZip()) return;
+    const offered = project.bibliographyFiles();
+    let supplied = 0;
+    state.entries.concat(state.styles).forEach(function (entry) {
+      if (state.uploads[entry.file]) return;
+      const exact = offered.filter(function (o) { return o.path === entry.file; });
+      const sameName = offered.filter(function (o) { return o.name === String(entry.file).split("/").pop(); });
+      const hit = exact[0] || (sameName.length === 1 ? sameName[0] : null);
+      if (!hit) return;
+      state.uploads[entry.file] = { name: hit.name, bytes: hit.bytes, from: hit.from };
+      if (state.entries.indexOf(entry) !== -1) supplied += 1;
+    });
+    if (state.bbl || supplied > 0 || state.entries.length === 0) return;
+    const mainBase = String(project.mainName()).replace(/\.tex$/i, "") + EXT.BBL; // paths in the ZIP store are relative to the main file's folder
+    const bbl = offered.filter(function (o) { return o.path === mainBase; })[0];
+    if (bbl) state.bbl = { name: bbl.name, bytes: bbl.bytes, from: bbl.from };
   }
 
   /** Forgets what /check said (a new file is being checked). The files the person chose stay. */
@@ -249,7 +275,8 @@ window.LatexPdfBibUI = (function () {
 
   function addedLine(upload, sentAs) {
     const sent = sentAs && sentAs !== upload.name ? ", sent as " + sentAs : "";
-    return el("p", { class: "latex-pdf-help" }, [el("strong", { text: upload.name }), ", " + utils().formatBytes(upload.bytes.length) + sent]);
+    const from = upload.from ? ", from " + upload.from : ""; // a file the paper's ZIP supplied (B2c2)
+    return el("p", { class: "latex-pdf-help" }, [el("strong", { text: upload.name }), ", " + utils().formatBytes(upload.bytes.length) + sent + from]);
   }
 
   function renderCard(entry, index) {
@@ -429,7 +456,8 @@ window.LatexPdfBibUI = (function () {
   /** The sentence the check's own announcement adds when the paper has a bibliography. "" when there is nothing to say. */
   function needsSentence() {
     const parts = [];
-    if (state.entries.length > 0) parts.push("It names " + plural(state.entries.length, "bibliography file", "bibliography files") + " to add.");
+    // B2c2: only the files still to add (a file the paper's ZIP supplied is added already).
+    if (missingCount() > 0) parts.push("It names " + plural(missingCount(), "bibliography file", "bibliography files") + " to add.");
     if (state.biberResources.length > 0) parts.push("It needs Biber, which this tool cannot run yet.");
     return parts.join(" ");
   }

@@ -7646,3 +7646,20 @@ button#toggle-highlighting-btn:not([disabled]):not(
 #latex-pdf-app .latex-pdf-step:not(.latex-pdf-drop) {
   border-block-start-color: #005c84;
 }
+
+/* IDUX-2 (13 December 2026): Image Describer state colours, used by image-describer.css. Every text pair scores WCAG 4.5:1 and APCA Lc 75 or more: .claude/measurements/idux-1-presentation-critique/score-pairs.py. Brand: Forest, Horizon, Cool Neutral, University, Marine, Light and Sky Blue. */
+:root {
+  --imgdesc-done-bg: #d4f7c9;
+  --imgdesc-done-fg: #01530d;
+  --imgdesc-todo-bg: #fff4dd;
+  --imgdesc-todo-fg: #5a0202;
+  --imgdesc-quiet-bg: #e1e8ec;
+  --imgdesc-quiet-fg: #111111;
+  --imgdesc-primary-bg: #005c84;
+  --imgdesc-primary-fg: #fafafa;
+  --imgdesc-pressed-bg: #cbebfd;
+  --imgdesc-pressed-fg: #002f4c;
+  --imgdesc-pressed-edge: #005c84;
+  --imgdesc-rule: #005c84;
+  --imgdesc-surface: #f5f5f5;
+}

@@ -4,6 +4,14 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Accessible Music PoC</title>
+    <style>
+      /* A busy or unavailable button stays focusable, so it uses aria-disabled
+         rather than the native disabled attribute. */
+      button[aria-disabled="true"] {
+        opacity: 0.6;
+        cursor: not-allowed;
+      }
+    </style>
   </head>
   <body>
     <header>

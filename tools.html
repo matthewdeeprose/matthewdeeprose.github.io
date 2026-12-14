@@ -16503,6 +16503,40 @@ Science,91</pre
                     ></p>
                   </div>
 
+                  <!-- OA-7c: what the file says about the picture now open. Hidden
+                       until a Word or PowerPoint picture is open, and closed by
+                       default. What is in the box is what is sent; an empty box
+                       sends nothing. No live region: filling it says nothing, and
+                       "Put back" speaks through one toast. The line under the box
+                       is plain text. -->
+                  <details
+                    id="imgdesc-doc-notes"
+                    class="imgdesc-options-group imgdesc-doc-notes"
+                    hidden
+                  >
+                    <summary>What the file says about this picture</summary>
+                    <div class="imgdesc-option-content">
+                      <div class="imgdesc-field">
+                        <label for="imgdesc-doc-notes-text"
+                          >Notes read from the file</label
+                        >
+                        <textarea
+                          id="imgdesc-doc-notes-text"
+                          spellcheck="true"
+                          rows="8"
+                          aria-describedby="imgdesc-doc-notes-line"
+                        ></textarea>
+                        <p
+                          id="imgdesc-doc-notes-line"
+                          class="imgdesc-hint-text"
+                        ></p>
+                      </div>
+                      <button type="button" id="imgdesc-doc-notes-reset">
+                        Put back what the file says
+                      </button>
+                    </div>
+                  </details>
+
                   <details class="imgdesc-options-group" open>
                     <summary>Educational Context</summary>
                     <div class="imgdesc-option-content">
@@ -17125,38 +17159,7 @@ Science,91</pre
                   class="primary-button"
                   disabled
                 >
-                  <svg
-                    height="21"
-                    width="21"
-                    viewBox="0 0 21 21"
-                    xmlns="http://www.w3.org/2000/svg"
-                    aria-hidden="true"
-                  >
-                    <g
-                      transform="matrix(1.0685 0 0 .99925 .39221 2.2062)"
-                      fill="none"
-                      fill-rule="evenodd"
-                    >
-                      <path
-                        d="m0.5 15v-11.8c0-1.6 1.3-2.9 3-2.9h6.3m4.5 7.7v7c0 1.6-1.3 2.9-3 2.9h-7.8c-1.6 0-3-1.3-3-2.9"
-                        stroke="currentColor"
-                        stroke-linecap="round"
-                        stroke-linejoin="round"
-                      />
-                      <path
-                        d="m12.2-1.9q0.7 6 6.8 6-6.1 0-6.8 6-0.7-6-6.8-6 6.1 0 6.8-6z"
-                        fill="currentColor"
-                      />
-                      <path
-                        d="m6.1 6.8q0.6 4.8 5.7 4.8-5.1 0-5.7 4.8-0.6-4.8-5.7-4.8 5.1 0 5.7-4.8z"
-                        fill="currentColor"
-                      />
-                      <path
-                        d="m15.8-1.7q0.2 1.5 1.7 1.5-1.5 0-1.7 1.5-0.2-1.5-1.7-1.5 1.5 0 1.7-1.5z"
-                        fill="currentColor"
-                      />
-                    </g>
-                  </svg>
+                  <span aria-hidden="true" data-icon="aiSparkle"></span>
                   Generate Description
                 </button>
                 <p
@@ -17184,27 +17187,7 @@ Science,91</pre
                   class="secondary-button"
                   disabled
                 >
-                  <svg
-                    height="21"
-                    width="21"
-                    viewBox="0 0 21 21"
-                    xmlns="http://www.w3.org/2000/svg"
-                    aria-hidden="true"
-                  >
-                    <g
-                      fill="none"
-                      fill-rule="evenodd"
-                      stroke="currentColor"
-                      stroke-linecap="round"
-                      stroke-linejoin="round"
-                      transform="translate(4 2)"
-                    >
-                      <path d="m6.5 12.5v-10" />
-                      <path d="m3.5 9.5 3 3 3-3" />
-                      <path d="m.5 14.5h12" />
-                      <rect height="3" rx="1" width="12" x=".5" y="13.5" />
-                    </g>
-                  </svg>
+                  <span aria-hidden="true" data-icon="download"></span>
                   Generate Locally
                 </button>
                 <p
@@ -17381,7 +17364,7 @@ Science,91</pre
                       aria-label="Connection status: Checking"
                       hidden
                     >
-                      <span aria-hidden="true">&#9898;</span>
+                      <span aria-hidden="true" data-icon="circle"></span>
                       <span class="imgdesc-health-text"
                         >Connection: Checking...</span
                       >
@@ -23338,21 +23321,37 @@ Science,91</pre
               <label for="latex-pdf-file-input" class="latex-pdf-upload-label">
                 <span aria-hidden="true" data-icon="fileText"></span>
                 <span class="latex-pdf-upload-text"
-                  >Your LaTeX file (.tex): choose a file or drag and drop</span
+                  >Your LaTeX file (.tex) or your paper as a .zip: choose a file
+                  or drag and drop</span
                 >
               </label>
               <input
                 type="file"
                 id="latex-pdf-file-input"
                 class="visually-hidden"
-                accept=".tex,text/x-tex,text/plain"
+                accept=".tex,.zip,text/x-tex,text/plain,application/zip"
                 aria-describedby="latex-pdf-file-formats latex-pdf-file-name"
               />
               <p id="latex-pdf-file-formats" class="latex-pdf-help">
-                Supports: one .tex file.
+                Supports: one .tex file, or a .zip of your paper. A ZIP can hold
+                your main .tex file, its other .tex files, pictures and
+                bibliography files.
               </p>
               <p id="latex-pdf-file-name" class="latex-pdf-help">No file chosen</p>
             </div>
+
+            <!-- B2c2: shown only when a ZIP holds more than one file that could be the main
+                 one. The radios are filled from the ZIP by latex-pdf-project-ui.js. Choosing a
+                 radio loads nothing (the arrow keys change radios); the button does. -->
+            <fieldset id="latex-pdf-main-ask" class="latex-pdf-main-ask" hidden>
+              <legend>Which file is your paper's main file?</legend>
+              <div id="latex-pdf-main-list"></div>
+              <p class="latex-pdf-actions">
+                <button type="button" id="latex-pdf-main-btn">
+                  Use this main file
+                </button>
+              </p>
+            </fieldset>
             <p id="latex-pdf-file-summary" class="latex-pdf-file-summary" hidden></p>
             <p class="latex-pdf-actions">
               <button type="button" id="latex-pdf-check-btn">Check file</button>
@@ -23543,6 +23542,26 @@ Science,91</pre
             <div id="latex-pdf-limits" class="latex-pdf-limits" hidden></div>
           </section>
 
+          <!-- B2c2: a paper sent as a ZIP. Written by latex-pdf-project-ui.js after a ZIP is
+               opened. The other-files panel (built by latex-pdf-files-ui.js) sits straight before
+               this section. Plain text only: no live region, nothing here is announced. -->
+          <section
+            id="latex-pdf-project"
+            class="latex-pdf-step"
+            aria-labelledby="latex-pdf-project-heading"
+            hidden
+          >
+            <h2 id="latex-pdf-project-heading" tabindex="-1">
+              Your paper's ZIP
+            </h2>
+            <p id="latex-pdf-project-summary" class="latex-pdf-help"></p>
+            <p id="latex-pdf-project-note" class="latex-pdf-help" hidden></p>
+            <details id="latex-pdf-project-notsent" class="latex-pdf-fold" hidden>
+              <summary id="latex-pdf-project-notsent-summary"></summary>
+              <ul id="latex-pdf-project-notsent-list"></ul>
+            </details>
+          </section>
+
           <!-- Roadmap 5.4b (D-121): the bibliography files a paper names. Written by
                latex-pdf-bib-ui.js after a check, shown only when the check lists any.
                Not numbered, so Steps 3 and 4 keep their numbers. None of it is a live
@@ -23590,12 +23609,19 @@ Science,91</pre
             <!-- 2.4f parcel 5 (UX-PLAN.md § 3, step 4): what is and is not ready, one line for each
                  thing that applies. A plain list, not a live region. -->
             <ul id="latex-pdf-ready-list" class="latex-pdf-needs-list" hidden></ul>
-            <button type="button" id="latex-pdf-build-btn">Build PDF</button>
+            <div class="latex-pdf-build-actions">
+              <button type="button" id="latex-pdf-build-btn">Build PDF</button>
+              <!-- 4.10b (D-125): shown only while a build runs. -->
+              <button type="button" id="latex-pdf-build-stop" hidden>Stop the build</button>
+            </div>
 
             <div id="latex-pdf-build-progress" class="latex-pdf-progress" hidden>
               <p id="latex-pdf-build-progress-text"></p>
               <p id="latex-pdf-build-progress-detail" class="latex-pdf-help"></p>
             </div>
+            <!-- 4.10b (D-122, D-125): a build job's stage and time so far. A plain paragraph, not a
+                 live region: only the build's start and end are announced. -->
+            <p id="latex-pdf-build-stage" class="latex-pdf-build-stage" hidden></p>
 
             <section
               id="latex-pdf-build-error"
@@ -24460,6 +24486,11 @@ Science,91</pre
     <script src="latex-pdf-tool/latex-pdf-drafts-ui.js"></script>
     <script src="latex-pdf-tool/latex-pdf-api.js"></script>
     <script src="latex-pdf-tool/latex-pdf-bib-ui.js"></script>
+    <script src="latex-pdf-tool/latex-pdf-files-ui.js"></script>
+    <script src="latex-pdf-tool/latex-pdf-project-ui.js"></script>
+    <script src="latex-pdf-tool/latex-pdf-pictures-ui.js"></script>
+    <script src="latex-pdf-tool/latex-pdf-slides-ui.js"></script>
+    <script src="latex-pdf-tool/latex-pdf-progress-ui.js"></script>
     <script src="latex-pdf-tool/latex-pdf-ui.js"></script>
     <script src="latex-pdf-tool/latex-pdf-index.js"></script>
     <script
@@ -24640,6 +24671,8 @@ Science,91</pre
     <script src="mathpix-scripts/core/mathpix-alt-text-mmd-serialiser.js"></script>
     <!-- M-10ao: shared page-marker module (window.MathPixPageMarkers). Pure functions; consumers (alt-text-prompt-builder.js buildExcerptBlock, mathpix-ai-enhancer.js findLostPageMarkers) reach it at call time and fall back to unchanged behaviour when absent. -->
     <script src="mathpix-scripts/core/mathpix-page-markers.js"></script>
+    <!-- LT-1: line ties (window.MathPixLineTies). Pure functions that place, read and strip part markers; nothing calls them yet. Needs MathPixPageMarkers above. -->
+    <script src="mathpix-scripts/core/mathpix-line-ties.js"></script>
     <script src="mathpix-scripts/core/mathpix-alt-text-integrator.js"></script>
     <!-- Parcel EA-4: shared model-capability module — the ONE home for isModelPdfCapable, isModelVisionCapable, isModelProviderAvailable, PROVIDER_GROUPS, the two refusal sentences and the 27-entry KNOWN_VISION_MODELS list (window.MathPixModelCapability). MUST load before its consumers: mathpix-context-ai.js (the delegating facade), alt-text-cloud-adapter.js and image-describer-controller-model.js all reach it at call time, and mathpix-ai-enhancer.js and mathpix-ai-multipass.js reach it through the facade. -->
     <script src="mathpix-scripts/core/mathpix-model-capability.js"></script>
@@ -25522,6 +25555,8 @@ Science,91</pre
     <script src="image-describer/image-describer-controller-ui.js"></script>
     <script src="image-describer/image-describer-controller-camera.js"></script>
     <script src="image-describer/image-describer-description-parts.js"></script>
+    <!-- OA-7c: the words sent with a Word or PowerPoint picture's notes (pure functions, no page access). -->
+    <script src="image-describer/image-describer-document-job.js"></script>
     <!-- OA-2: document panel (Word and PowerPoint pictures). Loads office-files/ only when a document is chosen. -->
     <script src="image-describer/image-describer-controller-document.js"></script>
     <!-- OA-5c: save and reload, split from the file above. -->

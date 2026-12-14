@@ -40,6 +40,11 @@ const MusicAudio = (function () {
   const ATTACK_SECONDS = 0.005;
   const RELEASE_SECONDS = 0.03;
 
+  // Attribute that marks a playback button unavailable without removing it from
+  // the tab order.
+  const ARIA_DISABLED = "aria-disabled";
+  const MS_PER_SECOND = 1000;
+
   // Private module state. The model and oscillators are set in render/play and
   // cleared in stop; the AudioContext is created lazily and reused across plays.
   const state = {
@@ -50,6 +55,12 @@ const MusicAudio = (function () {
     onPlaybackStartCallback: null,
     onPlaybackStopCallback: null,
     playing: false,
+    // The Play and Stop buttons render() built, kept so their state can be
+    // changed in place (attributes only: rebuilding them would lose focus), and
+    // the timer that marks the natural end of the piece.
+    playButton: null,
+    stopButton: null,
+    endTimer: null,
     // The single audio-clock instant playback began at, and the schedule being
     // played. Play-along reads these to drive its highlight from the audio clock
     // instead of a wall-clock timer.
@@ -80,18 +91,79 @@ const MusicAudio = (function () {
     const playButton = document.createElement("button");
     playButton.type = "button";
     playButton.textContent = "Play";
-    playButton.addEventListener("click", play);
+    playButton.addEventListener("click", function () {
+      if (playButton.getAttribute(ARIA_DISABLED) === "true") {
+        logDebug("Play press ignored: already playing");
+        return;
+      }
+      play();
+    });
 
     const stopButton = document.createElement("button");
     stopButton.type = "button";
     stopButton.textContent = "Stop";
-    stopButton.addEventListener("click", stop);
+    stopButton.addEventListener("click", function () {
+      if (stopButton.getAttribute(ARIA_DISABLED) === "true") {
+        logDebug("Stop press ignored: nothing is playing");
+        return;
+      }
+      stop();
+    });
 
     mountEl.appendChild(playButton);
     mountEl.appendChild(stopButton);
 
+    // Keep the buttons and show the starting state: Play available, Stop not.
+    state.playButton = playButton;
+    state.stopButton = stopButton;
+    setPlaybackState(false);
+
     logInfo("Rendered audio controls into #" + (mountEl.id || "mount"));
     return true;
+  }
+
+  // Show whether music is playing on the two buttons, by attribute only. Play is
+  // aria-disabled while playing and Stop while stopped. aria-disabled (never the
+  // native disabled) keeps whichever button was pressed focusable, so focus does
+  // not drop onto the page. No announcement: the sound itself confirms Play.
+  function setPlaybackState(isPlaying) {
+    if (state.playButton) {
+      if (isPlaying) state.playButton.setAttribute(ARIA_DISABLED, "true");
+      else state.playButton.removeAttribute(ARIA_DISABLED);
+    }
+    if (state.stopButton) {
+      if (isPlaying) state.stopButton.removeAttribute(ARIA_DISABLED);
+      else state.stopButton.setAttribute(ARIA_DISABLED, "true");
+    }
+    logInfo("Playback buttons: " + (isPlaying ? "playing" : "stopped"));
+  }
+
+  // Cancel the natural-end timer, if one is pending.
+  function clearEndTimer() {
+    if (state.endTimer !== null) {
+      clearTimeout(state.endTimer);
+      state.endTimer = null;
+    }
+  }
+
+  // Seconds from the start until the last scheduled sound has finished, release
+  // included. Pure, so the selfTest can check it without producing sound.
+  function scheduleEndSeconds(entries) {
+    let end = 0;
+    for (const entry of entries || []) {
+      const finish = (entry.startSeconds || 0) + (entry.durationSeconds || 0);
+      if (finish > end) end = finish;
+    }
+    return end + RELEASE_SECONDS;
+  }
+
+  // The piece has played to its end. Only the buttons change: state.playing is
+  // left as it is so play-along keeps its existing end-of-piece behaviour (it
+  // clears the highlight and leaves the cursor in place), and nothing is rebuilt.
+  function handleNaturalEnd() {
+    state.endTimer = null;
+    setPlaybackState(false);
+    logDebug("Playback reached the end of the piece");
   }
 
   // entryFrequencies(entry): the frequencies an entry should sound. Its
@@ -184,6 +256,11 @@ const MusicAudio = (function () {
     }
 
     state.playing = true;
+    setPlaybackState(true);
+    // Mark the natural end of the piece. stop() has already cleared any earlier
+    // timer, and stop() clears this one, so it only ever fires for a piece that
+    // played all the way through.
+    state.endTimer = setTimeout(handleNaturalEnd, scheduleEndSeconds(entries) * MS_PER_SECOND);
     // Tell any subscriber that playback has begun, so play-along can start its
     // audio-clock frame loop from a known instant.
     notifyPlaybackStart();
@@ -212,6 +289,8 @@ const MusicAudio = (function () {
     state.entries = [];
 
     state.playing = false;
+    clearEndTimer();
+    setPlaybackState(false);
     // Tell any subscriber that playback has ended, so play-along can stop its
     // audio-clock frame loop and clear the highlight.
     notifyPlaybackStop();
@@ -315,11 +394,58 @@ const MusicAudio = (function () {
       ],
     };
 
+    // render() keeps references to the buttons it builds, so remember the live
+    // page's and put them back at the end: otherwise this detached render would
+    // leave the real Play and Stop buttons no longer reflecting playback.
+    const priorPlayButton = state.playButton;
+    const priorStopButton = state.stopButton;
+
     // A detached temp mount; never attached to the page.
     const temp = document.createElement("div");
     const renderReturnsTrue = render(MODEL, temp) === true;
 
     const buttons = temp.querySelectorAll("button");
+
+    // Playback state on the buttons, driven WITHOUT play(): no sound. The initial
+    // state is read first, then the state functions are applied directly.
+    const tempPlay = buttons[0];
+    const tempStop = buttons[1];
+    const isUnavailable = function (b) { return !!b && b.getAttribute(ARIA_DISABLED) === "true"; };
+    const initialStateIsStopped = isUnavailable(tempStop) && !isUnavailable(tempPlay);
+    setPlaybackState(true);
+    const playingState = isUnavailable(tempPlay) && !isUnavailable(tempStop);
+    // A press on an unavailable Play must do nothing: were the guard missing,
+    // play() would run, set state.playing and start the natural-end timer.
+    const playingBeforePress = state.playing;
+    if (tempPlay) tempPlay.click();
+    const unavailablePlayPressIgnored =
+      state.playing === playingBeforePress && state.endTimer === null;
+    // The natural end flips the buttons back and leaves state.playing alone.
+    handleNaturalEnd();
+    const naturalEndState = isUnavailable(tempStop) && !isUnavailable(tempPlay);
+    setPlaybackState(true);
+    setPlaybackState(false);
+    const stoppedStateAfterPlaying = isUnavailable(tempStop) && !isUnavailable(tempPlay);
+    // Only attributes change: the same button elements are still in the mount,
+    // and neither ever carries the native disabled attribute.
+    const buttonsNeverRebuiltOrNativelyDisabled =
+      temp.querySelectorAll("button")[0] === tempPlay &&
+      temp.querySelectorAll("button")[1] === tempStop &&
+      !tempPlay.disabled && !tempStop.disabled;
+    // The end-of-piece time is the last entry's finish plus the release.
+    const endSecondsIsLastFinish =
+      Math.abs(scheduleEndSeconds([
+        { startSeconds: 0, durationSeconds: 1 },
+        { startSeconds: 1, durationSeconds: 0.5 },
+      ]) - (1.5 + RELEASE_SECONDS)) < 1e-9 &&
+      scheduleEndSeconds([]) === RELEASE_SECONDS;
+    // clearEndTimer cancels a pending timer.
+    state.endTimer = setTimeout(function () {}, 60000);
+    clearEndTimer();
+    const endTimerCleared = state.endTimer === null;
+
+    state.playButton = priorPlayButton;
+    state.stopButton = priorStopButton;
     const labels = Array.from(buttons).map(function (b) { return b.textContent.trim(); });
 
     // Construct a bare AudioContext to confirm Web Audio is available, then
@@ -390,6 +516,15 @@ const MusicAudio = (function () {
       hasOnPlaybackStart: typeof onPlaybackStart === "function",
       hasOnPlaybackStop: typeof onPlaybackStop === "function",
       renderReturnsTrue: renderReturnsTrue,
+      hasSetPlaybackState: typeof setPlaybackState === "function",
+      initialStateIsStopped: initialStateIsStopped,
+      playingStateMarksPlayUnavailable: playingState,
+      unavailablePlayPressIgnored: unavailablePlayPressIgnored,
+      naturalEndSwapsStateBack: naturalEndState,
+      stoppedStateAfterPlaying: stoppedStateAfterPlaying,
+      buttonsNeverRebuiltOrNativelyDisabled: buttonsNeverRebuiltOrNativelyDisabled,
+      endSecondsIsLastFinish: endSecondsIsLastFinish,
+      endTimerCleared: endTimerCleared,
       buildsTwoButtons: buttons.length === 2,
       buttonsAreTypeButton: buttons.length === 2 && buttons[0].type === "button" && buttons[1].type === "button",
       hasPlayLabel: labels.indexOf("Play") !== -1,

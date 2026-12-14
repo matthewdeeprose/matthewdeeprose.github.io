@@ -542,6 +542,7 @@
       if (!this.elements.output) return;
       const preWrap = !opts || opts.preWrap !== false;
       this.elements.output.innerHTML = "";
+      this._runClearedOutput = true;
       if (preWrap) {
         this.elements.output.style.whiteSpace = "pre-wrap";
       }
@@ -611,6 +612,29 @@
           this._followObserver.disconnect();
         } catch (e) {}
         this._followObserver = null;
+      }
+    },
+
+    /**
+     * IDUX-F: a run that failed leaves no waiting dots and no stale Copy.
+     * Removes the "Generating description" indicator and the follow observer.
+     * If this run emptied the output box and nothing is on screen, the earlier
+     * run's text is no longer visible, so lastRawOutput is cleared and the
+     * three Copy buttons go disabled. A description still on screen (a
+     * non-streaming cloud run never clears the box, or a failure after a
+     * successful render) keeps its Copy. Changes no spoken line.
+     */
+    _settleFailedOutput() {
+      this._teardownFollowObserver();
+      const outputEl = this.elements.output;
+      if (!outputEl) return;
+      outputEl
+        .querySelectorAll(".imgdesc-typing")
+        .forEach((indicator) => indicator.remove());
+      const hasVisibleText = (outputEl.textContent || "").trim() !== "";
+      if (this._runClearedOutput && !hasVisibleText) {
+        this.lastRawOutput = null;
+        this.lastRawHTML = null;
       }
     },
 
@@ -832,6 +856,14 @@
       const module = this.elements.module?.value?.trim();
       if (module) {
         parts.push(`**Module:** ${module}`);
+      }
+
+      // OA-7c: what the file says about a Word or PowerPoint picture, after Module and before the audience line. Only the document
+      // panel sets this slot, and only while one of its pictures is open; this method is called only by generate(), the cloud route.
+      // With the slot null the request is exactly as before.
+      if (typeof this.documentPictureNotes === "string" && this.documentPictureNotes !== "") {
+        parts.push("");
+        parts.push(this.documentPictureNotes);
       }
 
       // Audience level (with prompt modifier from config)
@@ -1395,6 +1427,13 @@
      * Called as ({ path, cutOff }); path is "cloud", "fastvlm", "qwen" or "lfm2vl".
      */
     onDescriptionReady: null,
+
+    /**
+     * Slot for the notes section of a picture from a Word file or deck (OA-7c). Null by default. The document panel sets it to the
+     * section built from its "What the file says about this picture" box, and back to null when the picture or the document closes.
+     * buildUserPrompt adds it when it holds text. The local routes never read it.
+     */
+    documentPictureNotes: null,
 
     /**
      * Tells the listener a description has finished. Call once, at the success or cut-off point of a path,
@@ -3111,6 +3150,9 @@ ${ESCAPE_GUARD_INSTRUCTION}`;
           // sendRequest only wraps it in its own "Processing request..." and
           // "Request completed successfully" toasts, which the fallback
           // already raises, and it raised the success one on a cancelled send.
+          // This path never clears the box, so an earlier description stays
+          // on screen (and keeps its Copy) if the request fails (IDUX-F).
+          this._runClearedOutput = false;
           response = await embed.sendStreamingRequest({ userPrompt });
         }
 
@@ -3139,6 +3181,7 @@ ${ESCAPE_GUARD_INSTRUCTION}`;
         ) {
           logWarn("Cloud generation returned empty output — failing loudly");
           this.hideProgress(false);
+          this._settleFailedOutput();
           const emptyMsg =
             "The model returned an empty description — it may have run out of token budget. Try raising max tokens or a different model.";
           this.showStatus(emptyMsg, "error");
@@ -3340,6 +3383,7 @@ ${ESCAPE_GUARD_INSTRUCTION}`;
         }
 
         logError("Generation failed:", error);
+        this._settleFailedOutput();
         // ONE sentence, THREE surfaces. showError writes the visible status
         // (#imgdesc-status) and raises the toast, and the toast is what speaks —
         // it announces on the assertive channel through accessibilityHelpers.
@@ -3457,6 +3501,7 @@ ${ESCAPE_GUARD_INSTRUCTION}`;
         // Clear previous output
         if (this.elements.output) {
           this.elements.output.innerHTML = "";
+          this._runClearedOutput = true;
         }
 
         // Get the preview image element for the gateway
@@ -3670,6 +3715,7 @@ ${ESCAPE_GUARD_INSTRUCTION}`;
         }
 
         logError("Local generation failed:", error);
+        this._settleFailedOutput();
         this.showError(`Local generation failed: ${error.message}`);
         this.showStatus("Local generation failed", "error");
       } finally {
@@ -3743,6 +3789,7 @@ ${ESCAPE_GUARD_INSTRUCTION}`;
         // Clear previous output
         if (this.elements.output) {
           this.elements.output.innerHTML = "";
+          this._runClearedOutput = true;
         }
 
         // Get the preview image element for the gateway
@@ -3962,6 +4009,7 @@ ${ESCAPE_GUARD_INSTRUCTION}`;
         }
 
         logError("Qwen3.5 generation failed:", error);
+        this._settleFailedOutput();
         this.showError(`Qwen3.5 generation failed: ${error.message}`);
         this.showStatus("Qwen3.5 generation failed", "error");
       } finally {
@@ -4033,6 +4081,7 @@ ${ESCAPE_GUARD_INSTRUCTION}`;
         // Clear previous output
         if (this.elements.output) {
           this.elements.output.innerHTML = "";
+          this._runClearedOutput = true;
         }
 
         // Get the preview image element for the gateway
@@ -4246,6 +4295,7 @@ ${ESCAPE_GUARD_INSTRUCTION}`;
         }
 
         logError("LFM2-VL generation failed:", error);
+        this._settleFailedOutput();
         this.showError(`LFM2-VL generation failed: ${error.message}`);
         this.showStatus("LFM2-VL generation failed", "error");
       } finally {

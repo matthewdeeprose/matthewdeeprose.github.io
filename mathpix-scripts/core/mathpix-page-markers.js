@@ -1788,6 +1788,10 @@
     stripAnswerRunTokens,
     wrapAnswerRunsInDocument,
     ANSWER_LABEL_TEXT,
+    // LT-1: the line matcher and two helpers, shared with the line-ties module so it never keeps a copy.
+    matchContentLines,
+    toLf,
+    alnumOnly,
   });
 
   logInfo("MathPixPageMarkers ready");

@@ -538,6 +538,26 @@ const MusicRenderText = (function () {
     return { blocks: blocks };
   }
 
+  // Block heading levels the renderer accepts, and the one used when none (or an
+  // unusable one) is given. 3 keeps the PoC page's own structure.
+  const DEFAULT_HEADING_LEVEL = 3;
+  const MIN_HEADING_LEVEL = 2;
+  const MAX_HEADING_LEVEL = 6;
+
+  // Resolve options.headingLevel to a whole number from 2 to 6. An absent value
+  // is the default without a warning; anything else out of range warns.
+  function resolveHeadingLevel(requested) {
+    if (requested === undefined) return DEFAULT_HEADING_LEVEL;
+    if (Number.isInteger(requested) && requested >= MIN_HEADING_LEVEL && requested <= MAX_HEADING_LEVEL) {
+      return requested;
+    }
+    logWarn(
+      "Ignoring headingLevel " + String(requested) + ": it must be a whole number from " +
+        MIN_HEADING_LEVEL + " to " + MAX_HEADING_LEVEL + ". Using " + DEFAULT_HEADING_LEVEL + "."
+    );
+    return DEFAULT_HEADING_LEVEL;
+  }
+
   // Build an accessible text outline of model into mountEl. Synchronous; returns
   // true on success and false on any failure; NEVER throws. There is no
   // notification — the rendered outline is itself the feedback.
@@ -547,7 +567,13 @@ const MusicRenderText = (function () {
   // emitted markup is unchanged — headings per block, an ordered list of bars, a
   // bar label as a leading text node, and either a nested staff/voice list or the
   // events directly.
-  function render(model, mountEl) {
+  //
+  // options.headingLevel (2 to 6, default 3) sets the level of the block headings,
+  // so a host page can fit the list under whatever heading it already has. Any
+  // other value falls back to the default and logs a warning.
+  function render(model, mountEl, options = {}) {
+    const headingLevel = resolveHeadingLevel(options && options.headingLevel);
+
     // Guard: we need a model with a parts array to walk.
     if (!model || !Array.isArray(model.parts)) {
       logError("Cannot render text: model is missing or has no parts array");
@@ -569,7 +595,7 @@ const MusicRenderText = (function () {
     for (const block of outline.blocks) {
       // Block heading: the part name, the pair name, or "Part <id>" when the name
       // is absent — all decided in the data walk.
-      const heading = document.createElement("h3");
+      const heading = document.createElement("h" + headingLevel);
       heading.textContent = block.heading;
       mountEl.appendChild(heading);
 
@@ -1454,9 +1480,26 @@ const MusicRenderText = (function () {
       return seen > 0;
     };
 
+    // headingLevel (options). The positive canary is the h4 count equalling the
+    // block count, so a render that produced no headings at all cannot read as
+    // "no h3 left". Each invalid value is rendered on its own so one failing
+    // guard cannot hide behind another.
+    const level4Mount = document.createElement("div");
+    render(MODEL, level4Mount, { headingLevel: 4 });
+    const invalidLevelFallsBack = [7, 1, 0, 3.5, "4", null, NaN].every(function (bad) {
+      const mount = document.createElement("div");
+      const ok = render(MODEL, mount, { headingLevel: bad }) === true;
+      return ok && mount.querySelectorAll("h3").length === 1 && mount.querySelectorAll("h4, h2, h5, h6").length === 0;
+    });
+
     const results = {
       hasRender: typeof render === "function",
       hasSelfTest: typeof selfTest === "function",
+
+      // ---- headingLevel option ----
+      headingLevelFourGivesH4Blocks:
+        level4Mount.querySelectorAll("h4").length === 1 && level4Mount.querySelectorAll("h3").length === 0,
+      headingLevelInvalidFallsBackToH3: invalidLevelFallsBack,
 
       // ---- Stage 84 (outlineOf) ----
       hasOutlineOf: typeof outlineOf === "function",

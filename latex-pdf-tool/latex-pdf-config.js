@@ -10,7 +10,8 @@
  * LIMITS are the FALLBACK. At run time the page reads the service's own limits
  * from GET /health and prefers those (latex-pdf-api.js, readLimits), so a
  * change on the server needs no change here. The numbers below are the ones
- * API.md § Limits records for image latexpdf:20261202-2.
+ * API.md § Limits records since B2f (D-144, D-147): a service built before B2f
+ * reports its own smaller figures from /health, and the page uses those.
  *
  * Loaded by a plain <script> tag, before latex-pdf-utils.js. IIFE with a
  * window global, no import/export (AGENTS.md § Architecture).
@@ -47,10 +48,10 @@ window.LatexPdfConfig = (function () {
   /** The limits the page enforces before it sends anything. */
   const LIMITS = Object.freeze({
     UPLOAD_BYTES: 1048576, // the .tex source: 1 MB
-    FILES_TOTAL_BYTES: 10485760, // all images, decoded: 10 MB
+    FILES_TOTAL_BYTES: 41943040, // all the added files (pictures, bibliography files and other source files), decoded: 40 MB (B2f, D-144)
     MAX_FILES: 50,
     PATH_CHARS: 200,
-    BODY_BYTES: 16777216, // the JSON body: 16 MB
+    BODY_BYTES: 58720256, // the JSON body: 56 MB (B2f, D-144 and D-147)
   });
 
   const CONFIG = Object.freeze({
@@ -84,6 +85,10 @@ window.LatexPdfConfig = (function () {
 
     // Image types the service accepts, with the first bytes' extension names.
     IMAGE_EXTENSIONS: Object.freeze(["pdf", "png", "jpg", "jpeg"]),
+
+    // The text file types the service takes in `files` (B2c2). Mirrors TEXT_EXTENSIONS in
+    // tools/latex-pdf/server/images.mjs (.bib, .bbl, .bst, .tex, .sty, .cls, .clo, .cfg, .def, .pgf): check it when that list changes.
+    TEXT_FILE_EXTENSIONS: Object.freeze([".bib", ".bbl", ".bst", ".tex", ".sty", ".cls", ".clo", ".cfg", ".def", ".pgf"]),
   });
 
   logDebug("Config loaded", CONFIG);

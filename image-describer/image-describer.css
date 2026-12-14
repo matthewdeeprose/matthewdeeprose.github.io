@@ -1153,7 +1153,7 @@
 
 .imgdesc-debug-panel summary {
   padding: 0.75rem 1rem;
-  background: var(--surface-secondary, rgba(0, 0, 0, 0.05));
+  background: var(--imgdesc-surface);
   cursor: pointer;
   font-weight: 500;
   border-radius: 8px;
@@ -1167,7 +1167,7 @@
 }
 
 .imgdesc-debug-panel summary:hover {
-  background: var(--surface-tertiary, rgba(0, 0, 0, 0.08));
+  background: var(--imgdesc-quiet-bg);
 }
 
 .imgdesc-debug-panel summary:focus {
@@ -1179,7 +1179,7 @@
   padding: 1rem;
   display: grid;
   gap: 1rem;
-  background: var(--surface-primary, transparent);
+  background: transparent;
 }
 
 /* Two-column layout on tablet+ */
@@ -1198,7 +1198,7 @@
   border: 1px solid currentColor;
   border-radius: 6px;
   padding: 0.75rem;
-  background: var(--surface-secondary, rgba(0, 0, 0, 0.02));
+  background: var(--imgdesc-surface);
 }
 
 .imgdesc-debug-section h3 {
@@ -1231,7 +1231,7 @@
   margin-top: 0.75rem;
   border: 1px solid currentColor;
   border-radius: 4px;
-  background: var(--surface-tertiary, rgba(0, 0, 0, 0.03));
+  background: var(--imgdesc-surface);
 }
 
 .imgdesc-debug-prompt-details summary {
@@ -1250,7 +1250,7 @@
 }
 
 .imgdesc-debug-prompt-details summary:hover {
-  background: var(--surface-primary, rgba(0, 0, 0, 0.05));
+  background: var(--imgdesc-quiet-bg);
 }
 
 .imgdesc-debug-prompt-text {
@@ -1258,7 +1258,7 @@
   overflow: auto;
   padding: 0.75rem;
   margin: 0;
-  background: var(--surface-primary, rgba(0, 0, 0, 0.02));
+  background: var(--imgdesc-surface);
   white-space: pre-wrap;
   word-break: break-word;
   font-size: 0.8rem;
@@ -1915,7 +1915,7 @@
 .imgdesc-verify-subgroup {
   margin-top: 1rem;
   padding-top: 0.75rem;
-  border-top: 1px dashed var(--border-subtle, rgba(0, 0, 0, 0.1));
+  border-top: 1px dashed var(--imgdesc-rule);
 }
 
 .imgdesc-verify-subgroup h4 {
@@ -1978,7 +1978,7 @@
 }
 
 .imgdesc-florence2-run-btn:hover:not(:disabled) {
-  background: var(--imgdesc-btn-hover-bg, #e8e8e8);
+  background: var(--imgdesc-quiet-bg);
 }
 
 .imgdesc-florence2-run-btn:disabled {
@@ -1987,7 +1987,7 @@
 }
 
 .imgdesc-florence2-run-btn:focus-visible {
-  outline: 2px solid var(--imgdesc-focus, #005fcc);
+  outline: 2px solid var(--imgdesc-primary-bg);
   outline-offset: 2px;
 }
 
@@ -3201,7 +3201,7 @@
   margin-top: 0.5rem;
   font-size: 0.875rem;
   border-radius: 0.375rem;
-  background: var(--surface-alt, rgba(128, 128, 128, 0.1));
+  background: var(--imgdesc-quiet-bg);
 }
 
 .imgdesc-cache-recall-text {
@@ -3216,10 +3216,10 @@
 
 .imgdesc-accuracy-warning {
   padding: 0.75rem 1rem;
-  border-left: 4px solid var(--imgdesc-warning-border, #b8860b);
+  border-left: 4px solid var(--imgdesc-todo-fg);
   border-radius: 0.375rem;
   margin-bottom: 1rem;
-  background: var(--imgdesc-warning-bg, rgba(184, 134, 11, 0.08));
+  background: var(--imgdesc-todo-bg);
   font-size: 0.875rem;
   line-height: 1.5;
 }
@@ -3330,7 +3330,7 @@
 .imgdesc-educational-context {
   margin-top: 1rem;
   padding-top: 0.75rem;
-  border-top: 1px solid var(--border-colour, #ccc);
+  border-top: 1px solid var(--imgdesc-rule);
   opacity: 0.85;
   font-size: 0.9em;
 }
@@ -3457,8 +3457,8 @@
   font-size: 0.7em;
   padding: 0.1em 0.4em;
   border-radius: 3px;
-  background: var(--badge-bg, #d0d0d0);
-  color: var(--badge-text, #222);
+  background: var(--imgdesc-quiet-bg);
+  color: var(--imgdesc-quiet-fg);
   vertical-align: middle;
   margin-left: 0.3em;
   font-weight: 600;
@@ -3861,6 +3861,35 @@
   }
 }
 
+/* OA-7c: "What the file says about this picture". The line under the box can be long (a model name and a count), so it
+   wraps start-aligned; the box keeps the block's line breaks and can be made taller. */
+.imgdesc-doc-notes[hidden] {
+  display: none;
+}
+
+.imgdesc-doc-notes textarea {
+  white-space: pre-wrap;
+  resize: vertical;
+}
+
+.imgdesc-doc-notes .imgdesc-hint-text {
+  margin: 0.5rem 0 0;
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+
+.imgdesc-doc-notes #imgdesc-doc-notes-reset {
+  text-align: start;
+}
+
+@media (max-width: 480px) {
+  /* border-box, or the padding and border are added to 100% and the button runs past the panel (measured 13px at 320). */
+  .imgdesc-doc-notes #imgdesc-doc-notes-reset {
+    width: 100%;
+    box-sizing: border-box;
+  }
+}
+
 /* OA-4d: save and reload in the document bar. Plain text lines, start-aligned so they can wrap. */
 .imgdesc-doc-reload,
 .imgdesc-doc-save-area {
@@ -3927,7 +3956,9 @@
 
 .imgdesc-doc-result-actions button,
 .imgdesc-doc-bar-actions button,
-.imgdesc-doc-context .imgdesc-button-group button {
+.imgdesc-doc-context .imgdesc-button-group button,
+.imgdesc-doc-actions button,
+.imgdesc-doc-editor .imgdesc-button-group button {
   text-align: start;
 }
 
@@ -3957,4 +3988,208 @@
 .imgdesc-doc-mode #imgdesc-save-audio-label,
 .imgdesc-doc-mode .imgdesc-debug-copy-btn {
   text-align: start;
+}
+
+/* IDUX-3: no centred text that can wrap, at any width. At 320 wide a dozen centred controls broke onto a second line and the
+   "Generated Description" heading ran past the tool's edge; at every width the Generate Description button wraps when a
+   picture is loaded. Start-aligned with logical start, never left. Only the controls that wrap are named; nothing is blanket. */
+#image-describe-app #imgdesc-generate {
+  text-align: start;
+}
+
+@media (max-width: 480px) {
+  #image-describe-app button,
+  #image-describe-app summary,
+  #image-describe-app .imgdesc-upload-area,
+  #image-describe-app .imgdesc-file-info,
+  #image-describe-app .imgdesc-preview-info,
+  #image-describe-app .imgdesc-florence-ocr-link {
+    text-align: start;
+  }
+
+  #image-describe-app h1,
+  #image-describe-app h2 {
+    overflow-wrap: anywhere;
+  }
+
+  #image-describe-app .imgdesc-output-section > h2 {
+    font-size: 1.5rem;
+  }
+}
+
+/* IDUX-4 (13 December 2026): a pressed button looks pressed, one filled main button at each step, the document bar as the
+   file's header. Colours come from the --imgdesc-* custom properties in light.css and dark.css. Built from the approved
+   IDUX-1 mock (M2, M3, M8). The :not(:where(:hover, :focus-visible)) exclusions keep the app-wide hover and focus treatment. */
+
+/* M2: a pressed or open button looks pressed. Fill, weight and underline, so it never rests on colour alone. */
+#imgdesc-doc-filter button[aria-pressed="true"]:not(:where(:hover, :focus-visible)),
+.imgdesc-doc-actions button[aria-pressed="true"]:not(:where(:hover, :focus-visible)),
+.imgdesc-doc-actions button[aria-expanded="true"]:not(:where(:hover, :focus-visible)) {
+  background: var(--imgdesc-pressed-bg);
+  color: var(--imgdesc-pressed-fg);
+  border-color: var(--imgdesc-pressed-edge);
+}
+
+#imgdesc-doc-filter button[aria-pressed="true"],
+.imgdesc-doc-actions button[aria-pressed="true"],
+.imgdesc-doc-actions button[aria-expanded="true"] {
+  font-weight: 700;
+  text-decoration: underline;
+}
+
+/* M3: one filled main button at each step. */
+#imgdesc-generate:not(:disabled):not([aria-disabled="true"]):not(:where(:hover, :focus-visible)),
+#imgdesc-doc-use:not(:where(:hover, :focus-visible)),
+#imgdesc-doc-save:not(:disabled):not(:where(:hover, :focus-visible)),
+.imgdesc-doc-editor [data-act="save"]:not(:where(:hover, :focus-visible)),
+#image-describe-app:not(.imgdesc-doc-mode) .imgdesc-output-section:has(.imgdesc-status-success) #imgdesc-copy:not(:disabled):not(:where(:hover, :focus-visible)) {
+  background: var(--imgdesc-primary-bg);
+  color: var(--imgdesc-primary-fg);
+  border-color: var(--imgdesc-primary-bg);
+}
+
+#imgdesc-generate,
+#imgdesc-doc-use,
+#imgdesc-doc-save,
+.imgdesc-doc-editor [data-act="save"] {
+  font-weight: 700;
+}
+
+/* M3 under forced colours: the fill is dropped, so a thicker border keeps the main button different from the others. */
+@media (forced-colors: active) {
+  #imgdesc-generate:not(:disabled):not([aria-disabled="true"]),
+  #imgdesc-doc-use,
+  #imgdesc-doc-save:not(:disabled),
+  .imgdesc-doc-editor [data-act="save"],
+  #image-describe-app:not(.imgdesc-doc-mode) .imgdesc-output-section:has(.imgdesc-status-success) #imgdesc-copy:not(:disabled) {
+    border-width: 0.25rem;
+  }
+}
+
+/* M8: the document bar reads as the file's header. */
+.imgdesc-doc-bar {
+  background: var(--imgdesc-surface);
+  border-inline-start: 0.5rem solid var(--imgdesc-rule);
+}
+
+.imgdesc-doc-bar-summary {
+  font-size: 1.125rem;
+  font-weight: 600;
+}
+
+/* The picture line under the file name is one step smaller than the file name, not nearly its size. */
+#image-describe-app .imgdesc-doc-bar h3 {
+  font-size: 1.25rem;
+}
+
+@media (max-width: 480px) {
+  #image-describe-app .imgdesc-doc-bar h3 {
+    font-size: 1.125rem;
+  }
+}
+
+/* IDUX-5 (13 December 2026): a status badge on every document card and a tidier card (IDUX-1 R1, mock M1), and one filled main
+   button in the picture view. The controller sets data-status (done, todo or decorative) and one aria-hidden icon before the
+   status words. Colours come from the --imgdesc-* custom properties in light.css and dark.css. */
+.imgdesc-doc-card [data-fact="status"] dd {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  margin-block: 0.15rem 0.35rem;
+  padding: 0.2rem 0.6rem;
+  border: 0.125rem solid currentColor;
+  border-radius: 0.25rem;
+  text-align: start;
+}
+
+.imgdesc-doc-card[data-status="done"] [data-fact="status"] dd {
+  background: var(--imgdesc-done-bg);
+  color: var(--imgdesc-done-fg);
+}
+
+.imgdesc-doc-card[data-status="todo"] [data-fact="status"] dd {
+  background: var(--imgdesc-todo-bg);
+  color: var(--imgdesc-todo-fg);
+}
+
+.imgdesc-doc-card[data-status="decorative"] [data-fact="status"] dd {
+  background: var(--imgdesc-quiet-bg);
+  color: var(--imgdesc-quiet-fg);
+}
+
+/* A shape cue as well as a colour: a card that still needs the person has a thick start edge. */
+.imgdesc-doc-card[data-status="todo"] {
+  border-inline-start: 0.5rem solid var(--imgdesc-todo-fg);
+}
+
+.imgdesc-doc-thumb {
+  background: var(--imgdesc-surface);
+  border-block-end: 1px solid currentColor;
+}
+
+.imgdesc-doc-facts > div + div {
+  margin-block-start: 0.4rem;
+}
+
+/* At 320 wide a value sat further from its own label than from the next one. */
+.imgdesc-doc-facts dt,
+.imgdesc-doc-facts [data-fact]:not([data-fact="status"]) dd {
+  margin-block: 0;
+}
+
+.imgdesc-doc-actions {
+  flex-direction: column;
+  align-items: stretch;
+}
+
+.imgdesc-doc-actions button {
+  width: 100%;
+  box-sizing: border-box;
+  margin-inline: 0;
+}
+
+/* Save is the one filled main button only while the card list is showing. In the picture and result views the step is Generate
+   Description or Use for this picture, so Save goes back to the quiet pair. This narrows IDUX-4's M3 without editing its rule:
+   it is more specific, so it wins, and it leaves hover and keyboard focus to the app-wide rules. */
+#image-describe-app[data-doc-view]:not([data-doc-view="LIST"]) #imgdesc-doc-save:not(:disabled):not(:where(:hover, :focus-visible)) {
+  background: var(--imgdesc-quiet-bg);
+  color: var(--imgdesc-quiet-fg);
+  border-color: currentColor;
+}
+
+#image-describe-app[data-doc-view]:not([data-doc-view="LIST"]) #imgdesc-doc-save {
+  font-weight: normal;
+}
+
+@media (forced-colors: active) {
+  #image-describe-app[data-doc-view]:not([data-doc-view="LIST"]) #imgdesc-doc-save:not(:disabled) {
+    border-width: 0.2rem;
+  }
+}
+
+/* IDUX-6 (13 December 2026): the result line under the picture says success or failure with an icon, a thick start edge and a tint
+   (IDUX-1 R4, mock M4). The controller's showStatus puts one aria-hidden icon before the words. The line is not a live region, and
+   its words are unchanged. Colours come from the --imgdesc-* custom properties in light.css and dark.css. */
+.imgdesc-output-section .imgdesc-status-success,
+.imgdesc-output-section .imgdesc-status-error {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.5rem;
+  padding: 0.5rem 0.75rem;
+  border: 0.15rem solid currentColor;
+  border-inline-start-width: 0.5rem;
+  border-radius: 0;
+  opacity: 1;
+  font-weight: 600;
+  text-align: start;
+}
+
+.imgdesc-output-section .imgdesc-status-success {
+  background: var(--imgdesc-done-bg);
+  color: var(--imgdesc-done-fg);
+}
+
+.imgdesc-output-section .imgdesc-status-error {
+  background: var(--imgdesc-todo-bg);
+  color: var(--imgdesc-todo-fg);
 }

@@ -1321,10 +1321,7 @@
           // Save current selection when checked
           this.saveModelPreference();
           logInfo("Remember model enabled - preference saved");
-
-          if (window.notifySuccess) {
-            window.notifySuccess("Model preference saved");
-          }
+          // No toast here: saveModelPreference() above already says "Model preference saved: <model name>" (H-215).
         } else {
           // Clear saved preference when unchecked
           this.clearModelPreference();

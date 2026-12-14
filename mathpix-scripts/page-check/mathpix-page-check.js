@@ -519,9 +519,81 @@
   /** Every picture link in a text, with where it starts: markdown ![alt](url) and \includegraphics{url}. */
   function linksIn(text) {
     const out = [];
-    const re = /!\[([^\]]*)\]\(([^)\s]+)\)|\\includegraphics(?:\[[^\]]*\])?\{([^}]+)\}/g;
-    for (let m; (m = re.exec(text)); ) out.push({ alt: m[1] || "", url: m[2] || m[3], index: m.index });
+    const re = /!\[([^\]]*)\]\(([^)\s]+)\)|\\includegraphics/g;
+    for (let m; (m = re.exec(text)); ) {
+      if (m[2]) {
+        out.push({ alt: m[1] || "", url: m[2], index: m.index });
+        continue;
+      }
+      const hit = includeGraphicsAfter(text, re.lastIndex);
+      if (!hit) continue;
+      out.push({ alt: hit.alt, url: hit.url, index: m.index });
+      re.lastIndex = hit.end;
+    }
     return out;
+  }
+
+  /**
+   * TB-8: what follows `\includegraphics` at `from`: optional [options], then {url}. The URL is captured exactly as
+   * before (`{([^}]+)}`). The alt is the options' `alt` value, braces balanced (so a `]` or `,` inside alt={…} does not
+   * end it), or a bare `alt=…` up to the next top-level comma. No `alt`, or options that do not close, gives "".
+   */
+  function includeGraphicsAfter(text, from) {
+    let alt = "";
+    let at = from;
+    if (text[at] === "[") {
+      const close = optionsEnd(text, at);
+      if (close === -1) {
+        // Unbalanced options: fall back to the old reading, a [..] with no ] inside, then the {url}.
+        const old = /\[[^\]]*\]\{([^}]+)\}/y;
+        old.lastIndex = at;
+        const o = old.exec(text);
+        return o ? { alt: "", url: o[1], end: old.lastIndex } : null;
+      }
+      alt = altFromOptions(text.slice(at + 1, close));
+      at = close + 1;
+    }
+    const tail = /\{([^}]+)\}/y;
+    tail.lastIndex = at;
+    const u = tail.exec(text);
+    return u ? { alt, url: u[1], end: tail.lastIndex } : null;
+  }
+
+  /** Index of the `]` that closes the options opened at `open`, ignoring any `]` inside braces; -1 if none. */
+  function optionsEnd(text, open) {
+    let depth = 0;
+    for (let i = open + 1; i < text.length; i++) {
+      const c = text[i];
+      if (c === "{") depth++;
+      else if (c === "}") depth = Math.max(0, depth - 1);
+      else if (c === "]" && depth === 0) return i;
+    }
+    return -1;
+  }
+
+  /** The value of `alt` in a `\includegraphics` option list, or "". */
+  function altFromOptions(options) {
+    const parts = [];
+    let depth = 0;
+    let start = 0;
+    for (let i = 0; i < options.length; i++) {
+      const c = options[i];
+      if (c === "{") depth++;
+      else if (c === "}") depth = Math.max(0, depth - 1);
+      else if (c === "," && depth === 0) {
+        parts.push(options.slice(start, i));
+        start = i + 1;
+      }
+    }
+    parts.push(options.slice(start));
+    for (const part of parts) {
+      const eq = part.indexOf("=");
+      if (eq === -1 || part.slice(0, eq).trim() !== "alt") continue;
+      const value = part.slice(eq + 1).trim();
+      const braced = /^\{([\s\S]*)\}$/.exec(value);
+      return (braced ? braced[1] : value).trim();
+    }
+    return "";
   }
 
   /** The crop a MathPix address names (its box on the page picture), or null. */
