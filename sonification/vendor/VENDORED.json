@@ -1,0 +1,25 @@
+{
+  "note": "Fetched byte for byte from jsdelivr on 11 December 2026 (SON-2). Each hash is the SHA-256 of the file as saved, with no line-ending change. Licence text: LICENSE-chart2music.txt. Load order: Chart.js, chart2music, chartjs-plugin-chart2music, then sonification-charts.js.",
+  "files": {
+    "chart2music-1.20.0.js": {
+      "package": "chart2music",
+      "version": "1.20.0",
+      "source": "https://cdn.jsdelivr.net/npm/chart2music@1.20.0/dist/index.js",
+      "bytes": 338275,
+      "sha256": "3b95e2300167e3e0a1c85684975d85504b6de686609984dfd24c98bd3547f3af",
+      "sha256WithCrlfFoldedToLf": "8e27f512253fc8b6a38ed0510c270fad85247f98444c937ad4d7e2d63876c8bc",
+      "lineEndingNote": "The published file holds 67 CRLF pairs inside strings. Since SON-3 (fd98b09) .gitattributes marks sonification/vendor/** as -text, so git stores and checks out the file byte for byte: the committed blob hashes to sha256, and so does a fresh checkout. sha256WithCrlfFoldedToLf is kept for checking an older copy made before that change: fold its CRLF to LF and compare with it. Or fetch the source URL and compare with sha256.",
+      "licence": "MIT",
+      "global": "c2mChart"
+    },
+    "chartjs-plugin-chart2music-0.7.0.js": {
+      "package": "chartjs-plugin-chart2music",
+      "version": "0.7.0",
+      "source": "https://cdn.jsdelivr.net/npm/chartjs-plugin-chart2music@0.7.0/dist/plugin.js",
+      "bytes": 20997,
+      "sha256": "27b1bed27c97fdf23988756dc327d90c314818a643f62c13127bfffde5be7b74",
+      "licence": "MIT",
+      "global": "chartjs2music"
+    }
+  }
+}

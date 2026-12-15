@@ -245,7 +245,7 @@
         return {
           name: isSulphonamide ? "sulfonamide" : "sulfonic acid",
           shortName: isSulphonamide ? "sulfonamide" : "sulfonic acid",
-          shorthand: isSulphonamide ? "–SO₂NH₂" : "–SO₃H",
+          shorthand: isSulphonamide ? _sulfonamideFormula(singleOorN.vertex, adjacency) : "–SO₃H",
           atoms: [sVertex.id, ...doubleOs.map((d) => d.vertex.id), singleOorN.vertex.id],
         };
       },
@@ -1021,6 +1021,26 @@
   }
 
   /**
+   * Phase 17-F130 (KD-130): the formula a sulfonamide group states, read from its nitrogen, never assumed. Neutral nitrogen, single bonds only,
+   * and the hydrogens by the amine pass's own rule (bracket.hcount, else 3 minus the heavy degree): NH2 for two, NHR for one, NR2 for none. A
+   * charged nitrogen (the sulfonamide anion), or one with a double or triple bond, states no formula, because none of the three is true of it.
+   *
+   * @param {Object} nVertex   the nitrogen vertex of the sulfonamide
+   * @param {Map} adjacency    adjacency map of the graph
+   * @returns {string|null}    the formula, or null when no formula is true
+   * @private
+   */
+  function _sulfonamideFormula(nVertex, adjacency) {
+    if ((nVertex.value?._rdkit?.formalCharge || 0) !== 0) return null;
+    const neighbours = adjacency.get(nVertex.id) || [];
+    if (neighbours.some((n) => n.edge.bondType === "=" || n.edge.bondType === "#")) return null;
+    const heavyDegree = neighbours.length;
+    const hcount = nVertex.value?.bracket?.hcount ?? (3 - heavyDegree);
+    if (hcount + heavyDegree !== 3) return null;
+    return hcount === 2 ? "–SO₂NH₂" : hcount === 1 ? "–SO₂NHR" : "–SO₂NR₂";
+  }
+
+  /**
    * Enumerate ALL ring-outward branch roots (not just those attached to
    * recognised functional groups). Each item has the shape
    * { attachmentVertexId, branchRootId, bondType } — attachmentVertexId is
@@ -1410,7 +1430,7 @@
         groups.push({
           name: isSulphonamide ? "sulfonamide" : "sulfonic acid",
           shortName: isSulphonamide ? "sulfonamide" : "sulfonic acid",
-          shorthand: isSulphonamide ? "–SO₂NH₂" : "–SO₃H",
+          shorthand: isSulphonamide ? _sulfonamideFormula(singleOorN.vertex, adjacency) : "–SO₃H",
           atoms,
           attachmentVertexId: findRingAttachment(atoms),
         });

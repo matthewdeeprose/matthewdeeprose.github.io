@@ -7663,3 +7663,10 @@ button#toggle-highlighting-btn:not([disabled]):not(
   --imgdesc-rule: #005c84;
   --imgdesc-surface: #f5f5f5;
 }
+
+/* Chart sound switch */
+.chart-sound-switch {
+        color: #00131d;
+        background-color: #eceef0;
+	
+}

@@ -105,6 +105,8 @@
     { src: "office-files/office-context.js", ready: () => !!(window.OfficeFiles && typeof window.OfficeFiles.pictureContext === "function"), optional: true },
     // OA-4d: save and reload. office-write.js before the appendix and the record, which both use it.
     { src: "office-files/office-write.js", ready: () => !!(window.OfficeFiles && typeof window.OfficeFiles.write === "function") },
+    // OA-11: MathML to a Word equation, before the Word appendix that uses it. Optional: if it fails, maths stays the text the model wrote.
+    { src: "office-files/office-omml.js", ready: () => !!(window.OfficeFiles && window.OfficeFiles.omml), optional: true },
     { src: "office-files/office-appendix-docx.js", ready: () => !!(window.OfficeFiles && window.OfficeFiles.appendixDocx) },
     // OA-5c: the deck appendix, after the Word module it takes its reader from. Optional: if it fails, Word still opens and a deck save is refused.
     { src: "office-files/office-appendix-pptx.js", ready: () => !!(window.OfficeFiles && window.OfficeFiles.appendixPptx), optional: true },

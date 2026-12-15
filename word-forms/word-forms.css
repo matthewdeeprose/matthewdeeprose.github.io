@@ -1,0 +1,303 @@
+/*
+ * word-forms/word-forms.css — the Word forms tool's own styling (WF-3).
+ *
+ * Layout only. No `color` and no `background` is declared here: colour belongs
+ * in light.css and dark.css, and text inherits. The one surface mark, the
+ * plan box's border, is `currentColor` at a stated alpha, so it composites over
+ * whatever surface the theme supplies.
+ *
+ * No focus style is declared either: buttons already receive the app-wide
+ * treatment from the theme sheets (AGENTS.md § Focus indicators).
+ *
+ * The page is the wireframe at openrouter-embed/docs/tool-calling/word-forms/
+ * wf-3-wireframe.md: wide buttons sit in a row, and at a narrow width every
+ * button is full width, one per line.
+ */
+
+/* The reveal must not depend on any other sheet's global [hidden] rule. */
+#word-forms-app [hidden] {
+  display: none !important;
+}
+
+#word-forms-app .word-forms-step {
+  margin: 1.5rem 0;
+}
+
+/*
+ * The drop zone (WF-3c). The frame is COPIED from .captions-fixer-upload-area (itself a copy of the Image Describer's),
+ * not shared by widening another tool's selector. The shared .imgdesc-upload-label supplies the contents' layout.
+ * Every state changes the frame's SHAPE (solid, 3px), never colour alone, and nothing transitions.
+ */
+.word-forms-upload-area {
+  margin-bottom: 1rem;
+  border: 2px dashed currentColor;
+  border-radius: 0.5rem;
+  padding: 2rem;
+  text-align: center;
+}
+
+.word-forms-upload-area .imgdesc-upload-label {
+  cursor: pointer;
+}
+
+.word-forms-upload-area:hover {
+  border-style: solid;
+}
+
+.word-forms-upload-area.word-forms-drag-active {
+  border-style: solid;
+  border-width: 3px;
+}
+
+/* The focus ring for the upload box lives in light.css and dark.css, beside the other upload boxes' rings. */
+
+#word-forms-file-name {
+  margin: 0.5rem 0 0;
+  overflow-wrap: anywhere;
+}
+
+#word-forms-app .word-forms-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: center;
+  margin: 1rem 0;
+}
+
+#word-forms-app .word-forms-status,
+#word-forms-app .word-forms-error {
+  margin: 0.5rem 0;
+  overflow-wrap: anywhere;
+}
+
+/* The plan wraps, so it never scrolls and needs no tab stop. WF-7b: it is headings, paragraphs and lists now, not pre-formatted text. */
+#word-forms-app .word-forms-plan {
+  overflow-wrap: anywhere;
+  font-family: inherit;
+  font-size: inherit;
+  line-height: 1.5;
+  margin: 0.75rem 0;
+  padding: 1rem;
+  border: 1px solid currentcolor;
+  border-radius: 0.25rem;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+
+#word-forms-app .word-forms-plan > :first-child {
+  margin-top: 0;
+}
+
+#word-forms-app .word-forms-plan > :last-child {
+  margin-bottom: 0;
+}
+
+#word-forms-app .word-forms-plan h3 {
+  font-size: 1.1em;
+  margin: 1rem 0 0.25rem;
+}
+
+#word-forms-app .word-forms-plan p {
+  margin: 0.5rem 0;
+}
+
+#word-forms-app .word-forms-plan ul {
+  margin: 0.25rem 0;
+  padding-inline-start: 1.5rem;
+}
+
+#word-forms-app #word-forms-found-list,
+#word-forms-app #word-forms-delivery {
+  padding-inline-start: 1.5rem;
+  overflow-wrap: anywhere;
+}
+
+#word-forms-app #word-forms-download {
+  display: inline-block;
+  overflow-wrap: anywhere;
+}
+
+/*
+ * WF-7e: the "Run progress" step list. The rows reuse MathPix's unscoped .mathpix-progress-* classes (mathpix-convert.css). The
+ * region, head, list, clock, detail and separator rules below stand in for MathPix's .ai-queue* rules, which are scoped to
+ * #resume-ai-form and so cannot reach this page. Layout only: colour and every state mark come from currentColor and the icons.
+ * Nothing animates (the status icon is swapped, never spun).
+ */
+#word-forms-app .word-forms-queue {
+  margin: 0.75rem 0;
+  padding: 1rem;
+  border: 1px solid currentColor;
+  border-radius: 4px;
+}
+
+#word-forms-app .word-forms-queue-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.25rem 1rem;
+  margin-block-end: 0.75rem;
+}
+
+#word-forms-app .word-forms-queue-heading,
+#word-forms-app .word-forms-queue-total {
+  margin: 0;
+  font-size: 1rem;
+}
+
+#word-forms-app .word-forms-queue-total {
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+#word-forms-app .word-forms-queue-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* The label inherits a centred alignment from the form; a list reads from the start edge. */
+#word-forms-app .word-forms-queue .mathpix-progress-label {
+  text-align: start;
+}
+
+#word-forms-app .word-forms-queue-clock {
+  min-width: 3.5ch;
+  font-size: 0.85rem;
+  font-variant-numeric: tabular-nums;
+}
+
+#word-forms-app .word-forms-queue-detail {
+  font-size: 0.85rem;
+}
+
+/* The hidden comma and space between a row's label, status and count: .sr-only is nowrap, which drops a trailing space. */
+#word-forms-app .word-forms-queue-sep {
+  white-space: pre;
+}
+
+/*
+ * WF-14e: the fill-in section. Layout only, as the rest of this file: borders are currentColor, so they take the theme's text
+ * colour and pass contrast in both themes wherever the text does. Fields and buttons keep the theme sheets' own look and focus
+ * treatment. Each choice row is at least 2.75rem tall, so a radio and its label make one large target.
+ */
+#word-forms-app #word-forms-fill fieldset {
+  margin: 0 0 1.5rem;
+  padding: 0.75rem 1rem 1rem;
+  border: 2px solid currentColor;
+  border-radius: 0.25rem;
+  min-width: 0;
+}
+
+#word-forms-app #word-forms-fill fieldset fieldset {
+  border-width: 1px;
+}
+
+#word-forms-app #word-forms-fill legend {
+  padding: 0 0.25rem;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+#word-forms-app .word-forms-fill-choice {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  min-height: 2.75rem;
+}
+
+#word-forms-app .word-forms-fill-choice input {
+  width: 1.5rem;
+  height: 1.5rem;
+  margin: 0;
+  flex: none;
+}
+
+#word-forms-app .word-forms-fill-choice label {
+  flex: 1;
+  padding: 0.5rem 0;
+  overflow-wrap: anywhere;
+}
+
+#word-forms-app .word-forms-fill-field {
+  margin: 0 0 1.5rem;
+}
+
+#word-forms-app .word-forms-fill-field label {
+  display: block;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+#word-forms-app .word-forms-fill-hint {
+  margin: 0.25rem 0 0;
+}
+
+#word-forms-app .word-forms-fill-field input,
+#word-forms-app .word-forms-fill-field select,
+#word-forms-app .word-forms-fill-field textarea {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  min-height: 2.75rem;
+  margin-top: 0.5rem;
+  font: inherit;
+}
+
+#word-forms-app .word-forms-fill-field textarea {
+  resize: vertical;
+  overflow-x: hidden;
+}
+
+#word-forms-app #word-forms-fill-instruction,
+#word-forms-app #word-forms-fill-tick-note,
+#word-forms-app #word-forms-fill-left,
+#word-forms-app #word-forms-fill-none,
+#word-forms-app #word-forms-fill-review-note {
+  overflow-wrap: anywhere;
+}
+
+#word-forms-app .word-forms-fill-review-list {
+  list-style: none;
+  margin: 0 0 1.5rem;
+  padding: 0;
+}
+
+#word-forms-app .word-forms-fill-review-list li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 1rem;
+  padding: 0.75rem 0;
+  border-bottom: 1px solid currentColor;
+}
+
+#word-forms-app .word-forms-fill-review-words {
+  flex: 1 1 14rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+#word-forms-app .word-forms-fill-review-words strong {
+  white-space: pre-line;
+}
+
+@media (max-width: 30rem) {
+  #word-forms-app .word-forms-actions {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  #word-forms-app .word-forms-actions button {
+    width: 100%;
+  }
+
+  #word-forms-app #word-forms-stopped button {
+    width: 100%;
+  }
+}

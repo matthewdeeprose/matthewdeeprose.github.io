@@ -151,11 +151,11 @@
   // (measured at FI-20, 9 of 9 square asks each, and FI-M1). It is a copy because Recreate must
   // work before Make an image has loaded; once that tool has loaded, listModels() uses its note
   // instead and this list is not consulted. Keep the two lists the same.
+  // FI-45: gemini-3.1-flash-image-preview removed (hidden, expires 2026-12-28).
   const ALWAYS_WIDE_MODEL_IDS = Object.freeze([
     "google/gemini-3.1-flash-lite-image",
     "google/gemini-nano-banana-2.1",
     "google/gemini-3.1-flash-image",
-    "google/gemini-3.1-flash-image-preview",
     "google/gemini-3-pro-image",
   ]);
 
@@ -252,7 +252,11 @@
   // FI-38b: styles whose Picture-route request leaves the diagram-only sentence out. FI-38 measured
   // Photograph coming back as the original photographed on paper (6 of 6) with it; the owner ruled
   // (3 December 2026) to drop it for Photograph only. The Drawing route is not affected.
-  const STYLES_WITHOUT_DIAGRAM_SENTENCE = Object.freeze(["photo"]);
+  // FI-43: the owner ruled (14 December 2026) to drop it for Watercolour too (FI-38 arm D showed its
+  // style more strongly), and to warn the person for both styles, because they can add detail.
+  const STYLES_WITHOUT_DIAGRAM_SENTENCE = Object.freeze(["photo", "watercolour"]);
+  // FI-43: shown beside the Style field while the chosen style is in STYLES_WITHOUT_DIAGRAM_SENTENCE.
+  const STYLE_ADDS_THINGS_WARNING = "This style may add things that are not in the original. Check it before you use it.";
 
   // FI-16 arm A: the words of a change press. The model is given its own code back and one change to make.
   const CHANGE_WORDS_BEFORE_CODE = "This is the TikZ you wrote for this picture:\n\n";
@@ -753,6 +757,7 @@
         <div class="image-recreate-field">
           <label for="${ID_PREFIX}style">Style</label>
           <select id="${ID_PREFIX}style">${styles}</select>
+          <p id="${ID_PREFIX}style-warning" class="image-recreate-hint" hidden>${escapeHTML(STYLE_ADDS_THINGS_WARNING)}</p>
         </div>
         <div class="image-recreate-field">
           <label for="${ID_PREFIX}shape">Shape</label>
@@ -1130,6 +1135,12 @@
     if (hint) hint.hidden = !pictureAsksDiagramOnly();
   }
 
+  /** FI-43: the "may add things" warning is shown for exactly the styles that drop the sentence. */
+  function refreshStyleWarning() {
+    const warning = byId("style-warning");
+    if (warning) warning.hidden = pictureAsksDiagramOnly();
+  }
+
   // ==========================================================================
   // FI-32b: MATHS IN THIS PICTURE
   // ==========================================================================
@@ -1285,7 +1296,7 @@
 
     const request = {
       // FI-22b: the same diagram-only sentence as the Drawing route, added at send time only.
-      // FI-38b: not for a style in STYLES_WITHOUT_DIAGRAM_SENTENCE (Photograph).
+      // FI-38b: not for a style in STYLES_WITHOUT_DIAGRAM_SENTENCE (Photograph; Watercolour since FI-43).
       prompt: byId("prompt").value + (pictureAsksDiagramOnly() ? diagramOnlySuffix(byId("prompt").value) : ""),
       styleId: byId("style").value,
       shapeId: byId("shape").value,
@@ -1571,8 +1582,13 @@
         }
         byId("model").addEventListener("change", () => refreshModelControls(models));
         // FI-38b: the diagram-only hint follows the chosen style.
-        byId("style").addEventListener("change", refreshPictureExplain);
+        // FI-43: so does the "may add things" warning.
+        byId("style").addEventListener("change", () => {
+          refreshPictureExplain();
+          refreshStyleWarning();
+        });
         refreshPictureExplain();
+        refreshStyleWarning();
         // FI-24: only a person's choice fires this; setting .value in code does not.
         byId("shape").addEventListener("change", () => {
           s.shapePicked = true;

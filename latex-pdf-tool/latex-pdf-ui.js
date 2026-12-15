@@ -544,6 +544,7 @@ window.LatexPdfUI = (function () {
   // ── Choosing the .tex file ────────────────────────────────────────────────
   function resetResults() {
     if (window.LatexPdfDraftsUI) window.LatexPdfDraftsUI.reset();
+    if (window.LatexPdfFixesUI) window.LatexPdfFixesUI.reset();
     state.check = null;
     state.build = null;
     state.pdfBlob = null;
@@ -978,6 +979,7 @@ window.LatexPdfUI = (function () {
 
   function renderFindings(body) {
     if (window.LatexPdfDraftsUI) window.LatexPdfDraftsUI.reset();
+    if (window.LatexPdfFixesUI) window.LatexPdfFixesUI.reset(); // 4.28: a new list switches no fix on
     // One card for each rule (2.4f parcel 4, UX-PLAN.md § 3). A rule 12 finding on a picture's line is dealt
     // with on that picture's card in step 2, so it is not listed again here.
     const cards = utils().ruleCards(body.findings || [], describableLines());
@@ -1001,6 +1003,7 @@ window.LatexPdfUI = (function () {
     cards.forEach(function (card) {
       list.appendChild(buildRuleCard(card));
     });
+    if (window.LatexPdfFixesUI) window.LatexPdfFixesUI.refresh(); // 4.28: the fix-all button, once every item is in place
   }
 
   /** The lines of the pictures that have a card to describe them (a rule 12 finding there is not listed). */
@@ -1020,6 +1023,18 @@ window.LatexPdfUI = (function () {
     return tag;
   }
 
+  /** What one finding says that its card does not (D-184): the added sentence only when the card's text is its start, else the whole text. "" when the same. */
+  function findingOwnText(f, card) {
+    const pieces = [];
+    [[f.explanation, card.explanation], [f.fix, card.fix]].forEach(function (pair) {
+      const own = typeof pair[0] === "string" ? pair[0] : "";
+      const shared = typeof pair[1] === "string" ? pair[1] : "";
+      if (own === shared) return;
+      pieces.push(shared && own.indexOf(shared) === 0 ? own.slice(shared.length).trim() : own);
+    });
+    return pieces.filter(Boolean).join(" ");
+  }
+
   function buildRuleCard(card) {
     const severity = SEVERITY_LABEL[card.severity] ? card.severity : "unknown";
     const base = "latex-pdf-rule-" + card.rule;
@@ -1036,6 +1051,10 @@ window.LatexPdfUI = (function () {
       // The person's own line, as they wrote it, so they can find it in their editor.
       const own = ((f.file ? (files() && files().lineOf(f.file, f.line)) || "" : texLine(f.line)) || "").trim();
       if (own) li.appendChild(window.LatexPdfUtils.latexBox(own));
+      // 4.28 (D-184): a finding whose own text differs from the card's (a sent class or style file's added sentence) shows it here.
+      const ownText = findingOwnText(f, card);
+      if (ownText) li.appendChild(el("p", { class: "latex-pdf-help latex-pdf-finding-own", text: ownText }));
+      if (window.LatexPdfFixesUI && !f.file) window.LatexPdfFixesUI.decorate(li, f); // 4.28: "Fix this in a copy", only when the finding carries an edit
       // Roadmap 2.4c: a Draft button on the rule 2 and rule 12 findings, only when a draft can help. A draft reads the main file, so not on a finding in an added one.
       if (window.LatexPdfDraftsUI && state.tex && !f.file) window.LatexPdfDraftsUI.decorate(li, f, draftContext);
       lines.appendChild(li);
@@ -1527,15 +1546,19 @@ window.LatexPdfUI = (function () {
     show(IDS.ALT_COPY, has);
     show(IDS.DOWNLOAD_TEX_BTN, has);
     if (!has) return;
-    setText(
-      IDS.ALT_COPY_NOTE,
-      "The PDF was built from a copy of your file that holds the alt text you wrote here, for " + plural(copy.applied.length, "picture", "pictures") + ". Your own file was not changed.",
-    );
+    // 4.28: the copy holds confirmed alt text and the automatic fixes; the note names whichever it holds.
+    const holds = [];
+    if (copy.altCount > 0) holds.push("the alt text you wrote here, for " + plural(copy.altCount, "picture", "pictures"));
+    const fixCount = copy.fixes ? copy.fixes.applied.length : 0;
+    if (fixCount > 0) holds.push(plural(fixCount, "automatic fix", "automatic fixes"));
+    setText(IDS.ALT_COPY_NOTE, "The PDF was built from a copy of your file that holds " + holds.join(" and ") + ". Your own file was not changed.");
   }
 
   function onDownloadTex() {
     if (!state.builtCopy || !state.builtCopy.applied.length || !state.tex || !window.LatexPdfDrafts) return;
-    saveBlob(new Blob([state.builtCopy.source], { type: "text/plain;charset=utf-8" }), window.LatexPdfDrafts.correctedTexName(state.tex.name));
+    const hasFixes = state.builtCopy.fixes && state.builtCopy.fixes.applied.length > 0 && window.LatexPdfFixes;
+    const name = hasFixes ? window.LatexPdfFixes.fixedTexName(state.tex.name) : window.LatexPdfDrafts.correctedTexName(state.tex.name);
+    saveBlob(new Blob([state.builtCopy.source], { type: "text/plain;charset=utf-8" }), name);
   }
 
   // ── Slides: in latex-pdf-slides-ui.js (roadmap 4.12) ─────────────────────────
@@ -1786,6 +1809,7 @@ window.LatexPdfUI = (function () {
     if (progress()) progress().end(); // 4.10b: polling stops with cancelAll below, which also cancels the job
     revokeDescribeUrls();
     if (window.LatexPdfDraftsUI) window.LatexPdfDraftsUI.reset();
+    if (window.LatexPdfFixesUI) window.LatexPdfFixesUI.reset();
     if (bib()) bib().cleanup();
     if (files()) files().cleanup();
     if (project()) project().clear();

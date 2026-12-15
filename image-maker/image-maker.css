@@ -1,0 +1,178 @@
+/*
+ * image-maker/image-maker.css - the Make an image tool's LAYOUT (FI-6).
+ *
+ * NO COLOUR IS DECLARED IN THIS FILE, and none may be: every text-bearing rule inherits.
+ * The colours the tool needs (the busy Make and the idle Cancel button, the card edge and
+ * the drop zone) are in light.css and dark.css, by class name, as transcribe.css's header
+ * explains. Spacing, borders' width and style, and grid are layout and live here.
+ */
+
+#image-maker-app .image-maker-hint {
+  margin-block: 0.5rem;
+}
+
+#image-maker-app .image-maker-field {
+  display: block;
+  margin-block: 1rem;
+}
+
+#image-maker-app .image-maker-field label {
+  display: block;
+  margin-block-end: 0.3rem;
+}
+
+#image-maker-app textarea,
+#image-maker-app select {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 60rem;
+}
+
+/* A radio group: options run across on a wide window and stack one per line on a narrow one. */
+#image-maker-app .image-maker-group {
+  margin-block: 1rem;
+  padding: 0.5rem 1rem 1rem;
+  border-width: 0.1rem;
+  border-style: solid;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 1.5rem;
+}
+
+/* A fieldset's default min-width is its content's, so without this a wide file input
+   pushes the whole box past a 320 px screen. */
+#image-maker-app .image-maker-group,
+#image-maker-app .image-maker-group > * {
+  min-width: 0;
+}
+
+#image-maker-app input[type="file"] {
+  max-width: 100%;
+}
+
+#image-maker-app .image-maker-group legend {
+  padding-inline: 0.5rem;
+}
+
+#image-maker-app .image-maker-choice {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+#image-maker-app .image-maker-choice[hidden],
+#image-maker-app .image-maker-group[hidden] {
+  display: none;
+}
+
+#image-maker-app .image-maker-group > .image-maker-hint,
+#image-maker-app .image-maker-group > .image-maker-drop-zone,
+#image-maker-app .image-maker-group > .image-maker-preview {
+  flex-basis: 100%;
+  margin: 0;
+}
+
+#image-maker-app .image-maker-drop-zone {
+  box-sizing: border-box;
+  padding: 1rem;
+  border-width: 0.2rem;
+  border-style: dashed;
+}
+
+#image-maker-app .image-maker-drop-zone label {
+  display: block;
+  margin-block-end: 0.5rem;
+}
+
+#image-maker-app .image-maker-preview {
+  display: flex;
+  align-items: flex-end;
+  gap: 1rem;
+  flex-wrap: wrap;
+}
+
+#image-maker-app .image-maker-preview img {
+  max-width: 12rem;
+  max-height: 12rem;
+}
+
+#image-maker-app .image-maker-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 1rem;
+  margin-block: 1rem;
+}
+
+#image-maker-app .image-maker-status {
+  box-sizing: border-box;
+  min-width: 0;
+  max-width: 100%;
+  margin: 0;
+}
+
+#image-maker-app .image-maker-status[hidden] {
+  display: none;
+}
+
+/* The cards: two across on a wide window, one full-width column on a narrow one. */
+#image-maker-app .image-maker-results {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 28rem), 1fr));
+  gap: 1.5rem;
+}
+
+#image-maker-app .image-maker-card {
+  box-sizing: border-box;
+  padding: 1rem;
+  border-width: 0.1rem;
+  border-style: solid;
+  min-width: 0;
+}
+
+#image-maker-app .image-maker-card-image {
+  display: block;
+  max-width: 100%;
+  height: auto;
+}
+
+#image-maker-app .image-maker-card-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+/* FI-8: the Clear all button sits beside the "Images made" heading. The heading is display: flex
+   elsewhere, which made "Images made (", the count and ")" three separate items that broke apart at
+   320 px (the FI-6 look item). A block of inline text keeps "(2)" together. */
+#image-maker-app #image-maker-results-heading {
+  display: inline-block;
+  margin-inline-end: 1rem;
+}
+
+#image-maker-app .image-maker-placeholder-note[hidden],
+#image-maker-app [hidden] {
+  display: none;
+}
+
+@media (max-width: 40rem) {
+  #image-maker-app .image-maker-group {
+    flex-direction: column;
+    flex-wrap: nowrap;
+  }
+
+  #image-maker-app .image-maker-actions,
+  #image-maker-app .image-maker-card-actions {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  #image-maker-app button {
+    box-sizing: border-box;
+    width: 100%;
+  }
+}

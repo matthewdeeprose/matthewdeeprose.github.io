@@ -23594,6 +23594,16 @@ Science,91</pre
               Step 3: fix your file
             </h2>
             <p id="latex-pdf-findings-summary"></p>
+            <!-- Roadmap 4.28: fix every problem that has an automatic fix, in a copy.
+                 Shown by latex-pdf-fixes-ui.js only when at least one fix is offered.
+                 Not a live region: one announcement for each press comes from the
+                 shared announcer. -->
+            <div id="latex-pdf-fixall" hidden>
+              <button type="button" id="latex-pdf-fixall-btn"></button>
+              <p id="latex-pdf-fixall-note" class="latex-pdf-help">
+                Some fixes can change how the document looks; check the PDF.
+              </p>
+            </div>
             <div id="latex-pdf-findings-list"></div>
           </section>
 
@@ -24418,6 +24428,9 @@ Science,91</pre
     <script src="md-scripts/mermaid/mermaid-theme.js"></script>
     <link rel="stylesheet" href="md-scripts/css/mermaid-theme.css" />
     <script src="md-scripts/charts/chart-view-controls.js"></script>
+    <!-- SON-6: chart sound. Small wrapper only; it fetches the two vendored
+         Chart2Music files itself, and only once sound is turned on. -->
+    <script src="sonification/sonification-charts.js"></script>
 
     <!-- MathPix -->
 
@@ -24484,6 +24497,8 @@ Science,91</pre
     <script src="latex-pdf-tool/latex-pdf-utils.js"></script>
     <script src="latex-pdf-tool/latex-pdf-drafts.js"></script>
     <script src="latex-pdf-tool/latex-pdf-drafts-ui.js"></script>
+    <script src="latex-pdf-tool/latex-pdf-fixes.js"></script>
+    <script src="latex-pdf-tool/latex-pdf-fixes-ui.js"></script>
     <script src="latex-pdf-tool/latex-pdf-api.js"></script>
     <script src="latex-pdf-tool/latex-pdf-bib-ui.js"></script>
     <script src="latex-pdf-tool/latex-pdf-files-ui.js"></script>
@@ -24968,6 +24983,11 @@ Science,91</pre
     <script
       type="application/dev-test"
       data-src="latex-pdf-tool/testing/latex-pdf-drafts-tests.js"
+    ></script>
+    <!-- LaTeX PDF fix-in-a-copy tests (roadmap 4.28): dev-only -->
+    <script
+      type="application/dev-test"
+      data-src="latex-pdf-tool/testing/latex-pdf-fixes-tests.js"
     ></script>
     <script
       type="module"

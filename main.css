@@ -9,6 +9,45 @@ input[type="checkbox"]:not(.default-checkbox) {
   vertical-align: middle;
 }
 
+/* SON-6: the "Chart sound" checkbox on a chart toolbar. The toolbar sits on the chart's own theme
+   background, which is independent of the app theme (a dark chart theme sits under the light app
+   theme and the reverse), so the checkbox, its label and its focus ring carry their own surface
+   and colours: they read the same on every chart theme and in both app themes. */
+.chart-sound-switch {
+  display: flex;
+  align-items: center;
+  align-self: center;
+  gap: 0.5rem;
+  /* SON-7: block padding makes the box as tall as the Expand Width and Fullscreen buttons beside it
+     (24px checkbox with no margin + 2 x 0.22rem = about the buttons' own 31px at the default text size);
+     it is in rem, so it grows with text size. */
+  padding: 0.22rem 0.6rem;
+  border-radius: 3px;
+  font-size: 0.85rem;
+    
+}
+
+.chart-sound-switch label {
+  color: inherit;
+}
+
+/* SON-7: 24 by 24, not the global 36 by 36 above. The :not() repeats the global rule's own selector so this one
+   out-ranks it by specificity (no !important is needed: the global rule has none). */
+.chart-sound-switch input[type="checkbox"]:not(.default-checkbox) {
+  width: 24px;
+  height: 24px;
+  margin: 0;
+  accent-color: #005c84;
+}
+
+.chart-sound-switch input[type="checkbox"]:focus-visible {
+  /* SON-7: the box is now only 0.22rem taller than the checkbox each side, so the ring (it was 0.25rem at a 0.2rem
+     offset) would spill onto the chart's own background, where a dark ring on a dark chart theme is unseen.
+     0.19rem at no offset keeps the whole ring on the box's own surface. */
+  outline: 0.19rem solid #00131d !important;
+  outline-offset: 0 !important;
+}
+
 label {
   vertical-align: middle;
 }

@@ -80,6 +80,8 @@
   const SAVE_LABEL =Object.freeze({ docx: "Word", pptx: "PowerPoint" });
   const LONG_DESCRIPTIONS_PLACE = Object.freeze({ docx: "in a section at the end", pptx: "on slides at the end" });
   const DOWNLOAD_REVOKE_DELAY_MS = 4000;
+  /** OA-11: how long a Word save waits for the page's MathJax before it keeps maths as text. */
+  const MATHJAX_READY_TIMEOUT_MS = 5000;
   /**
    * OA-6g § 6: how long the warning's announcement waits after "Saved …". The announcer blanks its one polite region on every call and
    * writes in the next frame, so two calls in one tick leave only the last one. 1500 ms is long enough for a screen reader to start
@@ -413,6 +415,42 @@
       });
     },
 
+    /**
+     * OA-11: the page's own MathJax as a function for a Word save: (tex, { display }) => Promise of MathML, or null when this page has no usable
+     * MathJax (maths then stays the text the model wrote). It uses the page's startup document stopped at COMPILED, before the semantic-enrichment
+     * step, because the enriched MathML tex2mmlPromise gives (data-semantic attributes, invisible operators, regrouped fences) converted to a different
+     * Word equation on 543 of OA-10's 1,451 spans, and the unenriched route gave the exact MathML OA-10's converter was proved on (.claude/measurements/oa-11-word-equations/arm3-page-mathml.json).
+     */
+    async _docMathmlFunction() {
+      const M = window.MathJax;
+      if (!M || !M.startup || !M.startup.promise) return null;
+      let timer = null;
+      try {
+        await Promise.race([
+          M.startup.promise,
+          new Promise((resolve, reject) => {
+            timer = setTimeout(() => reject(new Error("MathJax was not ready")), MATHJAX_READY_TIMEOUT_MS);
+          }),
+        ]);
+      } catch (e) {
+        logWarn("MathJax is not usable for a save; maths stays text:", e && e.message);
+        return null;
+      } finally {
+        clearTimeout(timer);
+      }
+      const internals = M._ || {};
+      const state = internals.core && internals.core.MathItem && internals.core.MathItem.STATE;
+      const Visitor = internals.core && internals.core.MmlTree && internals.core.MmlTree.SerializedMmlVisitor && internals.core.MmlTree.SerializedMmlVisitor.SerializedMmlVisitor;
+      const withRetries = internals.mathjax && internals.mathjax.mathjax && internals.mathjax.mathjax.handleRetriesFor;
+      const mathDocument = M.startup.document;
+      if (!state || typeof state.COMPILED !== "number" || typeof Visitor !== "function" || typeof withRetries !== "function" || !mathDocument || typeof mathDocument.convert !== "function") {
+        logWarn("This MathJax does not offer what a save needs; maths stays text.");
+        return null;
+      }
+      const visitor = new Visitor();
+      return (tex, { display }) => withRetries(() => visitor.visitTree(mathDocument.convert(tex, { display, end: state.COMPILED })));
+    },
+
     /** Hands the bytes to the browser as a download. A seam of its own so a test can catch it. */
     _docDownload(bytes, name) {
       const url = URL.createObjectURL(new Blob([bytes], { type: SAVED_MIME[this._doc && this._doc.kind ? this._doc.kind : KIND.DOCX] }));
@@ -484,7 +522,12 @@
         const link = byId("imgdesc-doc-link");
         // A deck gets no link under its pictures (ruling 14), so it passes no linkFromPicture.
         const appendix = { entries: this._docAppendixEntries() };
-        if (d.kind === KIND.DOCX) appendix.linkFromPicture = link ? link.checked : true;
+        if (d.kind === KIND.DOCX) {
+          appendix.linkFromPicture = link ? link.checked : true;
+          // OA-11: Word only. A deck keeps its maths as text (stage 3), and a page with no MathJax keeps it as text too.
+          const toMathml = await this._docMathmlFunction();
+          if (toMathml) appendix.toMathml = toMathml;
+        }
         const options = {
           date: new Date(),
           appendix,

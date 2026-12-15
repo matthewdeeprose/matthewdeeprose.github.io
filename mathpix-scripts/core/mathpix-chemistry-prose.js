@@ -3108,7 +3108,9 @@
       const n = countByShort[_collapseKey(g)];
       if (n > 1 && !seen.has(_collapseKey(g))) {
         seen.add(_collapseKey(g));
-        const base = _groupDisplayName(g).replace(/^an? /, "");
+        // Phase 17-F130 (KD-130): sulfonamide groups whose formulas differ share no formula, so the count is said with none.
+        const mixedFormulas = g.shortName === "sulfonamide" && groups.some((x) => _collapseKey(x) === _collapseKey(g) && x.shorthand !== g.shorthand);
+        const base = _groupDisplayName(mixedFormulas ? { ...g, shorthand: null } : g).replace(/^an? /, "");
         const plural = base.includes(" (") ? base.replace(" (", "s (") : base + "s";
         out.push(_numberWord(n) + " " + plural);
       } else if (n === 1) {

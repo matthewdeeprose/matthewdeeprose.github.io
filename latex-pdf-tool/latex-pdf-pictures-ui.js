@@ -274,8 +274,34 @@ window.LatexPdfPicturesUI = (function () {
   function effectiveCopy() {
     const original = state.tex ? state.tex.text : "";
     const drafts = window.LatexPdfDrafts;
-    if (!drafts || !state.tex) return { source: original, applied: [], refused: [] };
-    return drafts.applyConfirmedAlts(original, confirmationList());
+    if (!drafts || !state.tex) return { source: original, applied: [], refused: [], altCount: 0, fixes: { applied: [], refused: [] } };
+    const alt = drafts.applyConfirmedAlts(original, confirmationList());
+    // Roadmap 4.28: the fixes a person switched on, made on top of the alt text, bottom-up. A fix whose
+    // line the alt text changed is refused. `applied` is everything the copy holds (so a copy with only
+    // fixes is still sent and offered); `refused` stays the alt text this page could not place.
+    const fixes = fixesFor(alt.source);
+    return {
+      source: fixes.source,
+      applied: alt.applied.concat(fixes.applied),
+      refused: alt.refused,
+      altCount: alt.applied.length,
+      fixes: { applied: fixes.applied, refused: fixes.refused },
+    };
+  }
+
+  /** The fixes switched on in the findings list, applied to a source (the alt-text copy). Nothing switched on: no change. */
+  function fixesFor(source) {
+    const fixesUi = window.LatexPdfFixesUI;
+    const fixes = window.LatexPdfFixes;
+    const edits = fixesUi && fixes ? fixesUi.switchedOn() : [];
+    return edits.length > 0 ? fixes.applyEdits(source, edits) : { source: source, applied: [], refused: [] };
+  }
+
+  /** The source with confirmed alt text and nothing else: what the fixes are applied to. */
+  function altOnlySource() {
+    const original = state.tex ? state.tex.text : "";
+    const drafts = window.LatexPdfDrafts;
+    return drafts && state.tex ? drafts.applyConfirmedAlts(original, confirmationList()).source : original;
   }
 
   function texLine(line) {
@@ -957,6 +983,7 @@ window.LatexPdfPicturesUI = (function () {
     isDescribable: isDescribable,
     altEntry: altEntry,
     effectiveCopy: effectiveCopy,
+    altOnlySource: altOnlySource,
     texLine: texLine,
     revokeDescribeUrls: revokeDescribeUrls,
     currentBuildInputs: currentBuildInputs,

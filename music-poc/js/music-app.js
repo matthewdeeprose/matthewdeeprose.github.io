@@ -672,8 +672,8 @@ const MusicApp = (function () {
     applyLargePrintSettings(LARGE_PRINT_DEFAULTS);
     clearStoredLargePrint();
     const msg = "Large-print settings reset to the defaults.";
+    // #pdfStatus is a polite live region and already speaks this once.
     if (els.pdfStatus) els.pdfStatus.textContent = msg;
-    notify.success(msg);
     logInfo(msg);
     if (hadFocus && els.largePrintResetButton) els.largePrintResetButton.focus();
   }
@@ -729,7 +729,6 @@ const MusicApp = (function () {
     if (!state.currentModel || !state.currentXml) {
       const msg = "Load a score before downloading the " + label + " PDF.";
       if (els.pdfStatus) els.pdfStatus.textContent = msg;
-      notify.warning(msg);
       return;
     }
 
@@ -771,7 +770,6 @@ const MusicApp = (function () {
       if (!bytes || !bytes.length) {
         logError("PDF generation returned no bytes");
         if (els.pdfStatus) els.pdfStatus.textContent = "The " + label + " PDF could not be generated.";
-        notify.error("The " + label + " PDF could not be generated.");
         return;
       }
 
@@ -788,13 +786,13 @@ const MusicApp = (function () {
       anchor.remove();
       URL.revokeObjectURL(url);
 
+      // #pdfStatus is a polite live region, so it already speaks this once. A
+      // notify.success here would speak it a second time through #status.
       if (els.pdfStatus) els.pdfStatus.textContent = Label + " PDF downloaded.";
-      notify.success(Label + " PDF downloaded.");
       logInfo("Downloaded " + name + " (" + bytes.length + " bytes)");
     } catch (e) {
       logError("PDF generation failed", e);
       if (els.pdfStatus) els.pdfStatus.textContent = "The " + label + " PDF could not be generated.";
-      notify.error("The " + label + " PDF could not be generated.");
     } finally {
       // Release BOTH buttons so neither is left stranded by the other's compile.
       setPdfBusy(false);
@@ -1182,7 +1180,6 @@ const MusicApp = (function () {
     } catch (e) {
       logError("Re-crop failed", e);
       if (els.captureStatus) els.captureStatus.textContent = "The image could not be re-cropped.";
-      notify.error("The image could not be re-cropped.");
     } finally {
       setCaptureBusy(false);
     }
@@ -1219,8 +1216,9 @@ const MusicApp = (function () {
     }
     if (!state.currentModel || !state.currentXml) {
       const msg = "Load a score before capturing bars.";
+      // #captureStatus is a polite live region, so it already speaks this once.
+      // notify.* here would speak it a second time through #status.
       if (els.captureStatus) els.captureStatus.textContent = msg;
-      notify.warning(msg);
       return;
     }
 
@@ -1336,7 +1334,6 @@ const MusicApp = (function () {
     } catch (e) {
       logError("Capture failed", e);
       if (els.captureStatus) els.captureStatus.textContent = "Bars " + from + " to " + to + " could not be captured.";
-      notify.error("The bars could not be captured.");
     } finally {
       setCaptureBusy(false);
     }
@@ -1438,6 +1435,13 @@ const MusicApp = (function () {
       !!window.MusicMxl;
     results.scoreMountCached =
       !!els.scoreMount && els.scoreMount === document.getElementById("scoreMount");
+    // Stage 100: the drawing is one labelled image, so its SVG text items leave
+    // the accessibility tree. The label must point to the note list.
+    results.scoreMountIsLabelledImage =
+      !!els.scoreMount &&
+      els.scoreMount.getAttribute("role") === "img" &&
+      (els.scoreMount.getAttribute("aria-label") || "").trim().length > 0 &&
+      els.scoreMount.getAttribute("aria-label").indexOf("note list") !== -1;
     results.noteListMountCached =
       !!els.noteListMount && els.noteListMount === document.getElementById("noteListMount");
     results.summaryMountCached =
@@ -1941,6 +1945,110 @@ const MusicApp = (function () {
     results.captureIgnoresPressWhileBusy = capBusyStatusAfter === capBusyStatusBefore;
     if (capFocusPrior && typeof capFocusPrior.focus === "function") capFocusPrior.focus();
 
+    // --- Stage 99: the PDF busy guard ----------------------------------------
+    // MusicPdf.generate is swapped for a stub that counts its calls and resolves
+    // NULL after a short delay, so nothing is built and nothing downloads. The
+    // original goes back in a finally, and a row after it proves the restore ran.
+    // Three presses (two on the standard button, one on large print) are made
+    // while the first is still working: only the first may reach generate.
+    const pdfPriorStatus = els.pdfStatus ? els.pdfStatus.textContent : "";
+    const pdfPriorFocus = document.activeElement;
+    const pdfOriginalGenerate = pdf.generate;
+    let pdfCalls = 0;
+    let pdfDuring = null;
+    pdf.generate = function () {
+      pdfCalls += 1;
+      if (pdfCalls === 1) {
+        const during = function (button) {
+          return {
+            ariaDisabled: button ? button.getAttribute("aria-disabled") : null,
+            nativeDisabled: button ? button.disabled : null,
+          };
+        };
+        pdfDuring = {
+          focused: document.activeElement === els.pdfButton,
+          standard: during(els.pdfButton),
+          largePrint: during(els.pdfLargePrintButton),
+        };
+      }
+      return new Promise(function (resolve) { setTimeout(function () { resolve(null); }, 30); });
+    };
+    try {
+      if (els.pdfButton) els.pdfButton.focus();
+      const pdfPresses = [handleStandardPdf(), handleStandardPdf(), handleLargePrintPdf()];
+      await Promise.all(pdfPresses);
+    } finally {
+      pdf.generate = pdfOriginalGenerate;
+    }
+    results.pdfIgnoresPressWhileBusy = pdfCalls === 1;
+    results.pdfKeepsFocusAndReportsAriaDisabledWhileBusy =
+      !!pdfDuring && pdfDuring.focused &&
+      pdfDuring.standard.ariaDisabled === "true" && pdfDuring.standard.nativeDisabled === false &&
+      pdfDuring.largePrint.ariaDisabled === "true" && pdfDuring.largePrint.nativeDisabled === false;
+    results.pdfReleasesAriaDisabledAfterwards =
+      !!els.pdfButton && !els.pdfButton.hasAttribute("aria-disabled") &&
+      !!els.pdfLargePrintButton && !els.pdfLargePrintButton.hasAttribute("aria-disabled");
+    if (els.pdfStatus) els.pdfStatus.textContent = pdfPriorStatus;
+    if (pdfPriorFocus && typeof pdfPriorFocus.focus === "function") pdfPriorFocus.focus();
+    results.pdfSelfTestRestoredWhatItTouched =
+      pdf.generate === pdfOriginalGenerate &&
+      (els.pdfStatus ? els.pdfStatus.textContent === pdfPriorStatus : true);
+
+    // --- Stage 99: the capture paths announce once ---------------------------
+    // The section's own status line is a polite live region, so it speaks. A
+    // notify.* call beside it would speak the same sentence again through #status.
+    // All four notify methods are swapped for counters and put back in a finally.
+    const countNotify = function () {
+      const names = ["info", "success", "warning", "error"];
+      const originals = {};
+      const counts = { info: 0, success: 0, warning: 0, error: 0 };
+      names.forEach(function (n) {
+        originals[n] = notify[n];
+        notify[n] = function () { counts[n] += 1; };
+      });
+      return {
+        counts: counts,
+        total: function () { return counts.info + counts.success + counts.warning + counts.error; },
+        restore: function () { names.forEach(function (n) { notify[n] = originals[n]; }); },
+        restored: function () { return names.every(function (n) { return notify[n] === originals[n]; }); },
+      };
+    };
+    const capNotify = countNotify();
+    let capNoScoreStatus = "";
+    let capNoScoreNotifies = -1;
+    let capCatchStatus = "";
+    let capCatchNotifies = -1;
+    let capControlInfo = -1;
+    const capNotifyOriginalSlice = excerpt.sliceXml;
+    try {
+      // 1. The no-score refusal.
+      const capNotifyModel = state.currentModel;
+      const capNotifyXml = state.currentXml;
+      state.currentModel = null;
+      state.currentXml = null;
+      capNoScoreStatus = await driveCapture("1", "2");
+      capNoScoreNotifies = capNotify.total();
+      state.currentModel = capNotifyModel;
+      state.currentXml = capNotifyXml;
+      // 2. The outer catch: a slicer that throws reaches it past the guards.
+      excerpt.sliceXml = function () { throw new Error("Stage 99 probe"); };
+      capCatchStatus = await driveCapture("1", "2");
+      capCatchNotifies = capNotify.total() - capNoScoreNotifies;
+      // Positive control, same window: a path that legitimately notifies today.
+      // Loading a file calls notify.info once, so the counters can see a call.
+      const capControlBefore = capNotify.counts.info;
+      await loadFile(new File(["<score-partwise/>"], "selftest-notify-" + Date.now() + ".musicxml", { type: "text/xml" }));
+      capControlInfo = capNotify.counts.info - capControlBefore;
+    } finally {
+      excerpt.sliceXml = capNotifyOriginalSlice;
+      capNotify.restore();
+    }
+    results.captureAnnouncesOnce =
+      capNoScoreStatus === "Load a score before capturing bars." && capNoScoreNotifies === 0 &&
+      capCatchStatus === "Bars 1 to 2 could not be captured." && capCatchNotifies === 0;
+    results.captureNotifyCounterSeesALegitimateCall = capControlInfo === 1;
+    results.captureNotifySwapRestored = capNotify.restored() && excerpt.sliceXml === capNotifyOriginalSlice;
+
     // The bar lookup itself: a string match, never a parse. "01" must NOT resolve
     // to bar 1, or a pickup bar "0" and a split bar "1a" would both be reachable
     // by the wrong input.
@@ -2099,6 +2207,41 @@ const MusicApp = (function () {
     await handleRecrop();
     results.recropRefusesWithNoHeldCapture =
       (els.captureStatus ? els.captureStatus.textContent : "") === "Capture some bars before re-cropping.";
+
+    // Stage 99: the re-crop outer catch announces once. A rasteriser stub returns
+    // a result whose length throws when READ, which lands past the inner try in
+    // the outer catch. The notify counters and the stub go back in a finally.
+    lastCapture = {
+      svg: "not an svg at all",
+      filename: "selftest.png",
+      altText: "alt", longText: "long", trims: null,
+      fullDims: { w: 100, h: 100 },
+    };
+    if (els.cropTop) els.cropTop.value = "10";
+    if (els.cropBottom) els.cropBottom.value = "10";
+    const recropNotify = countNotify();
+    const recropOriginalRasterise = raster.rasteriseSvg;
+    let recropCatchNotifies = -1;
+    let recropControlInfo = -1;
+    try {
+      raster.rasteriseSvg = function () {
+        return Promise.resolve({ get length() { throw new Error("Stage 99 probe"); } });
+      };
+      await handleRecrop();
+      recropCatchNotifies = recropNotify.total();
+      // Positive control: a direct call must still be counted.
+      notify.info("Stage 99 control");
+      recropControlInfo = recropNotify.counts.info;
+    } finally {
+      raster.rasteriseSvg = recropOriginalRasterise;
+      recropNotify.restore();
+    }
+    results.recropAnnouncesOnce =
+      (els.captureStatus ? els.captureStatus.textContent : "") === "The image could not be re-cropped." &&
+      recropCatchNotifies === 0;
+    results.recropNotifyCounterSeesADirectCall = recropControlInfo === 1;
+    results.recropNotifySwapRestored =
+      recropNotify.restored() && raster.rasteriseSvg === recropOriginalRasterise;
 
     // Restore everything this block touched.
     lastCapture = cropPriorHeld;

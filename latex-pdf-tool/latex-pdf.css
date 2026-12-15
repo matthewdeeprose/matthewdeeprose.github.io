@@ -752,3 +752,22 @@ pre.latex-pdf-context.code-block-container {
   border-radius: 0.5rem;
 }
 
+/* Roadmap 4.28: "Fix this in a copy". Before and after are words, so no colour is added here. */
+#latex-pdf-fixall {
+  margin-block: 1rem;
+}
+.latex-pdf-fix {
+  margin-block-start: 0.8rem;
+}
+.latex-pdf-fix-detail {
+  margin-block-start: 0.5rem;
+}
+.latex-pdf-fix-line {
+  margin-block: 0.3rem;
+  text-align: start;
+}
+.latex-pdf-fix-line code {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+

@@ -248,6 +248,14 @@ const ChartViewControls = (function () {
     viewControls.appendChild(expandButton);
     viewControls.appendChild(fullscreenButton);
 
+    // SON-6: the page-wide "Chart sound" checkbox goes last, so the next Tab reaches the chart
+    if (
+      window.ChartSonification &&
+      typeof window.ChartSonification.createSwitch === "function"
+    ) {
+      viewControls.appendChild(window.ChartSonification.createSwitch());
+    }
+
     // Insert view controls at the beginning of the container
     if (container.firstChild) {
       container.insertBefore(viewControls, container.firstChild);

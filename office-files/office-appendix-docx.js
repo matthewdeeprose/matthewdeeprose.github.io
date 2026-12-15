@@ -335,19 +335,46 @@
   // INLINE MARKDOWN: bold, italic, code, and maths kept as source text
   // ============================================================================
 
-  /** A maths span starting at `i`, as text (delimiters included), or null. */
-  function mathAt(s, i) {
+  /**
+   * OA-11: the words that mark a dollar-delimited span as ordinary prose, and how many it takes. This is OA-10's list
+   * (.claude/measurements/oa-10-equations-spike/build-latex-set.mjs), which set aside 68 prose spans in 20,404.
+   */
+  const PROSE_STOP_WORDS = /\b(the|and|is|are|of|for|to|in|with|use|that|this|when|as|or)\b/gi;
+  const PROSE_MIN_STOP_WORDS = 3;
+  const BLANK_LINE = /\n\s*\n/;
+  /** Words inside \text{...} and its kin are prose by design and do not count. */
+  const TEXT_IN_MATHS = /\\(text|mathrm|textbf|mbox)\{[^{}]*\}/g;
+
+  /** OA-11a: bold marks inside a dollar pair mean the pair is two dollar signs paired across a sentence, not maths (OA-11 report, finding 2). */
+  const EMPHASIS_MARKS_IN_PROSE = Object.freeze(["**", "__"]);
+
+  /** True when the text between two dollar signs reads as a sentence, not as maths (a price pair, a quoted "$$", bold marks round a "$"). */
+  function looksLikeProse(body) {
+    if (BLANK_LINE.test(body)) return true;
+    if (EMPHASIS_MARKS_IN_PROSE.some((mark) => body.includes(mark))) return true;
+    const bare = body.replace(TEXT_IN_MATHS, " ");
+    return (bare.match(PROSE_STOP_WORDS) || []).length >= PROSE_MIN_STOP_WORDS;
+  }
+
+  /**
+   * A delimited span starting at `i` as { text, prose } (delimiters included), or null. `prose` is true for a dollar span that reads as a sentence.
+   * OA-11 (a measured departure from the dispatch's wording): a prose span is stepped over WHOLE as plain text, not refused with scanning resumed
+   * at the next character. Resuming there lets the span's closing "$$" open a new span and swallow the real equation after it: measured over
+   * 11,876 texts, that lost 7 genuine "$$" equations; stepping over the whole span lost none (.claude/measurements/oa-11-word-equations/arm1-variants.json).
+   */
+  function spanAt(s, i) {
     if (s.startsWith("$$", i)) {
       const end = s.indexOf("$$", i + 2);
-      return end > i + 2 ? s.slice(i, end + 2) : null;
+      if (!(end > i + 2)) return null;
+      return { text: s.slice(i, end + 2), prose: looksLikeProse(s.slice(i + 2, end)) };
     }
     if (s.startsWith("\\[", i)) {
       const end = s.indexOf("\\]", i + 2);
-      return end > i + 2 ? s.slice(i, end + 2) : null;
+      return end > i + 2 ? { text: s.slice(i, end + 2), prose: false } : null;
     }
     if (s.startsWith("\\(", i)) {
       const end = s.indexOf("\\)", i + 2);
-      return end > i + 2 ? s.slice(i, end + 2) : null;
+      return end > i + 2 ? { text: s.slice(i, end + 2), prose: false } : null;
     }
     if (s[i] === "$" && i + 1 < s.length && !/[\s$]/.test(s[i + 1])) {
       for (let j = i + 1; j < s.length; j++) {
@@ -355,10 +382,22 @@
           j++;
           continue;
         }
-        if (s[j] === "$" && !/\s/.test(s[j - 1]) && !/\d/.test(s[j + 1] || "")) return s.slice(i, j + 1);
+        if (s[j] === "$" && !/\s/.test(s[j - 1]) && !/\d/.test(s[j + 1] || "")) return { text: s.slice(i, j + 1), prose: looksLikeProse(s.slice(i + 1, j)) };
       }
     }
     return null;
+  }
+
+  /** A maths span starting at `i`, as text (delimiters included), or null. */
+  function mathAt(s, i) {
+    const span = spanAt(s, i);
+    return span && !span.prose ? span.text : null;
+  }
+
+  /** A dollar-delimited stretch of prose starting at `i` (kept as plain text, never counted as maths), or null. */
+  function proseAt(s, i) {
+    const span = spanAt(s, i);
+    return span && span.prose ? span.text : null;
   }
 
   const EMPHASIS = Object.freeze([
@@ -372,7 +411,7 @@
   /** The index of the marker that closes an emphasis opened before `from`, or -1. Maths and code spans are jumped over. */
   function findClose(s, marker, from) {
     for (let j = from; j < s.length; j++) {
-      const m = mathAt(s, j);
+      const m = mathAt(s, j) || proseAt(s, j);
       if (m) {
         j += m.length - 1;
         continue;
@@ -409,6 +448,13 @@
         out.push({ ...fmt, text: m, math: true });
         stats.mathSpans++;
         i += m.length;
+        continue;
+      }
+      // OA-11: a dollar pair that reads as prose is ordinary text, stepped over whole so its closing "$" is not re-used as an opener.
+      const prose = proseAt(s, i);
+      if (prose) {
+        buf += prose;
+        i += prose.length;
         continue;
       }
       if (s[i] === "`") {
@@ -598,12 +644,78 @@
   }
 
   // ============================================================================
+  // MATHS: A SPAN BECOMES A WHOLE WORD EQUATION OR STAYS THE TEXT THE MODEL WROTE (OA-11)
+  // ============================================================================
+
+  /** Why a maths span stayed text. `no-converter` is the case with no toMathml, or with office-omml.js missing: the module then behaves as before OA-11. */
+  const MATH_KEPT = Object.freeze({ MATHJAX_ERROR: "mathjax-error", UNSUPPORTED: "unsupported", CONTENT_DIFFERS: "content-differs", NO_CONVERTER: "no-converter" });
+  /** What MathJax writes for a span it could not read: an merror element, or (noundefined) a red mtext that starts with the backslash of the unknown macro. */
+  const MATHJAX_MERROR = /<merror\b/;
+  const MATHJAX_UNDEFINED_MACRO = /<mtext\b[^>]*mathcolor="red"[^>]*>\s*\\/;
+  const DISPLAY_DELIMITERS = Object.freeze(["$$", "\\["]);
+  const NO_MATHS_COUNTS = () => ({ [MATH_KEPT.MATHJAX_ERROR]: 0, [MATH_KEPT.UNSUPPORTED]: 0, [MATH_KEPT.CONTENT_DIFFERS]: 0, [MATH_KEPT.NO_CONVERTER]: 0 });
+
+  /** A maths span (delimiters included) as its LaTeX body and whether the delimiter makes it display maths. */
+  function splitSpan(span) {
+    const delimiter = span.startsWith("$$") ? "$$" : span.startsWith("\\[") ? "\\[" : span.startsWith("\\(") ? "\\(" : "$";
+    const width = delimiter.length;
+    return { tex: span.slice(width, span.length - width), display: DISPLAY_DELIMITERS.includes(delimiter) };
+  }
+
+  /** Every text the renderer will read for inline Markdown: headings, paragraphs, list items and table cells, in the renderer's own order. */
+  function inlineTextsOf(markdown) {
+    const texts = [];
+    for (const b of parseBlocks(markdown)) {
+      if (b.type === "table") texts.push(...b.header, ...b.rows.flat());
+      else if (b.type === "list") texts.push(...b.items.map((item) => item.text));
+      else texts.push(b.text);
+    }
+    return texts;
+  }
+
+  /** One span to { inline, para } Word equations, or { kept: reason }. Nothing here throws: a failure is a reason. */
+  async function convertSpan(span, toMathml) {
+    const { tex, display } = splitSpan(span);
+    let mathml;
+    try {
+      mathml = await toMathml(tex, { display });
+    } catch (e) {
+      logWarn("MathJax refused a maths span; it stays text:", e && e.message);
+      return { kept: MATH_KEPT.MATHJAX_ERROR };
+    }
+    if (typeof mathml !== "string" || MATHJAX_MERROR.test(mathml) || MATHJAX_UNDEFINED_MACRO.test(mathml)) return { kept: MATH_KEPT.MATHJAX_ERROR };
+    let inline;
+    let para = null;
+    try {
+      inline = OF.omml.fromMathml(mathml, { display: false });
+      if (display) para = OF.omml.fromMathml(mathml, { display: true });
+    } catch (e) {
+      return { kept: MATH_KEPT.UNSUPPORTED };
+    }
+    if (!OF.omml.sameContent(mathml, inline) || (para !== null && !OF.omml.sameContent(mathml, para))) return { kept: MATH_KEPT.CONTENT_DIFFERS };
+    return { inline, para, display };
+  }
+
+  /**
+   * Convert first, render after: every different maths span the descriptions hold is converted once (the renderer is synchronous), and the answers are
+   * kept in a map from the span's text. Returns null when there is nothing to convert with, so the renderer writes every span as text, as before.
+   */
+  async function convertMaths(markdowns, toMathml) {
+    if (typeof toMathml !== "function" || !OF.omml || typeof OF.omml.fromMathml !== "function") return null;
+    const spans = new Set();
+    for (const markdown of markdowns) for (const text of inlineTextsOf(markdown)) for (const seg of inlineSegments(text, { mathSpans: 0 })) if (seg.math) spans.add(seg.text);
+    const map = new Map();
+    for (const span of spans) map.set(span, await convertSpan(span, toMathml));
+    return map;
+  }
+
+  // ============================================================================
   // RENDERING ONE LONG DESCRIPTION INTO WORD PARAGRAPHS
   // ============================================================================
 
-  /** Everything a render needs: the writer, the heading style choices, the list numbering and the maths counter. */
-  function makeRenderer({ W, headingFor, linkStyle, numbering }) {
-    const stats = { mathSpans: 0 };
+  /** Everything a render needs: the writer, the heading style choices, the list numbering, the converted maths (or null) and the maths counters. */
+  function makeRenderer({ W, headingFor, linkStyle, numbering, mathMap = null }) {
+    const stats = { mathSpans: 0, equations: 0, mathKept: NO_MATHS_COUNTS() };
 
     /** Run properties in the schema's order: fonts, bold, italic, colour, size, underline. */
     const rPrXml = ({ code, b, i, color, points, underline, style } = {}) => {
@@ -619,7 +731,28 @@
     };
     /** One run; a new line inside the text becomes a line break, so no line is lost. */
     const runXml = (text, props) => W.el("r", {}, rPrXml(props) + cleanXmlText(text).split("\n").map((t) => W.el("t", { "xml:space": "preserve" }, escText(t))).join(W.el("br")));
-    const inlineRuns = (text, base = {}, extra = {}) => inlineSegments(text, stats, base).map((seg) => runXml(seg.text, { ...extra, code: seg.code, b: seg.b, i: seg.i })).join("");
+    /**
+     * One maths segment: a whole Word equation when it was converted, otherwise the text the model wrote, counted by reason. `own` is true when the
+     * span is the only thing in its paragraph, which is the one place a display span may be written as its own equation paragraph (m:oMathPara);
+     * anywhere else a display span is written as an inline equation, so no paragraph is ever split.
+     */
+    const mathXml = (seg, extra, own) => {
+      const hit = mathMap ? mathMap.get(seg.text) : null;
+      if (hit && hit.inline) {
+        stats.equations++;
+        return own && hit.para ? hit.para : hit.inline;
+      }
+      stats.mathKept[hit ? hit.kept : MATH_KEPT.NO_CONVERTER]++;
+      return runXml(seg.text, { ...extra, code: seg.code, b: seg.b, i: seg.i });
+    };
+    const inlineRuns = (text, base = {}, extra = {}, { allowDisplay = false } = {}) => {
+      const segments = inlineSegments(text, stats, base);
+      const maths = segments.filter((seg) => seg.math);
+      // A display equation stands alone: it is the only maths span and everything else in the paragraph is white space.
+      const own = allowDisplay && maths.length === 1 && segments.every((seg) => seg.math || !seg.text.trim());
+      if (own && mathMap && mathMap.get(maths[0].text) && mathMap.get(maths[0].text).para) return mathXml(maths[0], extra, true);
+      return segments.map((seg) => (seg.math ? mathXml(seg, extra, false) : runXml(seg.text, { ...extra, code: seg.code, b: seg.b, i: seg.i }))).join("");
+    };
 
     /** A heading paragraph; the real heading style when there is one, otherwise direct formatting with an outline level. */
     const headingXml = (level, text, { pageBreak = false, bookmark = null, literal = false } = {}) => {
@@ -634,7 +767,7 @@
       return W.el("p", {}, pPr + open + runs + close);
     };
 
-    const paragraphXml = (text) => W.el("p", {}, inlineRuns(text));
+    const paragraphXml = (text) => W.el("p", {}, inlineRuns(text, {}, {}, { allowDisplay: true }));
     const tableXml = (block) => {
       const cols = block.header.length;
       const w = Math.floor(TABLE_WIDTH / cols);
@@ -789,7 +922,9 @@
    * { ok: false, code: "APPENDIX_UNSAFE", ... } with nothing changed. Throws BAD_INPUT for a package that is not a Word file.
    * @param {object} pkg      a Package from OfficeFiles.open (a .docx)
    * @param {Array<{key: string, alt?: string, title?: string, longDescription?: string, textInImage?: string, decorative?: boolean}>} entries
-   * @param {{ linkFromPicture?: boolean }} [options]  the link under each picture is on by default (ruling 9)
+   * @param {{ linkFromPicture?: boolean, toMathml?: function(string, { display: boolean }): Promise<string> }} [options]  the link under each picture is on by
+   *   default (ruling 9). OA-11: `toMathml(tex, { display })` returns a promise of MathML; with it, and office-omml.js loaded, each maths span becomes a whole
+   *   Word equation or stays the text the model wrote, and `counts` says which (`equations`, `mathKept`). Without it the bytes are what they were before.
    */
   async function build(pkg, entries, options) {
     const state = stateOf(pkg);
@@ -920,7 +1055,9 @@
       },
     };
 
-    const R = makeRenderer({ W, headingFor, linkStyle, numbering });
+    // OA-11: with a toMathml function (and office-omml.js) every different maths span is converted first; without, the map is null and every span stays text.
+    const mathMap = await convertMaths(wanted.map((w) => w.long.text), options && options.toMathml);
+    const R = makeRenderer({ W, headingFor, linkStyle, numbering, mathMap });
 
     // Where each wanted picture sits in the main part: its paragraph, and whether it can take a bookmark and a link.
     const located = new Map();
@@ -984,6 +1121,9 @@
       }
     }
     counts.mathSpans = R.stats.mathSpans;
+    // OA-11: equations written plus the spans kept as text (by reason) always add up to mathSpans.
+    counts.equations = R.stats.equations;
+    counts.mathKept = R.stats.mathKept;
 
     if (!wanted.length) {
       // Nothing to write: an earlier appendix, if any, has been taken out and none is built.

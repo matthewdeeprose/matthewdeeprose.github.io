@@ -159,17 +159,20 @@
       acceptsReference: true,
       shapes: Object.freeze(["wide-16-9"]),
     }),
-    "google/gemini-3.1-flash-image-preview": Object.freeze({
-      usdPerImage: 0.0682,
-      measuredOn: "2026-11-21",
-      acceptsReference: false,
-      shapes: Object.freeze([]),
-    }),
     "google/gemini-3-pro-image": Object.freeze({
       usdPerImage: 0.1361,
       measuredOn: "2026-11-21",
       acceptsReference: false,
       shapes: Object.freeze([]),
+    }),
+    // FI-44, 15 December 2026: one send per shape (weak). A square ask returned a true
+    // 1024 x 1024 square, so this model is not always-wide; 4:3, 3:4 and 16:9 each returned a
+    // different size from the square.
+    "google/gemini-nano-banana-3": Object.freeze({
+      usdPerImage: 0.035,
+      measuredOn: "2026-12-15",
+      acceptsReference: true,
+      shapes: Object.freeze(["landscape-4-3", "portrait-3-4", "wide-16-9"]),
     }),
   });
 
@@ -183,7 +186,11 @@
   // catalogue no longer lists it, and a send came back HTTP 404 "no longer available on OpenRouter:
   // no provider serves this model anymore", no picture, no cost. The picker reads the registry, not
   // the catalogue, so it would still have been offered.
-  const NOT_OFFERED = Object.freeze(new Set(["openai/gpt-5-image", "openai/gpt-5-image-mini"]));
+  // google/gemini-3.1-flash-image-preview and google/gemini-3-pro-image-preview: both expire
+  // 2026-12-28 (OpenRouter catalogue, read 15 December 2026); hidden by FI-45. Their measured
+  // successors, offered beside them at the same price, are google/gemini-3.1-flash-image and
+  // google/gemini-3-pro-image.
+  const NOT_OFFERED = Object.freeze(new Set(["openai/gpt-5-image", "openai/gpt-5-image-mini", "google/gemini-3.1-flash-image-preview", "google/gemini-3-pro-image-preview"]));
 
   const MESSAGES = Object.freeze({
     NO_KEY:

@@ -678,7 +678,8 @@
       if (!OF.appendixDocx) throw fail(REFUSAL.DEPENDENCY_MISSING, "office-appendix-docx.js must be loaded to write an appendix.");
       // OA-5d: a deck is joined too, through the PowerPoint module (which itself needs the Word module's reader).
       if (state.kind === PACKAGE_KIND.PPTX && !OF.appendixPptx) throw fail(REFUSAL.DEPENDENCY_MISSING, "office-appendix-pptx.js (loaded after office-appendix-docx.js) must be loaded to write long descriptions slides.");
-      join.appendix = { entries: o.appendix.entries, linkFromPicture: o.appendix.linkFromPicture !== false };
+      // OA-11: toMathml is a function the page passes in (Word only); anything else means "no conversion", and maths stays the text the model wrote.
+      join.appendix = { entries: o.appendix.entries, linkFromPicture: o.appendix.linkFromPicture !== false, toMathml: typeof o.appendix.toMathml === "function" ? o.appendix.toMathml : null };
     }
     if (o.registry !== undefined && o.registry !== null) {
       const r = o.registry;
@@ -838,7 +839,7 @@
     if (buildEntries) {
       appendix = isDeck
         ? await OF.appendixPptx.build(freshPkg, buildEntries, { earlierSlideIds })
-        : await OF.appendixDocx.build(freshPkg, buildEntries, { linkFromPicture: join.appendix.linkFromPicture });
+        : await OF.appendixDocx.build(freshPkg, buildEntries, { linkFromPicture: join.appendix.linkFromPicture, toMathml: join.appendix.toMathml });
       if (!appendix.ok) return { unsafe: appendix };
       for (const [name, text] of Object.entries(appendix.parts)) setPart(name, encodeUtf8(text));
       // OA-5d: a deck's earlier appendix slides are deleted (a name in `removed` is a part to drop), and each counts as touched.
@@ -879,7 +880,8 @@
    * Refuses the whole file (nothing returned) on COUNT_MISMATCH, NOT_WELL_FORMED and READ_BACK_FAILED.
    *
    * OA-4e: two optional joins, both off unless named, so a call without them gives the bytes it always gave.
-   *  - `appendix: { entries, linkFromPicture? }` (Word and, since OA-5d, PowerPoint; a deck needs office-appendix-pptx.js, loaded after
+   *  - `appendix: { entries, linkFromPicture?, toMathml? }` (Word and, since OA-5d, PowerPoint; OA-11: `toMathml(tex, { display })`, a function returning a promise
+   *    of MathML, is for a Word file only and makes each maths span a whole Word equation or leaves it as the text written; a deck ignores it; a deck needs office-appendix-pptx.js, loaded after
    *    office-appendix-docx.js, and gets `slideIds`, `slides` and `removed` on its result): the long
    *    descriptions section (a deck's: slides at the end) is rebuilt from `entries` and each picture with an entry gets its alt text plus the pointer sentence.
    *    The result then carries `appendix`: { ok: true, counts, added, skipped } or, when the old section cannot be placed or replaced

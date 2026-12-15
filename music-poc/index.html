@@ -39,10 +39,15 @@
       <!-- Status line doubles as a polite live region; empty until updated. -->
       <p id="status" aria-live="polite"></p>
 
-      <!-- Visual score: rendered output will be mounted into scoreMount. -->
+      <!-- Visual score: rendered output will be mounted into scoreMount.
+           role="img" with a label: the drawing's SVG text items (title, tempo,
+           dynamics, bar numbers) would otherwise be read as scattered words, so
+           this makes the picture one named image and points to the note list
+           for the same music in words. The label states no facts about the
+           music, so it stays true after a transposition or a new file. -->
       <section aria-labelledby="scoreHeading">
         <h2 id="scoreHeading">Visual score</h2>
-        <div id="scoreMount"></div>
+        <div id="scoreMount" role="img" aria-label="Picture of the score. The screen reader note list, below, gives the same music in words."></div>
       </section>
 
       <!-- Screen reader note list: a textual note-by-note listing. -->

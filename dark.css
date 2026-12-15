@@ -2602,7 +2602,7 @@ input#resume-mmd-split-show-pdf:focus-visible {
 .imgdesc-health-indicator.health-unknown {
   background-color: #00131d;
   border-color: #9fb1bd;
-  color: #9fb1bd;
+  color: #e1e8ec;
 }
 /* ===========================================
    PDF CONFIDENCE VISUALISER UI (Phase 3.2)
@@ -8298,4 +8298,19 @@ pre.language-json {
 /* IDUX-8 (13 December 2026): dark small text raised to APCA Lc 75, IDUX-1 R15. The Voice Settings link took the global `a` colour #fcbc00 (Lc 70.5). Hover and focus keep their own colours. */
 #image-describe-app a.tts-settings-link:not(:hover):not(:focus) {
   color: #fff4dd;
+}
+
+/* Chart sound switch */
+.chart-sound-switch {
+  background: #231f20;
+  border: 0.2rem solid #e1e8ec;
+  /* SON-11: the border adds its width to the height, so take it off main.css's 0.22rem block padding:
+     the box stays as tall as the Expand Width and Fullscreen buttons beside it (within 1px). */
+  padding-block: 0.02rem;
+}
+
+/* SON-11: main.css's ring colour #00131d reads 1.16:1 on this box. #e1e8ec (the box's own border colour) reads
+   about 13:1. Same selector as main.css's rule, which also uses !important; dark.css loads after it, so it wins. */
+.chart-sound-switch input[type="checkbox"]:focus-visible {
+  outline-color: #e1e8ec !important;
 }
