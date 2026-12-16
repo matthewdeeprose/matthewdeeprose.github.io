@@ -3174,6 +3174,14 @@ ol {
   outline: 3px solid transparent;
 }
 
+/* A chart you have tabbed into with Chart sound on (SON-12). The chart paints its own dark surface
+   in both app themes, so a single-colour ring fails on one surface or the other. A white band beside
+   the canvas, a dark blue band outside it and a soft white halo contrast with a dark chart, a light
+   page and a dark page. Forced colours drop box-shadow and show the transparent outline above. */
+canvas[role="application"]:focus-visible {
+  box-shadow: 0 0 0 0.125rem #fff, 0 0 0 0.25rem #002e3b, 0 0 0.25rem 0.5rem #fff;
+}
+
 /* Panel */
 #panel {
   position: fixed;

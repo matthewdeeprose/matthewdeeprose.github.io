@@ -202,9 +202,41 @@
     // The provider's own message text is deliberately not shown.
     PROVIDER_ERROR: (code) =>
       `The provider could not make an image with this model (error ${code}). Try another model.`,
-    NOT_JSON: "The reply was not JSON.",
+    // FI-47: was "The reply was not JSON."
+    NOT_JSON: "OpenRouter sent a reply that could not be read, so no image was made. Try again.",
     STYLES_FAILED: "The style wording could not be loaded, so no image was made.",
   });
+
+  // FI-47: a non-2xx reply shows one plain sentence in `error`; the raw body is kept in `detail`
+  // and logged, never shown. Each sentence ends with the status so support can still see it.
+  const REFUSING_STATUSES = Object.freeze([403, 502, 503]);
+  const WHO_FALLBACK = "The company that runs this model";
+  const WHO_MAX_CHARS = 40;
+  const STATUS_SENTENCES = Object.freeze({
+    401: "OpenRouter did not accept your key, so no image was made. Check your key on the Set Up page, then try again. (Error 401.)",
+    402: "Your OpenRouter account has run out of credit, so no image was made. (Error 402.)",
+    429: "Too many requests were sent in a short time, so no image was made. Wait a minute, then try again. (Error 429.)",
+  });
+
+  // The provider's name from a reply body, or the fallback. Nothing else in the body is read.
+  function providerNameFrom(text) {
+    try {
+      const parsed = JSON.parse(text);
+      const name = parsed && parsed.error && parsed.error.metadata && parsed.error.metadata.provider_name;
+      if (typeof name === "string" && name.trim() !== "" && name.length <= WHO_MAX_CHARS) return name;
+    } catch (parseError) {
+      // Not JSON: the fallback below is used.
+    }
+    return WHO_FALLBACK;
+  }
+
+  function plainStatusSentence(status, text) {
+    if (Object.prototype.hasOwnProperty.call(STATUS_SENTENCES, status)) return STATUS_SENTENCES[status];
+    if (REFUSING_STATUSES.includes(status)) {
+      return `${providerNameFrom(text)} refused to make this picture, so no image was made. Try another model, or try again later. (Error ${status}.)`;
+    }
+    return `No image was made because the picture request failed. Try again, or try another model. (Error ${status}.)`;
+  }
 
   // ============================================================================
   // HELPERS
@@ -223,6 +255,7 @@
         status: null,
         ms: 0,
         error: "",
+        detail: "",
       },
       extra
     );
@@ -470,11 +503,15 @@
       const ms = Date.now() - started;
 
       if (!res.ok) {
+        // FI-47: the raw reply is kept in `detail` and logged once; `error` is one plain sentence.
+        const detail = text.slice(0, ERROR_TEXT_CHARS);
+        logWarn(`OpenRouter image request failed, status ${res.status}:`, detail);
         return fail({
           ...base,
           status: res.status,
           ms,
-          error: `HTTP ${res.status}: ${text.slice(0, ERROR_TEXT_CHARS)}`,
+          error: plainStatusSentence(res.status, text),
+          detail,
         });
       }
 
@@ -512,6 +549,7 @@
         status: res.status,
         ms,
         error: hasImage ? "" : result.refusal || MESSAGES.NO_IMAGE,
+        detail: "",
       };
     } finally {
       timing.done();

@@ -15752,6 +15752,8 @@ Science,91</pre
                    "Upload Image" heading lookup in the controller keeps finding
                    its own heading. Hidden until a document is open. -->
               <div id="imgdesc-doc-list" class="imgdesc-doc-list-section" hidden>
+                <!-- OA-14: the accessibility checks for the open file, filled by image-describer-checks-panel.js. Plain text, not a live region. -->
+                <div id="imgdesc-checks" class="imgdesc-checks" hidden></div>
                 <h2 id="imgdesc-doc-list-heading">Pictures</h2>
                 <div
                   id="imgdesc-doc-filter"
@@ -25581,6 +25583,8 @@ Science,91</pre
     <script src="image-describer/image-describer-controller-document.js"></script>
     <!-- OA-5c: save and reload, split from the file above. -->
     <script src="image-describer/image-describer-controller-document-save.js"></script>
+    <!-- OA-14: the accessibility checks panel for an open Word or PowerPoint file. Reads no controller state. -->
+    <script src="image-describer/image-describer-checks-panel.js"></script>
 
     <!-- Image Describer Test Harness (after controller) -->
     <script

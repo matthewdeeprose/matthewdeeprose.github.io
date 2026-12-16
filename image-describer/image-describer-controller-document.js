@@ -105,6 +105,9 @@
     { src: "office-files/office-context.js", ready: () => !!(window.OfficeFiles && typeof window.OfficeFiles.pictureContext === "function"), optional: true },
     // OA-4d: save and reload. office-write.js before the appendix and the record, which both use it.
     { src: "office-files/office-write.js", ready: () => !!(window.OfficeFiles && typeof window.OfficeFiles.write === "function") },
+    // OA-14: the accessibility checks and the empty-heading fix (which needs the checks). Optional: if either is missing the checks screen says so or omits the tick box, and the rest works.
+    { src: "office-files/office-checks.js", ready: () => !!(window.OfficeFiles && typeof window.OfficeFiles.checks === "function"), optional: true },
+    { src: "office-files/office-fixes.js", ready: () => !!(window.OfficeFiles && window.OfficeFiles.fixes), optional: true },
     // OA-11: MathML to a Word equation, before the Word appendix that uses it. Optional: if it fails, maths stays the text the model wrote.
     { src: "office-files/office-omml.js", ready: () => !!(window.OfficeFiles && window.OfficeFiles.omml), optional: true },
     { src: "office-files/office-appendix-docx.js", ready: () => !!(window.OfficeFiles && window.OfficeFiles.appendixDocx) },
@@ -651,6 +654,8 @@
       this.showDocumentView(VIEW.LIST);
       // OA-7d: the hints and the content matches need the reader, so they arrive after the list is shown. Nothing is announced.
       this._docLoadHints();
+      // OA-14: the accessibility checks arrive the same way. Nothing is announced.
+      this._docShowChecks();
 
       const heading = byId("imgdesc-doc-bar-heading");
       if (heading) heading.focus();
@@ -945,6 +950,21 @@
         const pic = d.byKey.get(key);
         if (pic) this._docFillCard(li, pic, d.entries.get(key));
       });
+    },
+
+    /** OA-14: fills the checks section for the open file. The panel owns the content; this only hands it the file and follows its tick box. */
+    _docShowChecks() {
+      const d = this._doc;
+      const panel = window.ImageDescriberChecksPanel;
+      const root = byId("imgdesc-checks");
+      if (!d || !panel || !root) return;
+      // The tick box arrives after the list is shown, so the save summary is made again once the section is filled.
+      panel
+        .render(root, d.pkg, { kind: d.kind, onFixChange: () => this._docRefreshSave() })
+        .then(() => {
+          if (this._doc === d) this._docRefreshSave();
+        })
+        .catch((e) => logWarn("The checks section failed:", e && e.message));
     },
 
     /** Reads the hints once the reader has the file. A failed read leaves the cards as they were: no hint, and the stored-name button still works. */
@@ -2032,6 +2052,8 @@
       this._docDisconnectThumbs();
       d.thumbs.forEach((url) => URL.revokeObjectURL(url));
       this._doc = null;
+      // OA-14: the checks section goes with the document, and drops any answer still on its way.
+      if (window.ImageDescriberChecksPanel) window.ImageDescriberChecksPanel.clear(byId("imgdesc-checks"));
 
       const root = byId(ROOT_ID);
       if (root) {

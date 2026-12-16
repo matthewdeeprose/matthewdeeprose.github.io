@@ -93,6 +93,20 @@
     PAGE_REPLAY_DELAY_MS: 0,
     // SON-10: Chart.js type the plugin refuses; such a chart gets no Chart sound box and no plugin.
     UNSUPPORTED_TYPE: "bubble",
+    // SON-13 (owner ruling, register 25): a mouse resting on a point plays its tone; a click or tap
+    // plays it and speaks the value. "The point" is what Chart.js's own tooltip lookup finds.
+    POINTER_REST_MS: 150,
+    POINTER_LOOKUP_MODE: "nearest",
+    POINTER_LOOKUP_OPTIONS: Object.freeze({ intersect: true }),
+    POINTER_TOUCH: "touch",
+    POINTER_EVENT_MOVE: "pointermove",
+    POINTER_EVENT_LEAVE: "pointerleave",
+    POINTER_EVENT_CLICK: "click",
+    // Chart2Music's "stack" mode puts an "All" group first, so a dataset's group index is one higher.
+    STACK_GROUP_NAME: "All",
+    // The wrapper wraps window.c2mChart between the two vendored loads to keep each canvas's instance.
+    FACTORY_GLOBAL: "c2mChart",
+    FACTORY_WRAPPED_FLAG: "__chartSonificationCapture",
     SWITCH_PRUNE_PLUGIN_ID: "chartSonificationSwitchPrune",
     // The vendored files, loaded only when sound is first turned on (load order matters).
     VENDOR_DIR: "vendor/",
@@ -161,6 +175,12 @@
   const switchRecords = new Set();
   /** The point index of the last value played on each canvas (absent: none played since sound came on). */
   const lastPlayedIndex = new WeakMap();
+  /** SON-13: the Chart2Music instance behind each canvas (kept by the wrapped factory, see captureInstances). */
+  const instances = new WeakMap();
+  /** SON-13: the mouse and touch listeners on each canvas that has them, with its rest timer and resting point. */
+  const pointerRoutes = new WeakMap();
+  /** SON-13: set while a pointer play is under way: { canvas, speak }. The library's report of it is handled apart from the keyboard's. */
+  let pointerPlay = null;
   let hintCounter = 0;
   let switchCounter = 0;
   let loadHandled = false;
@@ -381,10 +401,145 @@
     pageListeners.delete(canvas);
   }
 
+  /**
+   * SON-13: keep each canvas's Chart2Music instance. The plugin hides it in a closure, and it is the
+   * only thing that can play one chosen point. The plugin file reads window.c2mChart when it runs, so
+   * this must happen after the library loads and before the plugin does (no vendored file is edited).
+   */
+  function captureInstances() {
+    const original = window[CONFIG.FACTORY_GLOBAL];
+    if (typeof original !== "function" || original[CONFIG.FACTORY_WRAPPED_FLAG]) return;
+    const wrapped = function (input) {
+      const result = original.apply(this, arguments);
+      if (result && result.data && input && input.element) instances.set(input.element, result.data);
+      return result;
+    };
+    Object.assign(wrapped, original);
+    wrapped[CONFIG.FACTORY_WRAPPED_FLAG] = true;
+    window[CONFIG.FACTORY_GLOBAL] = wrapped;
+  }
+
+  /**
+   * SON-13: where the library keeps the point Chart.js found: { visible, point } or null.
+   * Reads the same private fields the plugin itself reads (_groups, _visible_group_indices).
+   */
+  function locatePoint(instance, element) {
+    const groups = instance._groups;
+    const visibleGroups = instance._visible_group_indices;
+    if (!Array.isArray(groups) || !Array.isArray(visibleGroups) || !Array.isArray(instance._data)) return null;
+    const stacked = !!(instance._options && instance._options.stack) && groups[0] === CONFIG.STACK_GROUP_NAME;
+    const groupIndex = stacked ? element.datasetIndex + 1 : element.datasetIndex;
+    const visible = visibleGroups.indexOf(groupIndex);
+    const row = instance._data[groupIndex];
+    if (visible < 0 || !Array.isArray(row)) return null;
+    let point = row.findIndex((p) => p && p.custom && p.custom.index === element.index);
+    if (point < 0 && element.index < row.length) point = element.index;
+    return point < 0 ? null : { visible, point };
+  }
+
+  /**
+   * SON-13: play the tone of the point Chart.js found, and speak it when asked. The library plays whatever
+   * its position is on, so the position is set, played once, and put back: the keyboard stays where it was.
+   * Returns true when something played.
+   */
+  function playPointer(chart, element, speak) {
+    const canvas = chart.canvas;
+    if (canvas.getAttribute(CONFIG.ATTR_STATE) !== CONFIG.STATE.ON) return false;
+    const instance = instances.get(canvas);
+    if (!instance || typeof instance._playCurrent !== "function") return false;
+    const target = locatePoint(instance, element);
+    if (!target) return false;
+    const saved = { visible: instance._visibleGroupIndex, point: instance._pointIndex };
+    instance._visibleGroupIndex = target.visible;
+    instance._pointIndex = target.point;
+    pointerPlay = { canvas, speak };
+    try {
+      instance._playCurrent();
+    } finally {
+      pointerPlay = null;
+      instance._visibleGroupIndex = saved.visible;
+      instance._pointIndex = saved.point;
+    }
+    return true;
+  }
+
+  /** The Chart.js element under the pointer, by the lookup its own tooltip uses (or null). */
+  function elementAt(chart, event) {
+    const found = chart.getElementsAtEventForMode(
+      event,
+      CONFIG.POINTER_LOOKUP_MODE,
+      CONFIG.POINTER_LOOKUP_OPTIONS,
+      false,
+    );
+    return found && found.length > 0 ? found[0] : null;
+  }
+
+  function pointKey(element) {
+    return element ? element.datasetIndex + ":" + element.index : null;
+  }
+
+  /**
+   * SON-13: hover plays a point's tone after the pointer has rested on it for POINTER_REST_MS, and says
+   * nothing; a click or tap plays it and speaks it once. Touch has no hover. Added by mark(), removed by restore().
+   */
+  function addPointerRoute(canvas) {
+    if (pointerRoutes.has(canvas) || !instances.has(canvas)) return;
+    const route = { timer: null, restKey: null, onMove: null, onLeave: null, onClick: null };
+    const chartOf = () => window.Chart && window.Chart.getChart(canvas);
+    const stop = () => {
+      clearTimeout(route.timer);
+      route.timer = null;
+    };
+    route.onMove = function sonificationPointerMove(event) {
+      if (event.pointerType === CONFIG.POINTER_TOUCH) return;
+      const chart = chartOf();
+      if (!chart) return;
+      const element = elementAt(chart, event);
+      const key = pointKey(element);
+      if (key === route.restKey) return; // still on the same point (or still on none): nothing new to play
+      stop();
+      route.restKey = key;
+      if (!element) return;
+      route.timer = setTimeout(() => {
+        route.timer = null;
+        const live = chartOf();
+        if (live) playPointer(live, element, false);
+      }, CONFIG.POINTER_REST_MS);
+    };
+    route.onLeave = function sonificationPointerLeave() {
+      stop();
+      route.restKey = null;
+    };
+    route.onClick = function sonificationPointerClick(event) {
+      const chart = chartOf();
+      if (!chart) return;
+      const element = elementAt(chart, event);
+      if (!element) return;
+      stop();
+      route.restKey = pointKey(element); // the hover must not play this point again
+      playPointer(chart, element, true);
+    };
+    canvas.addEventListener(CONFIG.POINTER_EVENT_MOVE, route.onMove);
+    canvas.addEventListener(CONFIG.POINTER_EVENT_LEAVE, route.onLeave);
+    canvas.addEventListener(CONFIG.POINTER_EVENT_CLICK, route.onClick);
+    pointerRoutes.set(canvas, route);
+  }
+
+  function removePointerRoute(canvas) {
+    const route = pointerRoutes.get(canvas);
+    if (!route) return;
+    clearTimeout(route.timer);
+    canvas.removeEventListener(CONFIG.POINTER_EVENT_MOVE, route.onMove);
+    canvas.removeEventListener(CONFIG.POINTER_EVENT_LEAVE, route.onLeave);
+    canvas.removeEventListener(CONFIG.POINTER_EVENT_CLICK, route.onClick);
+    pointerRoutes.delete(canvas);
+  }
+
   /** Put the canvas back as it was before sound, and record the new state. */
   function restore(canvas, state) {
     removeFirstValueKey(canvas);
     removeSeriesToneKey(canvas);
+    removePointerRoute(canvas);
     playedSinceFocus.delete(canvas);
     lastPlayedIndex.delete(canvas);
     const prev = readPrev(canvas);
@@ -502,6 +657,7 @@
     ensureFocusTracking(canvas);
     addFirstValueKey(canvas);
     addSeriesToneKey(canvas);
+    addPointerRoute(canvas);
     canvas.setAttribute(CONFIG.ATTR_STATE, CONFIG.STATE.ON);
   }
 
@@ -566,6 +722,13 @@
    * The focus call is skipped: the screen reader already reads the canvas name and hint.
    */
   function onFocusCallback(info) {
+    // SON-13: a mouse or touch play. It is not a keyboard move, so none of the keyboard bookkeeping
+    // below changes; it speaks only when a click or tap asked for the value, in the keyboard's words.
+    if (pointerPlay) {
+      const pointed = window.Chart && window.Chart.getChart(pointerPlay.canvas);
+      if (pointerPlay.speak && pointed) announce(describePoint(pointed, info));
+      return;
+    }
     const canvas = document.activeElement;
     if (!(canvas instanceof HTMLCanvasElement)) return;
     if (focusingCanvas === canvas) return;
@@ -672,9 +835,15 @@
       }
       initChart = null;
     },
-    afterDestroy(chart) {
-      const prev = readPrev(chart.canvas);
-      if (prev) removeHint(chart.canvas, prev);
+    // SON-14: Chart.js sets chart.canvas to null BEFORE it notifies afterDestroy, so the work is done here, while the canvas is still there.
+    // Nothing of ours outlives the chart: the pointer listeners, the hint span and the Chart2Music instance all go.
+    beforeDestroy(chart) {
+      const canvas = chart.canvas;
+      if (!canvas) return;
+      removePointerRoute(canvas);
+      instances.delete(canvas);
+      const prev = readPrev(canvas);
+      if (prev) removeHint(canvas, prev);
     },
   };
 
@@ -725,8 +894,9 @@
   function ensureVendored() {
     if (window.chartjs2music) return Promise.resolve();
     if (vendorPromise) return vendorPromise;
+    // SON-13: after the library (first file) and before the plugin (second), keep each canvas's instance.
     vendorPromise = CONFIG.VENDOR_FILES.reduce(
-      (chain, file) => chain.then(() => loadScript(vendorBase + file)),
+      (chain, file) => chain.then(() => loadScript(vendorBase + file)).then(captureInstances),
       Promise.resolve(),
     ).catch((e) => {
       vendorPromise = null;

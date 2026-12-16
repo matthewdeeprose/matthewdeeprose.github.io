@@ -257,6 +257,9 @@
   const STYLES_WITHOUT_DIAGRAM_SENTENCE = Object.freeze(["photo", "watercolour"]);
   // FI-43: shown beside the Style field while the chosen style is in STYLES_WITHOUT_DIAGRAM_SENTENCE.
   const STYLE_ADDS_THINGS_WARNING = "This style may add things that are not in the original. Check it before you use it.";
+  // FI-49: Photograph keeps a past period only when the prompt names it, so the person is told to add it.
+  const PERIOD_HINT_STYLE = "photo";
+  const STYLE_PERIOD_HINT = 'A photograph shows a past time only when the prompt names it. If this picture is set in the past, add the time to the prompt, for example "Set this in the 1740s".';
 
   // FI-16 arm A: the words of a change press. The model is given its own code back and one change to make.
   const CHANGE_WORDS_BEFORE_CODE = "This is the TikZ you wrote for this picture:\n\n";
@@ -758,6 +761,7 @@
           <label for="${ID_PREFIX}style">Style</label>
           <select id="${ID_PREFIX}style">${styles}</select>
           <p id="${ID_PREFIX}style-warning" class="image-recreate-hint" hidden>${escapeHTML(STYLE_ADDS_THINGS_WARNING)}</p>
+          <p id="${ID_PREFIX}style-period-hint" class="image-recreate-hint" hidden>${escapeHTML(STYLE_PERIOD_HINT)}</p>
         </div>
         <div class="image-recreate-field">
           <label for="${ID_PREFIX}shape">Shape</label>
@@ -1139,6 +1143,9 @@
   function refreshStyleWarning() {
     const warning = byId("style-warning");
     if (warning) warning.hidden = pictureAsksDiagramOnly();
+    // FI-49: the period hint shows for Photograph only.
+    const periodHint = byId("style-period-hint");
+    if (periodHint) periodHint.hidden = byId("style").value !== PERIOD_HINT_STYLE;
   }
 
   // ==========================================================================

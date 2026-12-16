@@ -1009,5 +1009,7 @@
     OF.SKIP = SKIP;
     OF.NOT_WRITABLE_REASON = NOT_WRITABLE_REASON;
     OF.parts = Object.freeze({ addContentTypeOverride, addRelationship, resolveTarget });
+    /** OA-13: the private helpers office-fixes.js reuses, so the fix splices raw text the way a write does. Not part of the public API. */
+    OF.writeKit = Object.freeze({ scanElements, scanAgainstDom, applyEdits, encodeUtf8, compressionOf, refuseOtherEncoding, UTF8_BOM, DEFAULT_COMPRESSION });
   }
 })();

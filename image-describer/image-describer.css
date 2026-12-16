@@ -3697,6 +3697,74 @@
   margin-block-start: 1rem;
 }
 
+/* OA-14: the accessibility checks screen, above the picture cards. Start-aligned,
+   inherited colours, one column at every width. The tick box sits on its own line
+   under its explanation and its label wraps with a hanging indent. */
+.imgdesc-checks {
+  margin-block-end: 1.5rem;
+  text-align: start;
+}
+
+.imgdesc-checks[hidden] {
+  display: none;
+}
+
+/* The h2 matches the Pictures heading below it at wide widths and shrinks at 320 so
+   "Accessibility" is not broken mid-word; the problem titles sit a clear step below it. */
+.imgdesc-checks h2 {
+  font-size: clamp(1.75rem, 9vw, 2.3rem);
+  overflow-wrap: break-word;
+}
+
+.imgdesc-checks h3 {
+  font-size: 1.5rem;
+  overflow-wrap: break-word;
+}
+
+.imgdesc-checks p {
+  margin: 0.25rem 0;
+  overflow-wrap: anywhere;
+}
+
+.imgdesc-checks-problem {
+  margin-block: 1rem;
+  padding-inline-start: 0.75rem;
+  border-inline-start: 3px solid currentColor;
+}
+
+.imgdesc-checks-problem h3 {
+  margin: 0 0 0.25rem;
+}
+
+.imgdesc-checks p.imgdesc-checks-fix {
+  margin-block-start: 0.6rem;
+  display: flex;
+  align-items: flex-start;
+  gap: 0.5rem;
+}
+
+.imgdesc-checks-fix input {
+  flex: none;
+  margin-block-start: 0.3rem;
+}
+
+.imgdesc-checks-fix label {
+  min-width: 0;
+}
+
+.imgdesc-checks-passed {
+  margin-block-start: 1rem;
+}
+
+.imgdesc-checks-passed summary {
+  cursor: pointer;
+}
+
+.imgdesc-checks-passed ul {
+  margin: 0.5rem 0 0;
+  padding-inline-start: 1.5rem;
+}
+
 .imgdesc-doc-entry-label {
   margin: 0 0 0.5rem;
 }

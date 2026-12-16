@@ -124,6 +124,8 @@
     // OA-6a, ruling 40: a deck names PowerPoint and its slides, not Word and a section.
     SAVE_APPENDIX_UNSAFE_DECK:
       "Your alt text was saved, but the long descriptions could not be added. The file has description slides that this tool cannot replace safely. Open it in PowerPoint, delete the Long descriptions slides and the Description slides after them, and save here again.",
+    // OA-14: the empty-heading fix that Save applies when the person has left the checks screen's tick box ticked.
+    FIX_COULD_NOT: "The empty headings could not be fixed, so they were left as they were. Everything else was saved.",
     RELOAD_FOUND: "Your earlier work was found in this file and restored.",
     RELOAD_UNREADABLE: "Your earlier work in this file could not be read, so it has opened as a fresh file.",
   });
@@ -323,7 +325,28 @@
       if (plan.decorative) parts.push(`${plural(plan.decorative, "picture", "pictures")} marked decorative`);
       const head = parts.length ? `Saving will write: ${parts.join(", ")}.` : "Saving will write nothing new to the pictures.";
       const tail = plan.none ? ` ${plural(plan.none, "picture still has", "pictures still have")} no alt text.` : "";
-      return head + tail;
+      // OA-14: the checks screen's tick box, when it is shown and ticked.
+      const panel = window.ImageDescriberChecksPanel;
+      const empties = panel && this._doc.kind === KIND.DOCX ? panel.fixCount(byId("imgdesc-checks")) : 0;
+      const fixLine = empties ? ` ${plural(empties, "empty heading", "empty headings")} will lose the heading style.` : "";
+      return head + tail + fixLine;
+    },
+
+    /**
+     * OA-14: opens the saved bytes and removes the heading style from empty headings. Never throws: a failure gives
+     * bytes null, so the caller downloads the file as it was written. Word only.
+     */
+    async _docFixEmptyHeadings(bytes, date) {
+      try {
+        const OF = window.OfficeFiles;
+        const pkg = await OF.open(bytes);
+        const out = await OF.fixes.emptyHeadings(pkg, { date });
+        if (!out || !out.bytes) return { bytes: null, fixed: 0, kept: out && out.kept ? out.kept.length : 0 };
+        return { bytes: out.bytes, fixed: out.fixed.length, kept: out.kept.length };
+      } catch (e) {
+        logWarn("The empty headings could not be fixed:", e && e.code, e && e.message);
+        return { bytes: null, fixed: 0, kept: 0 };
+      }
     },
 
     /** Shows the Save button and its summary for a Word file or a deck, hides them with no document, and keeps the line current. */
@@ -544,13 +567,32 @@
         }
         if (this._doc !== d) return false;
 
-        const name = this._docSavedName(d.fileName);
-        this._docDownload(result.bytes, name);
-        d.unsaved = false;
-        notify("notifySuccess", `Saved ${name}.`);
-
         // OA-6g: every warning goes into one plain line under the Save button, spoken once as one line (no toast).
         const warnings = [];
+
+        // OA-14: Word only, when the checks screen's tick box is shown and ticked. The file is written as usual, then the
+        // empty headings lose their style in a second pass. Any failure downloads the file as written: a save is never lost to the fix.
+        let download = result.bytes;
+        let fixedLine = "";
+        const panel = window.ImageDescriberChecksPanel;
+        if (d.kind === KIND.DOCX && panel && panel.fixWanted(byId("imgdesc-checks"))) {
+          const fix = await this._docFixEmptyHeadings(result.bytes, options.date);
+          if (this._doc !== d) return false;
+          if (fix.bytes) {
+            download = fix.bytes;
+            fixedLine = ` ${fix.fixed} empty ${fix.fixed === 1 ? "heading" : "headings"} fixed.`;
+            if (fix.kept === 1) warnings.push("1 empty heading was left as it was, because it holds tracked changes.");
+            else if (fix.kept) warnings.push(`${fix.kept} empty headings were left as they were, because they hold tracked changes.`);
+          } else {
+            warnings.push(WORDS.FIX_COULD_NOT);
+          }
+        }
+
+        const name = this._docSavedName(d.fileName);
+        this._docDownload(download, name);
+        d.unsaved = false;
+        notify("notifySuccess", `Saved ${name}.${fixedLine}`);
+
         if (result.skipped && result.skipped.length) {
           const named = result.skipped.map((s) => {
             const pic = d.byKey.get(s.key);

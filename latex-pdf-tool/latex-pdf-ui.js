@@ -1657,8 +1657,15 @@ window.LatexPdfUI = (function () {
         return { message: "LaTeX finished without a PDF. " + (err.cause || ""), detail: [["Why", err.cause], ["What to try", err.fix]] };
       case "timeout":
         return { message: "The build took too long and was stopped. " + (err.cause || ""), detail: [["Why", err.cause], ["What to try", err.fix]] };
-      case "output-too-large":
-        return { message: "The PDF came out larger than the service allows (" + utils().formatBytes(err.bytes || 0) + ")." };
+      case "output-too-large": {
+        // 4.30 (D-159): the size, the limit when the service says it (`limitBytes`; an older service sends only `bytes`, so no figure is invented), and what to try.
+        const size = typeof err.bytes === "number" && err.bytes > 0 ? "at " + utils().formatBytes(err.bytes) + ", " : "";
+        const limit = typeof err.limitBytes === "number" && err.limitBytes > 0 ? " of " + utils().formatBytes(err.limitBytes) : "";
+        return {
+          message: "The PDF came out " + size + "over the service's limit" + limit + ".",
+          detail: [["What to try", "Use smaller or fewer pictures: save each one at a lower resolution, or leave out the ones the document does not need. Then build again."]],
+        };
+      }
       case "validator-error":
       case "internal-error":
         return { message: "The service had a problem and could not finish. Try again; if it keeps happening, tell the tool's owner. " + (err.cause || "") };

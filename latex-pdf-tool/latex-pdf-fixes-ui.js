@@ -188,11 +188,19 @@ window.LatexPdfFixesUI = (function () {
     }
   }
 
-  /** "Before: `line`" as text, so the change is marked in words and never by colour alone. */
+  /**
+   * "Before: `line`" as text, so the change is marked in words and never by colour alone.
+   * The label is normal weight and the VALUE is bold (4.30, D-188): the `<code>` line, or the words themselves where there is no code.
+   * Words that come after a code line only describe where it went, so they stay normal weight.
+   */
   function beforeAfter(label, code, words) {
-    const p = el("p", { class: "latex-pdf-fix-line" }, [el("strong", { text: label }), " "]);
-    if (code !== null) p.appendChild(el("code", { text: code }));
-    if (words) p.appendChild(document.createTextNode((code !== null ? " " : "") + words));
+    const p = el("p", { class: "latex-pdf-fix-line" }, [label + " "]);
+    if (code !== null) {
+      p.appendChild(el("strong", {}, [el("code", { text: code })]));
+      if (words) p.appendChild(document.createTextNode(" " + words));
+    } else if (words) {
+      p.appendChild(el("strong", { text: words }));
+    }
     return p;
   }
 

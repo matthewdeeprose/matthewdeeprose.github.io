@@ -98,6 +98,7 @@
 
   const NS_EXTRA = Object.freeze({
     DC: "http://purl.org/dc/elements/1.1/",
+    MATH: "http://schemas.openxmlformats.org/officeDocument/2006/math",
   });
 
   const PART = Object.freeze({
@@ -118,6 +119,17 @@
   /** Highest heading level Word names, and the outline level that means "body text" (w:outlineLvl 9). */
   const HEADING_NAME = /^heading\s*(\d)$/i;
   const OUTLINE_BODY_TEXT = 9;
+  /**
+   * OA-13b: what a heading can hold, besides words and an object, that a reader still meets, so W06 does not call it empty: an
+   * equation, a footnote or endnote number, a symbol. Counted outside mc:Fallback (the Choice holds the real one). One entry each.
+   */
+  const CONTENT_ELEMENTS = Object.freeze([
+    Object.freeze({ ns: "MATH", local: "oMath" }),
+    Object.freeze({ ns: "MATH", local: "oMathPara" }),
+    Object.freeze({ ns: "W", local: "footnoteReference" }),
+    Object.freeze({ ns: "W", local: "endnoteReference" }),
+    Object.freeze({ ns: "W", local: "sym" }),
+  ]);
   /** A loop in w:basedOn stops here. */
   const STYLE_CHAIN_MAX = 10;
 
@@ -237,6 +249,12 @@
 
   const hasObject = (p) => ["drawing", "pict", "object"].some((l) => descendants(p, NS.W, l).length > 0);
 
+  /** OA-13b: true when the paragraph holds an equation, a footnote or endnote reference or a symbol (CONTENT_ELEMENTS), outside mc:Fallback. */
+  const hasContent = (p) => CONTENT_ELEMENTS.some((c) => descendants(p, NS[c.ns] || NS_EXTRA[c.ns], c.local).some((el) => !inFallback(el)));
+
+  /** OA-13b: a heading with no words is still not empty when it holds an object (hasObject) or content (hasContent). W06 and the fix share this. */
+  const holdsSomething = (p) => hasObject(p) || hasContent(p);
+
   async function checkWord(reader, found, totals) {
     const titleKind = titleFault(await reader.xml(PART.CORE));
     if (titleKind) found.add("W01", PART.CORE, TITLE_SENTENCE[titleKind]);
@@ -259,7 +277,7 @@
     let previous = 0;
     for (const h of headings) {
       if (!h.text) {
-        if (!hasObject(h.el)) found.add("W06", at(h));
+        if (!holdsSomething(h.el)) found.add("W06", at(h));
         continue;
       }
       if (h.level > previous + 1) found.add("W05", at(h));
@@ -434,5 +452,7 @@
   } else {
     OF.checks = checks;
     OF.CHECKS = CHECKS;
+    /** OA-13: the Word readers office-fixes.js reuses, so a fix picks its paragraphs by the same definition W06 does. Not part of the public API. */
+    OF.checksKit = Object.freeze({ readStyles, headingLevel, paragraphText, hasObject, holdsSomething, wAttr });
   }
 })();
