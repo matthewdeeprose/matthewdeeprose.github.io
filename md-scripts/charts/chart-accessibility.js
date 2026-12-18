@@ -486,6 +486,13 @@ const ChartAccessibility = (function () {
       // Get the parent element of the container
       const parent = container.parentElement;
 
+      // Taking the container out of the document drops keyboard focus to <body>,
+      // so note the focused element (if it is inside the container) to restore it below.
+      const focusedBeforeWrap =
+        document.activeElement && container.contains(document.activeElement)
+          ? document.activeElement
+          : null;
+
       // Replace the container with the figure element
       parent.replaceChild(figureElement, container);
 
@@ -512,6 +519,11 @@ const ChartAccessibility = (function () {
       // Add the figcaption first, then the container
       figureElement.appendChild(figcaption);
       figureElement.appendChild(container);
+
+      // Put keyboard focus back where the person had it, without scrolling.
+      if (focusedBeforeWrap && document.activeElement !== focusedBeforeWrap) {
+        focusedBeforeWrap.focus({ preventScroll: true });
+      }
 
       // Optionally add a class to make figcaption visually hidden but accessible to screen readers
       // Uncomment the next line if you want captions to be visually hidden by default
