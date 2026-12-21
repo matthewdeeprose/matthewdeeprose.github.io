@@ -1183,6 +1183,64 @@
     }
   };
 
+  /**
+   * LT-2c-2: the stored line ties for the session store, in the same wrapper as the ZIP's metadata/line-ties.json
+   * ({ format, savedAt, appliedAt, textMark, lineCount, sent, tally, ties }), or undefined when none are held (a
+   * session that never held any writes the same keys it always did). A store that throws is logged and dropped: a
+   * lost tie must never lose the document save.
+   * @returns {Object|undefined}
+   * @private
+   */
+  proto._lineTiesForStore = function () {
+    try {
+      const store = window.MathPixLineTieStore;
+      if (!store || typeof store.tiesForSession !== "function") return undefined;
+      const stored = store.tiesForSession();
+      return stored && typeof stored === "object" ? stored : undefined;
+    } catch (error) {
+      logWarn("Line ties for the session store failed; saving without them:", error);
+      return undefined;
+    }
+  };
+
+  /**
+   * LT-2c-2: write the line ties into the open document's local session record when a correction records them.
+   * Narrow on purpose, like saveNotesToStorage: it sets or removes only the `lineTies` field and the time. No
+   * record yet means nothing to add to (the next text save carries them).
+   * @returns {boolean} true when the record was written
+   */
+  proto.saveLineTiesToStorage = function () {
+    try {
+      const session = this.restoredSession;
+      if (!session) return false;
+      const storageKey =
+        session.storageKey ||
+        (session.sessionKey ? `mathpix-resume-session-${session.sessionKey}` : null);
+      if (!storageKey) return false;
+
+      const raw = localStorage.getItem(storageKey);
+      if (!raw) return false;
+      const record = JSON.parse(raw);
+
+      const lineTies = this._lineTiesForStore();
+      if (lineTies) record.lineTies = lineTies;
+      else delete record.lineTies;
+      record.lastModified = Date.now();
+
+      localStorage.setItem(storageKey, JSON.stringify(record));
+      if (typeof this._noteSessionStoreWrite === "function") {
+        this._noteSessionStoreWrite();
+      }
+      return true;
+    } catch (error) {
+      logWarn("Could not save the line ties in the browser:", error);
+      if (typeof this._noteSessionStoreWrite === "function") {
+        this._noteSessionStoreWrite(error);
+      }
+      return false;
+    }
+  };
+
   // QF-1: how browsers name a full-storage failure. Chromium and Safari throw a
   // DOMException named QuotaExceededError (legacy code 22); Firefox names it
   // NS_ERROR_DOM_QUOTA_REACHED (legacy code 1014).
@@ -1345,6 +1403,14 @@
             ? this._notesForStore()
             : undefined;
         if (notesRecord) sessionData.notes = notesRecord;
+
+        // LT-2c-2: the line ties ride the same record (a named field, so the next text save keeps them).
+        // Omitted when none are held, so a session without ties writes the keys it always did.
+        const lineTiesRecord =
+          typeof this._lineTiesForStore === "function"
+            ? this._lineTiesForStore()
+            : undefined;
+        if (lineTiesRecord) sessionData.lineTies = lineTiesRecord;
 
         localStorage.setItem(storageKey, JSON.stringify(sessionData));
         // Guarded: some harnesses call this method on a stub without the helper

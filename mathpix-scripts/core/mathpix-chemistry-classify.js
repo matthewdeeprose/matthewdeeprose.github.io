@@ -217,10 +217,10 @@
     { id: "anhydride",      smarts: "[CX3](=O)[OX2][CX3]=O", name: "anhydride",      shortName: "anhydride",      shorthand: "–CO–O–CO–" },
     { id: "acid chloride",  smarts: "[CX3](=O)[Cl]",         name: "acid chloride",  shortName: "acid chloride",  shorthand: "–COCl" },
     // --- end batch 7 ---
-    // --- batch 2: S-cluster, class (b) — SMARTS + refine (DEAD CODE) ---
+    // --- batch 2: S-cluster, class (b) — SMARTS + refine (live since Phase 17-3b: analyseStructure calls runCatalogue) ---
     {
       id: "sulphonyl",
-      smarts: "[SX4](=O)(=O)[OX2,NX3]",
+      smarts: "[SX4](=O)(=O)[OX2,#7]",
       // name/shortName/shorthand are emitted by refine (branch on O vs N).
       name: null, shortName: null, shorthand: null,
       // Reproduces legacy pass "4" (Sulphonic acids/sulphonamides): S with two
@@ -238,14 +238,24 @@
         );
         if (doubleOs.length < 2) return null;
         const singleOorN = neighbours.find(
-          (n) => (el(n.vertex) === "O" || el(n.vertex) === "N") && n.edge.bondType === "-" && !claimed.has(n.vertex.id),
+          (n) => (el(n.vertex) === "O" || el(n.vertex) === "N") && n.edge.bondType === "-" && !claimed.has(n.vertex.id) && _isSulfonylPartner(n.vertex, adjacency),
         );
-        if (!singleOorN) return null;
+        // Phase 17-F136 (KD-133): no unclaimed partner left, so this sulfur may be the second on a nitrogen a sulfonamide group already claimed.
+        if (!singleOorN) return _sharedNitrogenSulfonamide(sVertex, neighbours, claimed, adjacency, doubleOs);
+        // Phase 17-F134 (KD-134): an ester sulfur is a sulfonate ester, a sulfate ester or a sulfamate, not a sulfonic acid.
+        const esterGroup = _sulfonylEster(sVertex, neighbours, claimed, adjacency, doubleOs);
+        if (esterGroup === null) return null;
+        if (esterGroup) return esterGroup;
+        // Phase 17-F139 (KD-139): an acyclic S-N-N is one sulfonyl hydrazide group, not a sulfonamide plus an amine.
+        const hydrazideGroup = _sulfonylHydrazide(sVertex, singleOorN, doubleOs, adjacency, claimed);
+        if (hydrazideGroup) return hydrazideGroup;
         const isSulphonamide = el(singleOorN.vertex) === "N";
         return {
           name: isSulphonamide ? "sulfonamide" : "sulfonic acid",
           shortName: isSulphonamide ? "sulfonamide" : "sulfonic acid",
-          shorthand: isSulphonamide ? _sulfonamideFormula(singleOorN.vertex, adjacency) : "–SO₃H",
+          // Phase 17-F131 (KD-131): a ring sulfonamide states no dash formula and is tagged subtype "ring".
+          shorthand: isSulphonamide ? (_isRingSulfonamide(sVertex, singleOorN.vertex) ? null : _sulfonamideFormula(singleOorN.vertex, adjacency)) : "–SO₃H",
+          ...(isSulphonamide && _isRingSulfonamide(sVertex, singleOorN.vertex) ? { subtype: "ring" } : {}),
           atoms: [sVertex.id, ...doubleOs.map((d) => d.vertex.id), singleOorN.vertex.id],
         };
       },
@@ -285,7 +295,7 @@
     },
     // --- end batch 2 ---
     // --- batch 3 (Phase 17-2c): the carbonyl-C family, class (b) — SMARTS +
-    //     refine (DEAD CODE). Inserted immediately before the landed `aldehyde`
+    //     refine (live since Phase 17-3b: analyseStructure calls runCatalogue). Inserted immediately before the landed `aldehyde`
     //     row so the hard claim-precedence chain ring-internal < amide <
     //     aldehyde holds (findings Q4.5 / dispatch § 3). The only two
     //     atom-sharing pairs in the whole family:
@@ -482,7 +492,7 @@
     { id: "aldehyde", smarts: "[CX3H1]=O",      name: "aldehyde",        shortName: "aldehyde", shorthand: "–CHO" },
     { id: "hydroxyl", smarts: "[OX2H1]",        name: "hydroxyl",        shortName: "hydroxyl", shorthand: "–OH" },
     // --- batch 4 (Phase 17-2d): the O-bridge family, class (b) — SMARTS +
-    //     refine (DEAD CODE). methoxy then acyclic ether, inserted immediately
+    //     refine (live since Phase 17-3b: analyseStructure calls runCatalogue). methoxy then acyclic ether, inserted immediately
     //     after the landed `hydroxyl` row in legacy-emission order (legacy
     //     passes 8, 8.5). The one hard intra-batch claim constraint is
     //     methoxy < ether: ether's SMARTS [OX2]([#6])[#6] also matches a
@@ -502,7 +512,7 @@
     //     findRingAttachment([O]) value.
     {
       id: "methoxy",
-      smarts: "[c,C;R][OX2][CH3]",
+      smarts: "[c,C,n,N;R][OX2][CH3]",
       name: null, shortName: null, shorthand: null,
       // Legacy pass "8" (Phase 11-1f): a ring-attached –O–CH₃. The bridging O
       // is a ring branch-point O (single-bonded to the ring), degree 2, whose
@@ -576,7 +586,7 @@
     },
     // --- end batch 4 ---
     // --- batch 5 (Phase 17-2e): the N cluster, class (b) — SMARTS + refine
-    //     (DEAD CODE). amine then imine, inserted after the O-bridge rows in
+    //     (live since Phase 17-3b: analyseStructure calls runCatalogue). amine then imine, inserted after the O-bridge rows in
     //     legacy-emission order (legacy passes 9, 9.5). Placement is
     //     correctness-free relative to the landed rows: the amide row (batch 3,
     //     far ahead) already claims the amide N, so amide < amine auto-holds and
@@ -700,7 +710,8 @@
     //     control: [O-] does NOT match ethanol's neutral oxygen and [N+0] does
     //     NOT match this nitrogen, while the positive control [OX2H1] does
     //     match CCO, so the probe was live. No second pattern needed.
-    { id: "nitro", smarts: "[NX3+](=O)[O-]",           name: "nitro", shortName: "nitro", shorthand: "–NO₂" },
+    { id: "nitrate", smarts: "[NX3+;$([N]-[OX2]-[#6])](=O)([O-])[OX2]", name: "nitrate", shortName: "nitrate", shorthand: "–ONO₂" },
+    { id: "nitro", smarts: "[NX3+;$([N]~[#6,#7])](=O)[O-]", name: "nitro", shortName: "nitro", shorthand: "–NO₂" },
     { id: "diazo", smarts: "[NX2+;$(*=[#6])]=[NX1-]",  name: "diazo", shortName: "diazo", shorthand: "=N₂" },
     { id: "azide", smarts: "[NX2]=[NX2+]=[NX1-]",      name: "azide", shortName: "azide", shorthand: "–N₃" },
     // --- end batch 8 ---
@@ -740,10 +751,13 @@
     },
     // --- end batch 5 ---
     { id: "thiol",    smarts: "[SX2H1]",        name: "thiol group",     shortName: "thiol",    shorthand: "–SH" },
-    { id: "nitrile",  smarts: "[CX2]#[NX1]",    name: "nitrile",         shortName: "nitrile",  shorthand: "–CN" },
+    { id: "isocyanide", smarts: "[NX2+;$([N]-[#6])]#[CX1-]", name: "isocyanide", shortName: "isocyanide", shorthand: "–NC" },
+    // F132 (KD-132): R–C≡N only (a carbon beside the cyano carbon), or hydrogen cyanide's lone neutral carbon; a cyanate, thiocyanate, cyanamide,
+    // cyanogen halide, metal or silicon cyanide is not a nitrile. Legacy pass 10 says the same through _isNitrileCarbon.
+    { id: "nitrile",  smarts: "[CX2;+0;$([C]-[#6]),$([CX2H1])]#[NX1;+0]",    name: "nitrile",         shortName: "nitrile",  shorthand: "–CN" },
     { id: "halogen",  smarts: "[F,Cl,Br,I;X1]", name: "halogen",         shortName: "halogen",  shorthand: null },
     // --- batch 6 (Phase 17-2f): the alkene/alkyne pair, class (b) — SMARTS +
-    //     refine (DEAD CODE). alkene then alkyne, appended after `halogen` in
+    //     refine (live since Phase 17-3b: analyseStructure calls runCatalogue). alkene then alkyne, appended after `halogen` in
     //     legacy-emission order (legacy pass 12). This is the LAST SMARTS-portable
     //     family — it closes the migrate-first port (17-2). Both rows are
     //     atom-disjoint from every landed row by construction: the legacy pass
@@ -1074,6 +1088,137 @@
     return out;
   }
 
+  /**
+   * F132 (KD-132): a nitrile is R–C≡N, so the cyano carbon has a carbon beside it. Hydrogen cyanide's lone neutral carbon is the one carbon-free
+   * exception (KD-93: a true nitrile). A cyanate (O–C≡N), a thiocyanate (S–C≡N), a cyanamide (N–C≡N), a cyanogen halide, a metal or silicon
+   * cyanide and the cyanide ion are not nitriles. Used by the legacy nitrile pass; the catalogue row says the same in its SMARTS.
+   *
+   * @param {object} vertex - the cyano carbon's vertex
+   * @param {Array} neighbours - its adjacency entries
+   * @param {object} tripleBonded - the adjacency entry of the nitrogen it is triple-bonded to
+   * @returns {boolean}
+   */
+  function _isNitrileCarbon(vertex, neighbours, tripleBonded) {
+    const others = neighbours.filter(n => n !== tripleBonded);
+    if (others.length === 0) return ((vertex.value && vertex.value._rdkit && vertex.value._rdkit.formalCharge) || 0) === 0;
+    return others.every(n => ((n.vertex.value && n.vertex.value.element) || "") === "C");
+  }
+
+  /**
+   * Phase 17-F131 (KD-131): is this sulfonamide a ring sulfonamide? True when the sulfur and the nitrogen of the group share a ring (a sultam, saccharin, a
+   * thiazide's ring). Such a group hangs off nothing: both atoms are in the ring, so it carries no dash formula and is tagged subtype "ring".
+   *
+   * @param {object} sulfurVertex - the sulfur's vertex
+   * @param {object} nitrogenVertex - the nitrogen's vertex
+   * @returns {boolean}
+   */
+  function _isRingSulfonamide(sulfurVertex, nitrogenVertex) {
+    if (!sulfurVertex || !nitrogenVertex || !sulfurVertex.value || !nitrogenVertex.value) return false;
+    const nitrogenRings = nitrogenVertex.value.rings || [];
+    return (sulfurVertex.value.rings || []).some(r => nitrogenRings.includes(r));
+  }
+
+  /**
+   * Phase 17-F134 (KD-134): a sulfonyl sulfur whose single-bonded oxygens are ALL ester oxygens (no S-OH, no S-O-) holds no sulfonic acid. It is a
+   * sulfonate ester (a carbon on the sulfur), a sulfate ester (two ester oxygens) or a sulfamate (an ester oxygen and a nitrogen). The group claims
+   * the sulfur, its two =O, its ester oxygens and a sulfamate's nitrogen; a ring one (the sulfur and an ester oxygen share a ring) is tagged
+   * subtype "ring" and states no dash formula.
+   *
+   * @param {object} sVertex - the sulfur's vertex
+   * @param {Array} neighbours - the sulfur's adjacency entries
+   * @param {Set} claimed - vertex ids already claimed by another group
+   * @param {Map} adjacency
+   * @param {Array} doubleOs - the sulfur's =O adjacency entries
+   * @returns {object|null|undefined} undefined: not an ester sulfur (the caller keeps the sulfonic acid / sulfonamide path); null: an ester oxygen
+   *   with no carbon or nitrogen beside it (a halosulfate), so no group; otherwise the group
+   */
+  function _sulfonylEster(sVertex, neighbours, claimed, adjacency, doubleOs) {
+    const el = v => (v && v.value && v.value.element) || "";
+    const singles = neighbours.filter(n => n.edge.bondType === "-" && !claimed.has(n.vertex.id));
+    const oxygens = singles.filter(n => el(n.vertex) === "O");
+    const nitrogens = singles.filter(n => el(n.vertex) === "N");
+    const carbons = singles.filter(n => el(n.vertex) === "C");
+    if (oxygens.length === 0) return undefined;
+    // A one-connected oxygen is an S-OH or an S-O-: the sulfur keeps today's path.
+    if (oxygens.some(n => (adjacency.get(n.vertex.id) || []).length === 1)) return undefined;
+    const kind = oxygens.length >= 2 ? "sulfate ester" : nitrogens.length ? "sulfamate" : carbons.length ? "sulfonate ester" : null;
+    if (kind === null) return null;
+    const sulfurRings = (sVertex.value && sVertex.value.rings) || [];
+    const isRing = oxygens.some(n => sulfurRings.some(r => ((n.vertex.value && n.vertex.value.rings) || []).includes(r)));
+    return {
+      name: kind,
+      shortName: kind,
+      shorthand: kind === "sulfonate ester" && !isRing ? "–SO₂OR" : null,
+      ...(isRing ? { subtype: "ring" } : {}),
+      atoms: [sVertex.id, ...doubleOs.map(d => d.vertex.id), ...oxygens.map(n => n.vertex.id), ...nitrogens.map(n => n.vertex.id)],
+    };
+  }
+
+  /**
+   * Phase 17-F136 (KD-136): may this atom be the single-bonded partner of a sulfonyl sulfur in a sulfonamide or a sulfonic acid? An oxygen always may. A nitrogen may when
+   * it has no double or triple bond: an amine, an aromatic ring nitrogen, an amide or imide nitrogen, a sulfonamide anion. A nitrogen with a double or triple bond (an
+   * isocyanate, an isothiocyanate, a carbodiimide, an imine, an azide, an N=S) is not a sulfonamide nitrogen, so it gets no sulfonamide group (W107c's ruling).
+   *
+   * @param {object} vertex - the candidate partner's vertex
+   * @param {Map} adjacency
+   * @returns {boolean}
+   */
+  function _isSulfonylPartner(vertex, adjacency) {
+    if (((vertex.value && vertex.value.element) || "") !== "N") return true;
+    return !(adjacency.get(vertex.id) || []).some(m => m.edge.bondType === "=" || m.edge.bondType === "#");
+  }
+
+  /**
+   * Phase 17-F136 (KD-133): a second sulfonyl sulfur on a nitrogen that a sulfonamide group on another sulfur has already claimed (dimesylamide, the bicyclic
+   * bis-sultam). It is a sulfonamide group of its own atoms (the sulfur and its two =O); the shared nitrogen stays with the first group. A ring one states no dash
+   * formula and is tagged subtype "ring", as in F131.
+   *
+   * @param {object} sVertex - the sulfur's vertex
+   * @param {Array} neighbours - the sulfur's adjacency entries
+   * @param {Set} claimed - vertex ids already claimed by another group
+   * @param {Map} adjacency
+   * @param {Array} doubleOs - the sulfur's =O adjacency entries
+   * @returns {object|null} the group, or null when this sulfur has no such nitrogen
+   */
+  function _sharedNitrogenSulfonamide(sVertex, neighbours, claimed, adjacency, doubleOs) {
+    const el = v => (v && v.value && v.value.element) || "";
+    const shared = neighbours.find(n =>
+      el(n.vertex) === "N" && n.edge.bondType === "-" && claimed.has(n.vertex.id) && _isSulfonylPartner(n.vertex, adjacency) &&
+      (adjacency.get(n.vertex.id) || []).some(m => m.vertex.id !== sVertex.id && el(m.vertex) === "S" && claimed.has(m.vertex.id)));
+    if (!shared) return null;
+    const isRing = _isRingSulfonamide(sVertex, shared.vertex);
+    return {
+      name: "sulfonamide",
+      shortName: "sulfonamide",
+      shorthand: isRing ? null : _sulfonamideFormula(shared.vertex, adjacency),
+      ...(isRing ? { subtype: "ring" } : {}),
+      atoms: [sVertex.id, ...doubleOs.map(d => d.vertex.id)],
+    };
+  }
+
+  // Phase 17-F139 (KD-139): a sulfonamide nitrogen with an acyclic single bond to an unclaimed nitrogen that has no double or triple bond is a sulfonyl
+  // hydrazide: ONE group claiming S, O, O, N and N', so the amine row cannot call the terminal nitrogen an "amine". A ring sulfonamide is skipped, and so is
+  // an N' in the sulfonamide nitrogen's own ring. An acylated N' stays free for the amide row (claiming it would leave its carbonyl unsaid).
+  // The dash formula "–SO₂NHNH₂" is stated only where the sulfonyl nitrogen carries one hydrogen and N' two; otherwise none.
+  const _sulfonylHydrazide = (sVertex, partner, doubleOs, adjacency, claimed) => {
+    const el = (v) => (v && v.value && v.value.element) || "";
+    const sn = partner.vertex;
+    if (el(sn) !== "N" || _isRingSulfonamide(sVertex, sn)) return null;
+    const snRings = new Set((sn.value && sn.value.rings) || []);
+    const nb = (adjacency.get(sn.id) || []).find((m) => m.vertex.id !== sVertex.id && el(m.vertex) === "N" && m.edge.bondType === "-" && !claimed.has(m.vertex.id) &&
+      !((m.vertex.value && m.vertex.value.rings) || []).some((r) => snRings.has(r)) &&
+      !(adjacency.get(m.vertex.id) || []).some((x) => x.edge.bondType === "=" || x.edge.bondType === "#"));
+    if (!nb) return null;
+    const acylN2 = (adjacency.get(nb.vertex.id) || []).some((x) => el(x.vertex) === "C" && (adjacency.get(x.vertex.id) || []).some((y) => y.edge.bondType === "=" && (el(y.vertex) === "O" || el(y.vertex) === "S")));
+    const atoms = [sVertex.id, ...doubleOs.map((d) => d.vertex.id), sn.id, ...(acylN2 ? [] : [nb.vertex.id])];
+    const degSn = (adjacency.get(sn.id) || []).length, degN2 = (adjacency.get(nb.vertex.id) || []).length;
+    const chargeFree = ((sn.value && sn.value._rdkit && sn.value._rdkit.formalCharge) || 0) === 0 && ((nb.vertex.value && nb.vertex.value._rdkit && nb.vertex.value._rdkit.formalCharge) || 0) === 0;
+    const hSn = (sn.value && sn.value.bracket && sn.value.bracket.hcount !== undefined && sn.value.bracket.hcount !== null) ? sn.value.bracket.hcount : 3 - degSn;
+    const hN2 = (nb.vertex.value && nb.vertex.value.bracket && nb.vertex.value.bracket.hcount !== undefined && nb.vertex.value.bracket.hcount !== null) ? nb.vertex.value.bracket.hcount : 3 - degN2;
+    const formula = chargeFree && degSn === 2 && hSn === 1 && degN2 === 1 && hN2 === 2 ? "–SO₂NHNH₂" : null;
+    return { name: "sulfonyl hydrazide", shortName: "sulfonyl hydrazide", shorthand: formula, atoms };
+  };
+
   // =========================================================================
   // Detection passes (Step 2)
   //   _classifyRingInternalCarbonyl, _detectFunctionalGroupsFromGraph,
@@ -1184,7 +1329,9 @@
           }
           if (bondOrderSum < 3) hasNonAromaticImplicitH = true;
         }
-        classification = (hasBracketH || hasExocyclicC || hasNonAromaticImplicitH)
+        // Phase 17-F143 (KD-143, D143; covers F139's KD-137 N-sulfonyl case): a ring nitrogen with any exocyclic single-bonded neighbour that is not carbon or hydrogen (O, a halogen, S) is amide-type, so an N-hydroxy, N-alkoxy, N-halo or N-sulfonyl lactam is a lactam.
+        const hasExocyclicHeteroatom = nNeighbours.some(nn => { const e = nn.vertex.value?.element || ""; return e !== "" && e !== "C" && e !== "H" && nn.edge.bondType === "-" && !((nn.vertex.value?.rings || []).some(r => nRings.has(r))); });
+        classification = (hasBracketH || hasExocyclicC || hasNonAromaticImplicitH || hasExocyclicHeteroatom)
           ? "amide-type"
           : "pyridinic";
       } else {
@@ -1421,8 +1568,25 @@
       );
       if (doubleOs.length < 2) continue;
       const singleOorN = neighbours.find(
-        n => (elem(n.vertex) === "O" || elem(n.vertex) === "N") && n.edge.bondType === "-" && !claimed.has(n.vertex.id),
+        n => (elem(n.vertex) === "O" || elem(n.vertex) === "N") && n.edge.bondType === "-" && !claimed.has(n.vertex.id) && _isSulfonylPartner(n.vertex, adjacency),
       );
+      // Phase 17-F136 (KD-133): as in the catalogue refine above, for the legacy pass: no unclaimed partner left, so a second sulfur on a claimed nitrogen.
+      if (!singleOorN) {
+        const sharedGroup = _sharedNitrogenSulfonamide(v, neighbours, claimed, adjacency, doubleOs);
+        if (sharedGroup) {
+          sharedGroup.atoms.forEach(a => claimed.add(a));
+          groups.push({ ...sharedGroup, attachmentVertexId: findRingAttachment(sharedGroup.atoms) });
+        }
+        continue;
+      }
+      // Phase 17-F134 (KD-134): as in the catalogue refine above, for the legacy pass.
+      const esterGroup = singleOorN ? _sulfonylEster(v, neighbours, claimed, adjacency, doubleOs) : undefined;
+      if (esterGroup === null) continue;
+      if (esterGroup) {
+        esterGroup.atoms.forEach(a => claimed.add(a));
+        groups.push({ ...esterGroup, attachmentVertexId: findRingAttachment(esterGroup.atoms) });
+        continue;
+      }
       if (singleOorN) {
         const atoms = [v.id, ...doubleOs.map(d => d.vertex.id), singleOorN.vertex.id];
         atoms.forEach(a => claimed.add(a));
@@ -1430,7 +1594,9 @@
         groups.push({
           name: isSulphonamide ? "sulfonamide" : "sulfonic acid",
           shortName: isSulphonamide ? "sulfonamide" : "sulfonic acid",
-          shorthand: isSulphonamide ? _sulfonamideFormula(singleOorN.vertex, adjacency) : "–SO₃H",
+          // Phase 17-F131 (KD-131): as in the catalogue refine above, for the legacy pass.
+          shorthand: isSulphonamide ? (_isRingSulfonamide(v, singleOorN.vertex) ? null : _sulfonamideFormula(singleOorN.vertex, adjacency)) : "–SO₃H",
+          ...(isSulphonamide && _isRingSulfonamide(v, singleOorN.vertex) ? { subtype: "ring" } : {}),
           atoms,
           attachmentVertexId: findRingAttachment(atoms),
         });
@@ -1642,6 +1808,8 @@
     for (const v of vertices) {
       if (claimed.has(v.id) || elem(v) !== "N" || inRing(v)) continue;
       const neighbours = adjacency.get(v.id) || [];
+      // F132 (KD-132): a negatively charged nitrogen is an amide anion ([N-]C#N), never an amine.
+      if (((v.value && v.value._rdkit && v.value._rdkit.formalCharge) || 0) < 0) continue;
       // All neighbour edges must be single bonds — rules out nitrile, imine,
       // enamine (tier-1 boundary per R1: imine/enamine not in corpus yet).
       if (!neighbours.every(n => n.edge.bondType === "-")) continue;
@@ -1707,9 +1875,9 @@
       if (claimed.has(v.id) || elem(v) !== "C") continue;
       const neighbours = adjacency.get(v.id) || [];
       const tripleN = neighbours.find(
-        n => elem(n.vertex) === "N" && n.edge.bondType === "#" && !claimed.has(n.vertex.id),
+        n => elem(n.vertex) === "N" && n.edge.bondType === "#" && !claimed.has(n.vertex.id) && (adjacency.get(n.vertex.id) || []).length === 1,
       );
-      if (tripleN) {
+      if (tripleN && _isNitrileCarbon(v, neighbours, tripleN)) {
         const atoms = [v.id, tripleN.vertex.id];
         atoms.forEach(a => claimed.add(a));
         groups.push({
@@ -3233,10 +3401,10 @@
         // Phase 9-3 (CT-4ac): shared with comprehensive tier for ring-internal C=O
         classifyRingInternalCarbonyl: _classifyRingInternalCarbonyl,
         detectFunctionalGroupsFromGraph: _detectFunctionalGroupsFromGraph,
-        // Phase 17-2a/2b: SMARTS-catalogue runner + table (DEAD CODE).
-        // Exposed so window.testCatalogueEquivalence can prove record-for-record
-        // equivalence vs the legacy passes. NOT wired into analyseStructure —
-        // the consumption switchover is a later 17-2 sub-stage.
+        // Phase 17-2a/2b: SMARTS-catalogue runner + table (live since Phase 17-3b: analyseStructure calls runCatalogue).
+        // Also exposed so window.testCatalogueEquivalence can prove record-for-record
+        // equivalence vs the legacy passes. The runner is wired into analyseStructure
+        // (the switchover landed at Phase 17-3b); the legacy detector is the fallback.
         runCatalogue: runCatalogue,
         functionalGroupsCatalogue: FUNCTIONAL_GROUPS,
         // Phase 10-4 (CT-4d-named): shared fused-system + pyrimidine-dione

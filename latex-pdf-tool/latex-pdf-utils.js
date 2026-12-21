@@ -619,7 +619,7 @@ window.LatexPdfUtils = (function () {
         icon: "pencil",
         lead: countPhrase(counts.fixes, "issue", "issues") + " to fix in your file.",
         // Beamer slides cannot be built (D-78), so "the build carries on" would be untrue for them (6.6b).
-        rest: counts.convert ? "Convert the slides first. The check then runs again by itself." : "The build carries on without " + (counts.fixes === 1 ? "it" : "them") + ".",
+        rest: counts.convert ? "Press Convert and build PDF first. The check then runs again by itself." : "The build carries on without " + (counts.fixes === 1 ? "it" : "them") + ".",
       });
     }
     return out;
@@ -631,9 +631,20 @@ window.LatexPdfUtils = (function () {
     if (counts.pictures > 0) parts.push(countPhrase(counts.pictures, "picture", "pictures") + " to add");
     if (counts.noAlt > 0) parts.push(counts.noAlt + (counts.noAlt === 1 ? " needs" : " need") + " alt text");
     if (counts.fixes > 0) parts.push(countPhrase(counts.fixes, "issue", "issues") + " to fix in your file");
-    const next = counts.convert ? " These are beamer slides. Convert them to ltx-talk before you build." : "";
+    // 6.17: with other files to add, the slides sentence stops at "slides" and the caller adds convertAfterFilesSentence() once
+    // the "It names ... to add." sentence has been said, so the steps come in the order the page shows them.
+    const slidesFirst = " These are beamer slides.";
+    const next = counts.convert ? (counts.otherFiles > 0 ? slidesFirst : slidesFirst + " Press Convert and build PDF.") : "";
+    // 6.18c: a converted deck that still names a .tex nobody folded in cannot build yet; the caller adds what to do about it.
+    if (parts.length === 0 && counts.deckTexFiles > 0) return "Check finished. Your file is not ready to build yet." + next;
     if (parts.length === 0) return "Check finished. Your file is ready to build." + next;
     return "Check finished. " + parts.join(", ") + "." + next;
+  }
+
+  /** The sentence that ends a beamer deck's check announcement when it names other files to add (6.17). "" for any other check. */
+  function convertAfterFilesSentence(counts) {
+    if (!counts.convert || !(counts.otherFiles > 0)) return "";
+    return " Add " + (counts.otherFiles === 1 ? "it" : "them") + ", then press Convert and build PDF.";
   }
 
   // ── Slides (6.6b, D-94): the beamer panel, the converted file, the projector PDF ──
@@ -663,6 +674,24 @@ window.LatexPdfUtils = (function () {
   /** The words of the one announcement after a conversion. The check that follows adds its own sentence to it. */
   function convertedAnnouncement(changes, left) {
     return "Converted to ltx-talk. " + countPhrase(changes, "change", "changes") + " made, " + left + " left for you to decide.";
+  }
+
+  /**
+   * What to do about the .tex files a converted deck still names (6.18b). A converted deck is built as one file, so a .tex
+   * cannot be sent beside it: it has to be folded in, which happens when Convert is given the file. `hasZip` is true when the
+   * deck came from a ZIP, and then the file goes into the ZIP; otherwise it is added under the other-files panel's heading.
+   *
+   * @param {string[]} names the file names, e.g. ["part-two.tex"]
+   * @param {boolean} hasZip
+   * @returns {string} one sentence, or "" when there are no names
+   */
+  function deckTexAdvice(names, hasZip) {
+    const list = names || [];
+    if (list.length === 0) return "";
+    const words = list.length === 1 ? list[0] : list.slice(0, -1).join(", ") + " and " + list[list.length - 1];
+    return hasZip
+      ? "Put " + words + " in your ZIP, choose the ZIP again, then press Convert and build PDF."
+      : "Choose your beamer file again, add " + words + " under Add your paper's other files, then press Convert and build PDF.";
   }
 
   /**
@@ -779,7 +808,7 @@ window.LatexPdfUtils = (function () {
         key: "convert",
         icon: "warning",
         lead: "Convert the slides to ltx-talk first.",
-        rest: "The service cannot build beamer slides. Use Convert to ltx-talk under What your file needs.",
+        rest: "The service cannot build beamer slides. Press Convert and build PDF, under Convert your slides.",
       });
     }
     if (c.pictures > c.added) {
@@ -1097,10 +1126,12 @@ window.LatexPdfUtils = (function () {
     ruleCards: ruleCards,
     needsLines: needsLines,
     checkAnnouncement: checkAnnouncement,
+    convertAfterFilesSentence: convertAfterFilesSentence,
     isBeamerDeck: isBeamerDeck,
     convertedName: convertedName,
     projectorName: projectorName,
     convertedAnnouncement: convertedAnnouncement,
+    deckTexAdvice: deckTexAdvice,
     convertItemParts: convertItemParts,
     capitaliseFirst: capitaliseFirst,
     missingPicturesMessage: missingPicturesMessage,

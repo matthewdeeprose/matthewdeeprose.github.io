@@ -85,6 +85,16 @@
    */
   const QUIZ_REFUSAL_PREFIX = "Practice quiz: not added to the export.";
 
+  /**
+   * PF-12: the "Label the questions and answers" option on the Resume page (tools.html). One choice
+   * covers the SCORM package and the Standalone HTML, because one build serves both.
+   */
+  const LABEL_ANSWERS_OPTION_ID = "resume-answer-labels-option";
+  const LABEL_ANSWERS_CHECKBOX_ID = "resume-label-answers";
+  const LABEL_ANSWERS_HINT_ID = "resume-label-answers-desc";
+  /** PF-12: why a question run the rendered page did not keep as a pair of paragraphs is left plain. */
+  const QUESTION_RUN_NOT_KEPT = "the-rendered-page-did-not-hold-the-question-tokens";
+
   /** base64 expands binary by 4/3; used for the advisory pre-export estimate. */
   const BASE64_EXPANSION = 4 / 3;
 
@@ -750,6 +760,10 @@
    *   and browser branches, so the browser branch passes true. Defaults to false
    *   so every other caller — including the Phase 3 console harness — is
    *   unchanged.
+   * @param {boolean} [opts.labelAnswers=true] - PF-12: false builds the export as it
+   *   was before answer labelling existed (no answer wrapper, no "Answer" label, no
+   *   question wrapper), the path a paper that fails the answer test already takes.
+   *   Defaults to true so every other caller is unchanged.
    * @returns {Promise<string>} the content HTML
    */
   proto._buildScormExportContent = async function (opts = {}) {
@@ -859,7 +873,7 @@
     // the text or in the rendered page, and the export is what it was. Nothing is stored.
     const baseRender = { furniture, marksPlan, renderMMD };
     let answerRuns = null;
-    if (furniture && typeof window.MathPixPageMarkers?.planAnswerRuns === "function") {
+    if (furniture && opts.labelAnswers !== false && typeof window.MathPixPageMarkers?.planAnswerRuns === "function") {
       try {
         const PM = window.MathPixPageMarkers;
         const plan = PM.planAnswerRuns({
@@ -883,7 +897,15 @@
               logWarn("scorm export: answer runs not wrapped; the tokens did not come out to today's text");
             }
           }
-          stats.answerRuns = { found: plan.runs.length, wrapped: 0, declined: [...plan.declined, ...tokens.declined].map((d) => d.reason) };
+          // PF-12: `found` and `declined` stay about the ANSWERS; the printed questions are counted apart.
+          const isQuestion = (r) => r.kind === PM.RUN_KIND?.QUESTION;
+          const declinedRuns = [...plan.declined, ...tokens.declined];
+          stats.answerRuns = {
+            found: plan.runs.filter((r) => !isQuestion(r)).length,
+            wrapped: 0,
+            declined: declinedRuns.filter((d) => !isQuestion(d)).map((d) => d.reason),
+            questions: { found: plan.runs.filter(isQuestion).length, wrapped: 0, declined: declinedRuns.filter(isQuestion).map((d) => d.reason) },
+          };
         }
       } catch (answerErr) {
         answerRuns = null;
@@ -909,6 +931,10 @@
       }
       if (wrap.ok) {
         stats.answerRuns.wrapped = wrap.wrapped;
+        // PF-12: a question run the renderer would not wrap is left plain on its own; the answers above are kept.
+        const q = wrap.questions || { wrapped: 0, declined: 0 };
+        stats.answerRuns.questions.wrapped = q.wrapped;
+        for (let n = 0; n < q.declined; n++) stats.answerRuns.questions.declined.push(QUESTION_RUN_NOT_KEPT);
       } else {
         // The renderer did not keep the tokens as paragraphs of their own: render today's copy again.
         furniture = baseRender.furniture;
@@ -1138,6 +1164,77 @@
   };
 
   /**
+   * PF-12: the hint under "Label the questions and answers", from the paper's own figures. Plain
+   * words, written into a plain paragraph: nothing here announces. An example heading is quoted
+   * only when the paper has one.
+   *
+   * @param {{ headings:number, example:?string, handwrittenPages:number, pages:number, answers:?number }} figures - from describeAnswerLabelling
+   * @returns {string}
+   */
+  function composeAnswerLabelsHint(figures) {
+    const count = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+    const found = `Found ${count(figures.headings, "printed question heading", "printed question headings")}${figures.example ? `, such as ${figures.example},` : ""} and handwriting on ${figures.handwrittenPages} of ${count(figures.pages, "page", "pages")}.`;
+    const answers = figures.answers === null ? "Answers will be labelled" : figures.answers === 0
+      ? "No answers could be labelled in the text as it stands, but any that are will be"
+      : `Up to ${count(figures.answers, "answer", "answers")} will be labelled`;
+    return `${found} ${answers} \u201CAnswer\u201D and the printed questions get a light style. This applies to the SCORM package and the Standalone HTML. Untick it if the labels look wrong.`;
+  }
+
+  /**
+   * PF-12: show the "Label the questions and answers" option only while the open paper passes the
+   * answer test (printed question headings and handwriting), and write its hint. Called from the
+   * convert-size refresh, so it runs when a session opens and after every edit. The box is ticked
+   * each time the option appears and when a different session opens; an edit to the same session
+   * never undoes a person's untick. Silent: no announce(), no live region. Absent markup is a no-op.
+   *
+   * @private
+   */
+  proto._refreshAnswerLabelsOption = function () {
+    try {
+      const option = document.getElementById(LABEL_ANSWERS_OPTION_ID);
+      const box = document.getElementById(LABEL_ANSWERS_CHECKBOX_ID);
+      const hint = document.getElementById(LABEL_ANSWERS_HINT_ID);
+      if (!option || !box) return;
+      const PM = window.MathPixPageMarkers;
+      const session = this.restoredSession;
+      let figures = null;
+      if (session && typeof PM?.describeAnswerLabelling === "function" && typeof this.getCurrentMMDContent === "function") {
+        const working = this._stripLongDescriptionAppendix(
+          MathPixSessionRestorer.prototype._stripAiNotes.call(this, this.getCurrentMMDContent()),
+        ).mmd;
+        figures = PM.describeAnswerLabelling(session.linesData, { originalMMD: session.results?.mmd, workingMMD: working });
+      }
+      const show = !!(figures && figures.pass);
+      const wasShown = !option.hidden;
+      const sameSession = this._answerLabelsSession === session;
+      this._answerLabelsSession = session;
+      option.hidden = !show;
+      if (!show) return;
+      if (!wasShown || !sameSession) box.checked = true;
+      if (hint) {
+        const words = composeAnswerLabelsHint(figures);
+        if (hint.textContent !== words) hint.textContent = words;
+      }
+    } catch (err) {
+      logWarn("_refreshAnswerLabelsOption failed; the option is left as it was", err);
+    }
+  };
+
+  /**
+   * PF-12: the person's choice. Only a shown, unticked option says no. Missing or hidden reads as yes
+   * and the build's own answer test decides, as it did before the option existed.
+   *
+   * @returns {boolean} the `labelAnswers` option for the build
+   * @private
+   */
+  proto._readLabelAnswersChoice = function () {
+    const option = document.getElementById(LABEL_ANSWERS_OPTION_ID);
+    const box = document.getElementById(LABEL_ANSWERS_CHECKBOX_ID);
+    if (!option || !box || option.hidden) return true;
+    return box.checked !== false;
+  };
+
+  /**
    * QZ-3: the practice quiz blocks for this export, or nothing.
    *
    * Only when `MathPixQuizStore` holds a quiz for the open session AND its
@@ -1239,6 +1336,8 @@
       content = await this._buildScormExportContent({
         setStatus,
         skipChemistry: true,
+        // PF-12: read once, for both formats, as the quiz option is read below.
+        labelAnswers: this._readLabelAnswersChoice(),
       });
     } catch (err) {
       // The assembly's two caller-facing messages surface here verbatim:

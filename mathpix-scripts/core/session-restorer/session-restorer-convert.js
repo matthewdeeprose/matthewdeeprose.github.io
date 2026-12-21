@@ -18,6 +18,168 @@
   const proto = MathPixSessionRestorer.prototype;
 
   // =========================================================================
+  // ACCESSIBLE TAGGED PDF OPTION (AP-B2): the switch, the box, and keeping it out of the way
+  // =========================================================================
+
+  /** AP-B2: the tick box's value. Not a Convert API format: it is built from the API's tex.zip. */
+  const ACCESSIBLE_PDF_FORMAT = "accessible.pdf";
+
+  /**
+   * AP-B2: is this tick box the Accessible tagged PDF one, sitting in a hidden wrapper? A hidden box
+   * must never count: not as a selection, not as a "ticked" Select All member, not as a sender.
+   * @param {HTMLInputElement} checkbox
+   * @returns {boolean}
+   * @private
+   */
+  proto._isHiddenAccessiblePdfBox = function (checkbox) {
+    if (!checkbox || checkbox.value !== ACCESSIBLE_PDF_FORMAT) return false;
+    // The wrapper only, never any hidden ancestor: the whole convert section is hidden before a restore.
+    const wrapper = checkbox.closest("#resume-accessible-pdf-option");
+    return !wrapper || wrapper.hidden;
+  };
+
+  /**
+   * AP-B2: the box is shown only when the switch is on AND the person is signed in. Whenever it is
+   * hidden, or has just been shown again, it is unticked, so a hidden box (or a Select All that
+   * reached it) can never send. Silent: nothing here writes to a live region. Never calls
+   * EntraAuth.init(). With the switch off this does nothing but keep the wrapper hidden.
+   * @returns {boolean} true when the visibility changed
+   * @private
+   */
+  proto._syncAccessiblePdfOption = function () {
+    const box = this.elements?.accessiblePdfBox;
+    const wrapper = box?.closest("#resume-accessible-pdf-option");
+    if (!box || !wrapper) return false;
+
+    const switchOn =
+      window.MATHPIX_CONFIG?.MMD_PREVIEW?.isAccessiblePdfOn?.() === true;
+    const module = window.MathPixAccessiblePdf;
+    const show = switchOn && module?.isAvailable?.() === true;
+
+    // One listener for the page's life, added only once the switch is on.
+    if (switchOn && !this._accessiblePdfUnsubscribe && module?.onAvailabilityChange) {
+      this._accessiblePdfUnsubscribe = module.onAvailabilityChange(() => {
+        this._syncAccessiblePdfOption();
+        this._refreshConvertSizeIndicator?.({ silent: true });
+      });
+    }
+
+    const wasShown = !wrapper.hidden;
+    if (!show || !wasShown) box.checked = false;
+    wrapper.hidden = !show;
+    if (show === wasShown) return false;
+
+    this.updateSelectAllState?.();
+    this.updateConvertButtonState?.();
+    return true;
+  };
+
+  /**
+   * AP-B2: a Markdown picture. The alt may hold a lone square bracket, so it runs lazily up to the first
+   * "](" that is followed by an address (data, blob, web or relative). Groups: 1 alt, 2 address, 3 optional title.
+   */
+  const PICTURE_PATTERN =
+    /!\[([^\n]*?)\]\(((?:data:|blob:|https?:|\.{0,2}\/)[^)\s]*)((?:\s+"[^"]*")?)\)/g;
+
+  /**
+   * AP-B2: a LaTeX picture as the appendix copies are written (AP-2): \includegraphics[alt={...},...]{address}.
+   * Groups: 1 alt, 2 address. The alt's own braces are not nested.
+   */
+  const LATEX_PICTURE_PATTERN =
+    /\\includegraphics\[[^\n]*?alt=\{([^}\n]*)\}[^\n]*?\]\{((?:data:|blob:|https?:)[^}\s]*)\}/g;
+
+  /**
+   * AP-B2: the safe alt applied to every picture in a payload. Used on the accessible group's own copy only.
+   * AP-B2e: one copy, not two. This returns the module's safeAlt of the whole text (the bracket pairing, the
+   * entity decode and the appendix copies' rewrite into Markdown pictures), as Convert mode does. The per-alt
+   * helper _accessiblePdfSafeAlt and the \includegraphics alt pattern went with Resume's own copy.
+   * @param {string} mmd
+   * @returns {string}
+   * @private
+   */
+  proto._accessiblePdfSafeAlts = function (mmd) {
+    return window.MathPixAccessiblePdf.safeAlt(mmd);
+  };
+
+  /**
+   * AP-B2: how many distinct pictures in some MMD have no short description. A picture used twice (an appendix
+   * copy) counts once, and counts as described if any use carries an alt.
+   * @param {string} mmd
+   * @returns {number}
+   * @private
+   */
+  proto._countAccessiblePdfUndescribed = function (mmd) {
+    const described = new Map();
+    const note = (address, alt) =>
+      described.set(address, Boolean(described.get(address)) || alt.trim() !== "");
+    for (const found of String(mmd).matchAll(PICTURE_PATTERN)) note(found[2], found[1]);
+    // An appendix copy is a LaTeX picture; it counts under the same address as its body picture.
+    for (const found of String(mmd).matchAll(LATEX_PICTURE_PATTERN)) note(found[2], found[1]);
+    let count = 0;
+    described.forEach((hasAlt) => {
+      if (!hasAlt) count += 1;
+    });
+    return count;
+  };
+
+  /**
+   * AP-B2: the sentence for a count of undescribed pictures ("" for none), from the module's own words.
+   * @param {number} count
+   * @returns {string}
+   * @private
+   */
+  proto._accessiblePdfUndescribedLine = function (count) {
+    const words = window.MathPixAccessiblePdf?.WORDS;
+    if (!words || !(count > 0)) return "";
+    if (count === 1) return words.undescribedOne;
+    return words.undescribedMany.replace("{count}", String(count));
+  };
+
+  /**
+   * AP-B2 (AP-1 § 4, row 2): while the box is ticked, the silent note says how many pictures have no
+   * description. Hidden for none, or when the box is unticked or hidden. Spoken once, through the existing
+   * size region, on the tick that changes its text, and never on a silent refresh (a registry write).
+   * @param {{silent?:boolean}} [options]
+   * @private
+   */
+  proto._refreshAccessiblePdfNote = function ({ silent = false } = {}) {
+    const note = this.elements?.accessiblePdfNote;
+    if (!note) return;
+    const box = this.elements?.accessiblePdfBox;
+
+    let text = "";
+    if (box && box.checked && !this._isHiddenAccessiblePdfBox(box)) {
+      const mmd = proto._stripAiNotes.call(
+        this,
+        proto._stripPageMarkers.call(this, this.getCurrentMMDContent()),
+      );
+      text = mmd ? this._accessiblePdfUndescribedLine(this._countAccessiblePdfUndescribed(mmd)) : "";
+    }
+
+    const previous = this._accessiblePdfNoteText || "";
+    this._accessiblePdfNoteText = text;
+    note.textContent = text;
+    note.hidden = text === "";
+    if (text !== "" && text !== previous && !silent) this._announceConvertSize(text);
+  };
+
+  /**
+   * AP-B2: the closing line of a run. A warning that a person has to read stays until dismissed
+   * ({ duration: 0 }, AGENTS.md § Notifications); it replaces showNotification for this one line, never
+   * adds to it. Everything else goes the way it always did.
+   * @param {string} message
+   * @param {"success"|"error"|"warning"|"info"} type
+   * @private
+   */
+  proto._showRunLine = function (message, type) {
+    if (type === "warning" && typeof window.notifyWarning === "function") {
+      window.notifyWarning(message, { duration: 0 });
+      return;
+    }
+    this.showNotification(message, type);
+  };
+
+  // =========================================================================
   // CONVERT FUNCTIONALITY
   // =========================================================================
 
@@ -28,6 +190,10 @@
   proto.updateConvertButtonState = function () {
     if (!this.elements.convertBtn) return;
 
+    // AP-B2: Select All can tick a box that is hidden; it is put right here, before it counts.
+    Array.from(this.elements.convertFormatCheckboxes || []).forEach((cb) => {
+      if (this._isHiddenAccessiblePdfBox(cb)) cb.checked = false;
+    });
     const hasSelection = Array.from(
       this.elements.convertFormatCheckboxes || [],
     ).some((cb) => cb.checked);
@@ -43,7 +209,7 @@
    */
   proto.getSelectedConvertFormats = function () {
     return Array.from(this.elements.convertFormatCheckboxes || [])
-      .filter((cb) => cb.checked)
+      .filter((cb) => cb.checked && !this._isHiddenAccessiblePdfBox(cb))
       .map((cb) => cb.value);
   };
 
@@ -281,6 +447,12 @@
    * @private
    */
   proto._refreshConvertSizeIndicator = async function ({ silent = false } = {}) {
+    // PF-12: the "Label the questions and answers" option follows the same triggers (a session
+    // opening, an edit), so it is refreshed here, before any early return below. Silent.
+    this._refreshAnswerLabelsOption?.();
+    // AP-B2: the Accessible tagged PDF box follows the switch and the sign-in on the same triggers. Silent.
+    this._syncAccessiblePdfOption?.();
+    this._refreshAccessiblePdfNote?.({ silent });
     // B2-1 (ledger entry 88): a ticket taken before any await. The size work
     // below is async, so an older refresh can finish after a newer one; the
     // write is dropped unless this refresh is still the newest.
@@ -317,8 +489,11 @@
       //   2. The readout is about the Convert API's 10 MB body limit, which the
       //      browser-only formats are not subject to at all.
       const allSelected = this.getSelectedConvertFormats();
+      // AP-B2: accessible.pdf is neither an API format nor a browser-only one (it is built from the API's
+      // tex.zip by its own request). _isBrowserOnlyFormat lives in the SCORM export mixin and says false for
+      // it, so it is taken out here by name, for the same pickEncoders reason as above.
       const selectedFormats = allSelected.filter(
-        (f) => !this._isBrowserOnlyFormat?.(f),
+        (f) => !this._isBrowserOnlyFormat?.(f) && f !== ACCESSIBLE_PDF_FORMAT,
       );
 
       // Nothing API-shaped selected: hide the readout rather than leave a stale
@@ -557,8 +732,10 @@
     const browserFormats = selectedFormats.filter((f) =>
       this._isBrowserOnlyFormat?.(f),
     );
+    // AP-B2: a third group. The Accessible tagged PDF runs after the others, from its own tex.zip request.
+    const accessiblePdfSelected = selectedFormats.includes(ACCESSIBLE_PDF_FORMAT);
     const apiFormats = selectedFormats.filter(
-      (f) => !this._isBrowserOnlyFormat?.(f),
+      (f) => !this._isBrowserOnlyFormat?.(f) && f !== ACCESSIBLE_PDF_FORMAT,
     );
 
     // Item 1 / PF4 path 5: describe chemistry into the working MMD before the
@@ -612,6 +789,8 @@
     this._docxHeadingsFailed = false; // HW-1b
     this._docxAltFailed = false; // UT-7
     this._htmlAltFailed = false; // UT-8
+    this._accessiblePdfOutcome = null; // AP-B2
+    this._accessiblePdfBuildSent = false; // AP-B2
     // Parcel O-04: this run's token; an abandoned run finds it out of date.
     this._runToken = (this._runToken || 0) + 1;
     const runToken = this._runToken;
@@ -621,10 +800,18 @@
     // misleading — on a browser-only run.
     this.updateConvertButtonState();
     if (this.elements.convertCancelBtn)
-      this.elements.convertCancelBtn.hidden = apiFormats.length === 0;
+      this.elements.convertCancelBtn.hidden =
+        apiFormats.length === 0 && !accessiblePdfSelected;
     this.hideConvertErrors();
     this.hideConvertDownloads();
     this.showConvertProgress(selectedFormats);
+    // AP-B2 (1d.7): one line at the start, only when the box is ticked.
+    if (accessiblePdfSelected) {
+      this.showNotification(
+        window.MathPixAccessiblePdf?.WORDS?.runStart || "Building the Accessible tagged PDF.",
+        "info",
+      );
+    }
 
     // One sink for both branches, rendered once after the finally so the
     // role="alert" list announces a single time rather than twice.
@@ -655,6 +842,10 @@
             );
           }
         }
+      }
+      // AP-B2: last, and only if the run is still current (O-04).
+      if (accessiblePdfSelected && isCurrentRun()) {
+        await this._runAccessiblePdfFormat(mmdContent, errorMessages);
       }
     } catch (error) {
       // Both runners contain their own failures; this is a last resort only.
@@ -693,7 +884,11 @@
     // Parcel O-03: one spoken line per run. API failures speak as
     // "<label> failed: <reason>."; any other message in the sink speaks as itself.
     const apiFailures = errorMessages.apiFailures || [];
-    const apiBoxTexts = new Set(apiFailures.map((f) => f.boxText));
+    // AP-B2: the Accessible tagged PDF's details sit in the results list but are never spoken.
+    const apiBoxTexts = new Set([
+      ...apiFailures.map((f) => f.boxText),
+      ...(errorMessages.silentTexts || []),
+    ]);
     const failureLines = [
       ...apiFailures.map((f) => f.spoken),
       ...errorMessages
@@ -733,17 +928,25 @@
     // An error toast stays until dismissed; a success or plain warning vanishes.
     // The appendix-copies clause alone is information and keeps its type.
     const accessibilityLost = Boolean(headingsClause || altClause || htmlAltClause);
+    // AP-B2: the Accessible tagged PDF adds its clause after the UT-8 clause, on this same line. A passed or
+    // warned build only: a refusal or a failed check is in the failure lines, and sets no result.
+    const accessibleOutcome = this._accessiblePdfOutcome;
+    const accessibleClause = accessibleOutcome?.clause ? ` ${accessibleOutcome.clause}` : "";
+    const accessibleWarning = accessibleOutcome?.level === "warning";
+    let readyType = "success";
+    if (accessibilityLost) readyType = "error";
+    else if (accessibleWarning) readyType = "warning";
     if (this.conversionResults.size > 0 && failureLines === "") {
-      this.showNotification(
-        `${readyLine}${copiesClause}${headingsClause}${altClause}${htmlAltClause}`,
-        accessibilityLost ? "error" : "success",
+      this._showRunLine(
+        `${readyLine}${copiesClause}${headingsClause}${altClause}${htmlAltClause}${accessibleClause}`,
+        readyType,
       );
     } else if (this.conversionResults.size > 0) {
       // T-84b (27 November 2026): some formats are ready and some failed. A
       // person has to read which failed, so this is always an error: it stays
       // until dismissed and is announced straight away, as when all of them fail.
       this.showNotification(
-        `${readyLine}${copiesClause}${headingsClause}${altClause}${htmlAltClause} ${failureLines}`,
+        `${readyLine}${copiesClause}${headingsClause}${altClause}${htmlAltClause}${accessibleClause} ${failureLines}`,
         "error",
       );
     } else if (failureLines !== "") {
@@ -1086,6 +1289,164 @@
   };
 
   /**
+   * AP-B2: how many pictures, and how many bytes of main text, a converter's tex.zip holds. The PDF service
+   * takes at most so many files and so large a .tex (LatexPdfConfig LIMITS), and is asked before anything is sent.
+   * @param {Blob} zipBlob
+   * @returns {Promise<{pictureCount:number, texBytes:number}>}
+   * @private
+   */
+  proto._inspectAccessiblePdfZip = async function (zipBlob) {
+    const zip = await window.JSZip.loadAsync(zipBlob);
+    const extensions = window.LatexPdfConfig?.CONFIG?.IMAGE_EXTENSIONS || [];
+    let pictureCount = 0;
+    let texBytes = 0;
+    for (const name of Object.keys(zip.files)) {
+      if (zip.files[name].dir) continue;
+      const extension = (/\.([^./\\]+)$/.exec(name) || [])[1]?.toLowerCase() || "";
+      if (extensions.includes(extension)) pictureCount += 1;
+      if (extension !== "tex") continue;
+      const bytes = await zip.files[name].async("uint8array");
+      texBytes = Math.max(texBytes, bytes.length);
+    }
+    return { pictureCount, texBytes };
+  };
+
+  /**
+   * AP-B2: the Accessible tagged PDF, the third group of a run. Its own converter request for tex.zip (the
+   * returned zip is never a download of its own), a check of the PDF service's limits, then the LaTeX PDF
+   * tool's build. Resume sends no description map: short descriptions travel in the text (AP-1 section 3).
+   * Records its outcome for the run's one closing line; never throws; never speaks (the tail does).
+   * @param {string} rawMMD - canonical MMD, before image embedding
+   * @param {string[]} errorMessages - shared sink, rendered by the caller
+   * @returns {Promise<void>}
+   * @private
+   */
+  proto._runAccessiblePdfFormat = async function (rawMMD, errorMessages) {
+    const runToken = this._runToken;
+    const isCurrentRun = () => this._runToken === runToken;
+    const module = window.MathPixAccessiblePdf;
+    const label = module?.WORDS?.label || "Accessible tagged PDF";
+
+    // The progress row's own text: plain, silent, in step with what is happening.
+    const setRowText = (text) => {
+      const statusEl = this.elements.convertProgressList?.querySelector(
+        `.resume-progress-item[data-format="${ACCESSIBLE_PDF_FORMAT}"] .progress-status`,
+      );
+      if (statusEl) statusEl.textContent = text;
+    };
+    // A refusal or a failure: the row says so and the sentence joins the failure lines like an API failure.
+    const stop = (sentence, details = []) => {
+      if (!isCurrentRun()) return;
+      this.updateConvertProgressItem(ACCESSIBLE_PDF_FORMAT, "error", sentence);
+      errorMessages.push(`${label}: ${sentence}`);
+      // Details sit in the results list and are never spoken.
+      details.forEach((detail) => {
+        errorMessages.push(detail);
+        (errorMessages.silentTexts ||= []).push(detail);
+      });
+    };
+
+    if (!module || !window.LatexPdfTexZip || !window.JSZip) {
+      stop(module?.WORDS?.unknownReason || "The PDF could not be built.");
+      return;
+    }
+
+    try {
+      this.updateConvertProgressItem(ACCESSIBLE_PDF_FORMAT, "processing");
+
+      // 1. Its own payload: the same projection as tex.zip, then the bracket-safe alts, on this copy only.
+      const maxBytes = this._getConvertSizeLimit();
+      const projection = await this._projectConvertPayload(rawMMD, ["tex.zip"]);
+      if (!isCurrentRun()) return;
+      const sentMMD = this._accessiblePdfSafeAlts(projection.mmd);
+      const undescribedCount = this._countAccessiblePdfUndescribed(projection.sourceMMD);
+      const sentBytes = new Blob([sentMMD]).size;
+      if (sentBytes > maxBytes) {
+        stop(this._buildOverLimitMessage(sentBytes, maxBytes));
+        return;
+      }
+
+      const client = window.getMathPixConvertClient?.();
+      if (!client) {
+        stop("Convert API client not available. Please refresh the page.");
+        return;
+      }
+      const validation = client.validateMMD(sentMMD);
+      if (!validation.valid) {
+        stop(validation.error);
+        return;
+      }
+
+      // 2. Its own converter request for tex.zip, through the same client.
+      let ownError = "";
+      const results = await client.convertAndDownload(sentMMD, ["tex.zip"], {
+        onStart: (conversionId) => {
+          if (!isCurrentRun()) {
+            client.cancelConversion(conversionId);
+            return;
+          }
+          this.activeConversionId = conversionId;
+        },
+        onComplete: (completion) => {
+          ownError = completion?.errors?.["tex.zip"] || "";
+        },
+      });
+      if (!isCurrentRun()) return;
+      const zip = results instanceof Map ? results.get("tex.zip") : null;
+      if (!zip) {
+        const outcome = module.describeOutcome({ ok: false, reason: "bad-zip" });
+        stop(outcome.clause, ownError ? [ownError] : []);
+        return;
+      }
+
+      // 3. The PDF service's limits, asked before anything is sent to it.
+      const refusal = module.preflight(await this._inspectAccessiblePdfZip(zip));
+      if (!isCurrentRun()) return;
+      if (refusal) {
+        stop(refusal.message);
+        return;
+      }
+
+      // 4. The build. From here a request is on its way to the PDF service, so Cancel must stop it.
+      this._accessiblePdfBuildSent = true;
+      setRowText("Building...");
+      const result = await window.LatexPdfTexZip.buildFromTexZip(zip, {
+        title: module.titleFor({
+          filename: this.restoredSession?.source?.filename,
+          mmd: rawMMD,
+        }),
+        descriptions: {},
+        hooks: {
+          shouldStop: () => !isCurrentRun(),
+          onBusy: ({ attempt, seconds, maxAttempts }) =>
+            setRowText(
+              `The PDF service is busy. Trying again in ${seconds} ${seconds === 1 ? "second" : "seconds"} (try ${attempt} of ${maxAttempts}).`,
+            ),
+        },
+      });
+      if (!isCurrentRun()) return;
+
+      // 5. Passed or warned: the PDF is a result. Anything else stops here with its sentence.
+      const outcome = module.describeOutcome(result, { undescribedCount });
+      const pdf = result && result.ok ? result.pdf : null;
+      if (outcome.level === "error" || !pdf?.base64) {
+        const failed = outcome.level === "error" ? outcome : module.describeOutcome({ ok: false, reason: "build-failed" });
+        stop(failed.clause, failed.details);
+        return;
+      }
+      this.conversionResults.set(
+        ACCESSIBLE_PDF_FORMAT,
+        window.LatexPdfUtils.base64ToBlob(pdf.base64, pdf.mediaType || "application/pdf"),
+      );
+      this.updateConvertProgressItem(ACCESSIBLE_PDF_FORMAT, "completed");
+      this._accessiblePdfOutcome = outcome;
+    } catch (error) {
+      logError("Accessible tagged PDF failed", error);
+      stop(module.WORDS.unknownReason);
+    }
+  };
+
+  /**
    * UT-7 (UT-D2 option 1): the converter mangles a lone square bracket in alt
    * text (UT-6), so after conversion the Word file and the converter HTML take
    * their alt text from the registry, all or nothing per file. A Word mismatch
@@ -1159,6 +1520,8 @@
       client.cancelConversion(this.activeConversionId);
     }
     this.activeConversionId = null;
+    // AP-B2: a build already sent to the PDF service is stopped here too. Once.
+    if (this._accessiblePdfBuildSent) window.LatexPdfApi?.cancelAll?.();
     this.isConverting = false;
     const cancelBtn = this.elements.convertCancelBtn;
     const cancelHadFocus = cancelBtn && document.activeElement === cancelBtn;
@@ -1183,10 +1546,19 @@
    */
   proto.cancelConversion = function () {
     if (!this.isConverting) return;
+    // AP-B2: read before the abandon, which stops the build. One line, one extra clause, only when the build
+    // had been sent: the PDF service may still finish it.
+    const buildSent = Boolean(this._accessiblePdfBuildSent);
     // Parcel T-69b: the hand-over to Convert happens inside _abandonRun,
     // before it hides the focused Cancel.
     this._abandonRun({ handFocusTo: this.elements.convertBtn });
-    this.showNotification("Conversion cancelled", "info");
+    const cancelClause = window.MathPixAccessiblePdf?.WORDS?.cancelClause;
+    this.showNotification(
+      buildSent && cancelClause
+        ? `Conversion cancelled. ${cancelClause}`
+        : "Conversion cancelled",
+      "info",
+    );
     logInfo("Conversion cancelled by user");
   };
 
@@ -1490,6 +1862,15 @@
    * @private
    */
   proto.getFormatInfo = function (format) {
+    // AP-B2: the Accessible tagged PDF, named from the module's own words.
+    if (format === ACCESSIBLE_PDF_FORMAT) {
+      return {
+        label:
+          window.MathPixAccessiblePdf?.WORDS?.label || "Accessible tagged PDF",
+        extension: "-accessible.pdf",
+      };
+    }
+
     // Browser-only export targets first. Their records deliberately live in the
     // export mixin rather than MATHPIX_CONFIG.CONVERT.FORMATS, because that
     // object doubles as the Convert API's format whitelist. Optional-call so
@@ -1541,7 +1922,10 @@
       return;
     }
 
-    const checkboxes = Array.from(this.elements.convertFormatCheckboxes);
+    // AP-B2: a hidden Accessible tagged PDF box is not a member of "all".
+    const checkboxes = Array.from(this.elements.convertFormatCheckboxes).filter(
+      (cb) => !this._isHiddenAccessiblePdfBox(cb),
+    );
     const allChecked = checkboxes.every((cb) => cb.checked);
     const someChecked = checkboxes.some((cb) => cb.checked);
 

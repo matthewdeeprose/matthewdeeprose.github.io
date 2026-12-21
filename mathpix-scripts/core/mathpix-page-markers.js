@@ -857,7 +857,8 @@
         // PF-6b: the answer rule counts a heading only when the page PRINTS it. A handwritten "(1) [10 marks]" is a student's own line.
         if (printedOnly && !(ln.is_printed === true && ln.is_handwritten !== true)) return;
         const found = QUESTION_HEADING_PATTERN.exec(String(ln.text ?? ""));
-        if (found) headings.push({ flat: index, label: found[1], total: Number(found[2]) });
+        // PF-12: `text` is the matched heading itself ("(1) [10 marks]"), for the answer-labelling hint. Additive.
+        if (found) headings.push({ flat: index, label: found[1], total: Number(found[2]), text: found[0].replace(/\s+/g, " ").trim() });
       });
     });
     return headings;
@@ -1334,6 +1335,10 @@
   const ANSWER_LABEL_TEXT = "Answer";
   const ANSWER_LABEL_CLASS = "answer-label";
   const ANSWER_RUN_ATTRIBUTE = "data-answer-run";
+  /** PF-12 (Matthew, 18 December 2026): the printed questions get a visual-only wrapper. No label, no role, no name, no id, no text. */
+  const QUESTION_RUN_ATTRIBUTE = "data-question-run";
+  /** PF-12. What a run is: a run of handwritten answers, or a run of printed questions. A run with no `kind` is an answer run. */
+  const RUN_KIND = Object.freeze({ ANSWER: "answer", QUESTION: "question" });
   const RUN_TOKEN_PATTERN = /PFRUN(?:OPEN|CLOSE)\d+PF/;
   const RUN_TOKEN_GLOBAL = /PFRUN(?:OPEN|CLOSE)\d+PF/g;
   const RUN_TOKEN_EXACT = /^PFRUN(OPEN|CLOSE)(\d+)PF$/;
@@ -1405,10 +1410,13 @@
    */
   function answerRunGuard(linesData) {
     const headings = findQuestionHeadings(linesData, { printedOnly: true }).length;
-    const handwritten =
-      !!linesData && Array.isArray(linesData.pages) &&
-      linesData.pages.some((pg) => (pg.lines || []).some((ln) => ln && ln.conversion_output && ln.is_handwritten === true));
-    return { pass: headings >= 1 && handwritten, headings, handwritten };
+    // PF-12: the same handwriting test, counted over every page instead of stopped at the first hit (`handwritten` is `handwrittenPages > 0`).
+    const hasPages = !!linesData && Array.isArray(linesData.pages);
+    const handwrittenPages = hasPages
+      ? linesData.pages.filter((pg) => (pg.lines || []).some((ln) => ln && ln.conversion_output && ln.is_handwritten === true)).length
+      : 0;
+    const handwritten = handwrittenPages > 0;
+    return { pass: headings >= 1 && handwritten, headings, handwritten, handwrittenPages, pages: hasPages ? linesData.pages.length : 0 };
   }
 
   /**
@@ -1454,6 +1462,9 @@
     return blocks;
   }
 
+  // PF-10: a block whose first working line opens a tabular (the table MathPix writes for a ruled grid).
+  const TABULAR_START = /^\\begin\{tabular\}/;
+
   const classOfFlags = (flags) => {
     if (flags.length === 0) return BLOCK_CLASS.UNKNOWN;
     const printed = flags.some((f) => f === "printed" || f === "both");
@@ -1481,7 +1492,7 @@
    * @returns {{ runs:Array, blocks:Array, guard:Object, declined:Array }}
    */
   function planAnswerRuns({ linesData, originalMMD, workingMMD } = {}) {
-    const result = { runs: [], blocks: [], guard: { pass: false, headings: 0, handwritten: false }, declined: [], splits: [], splitsDeclined: [] };
+    const result = { runs: [], blocks: [], guard: { pass: false, headings: 0, handwritten: false, handwrittenPages: 0, pages: 0 }, declined: [], splits: [], splitsDeclined: [] };
     if (!linesData || !Array.isArray(linesData.pages) || typeof originalMMD !== "string" || typeof workingMMD !== "string") return result;
     result.guard = answerRunGuard(linesData);
     if (!result.guard.pass) return result;
@@ -1522,7 +1533,13 @@
       if (!own || !alnumOnly(workLines[found.line - 1]).includes(own.slice(0, MATCH_PROBE_LENGTH)) || !flag) ink.sure = false;
       block.lineInk.set(found.line, ink);
     });
-    blocks.forEach((b) => { b.cls = b.other ? BLOCK_CLASS.OTHER : classOfFlags(b.flags); });
+    blocks.forEach((b) => {
+      b.cls = b.other ? BLOCK_CLASS.OTHER : classOfFlags(b.flags);
+      // PF-10: MathPix reads a whole handwritten table as ONE line flagged both (printed and handwritten), so the table
+      // is MIXED and the planner would not touch it. A table whose every flag is "both" is the student's answer table.
+      // A table with any printed-only flag stays as it is, and so does any block that is not a table.
+      if (b.cls === BLOCK_CLASS.MIXED && TABULAR_START.test(workLines[b.start - 1].trim()) && b.flags.every((f) => f === "both")) b.cls = BLOCK_CLASS.ANSWER;
+    });
 
     // PF-6b: a mixed paragraph is cut where printed meets handwritten, in the render copy only (the cut is
     // made by the run tokens' own blank lines, so a cut that no run needs is never made). Declined: see SPLIT_DECLINE.
@@ -1572,22 +1589,67 @@
     found.forEach((r) => {
       while (r.blocks.length && blocks[r.blocks[0]].cls === BLOCK_CLASS.UNKNOWN) r.blocks.shift();
       while (r.blocks.length && blocks[r.blocks[r.blocks.length - 1]].cls === BLOCK_CLASS.UNKNOWN) r.blocks.pop();
+      // PF-10: trimming took off the unknown blocks at either end (a closing \end{itemize} after the answer is one), so the run
+      // is voided only if an unknown block is still INSIDE it.
+      r.voided = r.blocks.some((i) => blocks[i].cls === BLOCK_CLASS.UNKNOWN);
     });
 
     const wrapped = [];
     found.filter((r) => r.blocks.length).forEach((r) => {
       const first = blocks[r.blocks[0]];
       const last = blocks[r.blocks[r.blocks.length - 1]];
-      const run = { firstBlock: r.blocks[0], lastBlock: r.blocks[r.blocks.length - 1], startLine: first.start, endLine: last.end, page: first.page };
+      const run = { kind: RUN_KIND.ANSWER, firstBlock: r.blocks[0], lastBlock: r.blocks[r.blocks.length - 1], startLine: first.start, endLine: last.end, page: first.page };
       if (r.voided) { result.declined.push({ ...run, reason: RUN_DECLINE.VOIDED }); return; }
       run.id = wrapped.length;
       wrapped.push(run);
       r.blocks.forEach((k) => { blocks[k].run = run.id; });
     });
-    result.blocks = blocks.map((b, k) => ({ index: k, start: b.start, end: b.end, page: b.page, cls: b.cls, run: b.run ?? null, split: b.split === true }));
-    result.runs = wrapped;
-    logDebug("planAnswerRuns", { runs: wrapped.length, declined: result.declined.length });
+
+    // PF-12: the printed questions, after the answers (ids follow them). The whole list is then put in
+    // document order: addAnswerRunTokens pushes a run's two events in list order and keeps that order for
+    // two events on one line, so where a split paragraph puts a question's last line right before an
+    // answer's first, only document order nests the tokens correctly (PF-11, measured: unsorted, every answer label was lost).
+    blocks.forEach((b) => { b.firstText = workLines[b.start - 1] || ""; });
+    const questionRuns = wrapped.length ? planQuestionRuns(blocks, wrapped.length) : [];
+    questionRuns.forEach((q) => { for (let k = q.firstBlock; k <= q.lastBlock; k++) blocks[k].questionRun = q.id; });
+    const everyRun = [...wrapped, ...questionRuns].sort((a, b) => a.startLine - b.startLine);
+
+    result.blocks = blocks.map((b, k) => ({ index: k, start: b.start, end: b.end, page: b.page, cls: b.cls, run: b.run ?? null, questionRun: b.questionRun ?? null, split: b.split === true }));
+    result.runs = everyRun;
+    logDebug("planAnswerRuns", { answers: wrapped.length, questions: questionRuns.length, declined: result.declined.length });
     return result;
+  }
+
+  /**
+   * PF-12. Where the printed questions go. The planner's QUESTION class means only "every flagged line
+   * is printed", so it also covers the front matter before the first question and any printed block
+   * after the last answer (an exam's cover text, its "Extra space" page); a wrapper there would be wrong.
+   * So a question run is a run of consecutive QUESTION blocks on one page, taken only from the first block
+   * that opens with a printed question heading to the last block of a wrapped answer run. A block of any
+   * other class (an unknown block among them) ends the run. Seat's rule, accepted by Matthew 18 December 2026.
+   *
+   * @param {Array} blocks - the plan's blocks, each with `cls`, `page`, `start`, `end`, `run`
+   * @param {number} firstId - the id of the first question run (the answer runs hold the ids before it)
+   * @returns {Array} runs of `kind: "question"`, in document order
+   */
+  function planQuestionRuns(blocks, firstId) {
+    const opensWithHeading = (b) => QUESTION_HEADING_PATTERN.test(b.firstText || "");
+    const firstHeading = blocks.findIndex((b) => b.cls === BLOCK_CLASS.QUESTION && opensWithHeading(b));
+    let lastAnswer = -1;
+    blocks.forEach((b, k) => { if (b.run != null) lastAnswer = k; });
+    if (firstHeading < 0 || lastAnswer < 0) return [];
+    const found = [];
+    let current = null;
+    const close = () => { if (current) found.push(current); current = null; };
+    blocks.forEach((b, k) => {
+      const inSpan = k >= firstHeading && k <= lastAnswer;
+      if (b.cls !== BLOCK_CLASS.QUESTION || !inSpan) { close(); return; }
+      if (current && current.page !== b.page) close();
+      if (!current) current = { kind: RUN_KIND.QUESTION, firstBlock: k, lastBlock: k, startLine: b.start, endLine: b.end, page: b.page };
+      else { current.lastBlock = k; current.endLine = b.end; }
+    });
+    close();
+    return found.map((q, n) => ({ ...q, id: firstId + n }));
   }
 
   /**
@@ -1642,8 +1704,9 @@
       events.push({ at: run.first, lines: [...(run.openPadBefore ? [""] : []), runOpenToken(run.id), ""] });
       events.push({ at: run.last + 1, lines: [...(run.closePadBefore ? [""] : []), runCloseToken(run.id), ...(run.closePadAfter ? [""] : [])] });
     });
-    // Two events at one position cannot happen: a run's last line is never the line before another run's first
-    // unless one blank line separates them, and then the close lines come before the open lines in file order.
+    // Two events at one position CAN happen since PF-12: a question's last line may sit right before an answer's first
+    // (a split paragraph), or the reverse. The run list is in document order, so the earlier run's close was pushed
+    // before the later run's open, and the sort below is stable: the close comes first.
     events.sort((a, b) => a.at - b.at);
     const result = [];
     let next = 0;
@@ -1701,16 +1764,31 @@
    * nothing: every token must be a paragraph of its own, once, with the open before the close
    * under the same parent, and no token anywhere else. Returns `null` otherwise.
    */
-  function findAnswerRunPairs(root, runs) {
-    if (!root || !Array.isArray(runs)) return null;
+  /** PF-12. The lone paragraphs in a rendered document that hold exactly one run token, by token text. */
+  function findLoneTokenParagraphs(root) {
     const lone = new Map();
     // The renderer writes a lone paragraph as a bare div; the export turns it into a p later (promoteParagraphs).
     Array.from(root.querySelectorAll("p, div")).forEach((p) => {
       const text = p.textContent.trim();
       if (p.children.length === 0 && p.attributes.length === 0 && RUN_TOKEN_EXACT.test(text)) lone.set(text, [...(lone.get(text) || []), p]);
     });
-    const everywhere = (root.innerHTML.match(RUN_TOKEN_GLOBAL) || []).length;
-    if (everywhere !== runs.length * 2) return null;
+    return lone;
+  }
+
+  const tokenRunId = (token) => Number(/(\d+)PF$/.exec(token)[1]);
+
+  /**
+   * `runs` are the runs of ONE pass (answers, or questions); `everyRun` is the whole plan's list, so the
+   * tokens of the other pass are known rather than strays. A token no run owns refuses the pass.
+   */
+  function findAnswerRunPairs(root, runs, everyRun = runs) {
+    if (!root || !Array.isArray(runs)) return null;
+    const lone = findLoneTokenParagraphs(root);
+    const known = new Set(everyRun.map((r) => r.id));
+    const own = new Set(runs.map((r) => r.id));
+    const everywhere = root.innerHTML.match(RUN_TOKEN_GLOBAL) || [];
+    if (everywhere.some((t) => !known.has(tokenRunId(t)))) return null;
+    if (everywhere.filter((t) => own.has(tokenRunId(t))).length !== runs.length * 2) return null;
     const pairs = [];
     for (const run of runs) {
       const open = lone.get(runOpenToken(run.id));
@@ -1729,13 +1807,23 @@
    * move inside it, and the close token goes. No role, no name, no id, no style: the Read Aloud
    * library passes the wrapper through whole and speaks the label as its own short utterance.
    *
+   * PF-12: the list may also hold question runs (`kind: "question"`). They are wrapped in a SECOND pass, after
+   * the answers, as `<div data-question-run>` with nothing else in it. The answers are all-or-nothing as
+   * before and are decided first; a question run the renderer did not keep as a paragraph pair is dropped
+   * on its own (its tokens come out, the paragraphs stay as they were) and never takes an answer label
+   * with it. Question runs with no answer run to go with them are not wrapped at all (`ok: false`).
+   *
    * @param {Element} root - the body of the rendered document
-   * @param {Array} runs - from planAnswerRuns
-   * @returns {{ ok:boolean, wrapped:number }} `ok` false means nothing was changed
+   * @param {Array} runs - from planAnswerRuns (a run with no `kind` is an answer run)
+   * @returns {{ ok:boolean, wrapped:number, questions:{ found:number, wrapped:number, declined:number } }} `ok` false means nothing was changed; `wrapped` counts answers
    */
   function wrapAnswerRunsInDocument(root, runs) {
-    const pairs = findAnswerRunPairs(root, runs);
-    if (!pairs) return { ok: false, wrapped: 0 };
+    const questions = Array.isArray(runs) ? runs.filter((r) => r.kind === RUN_KIND.QUESTION) : [];
+    const answers = Array.isArray(runs) ? runs.filter((r) => r.kind !== RUN_KIND.QUESTION) : runs;
+    const none = { found: questions.length, wrapped: 0, declined: questions.length };
+    if (Array.isArray(answers) && answers.length === 0 && questions.length > 0) return { ok: false, wrapped: 0, questions: none };
+    const pairs = findAnswerRunPairs(root, answers, runs);
+    if (!pairs) return { ok: false, wrapped: 0, questions: none };
     const doc = root.ownerDocument;
     pairs.forEach(({ open, close }) => {
       const wrapper = doc.createElement("div");
@@ -1753,7 +1841,77 @@
       open.replaceWith(wrapper);
       close.remove();
     });
-    return { ok: true, wrapped: pairs.length };
+    return { ok: true, wrapped: pairs.length, questions: wrapQuestionRunsInDocument(root, questions) };
+  }
+
+  /**
+   * PF-12. The second pass: each question run is wrapped on its own. Its open and close token must be
+   * paragraphs of their own, once, under one parent, open before close; otherwise that run's tokens are
+   * taken out (the lone paragraph, or the token text where a renderer put it inside other text) and the
+   * run stays plain. Never touches an answer token or wrapper.
+   *
+   * @returns {{ found:number, wrapped:number, declined:number }}
+   */
+  function wrapQuestionRunsInDocument(root, questions) {
+    const out = { found: questions.length, wrapped: 0, declined: 0 };
+    if (!questions.length) return out;
+    const doc = root.ownerDocument;
+    const lone = findLoneTokenParagraphs(root);
+    const ownIds = new Set(questions.map((q) => q.id));
+    questions.forEach((run) => {
+      const open = lone.get(runOpenToken(run.id));
+      const close = lone.get(runCloseToken(run.id));
+      const placed =
+        open && close && open.length === 1 && close.length === 1 &&
+        open[0].parentNode === close[0].parentNode && !!(open[0].compareDocumentPosition(close[0]) & 4);
+      if (!placed) {
+        out.declined++;
+        [open, close].forEach((found) => { if (found) found.forEach((p) => p.remove()); });
+        return;
+      }
+      const wrapper = doc.createElement("div");
+      wrapper.setAttribute(QUESTION_RUN_ATTRIBUTE, "");
+      let node = open[0].nextSibling;
+      while (node && node !== close[0]) {
+        const next = node.nextSibling;
+        wrapper.appendChild(node);
+        node = next;
+      }
+      open[0].replaceWith(wrapper);
+      close[0].remove();
+      out.wrapped++;
+    });
+    // A token the renderer left inside other text: take the token's own characters out, nothing else.
+    const walker = doc.createTreeWalker(root, 4);
+    const texts = [];
+    while (walker.nextNode()) texts.push(walker.currentNode);
+    texts.forEach((t) => {
+      const cleaned = t.nodeValue.replace(RUN_TOKEN_GLOBAL, (token) => (ownIds.has(tokenRunId(token)) ? "" : token));
+      if (cleaned !== t.nodeValue) t.nodeValue = cleaned;
+    });
+    return out;
+  }
+
+  /**
+   * PF-12. The figures the Resume page's answer-labelling hint is built from, worked out from the three
+   * inputs the export passes the planner. No wording here: the page puts its own words round the figures.
+   * A paper that does not pass the answer test gets `pass: false` and no figures beyond the guard's.
+   *
+   * @param {Object} linesData - `restoredSession.linesData`
+   * @param {{ originalMMD:string, workingMMD:string }} [texts] - the stored and the working text; without them `answers` is `null`
+   * @returns {{ pass:boolean, headings:number, example:?string, handwrittenPages:number, pages:number, answers:?number }}
+   */
+  function describeAnswerLabelling(linesData, { originalMMD, workingMMD } = {}) {
+    const guard = answerRunGuard(linesData);
+    const described = { pass: guard.pass, headings: guard.headings, example: null, handwrittenPages: guard.handwrittenPages, pages: guard.pages, answers: null };
+    if (!guard.pass) return described;
+    const first = findQuestionHeadings(linesData, { printedOnly: true })[0];
+    described.example = first ? first.text : null;
+    if (typeof originalMMD === "string" && typeof workingMMD === "string") {
+      const plan = planAnswerRuns({ linesData, originalMMD, workingMMD });
+      described.answers = plan.runs.filter((r) => r.kind !== RUN_KIND.QUESTION).length;
+    }
+    return described;
   }
 
   // ============================================================================
@@ -1787,7 +1945,10 @@
     addAnswerRunTokens,
     stripAnswerRunTokens,
     wrapAnswerRunsInDocument,
+    describeAnswerLabelling,
     ANSWER_LABEL_TEXT,
+    QUESTION_RUN_ATTRIBUTE,
+    RUN_KIND,
     // LT-1: the line matcher and two helpers, shared with the line-ties module so it never keeps a copy.
     matchContentLines,
     toLf,

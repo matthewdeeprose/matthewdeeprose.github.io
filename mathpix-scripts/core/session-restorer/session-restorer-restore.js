@@ -895,6 +895,89 @@
   };
 
   /**
+   * LT-2c-2: is the page-check trial switch on? Read at call time, never cached.
+   * @returns {boolean}
+   * @private
+   */
+  proto._lineTiesSwitchOn = function () {
+    const cfg = window.MATHPIX_CONFIG && window.MATHPIX_CONFIG.MMD_PREVIEW;
+    return !!cfg && typeof cfg.isPageCheckTrialOn === "function" && cfg.isPageCheckTrialOn() === true;
+  };
+
+  /**
+   * LT-2c-2: restore the stored line ties from the session ZIP's metadata/line-ties.json.
+   *
+   * Whatever an earlier restore held or carried is gone first. ABSENT entry: nothing is held and nothing is said
+   * (every older ZIP restores as before). PRESENT with the trial switch OFF: the file is kept as raw text, not
+   * read, and the total downloader writes it back unchanged. PRESENT with the switch ON: read; a file that cannot
+   * be read keeps its raw text too (so a save does not lose it) and leaves ONE console warning. Nothing is shown
+   * or spoken, because nobody can see a tie yet (LT-3). The session still loads. Never throws.
+   *
+   * @returns {Promise<{branch: "skipped"|"absent"|"carried"|"held"|"refused"}>}
+   */
+  proto.extractAndRestoreLineTies = async function () {
+    try {
+      const store = window.MathPixLineTieStore;
+      const zip = this.restoredSession?.zip;
+      if (!store || typeof store.restoreSaved !== "function" || !zip) {
+        return { branch: "skipped" };
+      }
+
+      store.discard();
+      const file = zip.file(store.SAVED_PATH);
+      if (!file) return { branch: "absent" };
+
+      const raw = await file.async("text");
+      if (!MathPixSessionRestorer.prototype._lineTiesSwitchOn.call(this)) {
+        store.carryRaw(raw);
+        return { branch: "carried" };
+      }
+
+      const result = store.restoreSaved(raw);
+      if (result && result.ok) return { branch: "held" };
+
+      store.carryRaw(raw);
+      logWarn(`${store.SAVED_PATH} present but not loaded: ${result ? result.reason : "no result"}`);
+      return { branch: "refused" };
+    } catch (error) {
+      logWarn("Saved line ties restore failed (non-fatal):", error);
+      return { branch: "skipped" };
+    }
+  };
+
+  /**
+   * LT-2c-2: a stored version's line ties go into the store when that version is applied, as its notes do. Switch
+   * ON: a record with `lineTies` replaces the held list; a record without replaces it with none (an unreadable
+   * file the ZIP carried is kept). A record whose field is refused leaves what is held as it was. Switch OFF:
+   * nothing happens, so the ZIP's own file (carried unread) stays as it was. Says nothing. Never throws.
+   * @param {Object} data - stored session data
+   * @returns {Promise<{branch: "skipped"|"off"|"absent"|"held"|"refused"}>}
+   * @private
+   */
+  proto.restoreLineTiesFromRecord = async function (data) {
+    try {
+      const store = window.MathPixLineTieStore;
+      if (!store || typeof store.restoreSaved !== "function") return { branch: "skipped" };
+      if (!MathPixSessionRestorer.prototype._lineTiesSwitchOn.call(this)) return { branch: "off" };
+
+      if (data?.lineTies === undefined || data?.lineTies === null) {
+        const keep = store.tiesForSession() ? null : store.savedText();
+        store.discard();
+        if (keep) store.carryRaw(keep);
+        return { branch: "absent" };
+      }
+
+      const result = store.restoreSaved(data.lineTies);
+      if (result && result.ok) return { branch: "held" };
+      logWarn(`The version's line ties were not loaded: ${result ? result.reason : "no result"}`);
+      return { branch: "refused" };
+    } catch (error) {
+      logWarn("Saved line ties restore from the browser failed (non-fatal):", error);
+      return { branch: "skipped" };
+    }
+  };
+
+  /**
    * NS-1: the one warning for saved notes that were refused, from the ZIP or
    * from the browser's copy. A warning a person has to read stays until
    * dismissed (duration 0); the toast announces once, so nothing is announced
@@ -1079,6 +1162,10 @@
       // for the same reason as the steps above.
       this.lastPageChecksRestoreLine = null;
       await MathPixSessionRestorer.prototype.extractAndRestorePageChecks.call(this);
+
+      // LT-2c-2: the stored line ties saved with the session, if any. Non-fatal, nothing shown or spoken. Through
+      // the prototype for the same reason as the steps above.
+      await MathPixSessionRestorer.prototype.extractAndRestoreLineTies.call(this);
 
       // RD-3: set by the image step, read by the one outcome line at the end.
       let figuresOutcome = null;

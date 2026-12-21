@@ -555,6 +555,28 @@
     button.setAttribute("aria-label", `${word} note ${position} of ${total}`);
   }
 
+  /**
+   * LT-3b: the "Show on page" button for a note whose line is tied to the handwriting, or null. A module that is absent,
+   * or one that throws, adds nothing and breaks nothing.
+   */
+  function pageButtonFor(note, prefix, position, total) {
+    try {
+      const provider = window.MathPixShowOnPage;
+      if (!provider || !provider.tieForNote(note)) return null;
+      const page = makeEl("button", "notes-button");
+      page.type = "button";
+      page.dataset.noteId = note.id;
+      page.dataset.notePage = "true";
+      page.id = `${prefix}-page-${note.id}`;
+      page.append(document.createTextNode(provider.WORDS.button));
+      nameWithPlace(page, provider.WORDS.button, position, total);
+      return page;
+    } catch (e) {
+      logWarn("Could not add Show on page to a note", e);
+      return null;
+    }
+  }
+
   /** One note as a list item. Every word of it goes in through textContent: a quote can hold anything. */
   function buildItem(note, prefix, position, total, action) {
     const item = makeEl("li", note.stale ? "notes-item notes-item-stale" : "notes-item");
@@ -592,6 +614,8 @@
     show.append(document.createTextNode(PANEL_WORDS.show));
     nameWithPlace(show, PANEL_WORDS.show, position, total);
     actions.append(button, show);
+    const onPage = pageButtonFor(note, prefix, position, total);
+    if (onPage) actions.append(onPage);
     item.append(actions);
     return item;
   }
@@ -926,6 +950,13 @@
           showInText(showButton.dataset.noteId);
           return;
         }
+        const pageButton = event.target instanceof Element ? event.target.closest("button[data-note-page]") : null;
+        if (pageButton && container.contains(pageButton)) {
+          Promise.resolve(window.MathPixShowOnPage && window.MathPixShowOnPage.show(pageButton.dataset.noteId, pageButton.id)).catch((e) =>
+            logWarn("Show on page failed", e),
+          );
+          return;
+        }
         const button = event.target instanceof Element ? event.target.closest("button[data-note-action]") : null;
         if (!button || !container.contains(button)) return;
         handleAction(container, button.dataset.noteAction, button.dataset.noteId);
@@ -934,6 +965,9 @@
     if (!listeningForChanges) {
       listeningForChanges = true;
       document.addEventListener(CHANGE_EVENT, repaintAll);
+      // LT-3b: held line ties arriving or going change which notes can show on the page. The name comes from the provider, so this file never names the tie store.
+      const tiesChanged = window.MathPixShowOnPage && window.MathPixShowOnPage.CHANGE_EVENT;
+      if (tiesChanged) document.addEventListener(tiesChanged, repaintAll);
       // An edit alone changes which quotes are still in the text, so the panels are redrawn (after a short pause) when the editor changes.
       document.addEventListener("input", (event) => {
         const target = event.target;

@@ -5535,6 +5535,42 @@ mjx-container[data-mathpix-enhanced]:focus-visible {
   white-space: nowrap;
 }
 
+/* LT-3a: a tie's lines shown from a note. Told apart from the page check's own pink 2px boxes three ways
+   that do not depend on colour: a 0.3rem border, a white halo and the words "Matching line(s)". #003d7a is
+   10.78:1 on the white page and white label text on it is 10.78:1 (SC 1.4.11). The page is white in both
+   themes, so no dark-theme rule. */
+#resume-panel-page-check .page-check-box-shown {
+  border: 0.3rem solid #003d7a;
+  box-shadow: 0 0 0 0.2rem #ffffff;
+  z-index: 1;
+}
+
+#resume-panel-page-check .page-check-shown-label {
+  position: absolute;
+  top: 0;
+  left: 0;
+  padding: 0.1rem 0.4rem;
+  background: #003d7a;
+  color: #ffffff;
+  font-size: 0.8rem;
+  font-weight: 700;
+  line-height: 1.3;
+  white-space: nowrap;
+}
+
+/* Forced colours: system colours for the border and the label; the halo is dropped by the browser. */
+@media (forced-colors: active) {
+  #resume-panel-page-check .page-check-box-shown {
+    border-color: CanvasText;
+  }
+
+  #resume-panel-page-check .page-check-shown-label {
+    background: CanvasText;
+    color: Canvas;
+    border: 1px solid CanvasText;
+  }
+}
+
 #resume-panel-page-check .page-check-picture-list {
   margin: 0 0 1rem;
   padding-left: 1.25rem;

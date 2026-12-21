@@ -2292,6 +2292,10 @@ if (context.eagerDiff) {
       // NS-0: applying a stored version never copied `aiEnhanced` back.
       await MathPixSessionRestorer.prototype.restoreNotesFromRecord.call(this, data);
 
+      // LT-2c-2: the version's stored line ties replace the held ones (or none). Says nothing; a refused field
+      // leaves what is held as it was.
+      await MathPixSessionRestorer.prototype.restoreLineTiesFromRecord.call(this, data);
+
       // VS-3d: a version stored with a registry snapshot (VS-3c) restores the
       // registry, the pictures and the document from it, not from the mirror.
       // Absent field: today's path unchanged (migration). Present and refused:

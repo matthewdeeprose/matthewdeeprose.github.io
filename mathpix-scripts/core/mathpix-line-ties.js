@@ -1,8 +1,9 @@
 /**
  * @fileoverview MathPix line ties: part markers that tie a MathPix line to the text an AI correction returns
  * @module MathPixLineTies
- * @version 1.1.0 (LT-1: pure functions. LT-2b: the reader sets an AI note aside, and mapLineTies carries ties onto
- *   the final text. Called only by the AI correction, and only with the page-check trial switch on)
+ * @version 1.2.0 (LT-1: pure functions. LT-2b: the reader sets an AI note aside, and mapLineTies carries ties onto
+ *   the final text. Called only by the AI correction, and only with the page-check trial switch on.
+ *   LT-2c-1: the stored form of ties as pure rules: markOfText, toStored, cleanStored, resolveStored. Called by nothing)
  *
  * @description
  * Before a correction, code puts one part marker after each plain line of the original text that a MathPix
@@ -177,6 +178,13 @@
     const trimmed = rest.trim();
     return trimmed !== "" && trimmed.search(AI_NOTE_AT) === 0;
   };
+
+  /**
+   * LT-2d: true when a line holds nothing once part markers, page markers AND an AI note are set aside. A block
+   * marker belongs alone on its line, and the AI may put a note after it. Real text after the marker still counts.
+   */
+  const holdsNoContentApartFromNote = (line) =>
+    withoutNote(withoutParts(line)).replace(PAGE_GLOBAL, "").trim() === "";
 
   const countOf = (text, source) => (text.match(new RegExp(source, "g")) || []).length;
 
@@ -416,7 +424,8 @@
       if (end < 1) return null;
       let start = end;
       while (replyMaths[end - 1] && start > 1 && replyMaths[start - 2]) start--;
-      return { start, end, text: stripped.slice(start - 1, end).join("\n") };
+      // LT-2d: each line's AI note is set aside, as a line host's is, so a note inside the block is not counted into the likeness.
+      return { start, end, text: stripped.slice(start - 1, end).map(withoutNote).join("\n") };
     };
     // Is the marker inside maths at its own position on its line?
     const insideMaths = (hit) => {
@@ -449,7 +458,8 @@
       const alone = holdsNoContent(replyLines[hit.line - 1]);
       const isBlock = h.kind === HOST_KINDS.BLOCK;
       // A line marker belongs at the end of a line of text; a block marker belongs alone on its line.
-      row.atEnd = isBlock ? alone : hit.atEnd && !alone;
+      // LT-2d: a block marker may be followed by an AI note; a line marker's test is unchanged.
+      row.atEnd = isBlock ? holdsNoContentApartFromNote(replyLines[hit.line - 1]) : hit.atEnd && !alone;
       const above = isBlock ? blockAbove(hit.line) : null;
       // LT-2b: a line host is compared without its AI note, before or after the marker.
       const replyHost = isBlock ? (above ? above.text : "") : withoutNote(stripped[hit.line - 1]);
@@ -673,6 +683,379 @@
   }
 
   // ============================================================================
+  // LT-2c-1: STORED TIES AS PURE RULES
+  // ============================================================================
+
+  /** The stored form's format number. A reader accepts this and any higher one (known fields only). */
+  const STORED_FORMAT = 1;
+
+  /** Words that must be in a tie's lines before the tie may FOLLOW them to a new place (below this it holds only where it was). */
+  const MIN_MOVE_CHARS = 12;
+
+  /** Why a stored tie reads untied. The first is also what a tie that cannot be stored safely is given. */
+  const STORED_UNTIED = Object.freeze({
+    CHANGED: "the text has changed since these lines were tied",
+    COUNT: "the words of these lines now appear a different number of times",
+    SHORT: "too few words to follow to a new place",
+    REPEATED: "these words stand more than once, so they cannot be followed alone",
+  });
+
+  /** How a resolved tie came to be where it is. */
+  const RESOLVED_HOW = Object.freeze({
+    KEPT: "kept",
+    SAME_TEXT: "same-text",
+    IN_PLACE: "in-place",
+    MOVED: "moved",
+    ANCHORED: "anchored",
+    UNTIED: "untied",
+  });
+
+  /** Read limits for a stored file (§ 2.5 of the LT-2c design). */
+  const STORED_LIMITS = Object.freeze({
+    MAX_TIES: 5000,
+    MAX_LINE_IDS: 50,
+    MAX_LINE_ID_CHARS: 64,
+    MAX_REASON_CHARS: 500,
+    MAX_TIE_LINES: 100000,
+    MAX_TIE_CHARS: 10000000,
+    MAX_OCCURS: 1000000,
+  });
+
+  const HEX8 = /^[0-9a-f]{8}$/;
+  /** A web or blob address: a restore renews these, so a line is compared with each one read as URL. */
+  const ADDRESS_GLOBAL = /(?:https?:\/\/|blob:)[^\s)"'\]]+/g;
+  const FNV_OFFSET = 0x811c9dc5;
+  const FNV_PRIME = 0x01000193;
+
+  const isWhole = (n) => Number.isInteger(n);
+  const isLineNumber = (n) => Number.isInteger(n) && n >= 1;
+
+  /** FNV-1a, 32 bit, as eight hex digits (the notes store's textMarkOf). */
+  function fnvHex(text) {
+    let hash = FNV_OFFSET;
+    const s = String(text);
+    for (let i = 0; i < s.length; i++) {
+      hash ^= s.charCodeAt(i);
+      hash = Math.imul(hash, FNV_PRIME) >>> 0;
+    }
+    return hash.toString(16).padStart(8, "0");
+  }
+
+  /** One line as it is compared: AI note and trailing space off, every web and blob address as URL. */
+  function normLine(raw) {
+    const line = withoutNote(String(raw).replace(/\r$/, ""));
+    return line.replace(ADDRESS_GLOBAL, "URL").trim();
+  }
+
+  const splitLines = (text) => String(text ?? "").replace(/\r\n/g, "\n").split("\n");
+
+  /** The lines that hold words, each with its 1-based line number and normal form. */
+  const nonBlankLines = (lines) =>
+    lines.map((l, i) => ({ line: i + 1, key: normLine(l) })).filter((x) => x.key !== "");
+
+  /** Every run of `k` consecutive keys whose joined hash is `seq`, as start indices into the key list. */
+  function windowsOf(keyList, k, seq) {
+    const found = [];
+    for (let s = 0; s + k <= keyList.length; s++) {
+      if (fnvHex(keyList.slice(s, s + k).join("\n")) === seq) found.push(s);
+    }
+    return found;
+  }
+
+  /**
+   * LT-2c-1: the mark of a whole text: one hash of every line's normal form, BLANK LINES INCLUDED, so the mark moves when
+   * any line changes place. AI notes, web and blob addresses and line-ending style do not move it.
+   * @param {string} text
+   * @returns {string} eight hex digits
+   */
+  function markOfText(text) {
+    return fnvHex(splitLines(text).map(normLine).join("\n"));
+  }
+
+  /**
+   * LT-2c-1: the stored form of a set of ties made against `text`. Holds no marker text and none of the document's words
+   * (a hash is eight hex digits). A tied tie whose lines hold no words, or whose first line is blank, is stored untied
+   * (reason CHANGED): it could not be told from another place's lines.
+   * @param {Array<object>} ties - the ties as LT-2b makes them
+   * @param {string} text - the text the ties were made against
+   * @param {{ savedAt?: string, appliedAt?: string, sent?: *, tally?: object }} [options] - carried as given
+   * @returns {{ format:number, savedAt:*, appliedAt:*, textMark:string, lineCount:number, sent:*, tally:*, ties:Array<object> }}
+   */
+  function toStored(ties, text, options = {}) {
+    const opts = options || {};
+    const lines = splitLines(text);
+    const all = nonBlankLines(lines);
+    const allKeys = all.map((x) => x.key);
+
+    const stored = (Array.isArray(ties) ? ties : []).map((t) => {
+      const base = {
+        marker: t.marker,
+        kind: t.kind,
+        lineIds: (t.lineIds || []).slice(),
+        tied: false,
+        untiedBecause: t.untiedBecause || null,
+        startLine: null,
+        endLine: null,
+        seq: "",
+        k: 0,
+        chars: 0,
+        occurs: 0,
+        rank: 0,
+      };
+      if (!t.tied) return base;
+      const cannot = { ...base, untiedBecause: STORED_UNTIED.CHANGED };
+      if (!isLineNumber(t.startLine) || !isLineNumber(t.endLine) || t.endLine < t.startLine) return cannot;
+
+      const keys = nonBlankLines(lines.slice(t.startLine - 1, t.endLine)).map((x) => x.key);
+      if (keys.length === 0) return cannot;
+      const seq = fnvHex(keys.join("\n"));
+      // How many times these words stand in the text the ties were made against, and which one is this tie's. A tie never
+      // follows its words unless the count is still the same, or a line that was never a host could be taken for it.
+      const places = windowsOf(allKeys, keys.length, seq);
+      const rank = places.findIndex((s) => all[s].line === t.startLine);
+      if (rank < 0) return cannot;
+      return {
+        ...base,
+        tied: true,
+        untiedBecause: null,
+        startLine: t.startLine,
+        endLine: t.endLine,
+        seq,
+        k: keys.length,
+        chars: keys.reduce((n, key) => n + key.length, 0),
+        occurs: places.length,
+        rank,
+      };
+    });
+
+    return {
+      format: STORED_FORMAT,
+      savedAt: opts.savedAt ?? null,
+      appliedAt: opts.appliedAt ?? null,
+      textMark: markOfText(text),
+      lineCount: lines.length,
+      sent: opts.sent ?? null,
+      tally: opts.tally ?? null,
+      ties: stored,
+    };
+  }
+
+  /** One stored tie read safely: the clean tie, or null when it must be dropped. */
+  function cleanTie(raw, lineCount, seen) {
+    if (!raw || typeof raw !== "object") return null;
+    if (!isLineNumber(raw.marker) || seen.has(raw.marker)) return null;
+    if (raw.kind !== HOST_KINDS.LINE && raw.kind !== HOST_KINDS.BLOCK) return null;
+    const ids = raw.lineIds === undefined ? [] : raw.lineIds;
+    if (!Array.isArray(ids) || ids.length > STORED_LIMITS.MAX_LINE_IDS) return null;
+    if (!ids.every((id) => typeof id === "string" && id.length <= STORED_LIMITS.MAX_LINE_ID_CHARS)) return null;
+    const reason =
+      typeof raw.untiedBecause === "string" && raw.untiedBecause.length <= STORED_LIMITS.MAX_REASON_CHARS
+        ? raw.untiedBecause
+        : null;
+    const base = {
+      marker: raw.marker,
+      kind: raw.kind,
+      lineIds: ids.slice(),
+      tied: false,
+      untiedBecause: reason,
+      startLine: null,
+      endLine: null,
+      seq: "",
+      k: 0,
+      chars: 0,
+      occurs: 0,
+      rank: 0,
+    };
+    if (raw.tied !== true) return base;
+
+    if (!isLineNumber(raw.startLine) || !isLineNumber(raw.endLine) || raw.endLine < raw.startLine) return null;
+    if (raw.endLine > lineCount) return null;
+    if (typeof raw.seq !== "string" || !HEX8.test(raw.seq)) return null;
+    // k 0 and a rank at or past occurs are what a blank first line gives by default: they would take another place's number.
+    if (!isWhole(raw.k) || raw.k < 1 || raw.k > STORED_LIMITS.MAX_TIE_LINES || raw.k > raw.endLine - raw.startLine + 1) return null;
+    if (!isWhole(raw.chars) || raw.chars < 1 || raw.chars > STORED_LIMITS.MAX_TIE_CHARS) return null;
+    if (!isWhole(raw.occurs) || raw.occurs < 1 || raw.occurs > STORED_LIMITS.MAX_OCCURS) return null;
+    if (!isWhole(raw.rank) || raw.rank < 0 || raw.rank >= raw.occurs) return null;
+    return {
+      ...base,
+      tied: true,
+      untiedBecause: null,
+      startLine: raw.startLine,
+      endLine: raw.endLine,
+      seq: raw.seq,
+      k: raw.k,
+      chars: raw.chars,
+      occurs: raw.occurs,
+      rank: raw.rank,
+    };
+  }
+
+  /**
+   * LT-2c-1: read a stored file safely. Never throws. Accepts format 1 and reads a higher format's known fields only.
+   * A file that is not JSON, has no ties list, or has a bad header holds nothing (ok false). A bad tie is dropped on its
+   * own: a bad line number, a seq that is not eight hex digits, a count out of bounds, too many or too long line ids, a bad
+   * kind, or a repeated marker. The list is cut at 5,000; the ties cut count as dropped.
+   * @param {string|object} raw - the file's text, or its parsed value
+   * @returns {{ ok:boolean, stored:(object|null), dropped:number, reason:(string|null) }}
+   */
+  function cleanStored(raw) {
+    const refuse = (reason) => ({ ok: false, stored: null, dropped: 0, reason });
+    try {
+      let value = raw;
+      if (typeof raw === "string") {
+        try {
+          value = JSON.parse(raw);
+        } catch (parseError) {
+          return refuse("not JSON");
+        }
+      }
+      if (!value || typeof value !== "object" || Array.isArray(value)) return refuse("not a stored-ties object");
+      if (!isWhole(value.format) || value.format < STORED_FORMAT) return refuse("unknown format");
+      if (!Array.isArray(value.ties)) return refuse("no ties list");
+      if (typeof value.textMark !== "string" || !HEX8.test(value.textMark)) return refuse("bad text mark");
+      if (!isWhole(value.lineCount) || value.lineCount < 0) return refuse("bad line count");
+
+      const seen = new Set();
+      const ties = [];
+      let dropped = Math.max(0, value.ties.length - STORED_LIMITS.MAX_TIES);
+      value.ties.slice(0, STORED_LIMITS.MAX_TIES).forEach((rawTie) => {
+        const tie = cleanTie(rawTie, value.lineCount, seen);
+        if (!tie) {
+          dropped++;
+          return;
+        }
+        seen.add(tie.marker);
+        ties.push(tie);
+      });
+
+      const tally = value.tally;
+      const tallyOk =
+        tally && typeof tally === "object" && ["hosts", "tied", "untied"].every((k) => isWhole(tally[k]) && tally[k] >= 0);
+      const stored = {
+        format: value.format,
+        savedAt: typeof value.savedAt === "string" ? value.savedAt : null,
+        appliedAt: typeof value.appliedAt === "string" ? value.appliedAt : null,
+        textMark: value.textMark,
+        lineCount: value.lineCount,
+        sent: typeof value.sent === "boolean" || Number.isFinite(value.sent) ? value.sent : null,
+        tally: tallyOk ? { hosts: tally.hosts, tied: tally.tied, untied: tally.untied } : null,
+        ties,
+      };
+      return { ok: true, stored, dropped, reason: null };
+    } catch (error) {
+      logWarn("Stored line ties could not be read", error);
+      return refuse("could not be read");
+    }
+  }
+
+  /**
+   * LT-2c-1: where each stored tie is NOW, a pure function of the stored ties and the current text. One entry per stored tie:
+   * { tied, startLine, endLine, how, why }. A tie fails towards untied, never towards a wrong line: it is given a place only
+   * when that place holds exactly its words, the words stand as many times as when the ties were made, and (for a short or
+   * repeated tie that has to move) the nearest tied neighbour on each side moved by the same number of lines.
+   * The neighbour anchor reads ties in order of their stored first line, never in list order.
+   * @param {{ textMark:string, ties:Array<object> }} stored - the result of cleanStored
+   * @param {string} currentText
+   * @returns {Array<{ tied:boolean, startLine:(number|null), endLine:(number|null), how:string, why:(string|null) }>}
+   */
+  function resolveStored(stored, currentText) {
+    if (!stored || !Array.isArray(stored.ties)) return [];
+    const ties = stored.ties;
+    const out = ties.map(() => null);
+    const untied = (i, why) => {
+      out[i] = { tied: false, startLine: null, endLine: null, how: RESOLVED_HOW.UNTIED, why };
+    };
+
+    if (markOfText(currentText) === stored.textMark) {
+      ties.forEach((t, i) => {
+        out[i] = t.tied
+          ? { tied: true, startLine: t.startLine, endLine: t.endLine, how: RESOLVED_HOW.SAME_TEXT, why: null }
+          : { tied: false, startLine: null, endLine: null, how: RESOLVED_HOW.KEPT, why: t.untiedBecause };
+      });
+      return out;
+    }
+
+    const cur = nonBlankLines(splitLines(currentText));
+    const curKeys = cur.map((x) => x.key);
+    const groups = new Map();
+    const candidates = new Map(); // ties left untied only because they are repeated or short: i -> the places their words match
+    ties.forEach((t, i) => {
+      if (!t.tied || !(t.k > 0)) {
+        out[i] = { tied: false, startLine: null, endLine: null, how: RESOLVED_HOW.KEPT, why: t.untiedBecause || STORED_UNTIED.CHANGED };
+        return;
+      }
+      const sig = `${t.k}:${t.seq}`;
+      if (!groups.has(sig)) groups.set(sig, []);
+      groups.get(sig).push(i);
+    });
+
+    for (const [sig, members] of groups) {
+      const [kText, seq] = sig.split(":");
+      const k = Number(kText);
+      const matches = windowsOf(curKeys, k, seq);
+      members.forEach((i) => {
+        const t = ties[i];
+        if (matches.length === 0) return untied(i, STORED_UNTIED.CHANGED);
+        // The words must stand exactly as many times as when the ties were made; then this tie takes the same-numbered one.
+        if (matches.length !== t.occurs) {
+          candidates.set(i, { matches, k });
+          return untied(i, STORED_UNTIED.COUNT);
+        }
+        const s = matches[t.rank];
+        if (s === undefined) return untied(i, STORED_UNTIED.CHANGED);
+        const startLine = cur[s].line;
+        const endLine = cur[s + k - 1].line;
+        const sameSpot = startLine === t.startLine && endLine === t.endLine;
+        if (!sameSpot && t.chars < MIN_MOVE_CHARS) {
+          candidates.set(i, { matches: [s], k });
+          return untied(i, STORED_UNTIED.SHORT);
+        }
+        if (!sameSpot && t.occurs > 1) {
+          candidates.set(i, { matches: [s], k });
+          return untied(i, STORED_UNTIED.REPEATED);
+        }
+        out[i] = { tied: true, startLine, endLine, how: sameSpot ? RESOLVED_HOW.IN_PLACE : RESOLVED_HOW.MOVED, why: null };
+      });
+    }
+
+    // The neighbour anchor: a tie that is repeated or short may follow its words to a new place ONLY when the nearest tied
+    // neighbour on each side moved by the same number of lines and the words sit exactly that far from where they were.
+    // Neighbours and the order the candidates are read in both go by the stored first line, so the list's own order cannot
+    // change an answer.
+    const byLine = ties
+      .map((t, i) => i)
+      .filter((i) => isLineNumber(ties[i].startLine))
+      .sort((a, b) => ties[a].startLine - ties[b].startLine || ties[a].marker - ties[b].marker || a - b);
+    const position = new Map(byLine.map((i, p) => [i, p]));
+    const delta = (j) => (out[j] && out[j].tied ? out[j].startLine - ties[j].startLine : null);
+    const around = (i, step) => {
+      for (let p = position.get(i) + step; p >= 0 && p < byLine.length; p += step) {
+        const d = delta(byLine[p]);
+        if (d !== null) return d;
+      }
+      return null;
+    };
+    const order = [...candidates.keys()].filter((i) => position.has(i)).sort((a, b) => position.get(a) - position.get(b));
+    for (const i of order) {
+      const c = candidates.get(i);
+      const before = around(i, -1);
+      const after = around(i, 1);
+      if (before === null || after === null || before !== after) continue;
+      const want = ties[i].startLine + before;
+      const hit = c.matches.find((m) => cur[m].line === want);
+      if (hit === undefined) continue;
+      out[i] = {
+        tied: true,
+        startLine: cur[hit].line,
+        endLine: cur[hit + c.k - 1].line,
+        how: before === 0 ? RESOLVED_HOW.IN_PLACE : RESOLVED_HOW.ANCHORED,
+        why: null,
+      };
+    }
+    return out;
+  }
+
+  // ============================================================================
   // PUBLIC API
   // ============================================================================
 
@@ -685,6 +1068,13 @@
     OUTCOMES,
     REPAIRS,
     UNTIED,
+    STORED_FORMAT,
+    MIN_MOVE_CHARS,
+    STORED_UNTIED,
+    markOfText,
+    toStored,
+    cleanStored,
+    resolveStored,
     markerText,
     mathsLines,
     likeness,

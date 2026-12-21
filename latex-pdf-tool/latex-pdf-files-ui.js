@@ -85,6 +85,7 @@ window.LatexPdfFilesUI = (function () {
   const KIND = Object.freeze({ LOAD: "load", CLASS: "class", PACKAGE: "package" });
   const STATUS = Object.freeze({ MISSING: "missing", SENT: "sent", UNRESOLVED: "unresolved", UNSUPPORTED: "unsupported" });
   const NEEDS_EXTENSION = Object.freeze({ class: ".cls", package: ".sty" });
+  const BEAMER_CLASS = "beamer";
 
   const state = {
     supported: false, // the last check's reply carried a `loads` list
@@ -95,6 +96,7 @@ window.LatexPdfFilesUI = (function () {
     onAdded: null, // async: the page checks again with the files; resolves { failed, announce } (see addFile)
     onChange: null, // called after a file is added, so the page redraws limits and the stale line
     zipSource: null, // B2c2: (path) -> the ZIP's name when the paper's ZIP supplies that file, else ""
+    deckTex: [], // 6.18b: the .tex files a converted (ltx-talk) deck still names and nobody folded in; never a card, see freshEntries
   };
 
   // ── Small helpers ─────────────────────────────────────────────────────────
@@ -212,8 +214,13 @@ window.LatexPdfFilesUI = (function () {
     return kind + ":" + file;
   }
 
+  /** True for the check's need for the beamer class itself (6.18c). A package or any other class is not it. */
+  function isBeamerClassNeed(need) {
+    return need.kind === KIND.CLASS && String(need.name).toLowerCase() === BEAMER_CLASS;
+  }
+
   /** The entries a check asks for, one for each file to send, in reading order. */
-  function freshEntries(body) {
+  function freshEntries(body, isDeck, isBeamer) {
     const out = [];
     const seen = {};
     const add = function (entry) {
@@ -221,7 +228,13 @@ window.LatexPdfFilesUI = (function () {
       seen[entry.key] = true;
       out.push(entry);
     };
+    state.deckTex = [];
     (body.loads || []).forEach(function (l) {
+      // 6.18b: a converted deck cannot be sent a .tex file, so a .tex it still names is never asked for. The page tells the person what to do instead.
+      if (isDeck && l.file && extensionOf(l.file) === ".tex") {
+        if (l.status === STATUS.MISSING && state.deckTex.indexOf(l.file) === -1) state.deckTex.push(l.file);
+        return;
+      }
       // A file the paper's ZIP supplies is listed too, as added (B2c2), so the person can see where it came from.
       const suppliedByZip = l.status === STATUS.SENT && Boolean(l.file) && Boolean(zipFrom(l.file));
       if ((l.status !== STATUS.MISSING && !suppliedByZip) || !l.file) return;
@@ -230,6 +243,8 @@ window.LatexPdfFilesUI = (function () {
     (body.needs || []).forEach(function (n) {
       const extension = NEEDS_EXTENSION[n.kind];
       if (!extension || !n.name) return;
+      // 6.18c: Convert and build PDF swaps beamer for ltx-talk, which the service has, so a beamer deck is never asked for beamer.cls.
+      if (isBeamer && isBeamerClassNeed(n)) return;
       const file = n.name + extension;
       add({ key: askedKey(n.kind, file), kind: n.kind, name: n.name, file: file, line: n.line, from: n.from || "", wanted: [extension] });
     });
@@ -294,16 +309,32 @@ window.LatexPdfFilesUI = (function () {
    * Reads /check's reply and draws the panel. A reply with no `loads` list is a service that does not give one:
    * nothing is drawn, so the page behaves as it did before. Files the person chose earlier are kept.
    */
-  function setCheck(body, mainName) {
+  function setCheck(body, mainName, source) {
     state.mainName = mainName || state.mainName;
     state.supported = Boolean(body) && Array.isArray(body.loads);
+    state.deckTex = [];
     if (!state.supported) {
       state.asked = [];
       state.notes = [];
       show(false);
       return;
     }
-    state.asked = mergeAsked(state.asked, freshEntries(body));
+    // 6.18b: for a converted deck, a card for a .tex from the beamer stage goes too (its file is folded in or cannot be sent).
+    const project = window.LatexPdfProjectUI;
+    const isDeck = Boolean(project && typeof project.isTalkDeck === "function" && project.isTalkDeck(source || ""));
+    if (isDeck) {
+      state.asked = state.asked.filter(function (entry) {
+        return extensionOf(entry.file) !== ".tex";
+      });
+    }
+    // 6.18c: a beamer deck is converted before it builds, so a beamer.cls card from an earlier check goes too, unless a file was added for it.
+    const isBeamer = Boolean(project && typeof project.documentClassOf === "function" && project.documentClassOf(source || "").toLowerCase() === BEAMER_CLASS);
+    if (isBeamer) {
+      state.asked = state.asked.filter(function (entry) {
+        return !(isBeamerClassNeed(entry) && !isAdded(entry));
+      });
+    }
+    state.asked = mergeAsked(state.asked, freshEntries(body, isDeck, isBeamer));
     state.notes = noteLines(body);
     render();
   }
@@ -315,6 +346,7 @@ window.LatexPdfFilesUI = (function () {
   function reset() {
     state.supported = false;
     state.notes = [];
+    state.deckTex = [];
     if (byId(IDS.SECTION)) show(false);
   }
 
@@ -347,6 +379,11 @@ window.LatexPdfFilesUI = (function () {
 
   function missingCount() {
     return state.supported ? state.asked.length - addedCount() : 0;
+  }
+
+  /** 6.18b: the .tex files a converted deck still names that nobody folded in, e.g. ["part-two.tex"]. They are not asked for as files. */
+  function deckTexNames() {
+    return state.supported ? state.deckTex.slice() : [];
   }
 
   function totalCount() {
@@ -580,6 +617,11 @@ window.LatexPdfFilesUI = (function () {
 
   /** The sentence the build's refusal uses when the service says files are missing. */
   function missingMessage(missing) {
+    // 6.18b: a .tex a converted deck still names has no card to point at, so the sentence says what to do instead.
+    const project = window.LatexPdfProjectUI;
+    const advice = utils().deckTexAdvice(state.deckTex, Boolean(project && project.hasZip()));
+    const cards = (missing || []).length - state.deckTex.length;
+    if (advice) return (cards > 0 ? "The service needs " + plural(cards, "other file", "other files") + " you have not added. They are listed under Add your paper's other files. " : "The service needs a file that cannot be sent beside a converted deck. ") + advice;
     return "The service needs " + plural((missing || []).length, "other file", "other files") + " you have not added. They are listed under Add your paper's other files.";
   }
 
@@ -615,6 +657,7 @@ window.LatexPdfFilesUI = (function () {
     isAsking: isAsking,
     hasUploads: hasUploads,
     missingCount: missingCount,
+    deckTexNames: deckTexNames,
     totalCount: totalCount,
     sendFiles: sendFiles,
     lineOf: lineOf,

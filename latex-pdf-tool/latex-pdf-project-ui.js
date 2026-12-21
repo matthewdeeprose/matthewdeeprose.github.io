@@ -81,6 +81,8 @@ window.LatexPdfProjectUI = (function () {
   const TEXT_DECODER = "utf-8";
   const STANDALONE_CLASS = "standalone";
   const SLIDE_CLASSES = Object.freeze(["beamer", "ltx-talk"]);
+  const TALK_CLASS = "ltx-talk";
+  const TALK_CLASS_FILE = "ltx-talk.cls";
   const TEX_EXTENSION = ".tex";
   const BIB_EXTENSIONS = Object.freeze([".bib", ".bbl", ".bst"]);
   const PICTURE_EXTENSIONS = Object.freeze([".png", ".jpg", ".jpeg", ".pdf"]);
@@ -162,6 +164,23 @@ window.LatexPdfProjectUI = (function () {
   /** True when a source has \documentclass at the start of a line (leading spaces allowed), never after a %. */
   function hasDocumentClass(text) {
     return /^[ \t]*\\documentclass(?![A-Za-z])/m.test(String(text));
+  }
+
+  /** The source is an ltx-talk deck (6.18b): the class the converter writes, which the service builds as ONE file. */
+  function isTalkDeck(text) {
+    return documentClassOf(text).toLowerCase() === TALK_CLASS;
+  }
+
+  /**
+   * What a build or a re-check of `text` may send (6.18b). The service refuses any .tex file, and ltx-talk.cls, sent beside an
+   * ltx-talk deck (checkSlideFiles in tools/latex-pdf/server/images.mjs), and once a deck is converted its other .tex files are
+   * folded in. So for a talk deck both go; every other source, beamer included, gets `files` back as it came.
+   */
+  function forDeck(files, text) {
+    if (!isTalkDeck(text)) return files;
+    return files.filter(function (f) {
+      return lowerExtension(f.path) !== TEX_EXTENSION && String(f.path).toLowerCase() !== TALK_CLASS_FILE;
+    });
   }
 
   /** The class is beamer or ltx-talk: slides, which the service takes as one file. */
@@ -566,10 +585,7 @@ window.LatexPdfProjectUI = (function () {
     const mainText = (pending.texts.filter(function (t) {
       return t.path === mainPath;
     })[0] || { text: "" }).text;
-    if (isSlideClass(documentClassOf(mainText))) {
-      await refuse("Slides take one .tex file. Choose the slides' .tex file by itself.");
-      return;
-    }
+    // 6.17: a ZIP whose main file is a slide class loads like a paper's ZIP. Convert sends its other text files (6.15).
     const sorted = classify(pending.entries, mainPath);
     clear();
     state.zipName = pending.zipName;
@@ -692,6 +708,8 @@ window.LatexPdfProjectUI = (function () {
     documentClassOf: documentClassOf,
     hasDocumentClass: hasDocumentClass,
     isSlideClass: isSlideClass,
+    isTalkDeck: isTalkDeck,
+    forDeck: forDeck,
     findMainFiles: findMainFiles,
     rerootPath: rerootPath,
     isJunk: isJunk,

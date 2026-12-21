@@ -113,6 +113,7 @@
     NONE: "No alt text",
     HAS: "Has alt text",
     DESCRIBED: "Described",
+    UNCHECKED: "Described, not checked yet",
     EDITED: "Edited",
     DECORATIVE: "Decorative",
   });
@@ -126,6 +127,8 @@
       "Your alt text was saved, but the long descriptions could not be added. The file has description slides that this tool cannot replace safely. Open it in PowerPoint, delete the Long descriptions slides and the Description slides after them, and save here again.",
     // OA-14: the empty-heading fix that Save applies when the person has left the checks screen's tick box ticked.
     FIX_COULD_NOT: "The empty headings could not be fixed, so they were left as they were. Everything else was saved.",
+    // OA-20: the colour fix refused (its own read-back, or a choice the file no longer holds); the file was saved without it.
+    COLOUR_FIX_COULD_NOT: "The text colours could not be changed, so they were left as they were. Everything else was saved.",
     RELOAD_FOUND: "Your earlier work was found in this file and restored.",
     RELOAD_UNREADABLE: "Your earlier work in this file could not be read, so it has opened as a fresh file.",
   });
@@ -219,6 +222,9 @@
         e.alt = str(rec.alt);
         e.kept = rec.status === RECORD_STATUS.KEPT;
         e.incomplete = source === "ai" && !e.alt;
+        // OA-22u: only an explicit false means unchecked; a record without the field is checked.
+        if (source === "ai" && rec.checked === false) e.checked = false;
+        else delete e.checked;
       }
       // An entry with nothing in it (a picture that was never worked on) is not worth showing as lost.
       const gone = result.gone.map((x) => x.entry).filter((x) => x && (x.alt || x.longDescription));
@@ -324,12 +330,19 @@
       if (plan.long.length) parts.push(`${plural(plan.long.length, "long description", "long descriptions")} ${LONG_DESCRIPTIONS_PLACE[this._doc.kind]}`);
       if (plan.decorative) parts.push(`${plural(plan.decorative, "picture", "pictures")} marked decorative`);
       const head = parts.length ? `Saving will write: ${parts.join(", ")}.` : "Saving will write nothing new to the pictures.";
+      // OA-22u: descriptions nobody has opened yet are still written; the summary only says how many.
+      const unchecked = this._doc.pictures.filter((p) => this._docStatusOf(p, this._doc.entries.get(p.key)) === STATUS.UNCHECKED).length;
+      const uncheckedLine = unchecked ? ` ${unchecked} ${unchecked === 1 ? "description has" : "descriptions have"} not been checked yet.` : "";
       const tail = plan.none ? ` ${plural(plan.none, "picture still has", "pictures still have")} no alt text.` : "";
       // OA-14: the checks screen's tick box, when it is shown and ticked.
       const panel = window.ImageDescriberChecksPanel;
       const empties = panel && this._doc.kind === KIND.DOCX ? panel.fixCount(byId("imgdesc-checks")) : 0;
       const fixLine = empties ? ` ${plural(empties, "empty heading", "empty headings")} will lose the heading style.` : "";
-      return head + tail + fixLine;
+      // OA-20: the colour boxes' choices, counted by the panel (the same numbers as its own sentence).
+      // OA-21: a deck's colour boxes are counted the same way (a deck has no heading fix, so `empties` above stays Word only).
+      const painted = panel && typeof panel.colourCount === "function" ? panel.colourCount(byId("imgdesc-checks")) : { colours: 0, places: 0 };
+      const colourLine = painted.colours ? ` ${plural(painted.places, "piece of text", "pieces of text")} will get a new colour.` : "";
+      return head + uncheckedLine + tail + fixLine + colourLine;
     },
 
     /**
@@ -341,11 +354,30 @@
         const OF = window.OfficeFiles;
         const pkg = await OF.open(bytes);
         const out = await OF.fixes.emptyHeadings(pkg, { date });
-        if (!out || !out.bytes) return { bytes: null, fixed: 0, kept: out && out.kept ? out.kept.length : 0 };
-        return { bytes: out.bytes, fixed: out.fixed.length, kept: out.kept.length };
+        const kept = out && Array.isArray(out.kept) ? out.kept : [];
+        if (!out || !out.bytes) return { bytes: null, fixed: 0, kept };
+        return { bytes: out.bytes, fixed: out.fixed.length, kept };
       } catch (e) {
         logWarn("The empty headings could not be fixed:", e && e.code, e && e.message);
-        return { bytes: null, fixed: 0, kept: 0 };
+        return { bytes: null, fixed: 0, kept: [] };
+      }
+    },
+
+    /**
+     * OA-20: opens the saved bytes and gives the chosen pairs of faint text their new colours (and, where ticked, their style). Never throws:
+     * a refusal gives bytes null, so the caller downloads the file as it was written. A Word file or (OA-21) a deck.
+     */
+    async _docFixTextColour(bytes, date, choices) {
+      try {
+        const OF = window.OfficeFiles;
+        const pkg = await OF.open(bytes);
+        const out = await OF.fixes.textColour(pkg, { choices, date });
+        const kept = out && Array.isArray(out.kept) ? out.kept : [];
+        if (!out || !out.bytes) return { bytes: null, fixed: 0, kept };
+        return { bytes: out.bytes, fixed: out.fixed.length, kept };
+      } catch (e) {
+        logWarn("The text colours could not be fixed:", e && e.code, e && e.message);
+        return { bytes: null, fixed: 0, kept: [] };
       }
     },
 
@@ -412,7 +444,10 @@
       }
       const pictures = d.pictures.map((pic) => {
         const e = d.entries.get(pic.key);
+        // OA-22u: the field exists only on an unchecked description, so every other record is what it was before.
+        const unchecked = e.source === "ai" && e.checked === false && !e.decorative ? { checked: false } : {};
         return {
+          ...unchecked,
           key: pic.key,
           status: this._docRecordStatus(e),
           source: e.source || "",
@@ -581,10 +616,29 @@
           if (fix.bytes) {
             download = fix.bytes;
             fixedLine = ` ${fix.fixed} empty ${fix.fixed === 1 ? "heading" : "headings"} fixed.`;
-            if (fix.kept === 1) warnings.push("1 empty heading was left as it was, because it holds tracked changes.");
-            else if (fix.kept) warnings.push(`${fix.kept} empty headings were left as they were, because they hold tracked changes.`);
+            // OA-14b: the same sentence the checks screen showed, with the real reasons.
+            const left = panel.keptLine(fix.kept);
+            if (left) warnings.push(left);
           } else {
             warnings.push(WORDS.FIX_COULD_NOT);
+          }
+        }
+
+        // OA-20: the colour boxes' choices, after the empty-heading fix, on the bytes it left. Nothing is chosen unless the person chose it,
+        // and a refusal downloads the file as it stood: a save is never lost to the fix.
+        const colourChoices = d.kind === KIND.DOCX && panel && typeof panel.colourChoices === "function" ? panel.colourChoices(byId("imgdesc-checks")) : [];
+        // OA-21: a deck's choices are applied the same way, after the description slides are in. (The line above is left as OA-20 wrote it.)
+        if (d.kind === KIND.PPTX && panel && typeof panel.colourChoices === "function") colourChoices.push(...panel.colourChoices(byId("imgdesc-checks")));
+        if (colourChoices.length) {
+          const recoloured = await this._docFixTextColour(download, options.date, colourChoices);
+          if (this._doc !== d) return false;
+          if (recoloured.bytes) {
+            download = recoloured.bytes;
+            fixedLine += ` ${recoloured.fixed} ${recoloured.fixed === 1 ? "piece" : "pieces"} of text recoloured.`;
+            if (d.kind === KIND.PPTX && recoloured.kept.length) warnings.push(`${recoloured.kept.length} ${recoloured.kept.length === 1 ? "link" : "links"} with faint text ${recoloured.kept.length === 1 ? "was" : "were"} left as ${recoloured.kept.length === 1 ? "it was" : "they were"}, because PowerPoint draws a link in the theme's link colour.`);
+            else if (recoloured.kept.length) warnings.push(`${recoloured.kept.length} ${recoloured.kept.length === 1 ? "piece" : "pieces"} of faint text in a tracked change or a field ${recoloured.kept.length === 1 ? "was" : "were"} left as ${recoloured.kept.length === 1 ? "it was" : "they were"}.`);
+          } else {
+            warnings.push(WORDS.COLOUR_FIX_COULD_NOT);
           }
         }
 

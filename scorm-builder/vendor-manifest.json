@@ -1,14 +1,14 @@
 {
   "source": "scorm-builder",
-  "commit": "64541927be32f15fb39493ecb982d0d8bc2b75b2",
+  "commit": "72dcd565d85c00e7f2857ad458e4e695b034725d",
   "dirty": false,
-  "generatedAt": "2026-11-30T16:44:39.125Z",
+  "generatedAt": "2026-12-18T21:05:25.292Z",
   "fileCount": 56,
   "files": {
-    "assets/css.js": "830dfa3a8d1011de472d1c243558ece14c78c97ab1976351583f78f0379a7a84",
+    "assets/css.js": "7a24bb6d4ec1205a21b593a61fbb757987df7856bc369c119670265b3f584fc2",
     "assets/fonts.js": "ec95dc478d253af2a539634685e69a34655866a1c7ad4ec175ebf35a304913ed",
     "assets/index.js": "2569a9ac61c2156f436d42810ee153311bcbf791199870d12ac94565abcec3f8",
-    "assets/scripts.js": "54b92286600114802be8e2e0b009da16512caa24725fd49d9a9471fb1d446613",
+    "assets/scripts.js": "03cdf5014d26bd6e0456034abae014ba1581b2317c666b7e411a32e9b605d087",
     "assets/templates.js": "1b66d581d45c9c979b4bcae9a3001611b810ad18de29d0f62dad7aa0d6ef5c21",
     "browser/attach.js": "32d339ae535ab301c74031e5f73c63db9e052b7b13e3af7edbbdfc114a5170aa",
     "browser/download.js": "b5a9be7445a88b611927eb6942ac7967cbb210f9f8e84bb722260b7171cb3125",

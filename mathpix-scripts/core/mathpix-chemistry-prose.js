@@ -119,7 +119,35 @@
   // (all four are residual users inside _buildComprehensiveSections —
   // ring-branch enumeration, substitution-pattern detection, and named
   // heteroaromatic-ring identification).
-  const _enumerateRingBranchPoints = classifyHelpers.enumerateRingBranchPoints;
+  const _enumerateRingBranchPointsRaw = classifyHelpers.enumerateRingBranchPoints;
+  // Phase 17-F131 (KD-131): the two double-bonded oxygens of a ring sulfonamide's sulfur are ONE ring branch, not two (one cyclic sulfonamide group). A sulfonyl
+  // with no ring nitrogen (sulfolane) keeps both. Every caller below counts, narrates and positions branches through this.
+  const _enumerateRingBranchPoints = (ringMembers, adjacency) => {
+    const el = (v) => (v && v.value && v.value.element) || "";
+    const keptSulfurs = new Set();
+    return _enumerateRingBranchPointsRaw(ringMembers, adjacency).filter((bp) => {
+      if (bp.bondType !== "=") return true;
+      const sulfurNeighbours = adjacency.get(bp.attachmentVertexId) || [];
+      const root = sulfurNeighbours.find((n) => n.vertex.id === bp.branchRootId);
+      const own = (adjacency.get(bp.branchRootId) || []).find((n) => n.vertex.id === bp.attachmentVertexId);
+      const sulfur = own && own.vertex;
+      if (el(sulfur) !== "S" || !root || el(root.vertex) !== "O") return true;
+      const doubleOxygens = sulfurNeighbours.filter((n) => el(n.vertex) === "O" && n.edge.bondType === "=").length;
+      // Phase 17-F134 (KD-134): the partner may be a ring nitrogen or a ring oxygen (a sultone, a cyclic sulfate, a cyclic sulfamate).
+      const hasRingNitrogen = sulfurNeighbours.some((n) => (el(n.vertex) === "N" || el(n.vertex) === "O") && n.edge.bondType === "-" && ringMembers.has(n.vertex.id)
+        && (sulfur.value.rings || []).some((r) => ((n.vertex.value && n.vertex.value.rings) || []).includes(r)));
+      if (doubleOxygens < 2 || !hasRingNitrogen) return true;
+      if (keptSulfurs.has(sulfur.id)) return false;
+      keptSulfurs.add(sulfur.id);
+      return true;
+    });
+  };
+  // Phase 17-F134 (KD-134): the words for a ring sulfonyl ester, the same in every tier (no dash formula).
+  const _RING_ESTER_WORDS = Object.freeze({
+    "sulfonate ester": "a cyclic sulfonate ester",
+    "sulfate ester": "a cyclic sulfate ester",
+    sulfamate: "a cyclic sulfamate",
+  });
   const _detectSubstitutionPattern = classifyHelpers.detectSubstitutionPattern;
   const _identifyPyrimidinePattern = classifyHelpers.identifyPyrimidinePattern;
   const _identifyPyridinonePattern = classifyHelpers.identifyPyridinonePattern;
@@ -1678,7 +1706,14 @@
       sentences.push("The carbon bears " + helpers.formatList(groupLabels) + ".");
     }
     const carbon = graphData.graph.vertices.find(v => _elem(v) === "C");
-    const hCount = carbon ? _implicitHydrogens("C", carbon.id, adjacency) : 0;
+    // F132 (KD-132): a charged carbon's hydrogens are the drawn ones (bracket.hcount), as _hydrogenAnnotation reads them; valence minus bond order ignores
+    // charge and said the cyanide ion's carbon carried one hydrogen. The graph builder leaves bracket null when RDKit reports none.
+    const carbonCharged = !!(carbon && carbon.value && carbon.value._rdkit && carbon.value._rdkit.formalCharge);
+    const hCount = !carbon
+      ? 0
+      : carbonCharged
+        ? ((carbon.value.bracket && carbon.value.bracket.hcount) || 0)
+        : _implicitHydrogens("C", carbon.id, adjacency);
     const hPhrase = hCount === 0
       ? "no hydrogens"
       : hCount === 1
@@ -2899,6 +2934,8 @@
    */
   function _groupDisplayName(group) {
     if (group && group._ionDisplay) return group._ionDisplay.std;
+    if (group && group.subtype === "ring" && _RING_ESTER_WORDS[group.shortName]) return _RING_ESTER_WORDS[group.shortName]; // Phase 17-F134 (KD-134)
+    if (group && group.shortName === "sulfonamide" && group.subtype === "ring") return "a cyclic sulfonamide group"; // Phase 17-F131 (KD-131)
     const names = {
       acid: "a carboxylic acid group",
       ester: "an ester group",
@@ -2927,7 +2964,13 @@
       alkene: "a carbon-carbon double bond",
       alkyne: "a carbon-carbon triple bond",
       sulfonamide: "a sulfonamide group",
+      "sulfonyl hydrazide": "a sulfonyl hydrazide group",
+      nitrate: "a nitrate group",
+      isocyanide: "an isocyanide group",
       "sulfonic acid": "a sulfonic acid group",
+      "sulfonate ester": "a sulfonate ester group", // Phase 17-F134 (KD-134)
+      "sulfate ester": "a sulfate ester group",
+      sulfamate: "a sulfamate group",
       // Phase 15-2c (LOCK 2): new tier-1 FG entries. Subtype-aware "primary
       // amine" / "secondary amine" / "tertiary amine" prose is composed
       // INLINE at the prose dispatch sites (simple-molecule shortcut,
@@ -2988,6 +3031,8 @@
    */
   function _shortGroupName(group) {
     if (group && group._ionDisplay) return group._ionDisplay.short;
+    if (group && group.subtype === "ring" && _RING_ESTER_WORDS[group.shortName]) return _RING_ESTER_WORDS[group.shortName]; // Phase 17-F134 (KD-134)
+    if (group && group.shortName === "sulfonamide" && group.subtype === "ring") return "a cyclic sulfonamide"; // Phase 17-F131 (KD-131)
     const names = {
       acid: "a carboxylic acid",
       ester: "an ester",
@@ -3018,7 +3063,13 @@
       alkene: "a double bond",
       alkyne: "a triple bond",
       sulfonamide: "a sulfonamide",
+      "sulfonyl hydrazide": "a sulfonyl hydrazide",
+      nitrate: "a nitrate group",
+      isocyanide: "an isocyanide",
       "sulfonic acid": "a sulfonic acid",
+      "sulfonate ester": "a sulfonate ester", // Phase 17-F134 (KD-134)
+      "sulfate ester": "a sulfate ester",
+      sulfamate: "a sulfamate",
       // Phase 15-2c (LOCK 2): new tier-1 SHORT entries. "an ether" article
       // explicit (fallback "a " + shortName would mis-emit "a ether").
       // Subtype-aware amine SHORT is inlined at the chain branch single-
@@ -3073,6 +3124,8 @@
   // groups, so a halogen is keyed by its shorthand ("–F", "–Cl"), which
   // carries the element; every other group keeps its shortName.
   function _collapseKey(g) {
+    if (g.subtype === "ring" && _RING_ESTER_WORDS[g.shortName]) return g.shortName + "-ring"; // Phase 17-F134 (KD-134): a ring ester is not counted with a chain one
+    if (g.shortName === "sulfonamide" && g.subtype === "ring") return "sulfonamide-ring"; // Phase 17-F131 (KD-131): a ring sulfonamide is not counted with a chain one
     return g.shortName === "halogen" ? "halogen" + (g.shorthand || "") : g.shortName;
   }
 
@@ -3209,6 +3262,7 @@
       || shortName === "halogen"
       || shortName === "methoxy"
       || shortName === "nitro"
+      || shortName === "nitrate"
       || shortName === "diazo"
       || shortName === "azide";
   }
@@ -4748,21 +4802,55 @@
         _findSideChainGroups(ringMemberSet, sortedBranchPoints, groups, _graphData, _adjacency)
       );
 
+      // 18 Dec 2026 (Phase 17-F58, KD-58): a side chain is a substituent, so the count of
+      // substituents includes it. The side chain is ONE list item ("a side chain", "two side
+      // chains") and what it carries is the sentence after the list ("The side chain carries
+      // X and Y."). It is counted only when every side-chain group sits on its own branch off
+      // the ring; a group on a ring group's own branch keeps "The ring also carries ..." below.
+      const sideChainFound = _findSideChainGroups(ringMemberSet, sortedBranchPoints, groups, _graphData, _adjacency) || { groups: [], branchCount: 0 };
+      const sideChainSeen = new Set();
+      const sideChainBranches = [];
+      for (const bp of sortedBranchPoints) {
+        const ids = _branchAtomIds(bp.branchRootId, ringMemberSet, _adjacency);
+        if (_branchHoldsOtherRing(ids, _graphData) || _branchHasHeldBackGroup(ids, groups)) continue;
+        const carried = sideChainFound.groups.filter((g) => !sideChainSeen.has(g) && g.atoms.some((a) => ids.has(a)));
+        carried.forEach((g) => sideChainSeen.add(g));
+        if (carried.length > 0) sideChainBranches.push({ bp, carried, rootIsGroup: atomToGroup.has(bp.branchRootId) });
+      }
+      const sideChainCounted =
+        sideChainClause !== "" &&
+        sideChainBranches.length > 0 &&
+        sideChainBranches.length === sideChainFound.branchCount &&
+        sideChainBranches.every((b) => !b.rootIsGroup);
+      const sideChainCount = sideChainCounted ? sideChainBranches.length : 0;
+      const sideChainItem = sideChainCount === 1 ? "a side chain" : _numberWord(sideChainCount) + " side chains";
+      const sideChainNames = sideChainCounted ? _collapseGroupList(_orderGroupsBySeniority(sideChainFound.groups)) : [];
+      const sideChainCarry =
+        sideChainCount === 0
+          ? ""
+          : (sideChainCount === 1 ? "The side chain carries " : "The side chains carry ") + _joinSideChainNames(sideChainNames) + ".";
+      // One ring group plus one side chain on a six-membered ring: say where the two sit.
+      const sideChainPattern =
+        sideChainCount === 1 && ringSubstituents.length === 1 && ring.size === 6
+          ? _detectSubstitutionPattern(ring, [ringSubstituents[0], { attachmentVertexId: sideChainBranches[0].bp.attachmentVertexId }], _graphData)
+          : null;
+
       // Phase 17-R2: where a group sits on a five-membered heteroaromatic ring is said by relation.
       const fiveRingSideFound = _findSideChainGroups(ringMemberSet, sortedBranchPoints, groups, _graphData, _adjacency);
       const fiveRingStd = _fiveRingPositionPlan(ring, ringSubstituents, fiveRingSideFound, sortedBranchPoints, groups, _graphData, _adjacency, "std");
       if (fiveRingStd) {
-        const fiveRingCount = ringSubstituents.length;
+        const fiveRingCount = ringSubstituents.length + sideChainCount;
         const fiveRingSide = sideChainClause
           ? (fiveRingStd.sideWords ? sideChainClause.replace(/^(a side chain|side chains) with /, "$1 on " + fiveRingStd.sideWords + ", with ") : sideChainClause)
           : "";
         let fiveRingSentence = _aOrAn(heavyAtomCount) + " " + heavyAtomCount + "-atom molecule built on " + ringArticle + " " + ringPhrase + ".";
-        if (fiveRingCount === 0) {
+        if (ringSubstituents.length === 0) {
           fiveRingSentence += " The ring carries " + fiveRingSide + ".";
         } else {
           const fiveRingWord = _numberWord(fiveRingCount);
-          fiveRingSentence += " " + fiveRingWord.charAt(0).toUpperCase() + fiveRingWord.slice(1) + (fiveRingCount === 1 ? " substituent: " : " substituents: ") + _formatList(fiveRingStd.texts) + fiveRingStd.pair + ".";
-          if (fiveRingSide) fiveRingSentence += " The ring also carries " + fiveRingSide + ".";
+          fiveRingSentence += " " + fiveRingWord.charAt(0).toUpperCase() + fiveRingWord.slice(1) + (fiveRingCount === 1 ? " substituent: " : " substituents: ") + _formatList(sideChainCount > 0 ? [...fiveRingStd.texts, sideChainItem + (fiveRingStd.sideWords ? " on " + fiveRingStd.sideWords : "")] : fiveRingStd.texts) + fiveRingStd.pair + ".";
+          if (sideChainCount > 0) fiveRingSentence += " " + sideChainCarry;
+          else if (fiveRingSide) fiveRingSentence += " The ring also carries " + fiveRingSide + ".";
         }
         parts.push(fiveRingSentence);
       } else if (ringSubstituents.length === 0 && sideChainClause) {
@@ -4776,12 +4864,18 @@
           ringArticleCapitalised + " " + ringPhrase + "."
         );
       } else if (ringSubstituents.length === 1) {
+        // F58: one ring group plus side-chain branches is "Two substituents ...", and so on.
+        const oneGroupCountWord = _numberWord(1 + sideChainCount);
         parts.push(
           _aOrAn(heavyAtomCount) + " " + heavyAtomCount + "-atom molecule built on " +
           ringArticle + " " + ringPhrase +
-          ". One substituent: " + _groupDisplayName(ringSubstituents[0]) + "."
+          (sideChainCount > 0
+            ? ". " + oneGroupCountWord.charAt(0).toUpperCase() + oneGroupCountWord.slice(1) + " substituents" +
+              (sideChainPattern ? " " + sideChainPattern : "") + ": " +
+              _formatList([_groupDisplayName(ringSubstituents[0]), sideChainItem])
+            : ". One substituent: " + _groupDisplayName(ringSubstituents[0])) + "."
         );
-      } else if (ringSubstituents.length === 2 && ring.size === 6) {
+      } else if (ringSubstituents.length === 2 && ring.size === 6 && sideChainCount === 0) {
         // Use substitution pattern for 2 substituents on a 6-membered ring
         const pattern = _detectSubstitutionPattern(ring, ringSubstituents, _graphData);
         const posPhrase = pattern ? " " + pattern : "";
@@ -4800,19 +4894,19 @@
         // ring-internal carbonyls read "two lactams (cyclic amide), and a
         // urea linkage." instead of "a lactam, a lactam, and a urea linkage."
         const groupNames = _collapseGroupList(_orderGroupsBySeniority(ringSubstituents));
-        const countWord = _numberWord(ringSubstituents.length);
+        const countWord = _numberWord(ringSubstituents.length + sideChainCount);
         parts.push(
           _aOrAn(heavyAtomCount) + " " + heavyAtomCount + "-atom molecule built on " +
           ringArticle + " " + ringPhrase +
           ". " + countWord.charAt(0).toUpperCase() + countWord.slice(1) +
-          " substituents: " + _formatList(groupNames) + "."
+          " substituents: " + _formatList(sideChainCount > 0 ? [...groupNames, sideChainItem] : groupNames) + "."
         );
       }
       // KD-38: when the sentence above already names ring substituents, the
       // side-chain groups follow it as one more sentence (the zero-substituent
       // case wrote its own above).
       if (!fiveRingStd && ringSubstituents.length > 0 && sideChainClause) {
-        parts[parts.length - 1] += " The ring also carries " + sideChainClause + ".";
+        parts[parts.length - 1] += sideChainCount > 0 ? " " + sideChainCarry : " The ring also carries " + sideChainClause + ".";
       }
     } else if (scaffoldType === "fused-rings") {
       // Fused ring system — describe each ring by size

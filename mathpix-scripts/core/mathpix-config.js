@@ -916,6 +916,32 @@ const MATHPIX_CONFIG = {
       // PDF pane draws the pages near the view first. One switch for both. Per-browser override:
       // localStorage["mathpix-fast-resume-view"] = "off" | "on" (read at call time).
       FAST_RESUME_VIEW: true,
+      // AP-B2: the "Accessible tagged PDF" tick box in Resume's convert list. OFF by default, so nothing reaches a
+      // person until the owner rules and the PDF service is rebuilt. Per-browser override:
+      // localStorage["mathpix-accessible-pdf"] = "on" | "off" (read at call time).
+      ACCESSIBLE_PDF: false,
+    },
+
+    /** AP-B2: storage key for the Accessible tagged PDF override. */
+    ACCESSIBLE_PDF_STORAGE: Object.freeze({
+      FLAG: "mathpix-accessible-pdf",
+    }),
+
+    /**
+     * AP-B2: is the Accessible tagged PDF option switched on? The override in localStorage ("on" or "off") wins
+     * over the config default; any other value falls back to the config. Read at call time, never cached.
+     * @returns {boolean}
+     */
+    isAccessiblePdfOn() {
+      let override = null;
+      try {
+        override = window.localStorage?.getItem(this.ACCESSIBLE_PDF_STORAGE.FLAG);
+      } catch (e) {
+        override = null;
+      }
+      if (override === "off") return false;
+      if (override === "on") return true;
+      return this.FEATURES.ACCESSIBLE_PDF === true;
     },
 
     /** EX-38: storage key for the fast Resume view override. */

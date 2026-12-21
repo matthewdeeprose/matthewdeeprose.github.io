@@ -3816,6 +3816,29 @@ ${fileList}
   }
 
   /**
+   * LT-2c-2 — save the stored line ties as metadata/line-ties.json, beside the page-check file. The text comes from
+   * MathPixLineTieStore.savedText(): the held ties as JSON, otherwise the file the restored ZIP carried exactly as
+   * it was read; null when there is nothing, and then nothing is written, so a session without ties builds the same
+   * archive, entry for entry, as before. Never read by any export. Non-critical: a failure is logged and the archive
+   * is still made. Never throws.
+   *
+   * @param {JSZip} zip - The archive under construction
+   * @returns {void}
+   */
+  addLineTiesToArchive(zip) {
+    try {
+      const store = window.MathPixLineTieStore;
+      if (!store || typeof store.savedText !== "function") return;
+      const text = store.savedText();
+      if (typeof text !== "string" || text === "") return;
+      zip.file(store.SAVED_PATH, text);
+      logDebug("Line ties written to metadata/line-ties.json");
+    } catch (error) {
+      logWarn("Failed to write the line ties to the archive (non-critical)", error);
+    }
+  }
+
+  /**
    * S6-1b — build the session archive and stop: everything createArchive did up
    * to and including generateAsync and the DL-1 picture report. It does not
    * trigger a download and raises no tail toast. (The image-block error toasts
@@ -3862,6 +3885,9 @@ ${fileList}
 
       // TB-4: the page-check answers, when there are any (or when the ZIP carried a file to keep).
       this.addPageChecksToArchive(zip);
+
+      // LT-2c-2: the stored line ties, when there are any (or when the ZIP carried a file to keep).
+      this.addLineTiesToArchive(zip);
 
       // Collect source files (Phase 2)
       const sourceResult = await this.collectSourceFiles(

@@ -7397,6 +7397,35 @@ Science,91</pre
                       </span>
                     </label>
 
+                    <!-- AP-B3: hidden until the switch is on AND the person is signed in. -->
+                    <label
+                      class="mathpix-format-checkbox"
+                      id="convert-mode-accessible-pdf-option"
+                      hidden
+                    >
+                      <input
+                        type="checkbox"
+                        name="convert-mode-format"
+                        value="accessible.pdf"
+                        id="convert-mode-format-accessiblepdf"
+                        aria-labelledby="convert-mode-format-accessiblepdf-title"
+                        aria-describedby="convert-mode-format-accessiblepdf-desc"
+                        onclick="updateConvertModeSelectAll()"
+                      />
+                      <span class="format-content">
+                        <span
+                          class="format-label"
+                          id="convert-mode-format-accessiblepdf-title"
+                          >Accessible tagged PDF</span
+                        >
+                        <span
+                          class="format-description"
+                          id="convert-mode-format-accessiblepdf-desc"
+                          >Tagged PDF for screen readers, built by the University's PDF service. Takes 30 seconds to over a minute.</span
+                        >
+                      </span>
+                    </label>
+
                     <label class="mathpix-format-checkbox">
                       <input
                         type="checkbox"
@@ -10143,6 +10172,34 @@ Science,91</pre
                         </span>
                       </label>
 
+                      <!-- AP-B2: hidden until the switch is on AND the person is signed in. -->
+                      <label
+                        class="mathpix-format-checkbox"
+                        id="resume-accessible-pdf-option"
+                        hidden
+                      >
+                        <input
+                          type="checkbox"
+                          name="resume-convert-format"
+                          value="accessible.pdf"
+                          id="resume-format-accessiblepdf"
+                          aria-labelledby="resume-format-accessiblepdf-title"
+                          aria-describedby="resume-format-accessiblepdf-desc"
+                        />
+                        <span class="format-content">
+                          <span
+                            class="format-label"
+                            id="resume-format-accessiblepdf-title"
+                            >Accessible tagged PDF</span
+                          >
+                          <span
+                            class="format-description"
+                            id="resume-format-accessiblepdf-desc"
+                            >Tagged PDF for screen readers, built by the University's PDF service. Takes 30 seconds to over a minute.</span
+                          >
+                        </span>
+                      </label>
+
                       <label class="mathpix-format-checkbox">
                         <input
                           type="checkbox"
@@ -10350,6 +10407,36 @@ Science,91</pre
                     </div>
                   </fieldset>
 
+                  <!-- PF-12: the label-the-questions-and-answers option. Like
+                       the quiz option below it is NOT a format: outside the
+                       fieldset, no name="resume-convert-format", no
+                       mathpix-format-checkbox class. Hidden until the open
+                       paper passes the answer test; session-restorer-scorm-
+                       export.js shows it, ticks it afresh and writes the hint
+                       (a silent text write: nothing is announced). One choice
+                       covers the SCORM package and the Standalone HTML. -->
+                  <div
+                    id="resume-answer-labels-option"
+                    class="mathpix-quiz-option"
+                    hidden
+                  >
+                    <input
+                      type="checkbox"
+                      id="resume-label-answers"
+                      checked
+                      aria-describedby="resume-label-answers-desc"
+                    />
+                    <label for="resume-label-answers"
+                      >Label the questions and answers</label
+                    >
+                    <p id="resume-label-answers-desc" class="help-text">
+                      Handwritten answers are labelled “Answer” and the printed
+                      questions get a light style. This applies to the SCORM
+                      package and the Standalone HTML. Untick it if the labels
+                      look wrong.
+                    </p>
+                  </div>
+
                   <!-- QZ-3: the practice quiz option. NOT a format, so it is
                        outside the fieldset and never takes
                        name="resume-convert-format" (any input with that name is
@@ -10438,6 +10525,11 @@ Science,91</pre
                       id="resume-convert-size-detail"
                       class="mathpix-convert-size-detail"
                     ></span>
+                    <p
+                      id="resume-convert-accessible-note"
+                      class="mathpix-convert-size-detail"
+                      hidden
+                    ></p>
                     <span
                       id="resume-convert-size-announce"
                       class="sr-only"
@@ -10639,6 +10731,14 @@ Science,91</pre
                     picture's name and the visible "Page N of M", never announced.
                   -->
                   <p id="resume-page-check-message" hidden></p>
+                  <!--
+                    LT-3a: shown only while a tie's lines are outlined (showLines). Focus moves once to the heading.
+                    Not a live region: nothing here is announced.
+                  -->
+                  <h5 id="resume-page-check-show-heading" tabindex="-1" hidden></h5>
+                  <button type="button" id="resume-page-check-show-back" hidden>
+                    Back to the note
+                  </button>
                   <div id="resume-page-check-viewer" hidden>
                     <div class="page-check-nav">
                       <button type="button" id="resume-page-check-prev">
@@ -15710,6 +15810,12 @@ Science,91</pre
           <div id="imgdesc-doc-bar" class="imgdesc-doc-bar" hidden>
             <h2 id="imgdesc-doc-bar-heading" tabindex="-1"></h2>
             <p id="imgdesc-doc-bar-summary" class="imgdesc-doc-bar-summary"></p>
+            <!-- OA-22s: one jump to each part. The link text carries "Part N:", so the list's own numbers are switched off in image-describer.css. Plain links, not a live region. -->
+            <ol id="imgdesc-doc-parts" class="imgdesc-doc-parts" role="list">
+              <li id="imgdesc-doc-parts-item-1"><a href="#imgdesc-checks-heading">Part 1: Fix the document</a></li>
+              <li><a href="#imgdesc-doc-list-heading">Part 2: Describe the pictures</a></li>
+              <li><a href="#imgdesc-doc-part3-heading">Part 3: Save</a></li>
+            </ol>
             <h3 id="imgdesc-doc-bar-picture" class="imgdesc-doc-bar-picture" tabindex="-1" hidden></h3>
             <!-- OA-4d: plain lines about the earlier work found in the file. Not live regions. -->
             <div id="imgdesc-doc-reload" class="imgdesc-doc-reload" hidden>
@@ -15719,10 +15825,6 @@ Science,91</pre
               </p>
             </div>
             <div class="imgdesc-button-group imgdesc-doc-bar-actions">
-              <!-- The label reads "Save PowerPoint file" for a deck (set by the controller). -->
-              <button type="button" id="imgdesc-doc-save" aria-describedby="imgdesc-doc-save-summary" hidden>
-                <span aria-hidden="true" data-icon="disk"></span> Save Word file
-              </button>
               <button type="button" id="imgdesc-doc-back" hidden>
                 <span aria-hidden="true" data-icon="undo"></span> Back to picture list
               </button>
@@ -15730,19 +15832,10 @@ Science,91</pre
                 <span aria-hidden="true" data-icon="close"></span> Close document
               </button>
             </div>
-            <!-- OA-6g: what a save could not do, as a plain line under the buttons. Not a live region: the controller speaks it once. -->
-            <p id="imgdesc-doc-save-warning" class="imgdesc-doc-save-warning" hidden>
-              <span aria-hidden="true" data-icon="warning"></span>
-              <span id="imgdesc-doc-save-warning-text"></span>
-            </p>
-            <div id="imgdesc-doc-save-area" class="imgdesc-doc-save-area" hidden>
-              <p id="imgdesc-doc-save-summary" class="imgdesc-doc-save-summary"></p>
-              <p class="imgdesc-doc-link-option">
-                <input type="checkbox" id="imgdesc-doc-link" checked />
-                <label for="imgdesc-doc-link">Add a link under each picture to its long description</label>
-              </p>
-            </div>
           </div>
+
+          <!-- OA-14, moved here by OA-15: the accessibility checks for the open file, full width above the two columns, filled by image-describer-checks-panel.js. Plain text, not a live region. Hidden outside the list view by image-describer.css. -->
+          <div id="imgdesc-checks" class="imgdesc-checks" hidden></div>
 
           <!-- Two-Column Layout Container (Phase 2B.2) -->
           <div class="imgdesc-layout">
@@ -15752,9 +15845,9 @@ Science,91</pre
                    "Upload Image" heading lookup in the controller keeps finding
                    its own heading. Hidden until a document is open. -->
               <div id="imgdesc-doc-list" class="imgdesc-doc-list-section" hidden>
-                <!-- OA-14: the accessibility checks for the open file, filled by image-describer-checks-panel.js. Plain text, not a live region. -->
-                <div id="imgdesc-checks" class="imgdesc-checks" hidden></div>
-                <h2 id="imgdesc-doc-list-heading">Pictures</h2>
+                <h2 id="imgdesc-doc-list-heading" tabindex="-1">Part 2: Describe the pictures</h2>
+                <!-- OA-15: the page order is Pictures, then Add Context, so one plain link lets a keyboard or screen-reader user skip the cards. Not a live region. -->
+                <p class="imgdesc-doc-context-link">Describing every picture the same way? <a href="#imgdesc-context-heading">Go to Add Context</a> first.</p>
                 <div
                   id="imgdesc-doc-filter"
                   class="imgdesc-doc-filter"
@@ -15776,6 +15869,7 @@ Science,91</pre
                   <summary id="imgdesc-doc-gone-summary"></summary>
                   <div id="imgdesc-doc-gone-body"></div>
                 </details>
+                <div id="imgdesc-batch-output" hidden></div>
               </div>
               <!-- Section 1: Image Upload -->
               <section class="imgdesc-section">
@@ -16470,7 +16564,7 @@ Science,91</pre
               <div id="imgdesc-config-panel" class="imgdesc-config-panel">
                 <!-- Section 2: Context -->
                 <section class="imgdesc-section">
-                  <h2>Add Context</h2>
+                  <h2 id="imgdesc-context-heading" tabindex="-1">Add Context</h2>
 
                   <!-- OA-3b: hidden until a Word or PowerPoint file is open. No live
                        region here: the press says one line through the shared
@@ -17828,6 +17922,29 @@ Science,91</pre
               </details>
             </section>
           </div>
+
+          <!-- OA-22s: Part 3 of the open document, full width after the two columns. Save moved here from the document bar, ids unchanged. Plain text, not a live region. Shown in the list view only (image-describer.css); the controller shows and hides it with the bar. -->
+          <section id="imgdesc-doc-part3" class="imgdesc-doc-part3" aria-labelledby="imgdesc-doc-part3-heading" hidden>
+            <h2 id="imgdesc-doc-part3-heading" tabindex="-1">Part 3: Save</h2>
+            <div id="imgdesc-doc-save-area" class="imgdesc-doc-save-area" hidden>
+              <p id="imgdesc-doc-save-summary" class="imgdesc-doc-save-summary"></p>
+              <p class="imgdesc-doc-link-option">
+                <input type="checkbox" id="imgdesc-doc-link" checked />
+                <label for="imgdesc-doc-link">Add a link under each picture to its long description</label>
+              </p>
+            </div>
+            <div class="imgdesc-button-group imgdesc-doc-bar-actions">
+              <!-- The label reads "Save PowerPoint file" for a deck (set by the controller). -->
+              <button type="button" id="imgdesc-doc-save" aria-describedby="imgdesc-doc-save-summary" hidden>
+                <span aria-hidden="true" data-icon="disk"></span> Save Word file
+              </button>
+            </div>
+            <!-- OA-6g: what a save could not do, as a plain line under the button. Not a live region: the controller speaks it once. -->
+            <p id="imgdesc-doc-save-warning" class="imgdesc-doc-save-warning" hidden>
+              <span aria-hidden="true" data-icon="warning"></span>
+              <span id="imgdesc-doc-save-warning-text"></span>
+            </p>
+          </section>
         </article>
 
         <!-- Ally Accessibility Reporting Tool -->
@@ -23387,37 +23504,12 @@ Science,91</pre
             hidden
           >
             <h2 id="latex-pdf-needs-heading" tabindex="-1">What your file needs</h2>
-            <!-- Roadmap 6.6b (D-94): shown only when the check reports rule 101, beamer slides.
-                 A plain panel, not a live region: the check's one announcement says it. -->
-            <div id="latex-pdf-slides" class="latex-pdf-slides latex-pdf-notes" hidden>
-              <p id="latex-pdf-slides-text">
-                These are beamer slides. The service builds accessible slides
-                with ltx-talk, and this page can convert the deck for you.
-              </p>
-              <p class="latex-pdf-actions">
-                <button type="button" id="latex-pdf-convert-btn">
-                  Convert to ltx-talk
-                </button>
-              </p>
-              <div id="latex-pdf-convert-progress" class="latex-pdf-progress" hidden>
-                <p id="latex-pdf-convert-progress-text"></p>
-                <p id="latex-pdf-convert-progress-detail" class="latex-pdf-help"></p>
-              </div>
-              <section
-                id="latex-pdf-convert-error"
-                class="latex-pdf-error"
-                aria-labelledby="latex-pdf-convert-error-heading"
-                hidden
-              >
-                <h3 id="latex-pdf-convert-error-heading" tabindex="-1">
-                  The slides were not converted
-                </h3>
-                <div id="latex-pdf-convert-error-body"></div>
-              </section>
-            </div>
             <ul id="latex-pdf-needs-list" class="latex-pdf-needs-list"></ul>
             <p id="latex-pdf-needs-ready" hidden>
               <strong>Your file is ready to build.</strong>
+            </p>
+            <p id="latex-pdf-needs-not-ready" hidden>
+              <strong>Your file is not ready to build yet.</strong>
             </p>
             <p id="latex-pdf-needs-note" class="latex-pdf-help">
               You can build the PDF at any point. The steps below make it
@@ -23564,6 +23656,44 @@ Science,91</pre
             </details>
           </section>
 
+          <!-- Roadmap 6.17: the Convert block, after the other-files panel and the ZIP's section,
+               so the order is choose, check, add the other files, convert, build. It used to sit
+               at the top of What your file needs (6.6b, D-94). Shown only when the check reports
+               rule 101, beamer slides. A plain panel, not a live region: the check's one
+               announcement says it. -->
+          <section
+            id="latex-pdf-slides"
+            class="latex-pdf-slides latex-pdf-notes"
+            aria-labelledby="latex-pdf-slides-heading"
+            hidden
+          >
+            <h2 id="latex-pdf-slides-heading" tabindex="-1">Convert your slides</h2>
+            <p id="latex-pdf-slides-text">
+              These are beamer slides. The service builds accessible slides
+              with ltx-talk, and this page can convert the deck for you.
+            </p>
+            <p class="latex-pdf-actions">
+              <button type="button" id="latex-pdf-convert-btn">
+                Convert and build PDF
+              </button>
+            </p>
+            <div id="latex-pdf-convert-progress" class="latex-pdf-progress" hidden>
+              <p id="latex-pdf-convert-progress-text"></p>
+              <p id="latex-pdf-convert-progress-detail" class="latex-pdf-help"></p>
+            </div>
+            <section
+              id="latex-pdf-convert-error"
+              class="latex-pdf-error"
+              aria-labelledby="latex-pdf-convert-error-heading"
+              hidden
+            >
+              <h3 id="latex-pdf-convert-error-heading" tabindex="-1">
+                The slides were not converted
+              </h3>
+              <div id="latex-pdf-convert-error-body"></div>
+            </section>
+          </section>
+
           <!-- Roadmap 5.4b (D-121): the bibliography files a paper names. Written by
                latex-pdf-bib-ui.js after a check, shown only when the check lists any.
                Not numbered, so Steps 3 and 4 keep their numbers. None of it is a live
@@ -23698,6 +23828,53 @@ Science,91</pre
               <p id="latex-pdf-projector-outcome" class="latex-pdf-help" hidden></p>
             </div>
             <div id="latex-pdf-result-body"></div>
+          </section>
+
+          <!-- Roadmap 8.12 (D-271, D-274): fix the maths in a PDF made by Word, in the browser.
+               Needs no sign-in and no service: latex-pdf-wordmaths.js runs the tested Python in a Web
+               Worker (Pyodide). The status line and the result are plain text, not live regions;
+               the page announces once at the start and once at the end through the shared announcer. -->
+          <section
+            id="latex-pdf-wordmaths"
+            class="latex-pdf-step latex-pdf-wordmaths"
+            aria-labelledby="latex-pdf-wm-heading"
+          >
+            <h2 id="latex-pdf-wm-heading">Fix the maths in a PDF made by Word</h2>
+            <p>
+              Choose a PDF that Word saved with tags on. This tags each equation
+              so a screen reader can read it as maths. Your file stays on this
+              computer.
+            </p>
+            <p id="latex-pdf-wm-help" class="latex-pdf-help">
+              The first time you use this it downloads about 6 MB.
+            </p>
+            <p>
+              <label for="latex-pdf-wm-file">Your PDF from Word</label><br />
+              <input
+                type="file"
+                id="latex-pdf-wm-file"
+                accept=".pdf,application/pdf"
+                aria-describedby="latex-pdf-wm-help latex-pdf-wm-status"
+              />
+            </p>
+            <p class="latex-pdf-actions">
+              <button type="button" id="latex-pdf-wm-btn">Fix the maths</button>
+            </p>
+            <p id="latex-pdf-wm-status" class="latex-pdf-help"></p>
+            <div
+              id="latex-pdf-wm-result"
+              class="latex-pdf-wm-result"
+              aria-labelledby="latex-pdf-wm-result-heading"
+              role="group"
+              hidden
+            >
+              <h3 id="latex-pdf-wm-result-heading" tabindex="-1"></h3>
+              <p id="latex-pdf-wm-result-text"></p>
+              <p id="latex-pdf-wm-counts" hidden></p>
+              <p id="latex-pdf-wm-actions" class="latex-pdf-actions" hidden>
+                <a id="latex-pdf-wm-download" class="latex-pdf-wm-download"></a>
+              </p>
+            </div>
           </section>
 
           <!-- Roadmap 2.4c: the AI library needs a container to write into. It stays
@@ -24502,12 +24679,15 @@ Science,91</pre
     <script src="latex-pdf-tool/latex-pdf-fixes.js"></script>
     <script src="latex-pdf-tool/latex-pdf-fixes-ui.js"></script>
     <script src="latex-pdf-tool/latex-pdf-api.js"></script>
+    <script src="latex-pdf-tool/latex-pdf-texzip.js"></script>
+    <script src="mathpix-scripts/core/mathpix-accessible-pdf.js"></script>
     <script src="latex-pdf-tool/latex-pdf-bib-ui.js"></script>
     <script src="latex-pdf-tool/latex-pdf-files-ui.js"></script>
     <script src="latex-pdf-tool/latex-pdf-project-ui.js"></script>
     <script src="latex-pdf-tool/latex-pdf-pictures-ui.js"></script>
     <script src="latex-pdf-tool/latex-pdf-slides-ui.js"></script>
     <script src="latex-pdf-tool/latex-pdf-progress-ui.js"></script>
+    <script src="latex-pdf-tool/latex-pdf-wordmaths.js"></script>
     <script src="latex-pdf-tool/latex-pdf-ui.js"></script>
     <script src="latex-pdf-tool/latex-pdf-index.js"></script>
     <script
@@ -24690,6 +24870,8 @@ Science,91</pre
     <script src="mathpix-scripts/core/mathpix-page-markers.js"></script>
     <!-- LT-1: line ties (window.MathPixLineTies). Pure functions that place, read and strip part markers; nothing calls them yet. Needs MathPixPageMarkers above. -->
     <script src="mathpix-scripts/core/mathpix-line-ties.js"></script>
+    <!-- LT-2c-2: the line-tie store (window.MathPixLineTieStore). Keeps the stored ties with the open session; every caller reaches it at call time and guards its absence. Needs MathPixLineTies above. -->
+    <script src="mathpix-scripts/ai-enhancement/mathpix-line-tie-store.js"></script>
     <script src="mathpix-scripts/core/mathpix-alt-text-integrator.js"></script>
     <!-- Parcel EA-4: shared model-capability module — the ONE home for isModelPdfCapable, isModelVisionCapable, isModelProviderAvailable, PROVIDER_GROUPS, the two refusal sentences and the 27-entry KNOWN_VISION_MODELS list (window.MathPixModelCapability). MUST load before its consumers: mathpix-context-ai.js (the delegating facade), alt-text-cloud-adapter.js and image-describer-controller-model.js all reach it at call time, and mathpix-ai-enhancer.js and mathpix-ai-multipass.js reach it through the facade. -->
     <script src="mathpix-scripts/core/mathpix-model-capability.js"></script>
@@ -24791,6 +24973,8 @@ Science,91</pre
     <script src="mathpix-scripts/ai-enhancement/mathpix-quiz-tab.js?v=1.2"></script>
     <!-- TB-1: the page-check trial (window.MathPixPageCheck) — stamps an empty "Check this page" tab and panel into the Resume strip ONLY while the trial switch is on; with it off it adds nothing. Called from the session restorer's cacheElements(), so it must be loaded before the restorer initialises; reads the switch at CALL time. -->
     <script src="mathpix-scripts/page-check/mathpix-page-check.js?v=1.0"></script>
+    <!-- LT-3b: the note card's "Show on page" button (window.MathPixShowOnPage). Answers null, so no button is drawn, while the trial switch is off. Reads the notes store, the line-tie store and the page check at CALL time; placed after them. Nothing is spoken. -->
+    <script src="mathpix-scripts/ai-enhancement/mathpix-show-on-page.js?v=1.0"></script>
     <!-- Phase 2 Stage 1: Context auto-fill preflight harness (window.runContextAITests) -->
     <script
       type="application/dev-test"

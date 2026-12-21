@@ -136,6 +136,9 @@
     ADDED: "resume-page-check-added",
     ADDED_LIST: "resume-page-check-added-list",
     EDITOR: "resume-mmd-editor-textarea",
+    // LT-3a: showing a tie's lines
+    SHOW_HEADING: "resume-page-check-show-heading",
+    SHOW_BACK: "resume-page-check-show-back",
   });
 
   // TB-4: the four answers, the words each adds to a picture button's name, and where they are saved.
@@ -169,6 +172,8 @@
   const BOX_CLASS = "page-check-box";
   const BOX_SELECTED_CLASS = "page-check-box--selected";
   const BOX_LABEL_CLASS = "page-check-box-label";
+  const BOX_SHOWN_CLASS = "page-check-box-shown"; // LT-3a: a box that is one of the shown tie's lines
+  const SHOWN_LABEL_CLASS = "page-check-shown-label";
   const PICTURE_BUTTON_CLASS = "page-check-picture-button";
   const PICTURE_NOTE_CLASS = "page-check-picture-note";
   const ADDED_ITEM_CLASS = "page-check-added-item";
@@ -195,6 +200,13 @@
     NOT_ADDED: "The maths could not be added after this picture. The typed text is unchanged.",
     // TB-6
     ALREADY_ADDED: "This maths is already added after this picture.",
+    // LT-3a: showing a tie's lines on the page
+    LABEL_ONE: "Matching line",
+    LABEL_MANY: "Matching lines",
+    SHOW_NO_SWITCH: "The page check is not switched on.",
+    SHOW_NO_DATA: "There is no page picture data for this session.",
+    SHOW_NO_IDS: "No line was given to show.",
+    SHOW_NOT_FOUND: "None of those lines is on a page.",
   });
   const ACCEPT_PROBE = "\u0000page-check-probe\u0000"; // stands in for typed text when asking the restorer where a block ends
 
@@ -266,6 +278,8 @@
     pictures: [], // the pictures on the drawn page: { line, box, number, total }
     boxFor: new Map(), // a line object -> the box element drawn for it
     choice: null, // { number, page } while a picture is chosen
+    // LT-3a: a tie's lines being shown: { ids: Set, count, pages: number[], onBack, scrollPending }. Survives page turns.
+    shown: null,
   };
 
   // TB-4: the answers. Held here, never in browser storage; saved only in the session ZIP.
@@ -334,6 +348,7 @@
   }
 
   function resetFor(data) {
+    clearShown();
     state.source = data;
     state.pictures = [];
     state.boxFor = new Map();
@@ -402,11 +417,22 @@
     const lines = Array.isArray(pageData.lines) ? pageData.lines : [];
     const frag = document.createDocumentFragment();
     let count = 0;
+    let labelled = false; // LT-3a: one label, on the first shown box of this page
     for (const line of lines) {
       const b = lineToBox(line);
       if (!b) continue;
       const el = document.createElement("div");
       el.className = BOX_CLASS;
+      if (state.shown && line && state.shown.ids.has(line.id)) {
+        el.classList.add(BOX_SHOWN_CLASS);
+        if (!labelled) {
+          labelled = true;
+          const tag = document.createElement("span");
+          tag.className = SHOWN_LABEL_CLASS;
+          tag.textContent = shownLabelText(state.shown.count);
+          el.appendChild(tag);
+        }
+      }
       el.style.left = `${(b.x / pageData.page_width) * 100}%`;
       el.style.top = `${(b.y / pageData.page_height) * 100}%`;
       el.style.width = `${(b.w / pageData.page_width) * 100}%`;
@@ -462,6 +488,8 @@
       const count = drawBoxes(pageData);
       stage.setAttribute("aria-label", figureName(count));
       buildPictureList(pageData, pageNumber);
+      updateShownHeading();
+      scrollShownIntoView();
     } catch (e) {
       logWarn("Page could not be drawn", e);
       if (token === state.seq) showMessage(TEXT.NOT_LOADED);
@@ -1158,6 +1186,157 @@
     hideDetail();
   }
 
+  // ============================================================================
+  // LT-3a: SHOWING A TIE'S LINES ON THE PAGE
+  // ============================================================================
+  //
+  // A caller (the note card, LT-3b) hands over MathPix line ids; the page they sit on is drawn with those boxes
+  // ringed (a thick border, a halo and one label, so colour is never the only cue) and a heading names them. The
+  // kept ids survive a page turn (goTo does not touch them) and go only with clearShown, a changed session, or
+  // the switch. Nothing here is spoken: no toast, no live region. Focus moving once to the heading is the one event.
+
+  const shownLabelText = (count) => (count === 1 ? TEXT.LABEL_ONE : `${TEXT.LABEL_MANY} (${count})`);
+
+  /** "4 and 5", "3, 4 and 5": page numbers in words for the heading. */
+  function pageList(pages) {
+    if (pages.length <= 1) return String(pages[0]);
+    return `${pages.slice(0, -1).join(", ")} and ${pages[pages.length - 1]}`;
+  }
+
+  /** The heading's text for what is shown now: the pages are those holding a kept line, the total is the paper's. */
+  function shownHeadingText() {
+    const shown = state.shown;
+    if (!shown) return "";
+    const total = state.numPages || (state.source?.linesData?.pages?.length ?? 0);
+    const lines = `${shown.count} matching ${shown.count === 1 ? "line" : "lines"}`;
+    if (shown.pages.length === 1) return `Showing ${lines} on page ${shown.pages[0]} of ${total}`;
+    return `Showing ${lines} on pages ${pageList(shown.pages)}, now page ${state.page}`;
+  }
+
+  /** Keep the heading's words true to the page now drawn (only the two-page wording changes with the page). */
+  function updateShownHeading() {
+    const heading = byId(IDS.SHOW_HEADING);
+    if (!heading || !state.shown) return;
+    const text = shownHeadingText();
+    if (heading.textContent !== text) heading.textContent = text;
+  }
+
+  /** Once, after the first draw of a show: bring the shown boxes into view (top-aligned when taller than the view). */
+  function scrollShownIntoView() {
+    const shown = state.shown;
+    if (!shown || !shown.scrollPending || byId(IDS.PANEL)?.hidden) return; // a hidden panel has no layout to scroll to
+    const boxes = [...(byId(IDS.BOXES)?.querySelectorAll(`.${BOX_SHOWN_CLASS}`) || [])];
+    if (!boxes.length) return;
+    shown.scrollPending = false;
+    const rects = boxes.map((b) => b.getBoundingClientRect());
+    const top = Math.min(...rects.map((r) => r.top));
+    const bottom = Math.max(...rects.map((r) => r.bottom));
+    const topBox = boxes[rects.findIndex((r) => r.top === top)];
+    const view = window.innerHeight || document.documentElement.clientHeight;
+    // Instant, not animated: the page sets scroll-behavior: smooth, and a moving page is no place to read a position from.
+    topBox.scrollIntoView({ block: bottom - top > view ? "start" : "nearest", behavior: "instant" });
+    // A union that fits but ends below the window: move on until its bottom shows, never past its top.
+    const after = boxes.map((b) => b.getBoundingClientRect());
+    const over = Math.max(...after.map((r) => r.bottom)) - view;
+    const room = Math.min(...after.map((r) => r.top));
+    if (over > 0 && room > 0) window.scrollBy({ top: Math.min(over, room), behavior: "instant" });
+  }
+
+  /**
+   * Outline a tie's lines on the page. Does nothing, and says why, when the switch is off, the session has no
+   * page data, or none of the ids is on a page. Otherwise it goes to the first page holding one, draws, shows the
+   * heading and the back button, and moves focus once to the heading.
+   * @param {string[]} lineIds MathPix line ids (a tie's lineIds)
+   * @param {{onBack?: function}} [options] onBack runs after the back button has cleared this module's own state
+   * @returns {{shown: boolean, reason?: string, pages?: number[], count?: number}}
+   */
+  function showLines(lineIds, options) {
+    try {
+      if (!isOn()) return { shown: false, reason: TEXT.SHOW_NO_SWITCH };
+      const data = getConfidenceData();
+      const dataPages = data && data.linesData && data.linesData.pages;
+      if (!data || !Array.isArray(dataPages)) return { shown: false, reason: TEXT.SHOW_NO_DATA };
+      const ids = new Set((Array.isArray(lineIds) ? lineIds : []).filter((id) => typeof id === "string" && id));
+      if (!ids.size) return { shown: false, reason: TEXT.SHOW_NO_IDS };
+
+      const found = new Set();
+      const pages = [];
+      dataPages.forEach((p, index) => {
+        let here = 0;
+        for (const line of Array.isArray(p && p.lines) ? p.lines : []) {
+          if (line && ids.has(line.id) && !found.has(line.id) && lineToBox(line)) {
+            found.add(line.id);
+            here += 1;
+          }
+        }
+        if (here) pages.push(Number.isFinite(p.page) ? p.page : index + 1);
+      });
+      if (!found.size) return { shown: false, reason: TEXT.SHOW_NOT_FOUND };
+      pages.sort((a, b) => a - b);
+
+      if (data !== state.source) resetFor(data);
+      clearShown();
+      state.shown = {
+        ids: found,
+        count: found.size,
+        pages,
+        onBack: options && typeof options.onBack === "function" ? options.onBack : null,
+        scrollPending: true,
+      };
+      state.page = pages[0];
+      const boxes = byId(IDS.BOXES);
+      boxes?.replaceChildren();
+      state.boxFor = new Map();
+      clearPictures();
+
+      const heading = byId(IDS.SHOW_HEADING);
+      const back = byId(IDS.SHOW_BACK);
+      if (heading) {
+        heading.textContent = shownHeadingText();
+        heading.hidden = false;
+      }
+      if (back) back.hidden = false;
+      render();
+      heading?.focus();
+      return { shown: true, pages: pages.slice(), count: found.size };
+    } catch (e) {
+      logWarn("showLines failed", e);
+      return { shown: false, reason: TEXT.SHOW_NO_DATA };
+    }
+  }
+
+  /** Drop the kept ids, the rings and the label, and hide the heading and the back button. Never throws. */
+  function clearShown() {
+    try {
+      state.shown = null;
+      for (const el of byId(IDS.BOXES)?.querySelectorAll(`.${BOX_SHOWN_CLASS}`) || []) {
+        el.classList.remove(BOX_SHOWN_CLASS);
+        el.querySelector(`.${SHOWN_LABEL_CLASS}`)?.remove();
+      }
+      const heading = byId(IDS.SHOW_HEADING);
+      if (heading) {
+        heading.hidden = true;
+        heading.textContent = "";
+      }
+      const back = byId(IDS.SHOW_BACK);
+      if (back) back.hidden = true;
+    } catch (e) {
+      logWarn("clearShown failed", e);
+    }
+  }
+
+  /** The back button: clear this module's state first, then hand back to whoever asked. */
+  function onShowBack() {
+    const onBack = state.shown && state.shown.onBack;
+    clearShown();
+    if (!onBack) return;
+    try {
+      onBack();
+    } catch (e) {
+      logWarn("onBack threw", e);
+    }
+  }
+
   function wirePanel() {
     const panel = byId(IDS.PANEL);
     if (!panel || panel.dataset.pageCheckWired === "true") return;
@@ -1166,6 +1345,7 @@
     byId(IDS.NEXT)?.addEventListener("click", () => goTo(1));
     byId(IDS.PICTURES_HOLDER)?.addEventListener("click", onListClick);
     byId(IDS.BACK)?.addEventListener("click", backToList);
+    byId(IDS.SHOW_BACK)?.addEventListener("click", onShowBack);
     byId(IDS.PICK_GROUP)?.addEventListener("change", onPickChange);
     byId(IDS.PICK_CLEAR)?.addEventListener("click", onPickClear);
     byId(IDS.TYPE_ACCEPT)?.addEventListener("click", onTypeAccept);
@@ -1192,6 +1372,8 @@
     unstamp,
     isOn,
     whenRendered,
+    showLines,
+    clearShown,
     IDS,
     // TB-4: the answers and their place in the session ZIP
     SAVED_PATH,

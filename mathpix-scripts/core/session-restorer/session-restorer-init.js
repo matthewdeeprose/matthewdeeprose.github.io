@@ -490,6 +490,9 @@
       convertSizeReadout: document.getElementById("resume-convert-size-readout"),
       convertSizeDetail: document.getElementById("resume-convert-size-detail"),
       convertSizeAnnounce: document.getElementById("resume-convert-size-announce"),
+      // AP-B2: the Accessible tagged PDF tick box and its silent note (both hidden unless the switch is on)
+      accessiblePdfBox: document.getElementById("resume-format-accessiblepdf"),
+      accessiblePdfNote: document.getElementById("resume-convert-accessible-note"),
       convertProgress: document.getElementById("resume-convert-progress"),
       convertProgressList: document.getElementById(
         "resume-convert-progress-list",

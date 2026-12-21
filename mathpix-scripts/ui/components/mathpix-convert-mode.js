@@ -89,6 +89,41 @@ function getIcon(name, options = {}) {
 }
 
 // ============================================================================
+// Accessible tagged PDF option (AP-B3)
+// ============================================================================
+
+/** AP-B3: the tick box's value. Not a Convert API format: it is built from the API's tex.zip. */
+const ACCESSIBLE_PDF_FORMAT = "accessible.pdf";
+
+/** AP-B3: the wrapper that the switch and the sign-in show and hide. */
+const ACCESSIBLE_PDF_WRAPPER_ID = "convert-mode-accessible-pdf-option";
+
+/** AP-B3: a Markdown picture. Groups: 1 alt, 2 address. The alt may hold a lone square bracket, so it runs lazily. */
+const MARKDOWN_PICTURE_PATTERN = /!\[([^\n]*?)\]\(\s*([^)\s]+)(?:\s+"[^"]*")?\s*\)/g;
+
+/** AP-B3: a LaTeX picture. Groups: 1 the option list (or undefined), 2 address. */
+const LATEX_PICTURE_PATTERN = /\\includegraphics(?:\[([^\n]*?)\])?\{([^}\s]+)\}/g;
+
+/** AP-B3: the alt inside a LaTeX picture's option list. Group 1 is the alt. */
+const LATEX_ALT_OPTION_PATTERN = /alt=\{([^}\n]*)\}/;
+
+/** AP-B3: a picture stored in the text itself. Anything else (a web address, a path) is not embedded. */
+const EMBEDDED_ADDRESS_PATTERN = /^data:/i;
+
+/**
+ * AP-B3: is this tick box the Accessible tagged PDF one, sitting in a hidden wrapper? A hidden box
+ * must never count: not as a selection, not as a "ticked" Select All member, not as a sender.
+ * @param {HTMLInputElement} checkbox
+ * @returns {boolean}
+ */
+function isHiddenAccessiblePdfBox(checkbox) {
+  if (!checkbox || checkbox.value !== ACCESSIBLE_PDF_FORMAT) return false;
+  // The wrapper only, never an ancestor: the whole export section is hidden before any text is loaded.
+  const wrapper = checkbox.closest(`#${ACCESSIBLE_PDF_WRAPPER_ID}`);
+  return !wrapper || wrapper.hidden;
+}
+
+// ============================================================================
 // Main Class
 // ============================================================================
 
@@ -733,6 +768,9 @@ class MathPixConvertMode {
       exportSection.hidden = !hasContent;
     }
 
+    // AP-B3: the Accessible tagged PDF box follows the switch and the sign-in. Silent.
+    this._syncAccessiblePdfOption();
+
     // Also update convert button state
     this.updateConvertButtonState();
   }
@@ -1349,6 +1387,9 @@ class MathPixConvertMode {
       logWarn("Standalone export section not found");
     }
 
+    // AP-B3: the export section is now shown, so the Accessible tagged PDF box is set from the switch and sign-in.
+    this._syncAccessiblePdfOption();
+
     // Phase 6.4: Show editor toolbar
     this.showEditorToolbar();
 
@@ -1641,7 +1682,10 @@ class MathPixConvertMode {
     const checkboxes = document.querySelectorAll(
       'input[name="convert-mode-format"]:checked',
     );
-    return Array.from(checkboxes).map((cb) => cb.value);
+    // AP-B3: a hidden Accessible tagged PDF box is never a selection.
+    return Array.from(checkboxes)
+      .filter((cb) => !isHiddenAccessiblePdfBox(cb))
+      .map((cb) => cb.value);
   }
 
   /**
@@ -1670,6 +1714,8 @@ class MathPixConvertMode {
       'input[name="convert-mode-format"]',
     );
     checkboxes.forEach((cb) => {
+      // AP-B3: a hidden Accessible tagged PDF box is not a member of "all".
+      if (isHiddenAccessiblePdfBox(cb)) return;
       cb.checked = selectAllCheckbox.checked;
     });
     this.updateConvertButtonState();
@@ -1680,9 +1726,10 @@ class MathPixConvertMode {
    */
   updateSelectAllState() {
     const selectAll = document.getElementById("convert-mode-select-all");
-    const checkboxes = document.querySelectorAll(
-      'input[name="convert-mode-format"]',
-    );
+    // AP-B3: a hidden Accessible tagged PDF box is not a member of "all".
+    const checkboxes = Array.from(
+      document.querySelectorAll('input[name="convert-mode-format"]'),
+    ).filter((cb) => !isHiddenAccessiblePdfBox(cb));
     const allChecked = Array.from(checkboxes).every((cb) => cb.checked);
     const someChecked = Array.from(checkboxes).some((cb) => cb.checked);
 
@@ -1691,6 +1738,213 @@ class MathPixConvertMode {
       selectAll.indeterminate = someChecked && !allChecked;
     }
     this.updateConvertButtonState();
+  }
+
+  // ============================================================================
+  // Accessible tagged PDF (AP-B3)
+  // ============================================================================
+
+  /**
+   * AP-B3: the box is shown only when the switch is on AND the person is signed in. Whenever it is hidden,
+   * or has just been shown again, it is unticked, so a hidden box (or a Select All that reached it) can
+   * never send. Silent: nothing here writes to a live region. Never calls EntraAuth.init(). With the switch
+   * off this does nothing but keep the wrapper hidden.
+   * @returns {boolean} true when the visibility changed
+   * @private
+   */
+  _syncAccessiblePdfOption() {
+    const box = document.getElementById("convert-mode-format-accessiblepdf");
+    const wrapper = box?.closest(`#${ACCESSIBLE_PDF_WRAPPER_ID}`);
+    if (!box || !wrapper) return false;
+
+    const switchOn =
+      window.MATHPIX_CONFIG?.MMD_PREVIEW?.isAccessiblePdfOn?.() === true;
+    const module = window.MathPixAccessiblePdf;
+    const show = switchOn && module?.isAvailable?.() === true;
+
+    // One listener for the page's life, added only once the switch is on. The remover is kept.
+    if (switchOn && !this._accessiblePdfUnsubscribe && module?.onAvailabilityChange) {
+      this._accessiblePdfUnsubscribe = module.onAvailabilityChange(() => {
+        this._syncAccessiblePdfOption();
+      });
+    }
+
+    const wasShown = !wrapper.hidden;
+    if (!show || !wasShown) box.checked = false;
+    wrapper.hidden = !show;
+    if (show === wasShown) return false;
+
+    this.updateSelectAllState();
+    return true;
+  }
+
+  /**
+   * AP-B3: every picture in some MMD (Markdown and \includegraphics) with its alt and address.
+   * @param {string} mmd
+   * @returns {Array<{alt:string, address:string}>}
+   * @private
+   */
+  _listAccessiblePdfPictures(mmd) {
+    const text = String(mmd ?? "");
+    const found = [];
+    for (const match of text.matchAll(MARKDOWN_PICTURE_PATTERN)) {
+      found.push({ alt: match[1], address: match[2] });
+    }
+    for (const match of text.matchAll(LATEX_PICTURE_PATTERN)) {
+      const alt = LATEX_ALT_OPTION_PATTERN.exec(match[1] || "");
+      found.push({ alt: alt ? alt[1] : "", address: match[2] });
+    }
+    return found;
+  }
+
+  /**
+   * AP-B3: how many pictures, and how many bytes of main text, a converter's tex.zip holds. The PDF service
+   * takes at most so many files and so large a .tex (LatexPdfConfig LIMITS), and is asked before anything is sent.
+   * @param {Blob} zipBlob
+   * @returns {Promise<{pictureCount:number, texBytes:number}>}
+   * @private
+   */
+  async _inspectAccessiblePdfZip(zipBlob) {
+    const zip = await window.JSZip.loadAsync(zipBlob);
+    const extensions = window.LatexPdfConfig?.CONFIG?.IMAGE_EXTENSIONS || [];
+    let pictureCount = 0;
+    let texBytes = 0;
+    for (const name of Object.keys(zip.files)) {
+      if (zip.files[name].dir) continue;
+      const extension = (/\.([^./\\]+)$/.exec(name) || [])[1]?.toLowerCase() || "";
+      if (extensions.includes(extension)) pictureCount += 1;
+      if (extension !== "tex") continue;
+      const bytes = await zip.files[name].async("uint8array");
+      texBytes = Math.max(texBytes, bytes.length);
+    }
+    return { pictureCount, texBytes };
+  }
+
+  /**
+   * AP-B3: the closing line of a run. A warning that a person has to read stays until dismissed
+   * ({ duration: 0 }, AGENTS.md § Notifications); it replaces showNotification for this one line, never
+   * adds to it. Used only for the accessible PDF's warning, so every other line goes the way it always did.
+   * @param {string} message
+   * @param {"success"|"error"|"warning"|"info"} type
+   * @private
+   */
+  _showRunLine(message, type) {
+    if (type === "warning" && typeof window.notifyWarning === "function") {
+      window.notifyWarning(message, { duration: 0 });
+      return;
+    }
+    this.showNotification(message, type);
+  }
+
+  /**
+   * AP-B3: the Accessible tagged PDF, the second group of a run, after the API part. Its own converter request
+   * for tex.zip (the returned zip is never a download of its own), a check of the PDF service's limits, then the
+   * LaTeX PDF tool's build. Pictures must already be stored in the text. Records its outcome for the run's one
+   * closing line; never throws; never speaks (the tail does).
+   * @param {Object} apiClient - the Convert API client
+   * @param {function(string):boolean} isCurrentRun
+   * @returns {Promise<string>} the sentence for a refusal or failure, or "" when the PDF is a result
+   * @private
+   */
+  async _runAccessiblePdfFormat(apiClient, isCurrentRun) {
+    const module = window.MathPixAccessiblePdf;
+    const words = module?.WORDS;
+
+    // A refusal or a failure: the row says so, and the sentence joins the failure lines like an API failure.
+    const stop = (sentence, details = []) => {
+      if (!isCurrentRun()) return "";
+      this.updateProgressItem(ACCESSIBLE_PDF_FORMAT, "error", sentence);
+      this._accessiblePdfDetails = details.slice();
+      return sentence;
+    };
+
+    if (!module || !words || !window.LatexPdfTexZip || !window.JSZip) {
+      return stop(words?.unknownReason || "The PDF could not be built.");
+    }
+
+    try {
+      // 1. Pictures must be embedded. A document with no pictures is not refused.
+      const pictures = this._listAccessiblePdfPictures(this.currentMMDContent);
+      if (pictures.some((p) => !EMBEDDED_ADDRESS_PATTERN.test(p.address))) {
+        return stop(words.notEmbedded);
+      }
+
+      this.updateProgressItem(ACCESSIBLE_PDF_FORMAT, "processing", "Converting...");
+
+      // 2. Its own payload: the bracket-safe alts, on this copy only. The API formats got the text unchanged.
+      const sentMMD = module.safeAlt(this.currentMMDContent);
+      const undescribedCount = this._listAccessiblePdfPictures(sentMMD).filter(
+        (p) => p.alt.trim() === "",
+      ).length;
+      const validation = apiClient.validateMMD(sentMMD);
+      if (!validation.valid) return stop(validation.error);
+
+      // 3. Its own converter request for tex.zip, through the same client.
+      let ownError = "";
+      const results = await apiClient.convertAndDownload(sentMMD, ["tex.zip"], {
+        onStart: (conversionId) => {
+          if (!isCurrentRun()) {
+            apiClient.cancelConversion(conversionId);
+            return;
+          }
+          this.activeConversionId = conversionId;
+        },
+        onComplete: (completion) => {
+          ownError = completion?.errors?.["tex.zip"] || "";
+        },
+      });
+      if (!isCurrentRun()) return "";
+      const zip = results instanceof Map ? results.get("tex.zip") : null;
+      if (!zip) {
+        const failed = module.describeOutcome({ ok: false, reason: "bad-zip" });
+        return stop(failed.clause, ownError ? [ownError] : []);
+      }
+
+      // 4. The PDF service's limits, asked before anything is sent to it.
+      const refusal = module.preflight(await this._inspectAccessiblePdfZip(zip));
+      if (!isCurrentRun()) return "";
+      if (refusal) return stop(refusal.message);
+
+      // 5. The build. From here a request is on its way to the PDF service, so Cancel must stop it.
+      this._accessiblePdfBuildSent = true;
+      this.updateProgressItem(ACCESSIBLE_PDF_FORMAT, "processing", "Building...");
+      const result = await window.LatexPdfTexZip.buildFromTexZip(zip, {
+        title: module.titleFor({ filename: this.filename, mmd: this.currentMMDContent }),
+        descriptions: {},
+        hooks: {
+          shouldStop: () => !isCurrentRun(),
+          onBusy: ({ attempt, seconds, maxAttempts }) =>
+            this.updateProgressItem(
+              ACCESSIBLE_PDF_FORMAT,
+              "processing",
+              `The PDF service is busy. Trying again in ${seconds} ${seconds === 1 ? "second" : "seconds"} (try ${attempt} of ${maxAttempts}).`,
+            ),
+        },
+      });
+      if (!isCurrentRun()) return "";
+
+      // 6. Passed or warned: the PDF is a result. Anything else stops here with its sentence.
+      const outcome = module.describeOutcome(result, { undescribedCount });
+      const pdf = result && result.ok ? result.pdf : null;
+      if (outcome.level === "error" || !pdf?.base64) {
+        const failed =
+          outcome.level === "error"
+            ? outcome
+            : module.describeOutcome({ ok: false, reason: "build-failed" });
+        return stop(failed.clause, failed.details);
+      }
+      this.completedDownloads.set(ACCESSIBLE_PDF_FORMAT, {
+        blob: window.LatexPdfUtils.base64ToBlob(pdf.base64, pdf.mediaType || "application/pdf"),
+        filename: `${this.filename}${this.getFileExtension(ACCESSIBLE_PDF_FORMAT)}`,
+        format: ACCESSIBLE_PDF_FORMAT,
+      });
+      this.updateProgressItem(ACCESSIBLE_PDF_FORMAT, "completed", "Complete");
+      this._accessiblePdfOutcome = outcome;
+      return "";
+    } catch (error) {
+      logError("Accessible tagged PDF failed", error);
+      return stop(words.unknownReason);
+    }
   }
 
   /**
@@ -1731,6 +1985,16 @@ class MathPixConvertMode {
     this._runToken = (this._runToken || 0) + 1;
     const runToken = this._runToken;
     const isCurrentRun = () => this._runToken === runToken;
+
+    // AP-B3: accessible.pdf is not a Convert API format. The API part carries every other selected format
+    // exactly as before; the accessible group runs after it, from its own tex.zip request.
+    const accessibleSelected = selectedFormats.includes(ACCESSIBLE_PDF_FORMAT);
+    const apiFormats = selectedFormats.filter(
+      (format) => format !== ACCESSIBLE_PDF_FORMAT,
+    );
+    this._accessiblePdfOutcome = null;
+    this._accessiblePdfDetails = [];
+    this._accessiblePdfBuildSent = false;
 
     // Update UI
     const convertBtn = document.getElementById("convert-mode-convert-btn");
@@ -1784,6 +2048,15 @@ class MathPixConvertMode {
     }
     logInfo("Starting conversion for formats:", selectedFormats);
 
+    // AP-B3: one info line at the start, only when the Accessible tagged PDF is ticked.
+    if (accessibleSelected) {
+      this.showNotification(
+        window.MathPixAccessiblePdf?.WORDS?.runStart ||
+          "Building the Accessible tagged PDF.",
+        "info",
+      );
+    }
+
     // Parcel O-02: MathPix's reason for each failed format, filled by onComplete
     let formatErrors = {};
     // WD-4 (WD-D3): the client's Word headings outcome, filled by onComplete
@@ -1791,9 +2064,10 @@ class MathPixConvertMode {
 
     try {
       // Convert all formats in one API call (more efficient)
-      const results = await apiClient.convertAndDownload(
+      // AP-B3: with only the accessible box ticked there are no API formats, so no API call is made.
+      const results = apiFormats.length === 0 ? new Map() : await apiClient.convertAndDownload(
         this.currentMMDContent,
-        selectedFormats, // Pass array of formats
+        apiFormats, // Pass array of formats
         {
           onStart: (conversionId) => {
             logDebug("Conversion started:", conversionId);
@@ -1805,7 +2079,7 @@ class MathPixConvertMode {
             // Parcel 10l: remember the id so Cancel can stop the polling.
             this.activeConversionId = conversionId;
             // Mark all as processing
-            selectedFormats.forEach((format) => {
+            apiFormats.forEach((format) => {
               this.updateProgressItem(format, "processing", "Processing...");
             });
           },
@@ -1891,7 +2165,7 @@ class MathPixConvertMode {
       if (!isCurrentRun()) return; // Parcel O-04
 
       // Mark all incomplete formats as failed (a Cancel returned above: Parcel T-64)
-      selectedFormats.forEach((format) => {
+      apiFormats.forEach((format) => {
         if (!this.completedDownloads.has(format)) {
           const progressItem = document.getElementById(
             `convert-progress-${format.replace(/\./g, "-")}`,
@@ -1901,6 +2175,13 @@ class MathPixConvertMode {
           if (progressItem) progressItem.classList.add("error");
         }
       });
+    }
+
+    // AP-B3: the accessible group, after the API part and only if the run is still current (O-04).
+    if (accessibleSelected && isCurrentRun()) {
+      const refusal = await this._runAccessiblePdfFormat(apiClient, isCurrentRun);
+      if (!isCurrentRun()) return;
+      if (refusal) formatErrors = { ...formatErrors, [ACCESSIBLE_PDF_FORMAT]: refusal };
     }
 
     this.isConverting = false;
@@ -1958,18 +2239,31 @@ class MathPixConvertMode {
     const fileWord = this.completedDownloads.size === 1 ? "file" : "files";
     const downloadLead = `${this.completedDownloads.size} ${fileWord} ready for download.`;
 
+    // AP-B3: the accessible PDF adds its clause after the Word clause, on this same line (one spoken line
+    // per run). A passed or warned build only: a refusal or a failed check is in the failure lines.
+    const accessibleOutcome = this._accessiblePdfOutcome;
+    const accessibleClause = accessibleOutcome?.clause
+      ? ` ${accessibleOutcome.clause}`
+      : "";
+    const accessibleWarning = accessibleOutcome?.level === "warning";
+
     // Notify user
     // WCX (6 November 2026): a Word file without heading styles cannot be
     // navigated by heading, so that line is an error, which stays until dismissed.
     if (this.completedDownloads.size > 0 && errors.length === 0) {
-      this.showNotification(
-        `${downloadLead}${headingsClause}`,
-        docxHeadingsFailed ? "error" : "success",
+      // AP-B3: a warning a person has to read stays on screen; it replaces showNotification, never adds to it.
+      let readyType = "success";
+      if (docxHeadingsFailed) readyType = "error";
+      else if (accessibleWarning) readyType = "warning";
+      this._showRunLine(
+        `${downloadLead}${headingsClause}${accessibleClause}`,
+        readyType,
       );
     } else if (this.completedDownloads.size > 0) {
+      // AP-B3: with the accessible PDF in the run, some ready and some failed is an error that stays.
       this.showNotification(
-        `${downloadLead}${headingsClause} ${failures}`,
-        docxHeadingsFailed ? "error" : "warning",
+        `${downloadLead}${headingsClause}${accessibleClause} ${failures}`,
+        docxHeadingsFailed || accessibleSelected ? "error" : "warning",
       );
     } else {
       this.showNotification(`All conversions failed. ${failures}`, "error");
@@ -1999,6 +2293,8 @@ class MathPixConvertMode {
       apiClient.cancelConversion(this.activeConversionId);
     }
     this.activeConversionId = null;
+    // AP-B3: a build already sent to the PDF service is stopped here too. Once.
+    if (this._accessiblePdfBuildSent) window.LatexPdfApi?.cancelAll?.();
     this.isConverting = false;
 
     const cancelBtn = document.getElementById("convert-mode-cancel-btn");
@@ -2026,11 +2322,20 @@ class MathPixConvertMode {
     // and an id that arrives later is cancelled in onStart.
     if (!this.isConverting) return;
     const convertBtn = document.getElementById("convert-mode-convert-btn");
+    // AP-B3: read before the abandon, which stops the build. One line, one extra clause, only when the
+    // build had been sent: the PDF service may still finish it.
+    const buildSent = Boolean(this._accessiblePdfBuildSent);
     // Parcel T-69b: the hand-over to Convert Selected happens inside
     // _abandonRun, before it hides the focused Cancel.
     this._abandonRun({ handFocusTo: convertBtn });
     this.completedDownloads = new Map();
-    this.showNotification("Conversion cancelled", "info");
+    const cancelClause = window.MathPixAccessiblePdf?.WORDS?.cancelClause;
+    this.showNotification(
+      buildSent && cancelClause
+        ? `Conversion cancelled. ${cancelClause}`
+        : "Conversion cancelled",
+      "info",
+    );
     logInfo("Conversion cancelled by user");
   }
 
@@ -2047,6 +2352,7 @@ class MathPixConvertMode {
       pdf: "-html.pdf",
       "tex.zip": ".tex.zip",
       "latex.pdf": "-latex.pdf",
+      "accessible.pdf": "-accessible.pdf",
       html: ".html",
       md: ".md",
       pptx: ".pptx",
@@ -2069,6 +2375,9 @@ class MathPixConvertMode {
       pdf: "PDF (HTML)",
       "tex.zip": "LaTeX (ZIP)",
       "latex.pdf": "PDF (LaTeX)",
+      // AP-B3: the module's own label, read at call time (the module may load after this file).
+      "accessible.pdf":
+        window.MathPixAccessiblePdf?.WORDS?.label || "Accessible tagged PDF",
       html: "HTML",
       md: "Markdown",
       pptx: "PowerPoint",
@@ -2249,6 +2558,12 @@ class MathPixConvertMode {
         const strong = document.createElement("strong");
         strong.textContent = `${this.getFormatDisplayName(e.format)}:`; // Parcel O-03
         li.append(strong, ` ${e.error}`);
+        return li;
+      }),
+      // AP-B3: the accessible PDF's details sit in the results list and are never spoken.
+      ...(this._accessiblePdfDetails || []).map((detail) => {
+        const li = document.createElement("li");
+        li.textContent = detail;
         return li;
       }),
     );

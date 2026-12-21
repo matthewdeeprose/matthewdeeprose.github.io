@@ -87,6 +87,7 @@ window.LatexPdfUI = (function () {
     NEEDS_HEADING: "latex-pdf-needs-heading",
     NEEDS_LIST: "latex-pdf-needs-list",
     NEEDS_READY: "latex-pdf-needs-ready",
+    NEEDS_NOT_READY: "latex-pdf-needs-not-ready", // 6.18d: shown instead while a converted deck still names a .tex nobody folded in
     NEEDS_NOTE: "latex-pdf-needs-note",
     FINDINGS: "latex-pdf-findings",
     FINDINGS_HEADING: "latex-pdf-findings-heading",
@@ -196,6 +197,9 @@ window.LatexPdfUI = (function () {
   });
   const DRAG_OVER_CLASS = "is-dragover";
   const DROP_ZONE_ID = "latex-pdf-step-one";
+  const NO_FILE_TEXT = "No file chosen";
+  const HELP_CLASS = "latex-pdf-help";
+  const FILE_CHOSEN_CLASS = "latex-pdf-file-chosen";
   const WAIT_TICK_MS = 1000;
   const REVOKE_DELAY_MS = 60000;
 
@@ -302,6 +306,26 @@ window.LatexPdfUI = (function () {
     if (node) node.textContent = text;
   }
 
+  /**
+   * Step 1's line about the file (6.17). A chosen file shows as a check icon and the name in bold at normal size, so it
+   * is easy to see that a file is chosen; "No file chosen" keeps the small help style. Not a live region, so it says nothing:
+   * the page's one "<name> chosen." sentence is still the only announcement.
+   */
+  function setFileName(text) {
+    const node = byId(IDS.FILE_NAME);
+    if (!node) return;
+    const chosen = text !== NO_FILE_TEXT;
+    node.classList.toggle(HELP_CLASS, !chosen);
+    node.classList.toggle(FILE_CHOSEN_CLASS, chosen);
+    if (!chosen) {
+      node.textContent = text;
+      return;
+    }
+    const icon = el("span", { "aria-hidden": "true", "data-icon": "check" });
+    node.replaceChildren(icon, " ", el("strong", { text: text }));
+    if (window.IconLibrary && typeof window.IconLibrary.populateIcons === "function") window.IconLibrary.populateIcons(node);
+  }
+
   function clear(id) {
     const node = byId(id);
     if (node) node.replaceChildren();
@@ -377,7 +401,28 @@ window.LatexPdfUI = (function () {
   function checkFiles() {
     const added = files() ? files().sendFiles() : [];
     const zip = project() && project().hasZip() ? project().textRemainder(added.map(function (f) { return f.path; })) : [];
-    return added.concat(zip);
+    // 6.18b: a converted deck's other .tex files are folded in and a build cannot send them, so a re-check does not read them either.
+    return project() && state.tex ? project().forDeck(added.concat(zip), state.tex.text) : added.concat(zip);
+  }
+
+  /**
+   * The deck's text files for Convert (6.15): the files /check takes, as { path: base64 }, or {} when there are none, when the
+   * service's check reply had no `loads` (a service that cannot take several files), or when a limit would be passed
+   * (nothing is sent then, as for the check). {} means Convert sends the raw body.
+   */
+  function convertFiles() {
+    if (!state.tex || !state.check || !Array.isArray(state.check.loads)) return {};
+    const payload = checkFiles();
+    if (payload.length === 0) return {};
+    const sizes = payload.map(function (f) {
+      return { path: f.path, bytes: f.bytes.length };
+    });
+    if (utils().limitProblems(state.tex.text, sizes, currentLimits()).length > 0) return {};
+    const body = {};
+    payload.forEach(function (f) {
+      body[f.path] = utils().bytesToBase64(f.bytes);
+    });
+    return body;
   }
 
   /** A file was added or replaced in the other-files panel: the same follow-ups as the bibliography panel's. */
@@ -443,7 +488,7 @@ window.LatexPdfUI = (function () {
     renderFindings(body);
     renderImages();
     if (bib()) bib().setCheck(body);
-    if (files()) files().setCheck(body, state.tex.name);
+    if (files()) files().setCheck(body, state.tex.name, state.tex.text);
     pictures().renderReadinessOnly();
     updateLimitsAndBuild();
     updateStale();
@@ -680,11 +725,11 @@ window.LatexPdfUI = (function () {
     state.alts = {};
     state.conv = null; // a conversion belongs to the file it made, not to the next one (6.6b)
     if (!file) {
-      setText(IDS.FILE_NAME, "No file chosen");
+      setFileName(NO_FILE_TEXT);
       return;
     }
     if (!utils().isTexName(file.name)) {
-      setText(IDS.FILE_NAME, "No file chosen");
+      setFileName(NO_FILE_TEXT);
       toastWarning(file.name + " is not a .tex file. Choose a LaTeX file whose name ends in .tex.");
       if (input) input.value = "";
       return;
@@ -692,7 +737,7 @@ window.LatexPdfUI = (function () {
     const limit = currentLimits().UPLOAD_BYTES;
     if (file.size > limit) {
       state.carry = null; // a refused file starts clean
-      setText(IDS.FILE_NAME, "No file chosen");
+      setFileName(NO_FILE_TEXT);
       toastError(
         file.name + " is " + utils().formatBytes(file.size) + ". The service takes a .tex file of at most " + utils().formatBytes(limit) + ".",
       );
@@ -701,14 +746,14 @@ window.LatexPdfUI = (function () {
     }
     try {
       state.tex = { name: file.name, text: await file.text(), size: file.size, identity: identity, label: file.label || "" };
-      setText(IDS.FILE_NAME, file.shownAs || file.name + " (" + utils().formatBytes(file.size) + ")");
+      setFileName(file.shownAs || file.name + " (" + utils().formatBytes(file.size) + ")");
       say(file.announce || file.name + " chosen."); // a ZIP's one sentence replaces "<name> chosen." (B2c2)
       const check = byId(IDS.CHECK_BTN);
       if (check) check.focus(); // the button a person presses next
     } catch (error) {
       logError("Could not read the .tex file", error);
       state.carry = null;
-      setText(IDS.FILE_NAME, "No file chosen");
+      setFileName(NO_FILE_TEXT);
       toastError("That file could not be read. Choose it again.");
     }
   }
@@ -716,7 +761,7 @@ window.LatexPdfUI = (function () {
   /** B2c2: opens a ZIP of a whole paper; the project file calls back into loadMain, reset or refuse. */
   async function openProject(file) {
     const input = byId(IDS.FILE_INPUT);
-    // A ZIP whose main file is beamer or ltx-talk slides is refused by the project file ("Slides take one .tex file.").
+    // A ZIP of slides loads like a paper's ZIP (6.17); Convert sends its other text files (6.15).
     await project().open(file);
     if (input) input.value = "";
   }
@@ -731,7 +776,7 @@ window.LatexPdfUI = (function () {
     // The ZIP has several candidates: the page is cleared as for any new file, and step 1 names the ZIP while it waits for the answer.
     reset: async function (shownAs) {
       await loadTexFile(null);
-      setText(IDS.FILE_NAME, shownAs);
+      setFileName(shownAs);
     },
     // A refused ZIP: the page is cleared as for any refused file, and the warning that stays is the one voice.
     refuse: async function (message) {
@@ -795,7 +840,10 @@ window.LatexPdfUI = (function () {
         toastWarning("Choose your paper's main file first, then press Use this main file.");
         return;
       }
-      toastWarning("Choose a .tex file first.");
+      // 6.19: no file yet, so open the chooser (before any await, so the press still counts); the dialog is the feedback.
+      const chooser = byId(IDS.FILE_INPUT);
+      if (chooser) chooser.click();
+      else toastWarning("Choose a .tex file first.");
       return;
     }
     if (!signedIn()) {
@@ -831,7 +879,10 @@ window.LatexPdfUI = (function () {
       if (myRun !== state.runId) return;
       renderConverted(); // nothing unless this file came from a conversion (6.6b)
       // One announcement for the whole event: the check's words, then what was kept (UX-PLAN.md § 5).
-      say(utils().checkAnnouncement(needsCounts(result.body)) + (keptSentence ? " " + keptSentence : "") + (bib() && bib().needsSentence() ? " " + bib().needsSentence() : "") + (files() && files().needsSentence() ? " " + files().needsSentence() : ""));
+      const counts = needsCounts(result.body);
+      // A beamer deck that names other files says: slides, the files to add, then convert (6.17), the order the page shows.
+      const filesSentence = files() && files().needsSentence() ? " " + files().needsSentence() + utils().convertAfterFilesSentence(counts) : "";
+      say(utils().checkAnnouncement(counts) + (keptSentence ? " " + keptSentence : "") + (bib() && bib().needsSentence() ? " " + bib().needsSentence() : "") + filesSentence);
       focusHeading(IDS.NEEDS_HEADING);
     } finally {
       if (myRun === state.runId) {
@@ -899,7 +950,7 @@ window.LatexPdfUI = (function () {
     renderFindings(body);
     renderImages();
     if (bib()) bib().setCheck(body); // the bibliography files the file names (5.4b)
-    if (files()) files().setCheck(body, state.tex.name); // the other files the file loads or names (B2c); nothing from a service with no `loads`
+    if (files()) files().setCheck(body, state.tex.name, state.tex.text); // the other files the file loads or names (B2c); nothing from a service with no `loads`
     pictures().renderReadinessOnly(); // 4.18b: renderImages drew step 4 before the bibliography was known
     show(IDS.BUILD, true);
     updateLimitsAndBuild();
@@ -931,17 +982,20 @@ window.LatexPdfUI = (function () {
       // is unchanged; the bibliography sentence stays the one bib().needsSentence() adds.
       bibFiles: bib() ? bib().missingCount() : 0,
       biber: bib() ? bib().needsBiber() : false,
-      otherFiles: files() ? files().missingCount() : 0, // B2c: for the needs list only; the check's announcement carries files().needsSentence()
+      deckTexFiles: files() ? files().deckTexNames().length : 0, // 6.18c: .tex files a converted deck still names; the announcement is not "ready to build" while any remain
+      otherFiles: files() ? files().missingCount() : 0, // B2c: the needs list; the check's announcement carries files().needsSentence(), and for a beamer deck (6.17) reads this count to put Convert after it
     };
   }
 
   function renderNeeds(body) {
-    const lines = utils().needsLines(needsCounts(body));
+    const counts = needsCounts(body);
+    const lines = utils().needsLines(counts);
     const list = clear(IDS.NEEDS_LIST);
     show(IDS.NEEDS, true);
     show(IDS.SLIDES, state.beamer);
     show(IDS.NEEDS_LIST, lines.length > 0);
-    show(IDS.NEEDS_READY, lines.length === 0);
+    show(IDS.NEEDS_READY, lines.length === 0 && counts.deckTexFiles === 0);
+    show(IDS.NEEDS_NOT_READY, counts.deckTexFiles > 0); // 6.18d: the written section agrees with the spoken sentence
     show(IDS.NEEDS_NOTE, lines.length > 0 && !state.beamer); // "You can build at any point" is untrue for beamer slides (6.6b)
     lines.forEach(function (line) {
       const icon = el("span", { "aria-hidden": "true", "data-icon": line.icon });
@@ -996,7 +1050,7 @@ window.LatexPdfUI = (function () {
     const one = total === 1;
     if (state.beamer) {
       // Beamer slides cannot be built, so "build now and fix later" would be untrue (6.6b).
-      setText(IDS.FINDINGS_SUMMARY, "The check found " + plural(total, "issue", "issues") + ". Convert the slides first, under What your file needs. The page then checks the converted file again.");
+      setText(IDS.FINDINGS_SUMMARY, "The check found " + plural(total, "issue", "issues") + ". Press Convert and build PDF, under Convert your slides. The page then checks the converted file again.");
     } else {
       setText(IDS.FINDINGS_SUMMARY, "The check found " + plural(total, "issue", "issues") + " to fix. Change " + (one ? "it" : "them") + " in your file, then choose the file again. Or build the PDF now and fix " + (one ? "it" : "them") + " later. The page keeps the pictures and alt text you added.");
     }
@@ -1189,8 +1243,12 @@ window.LatexPdfUI = (function () {
     return buildFlow(SLIDES_MODE.PROJECTOR);
   }
 
-  /** @param {string|null} slides - "projector" for the projector PDF, or null for the default (the handout for a deck) */
-  async function buildFlow(slides) {
+  /**
+   * @param {string|null} slides - "projector" for the projector PDF, or null for the default (the handout for a deck)
+   * @param {{quietStart?: boolean}} [options] - quietStart: the caller's own announcement already said the build is starting (6.18)
+   */
+  async function buildFlow(slides, options) {
+    const quietStart = Boolean(options && options.quietStart);
     if (state.working) return;
     if (!state.tex || state.phase === PHASE.IDLE) {
       toastWarning("Check a file first.");
@@ -1204,7 +1262,7 @@ window.LatexPdfUI = (function () {
     // request. The toast is the one voice (it stays on screen and announces once); focus goes to Convert to ltx-talk.
     if (state.beamer) {
       // A repeat press inside the duplicate window returns null; keep the id of the toast still showing.
-      convertFirstToastId = toastWarning("Convert the slides to ltx-talk before you build. The service cannot build beamer slides.") || convertFirstToastId;
+      convertFirstToastId = toastWarning("Press Convert and build PDF to build these slides. The service cannot build beamer slides as they are.") || convertFirstToastId;
       const convertBtn = byId(IDS.CONVERT_BTN);
       if (convertBtn) convertBtn.focus();
       return;
@@ -1264,7 +1322,7 @@ window.LatexPdfUI = (function () {
       "The service may take about " + cfg.COLD_START_SECONDS + " seconds to start, then about " + cfg.BUILD_SECONDS_FROM + " to " + cfg.BUILD_SECONDS_TO + " seconds to build.",
     );
     if (progress()) progress().begin(slides ? IDS.PROJECTOR_BTN : IDS.BUILD_BTN);
-    say((slides ? "Building your projector PDF." : "Building your PDF.") + " This can take a few minutes. Progress is shown under the Build button.");
+    if (!quietStart) say((slides ? "Building your projector PDF." : "Building your PDF.") + " This can take a few minutes. Progress is shown under the Build button.");
     try {
       const outcome = await api().buildWithRetry(sendText, sendFiles, {
         // 4.10b: a build job's progress is shown in a plain line, never spoken (one announcement per event).
@@ -1872,8 +1930,13 @@ window.LatexPdfUI = (function () {
       toastError: toastError,
       toastWarning: toastWarning,
       dismissConvertFirstToast: dismissConvertFirstToast,
+      convertFiles: convertFiles,
+      buildFlow: buildFlow, // 6.18: Convert and build PDF goes on into the build
+      computeAssignments: computeAssignments,
+      updateLimitsAndBuild: updateLimitsAndBuild,
       show: show,
       setText: setText,
+      setFileName: setFileName,
       clear: clear,
       focusHeading: focusHeading,
       plural: plural,

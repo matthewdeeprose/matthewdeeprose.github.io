@@ -224,8 +224,18 @@ window.LatexPdfApi = (function () {
     return authorised("POST", "/check", { body: JSON.stringify({ source: sourceText, files: files }), contentType: "application/json" });
   }
 
-  /** POST /convert (6.6a): a beamer deck as a raw text body; the reply is { source, changes, leftForAPerson, refused }. */
-  function convert(sourceText) {
+  /**
+   * POST /convert (6.6a): a beamer deck; the reply is { source, changes, leftForAPerson, refused }.
+   * With no files it is the deck as a raw text body. With the deck's other text files (6.15, API.md § POST /convert) it is a
+   * JSON body { source, files }, and the reply also has `folded` and `notFolded`.
+   *
+   * @param {string} sourceText
+   * @param {Object<string,string>|null} [files] - path -> base64 of the deck's text files, or null/empty for the raw body
+   */
+  function convert(sourceText, files) {
+    if (files && Object.keys(files).length > 0) {
+      return authorised("POST", "/convert", { body: JSON.stringify({ source: sourceText, files: files }), contentType: "application/json" });
+    }
     return authorised("POST", "/convert", { body: sourceText, contentType: "text/plain; charset=utf-8" });
   }
 

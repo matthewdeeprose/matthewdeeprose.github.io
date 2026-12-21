@@ -3669,6 +3669,57 @@
   display: none !important;
 }
 
+/* OA-15: the checks workspace sits above the two columns, so the list view's own
+   "hidden" no longer covers it. The brief named the picture view; the page has a
+   third (RESULT), and the list hid itself in both, so everything but the list view
+   hides it. */
+.imgdesc-doc-mode:not([data-doc-view="LIST"]) #imgdesc-checks {
+  display: none !important;
+}
+
+/* OA-22s: the numbered list of the three parts and Part 3 (Save) show in the list view only. Outside a document neither is ever
+   shown, because the controller keeps them hidden. */
+.imgdesc-doc-mode:not([data-doc-view="LIST"]) #imgdesc-doc-parts,
+.imgdesc-doc-mode:not([data-doc-view="LIST"]) #imgdesc-doc-part3 {
+  display: none !important;
+}
+
+/* The link text carries "Part N:", so the list's own numbers are off (role="list" in the markup keeps it a list for every reader).
+   Start-aligned, links wrap, nothing centred. */
+.imgdesc-doc-parts {
+  margin: 0 0 0.5rem;
+  padding: 0;
+  list-style: none;
+  text-align: start;
+}
+
+.imgdesc-doc-parts li {
+  margin: 0.25rem 0;
+  overflow-wrap: anywhere;
+}
+
+/* Part 3 sits full width after the two columns, like Part 1 above them. Its heading matches Part 1's. */
+.imgdesc-doc-part3 {
+  margin-block: 1.5rem 1rem;
+  text-align: start;
+}
+
+.imgdesc-doc-part3[hidden] {
+  display: none;
+}
+
+.imgdesc-doc-part3 h2 {
+  font-size: clamp(1.75rem, 9vw, 2.3rem);
+  overflow-wrap: break-word;
+}
+
+/* OA-15: the one line under the Pictures heading that links to Add Context. */
+.imgdesc-doc-context-link {
+  margin: 0 0 0.75rem;
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+
 .imgdesc-doc-bar {
   margin-block-end: 1rem;
   padding: 0.75rem 1rem;
@@ -3752,6 +3803,29 @@
   min-width: 0;
 }
 
+/* OA-15: the places a problem names. Plain lines, start-aligned, wrapping; the preview is
+   indented and set apart by a thin rule, never by colour alone. */
+.imgdesc-checks-places {
+  margin: 0.25rem 0;
+  padding-inline-start: 1.25rem;
+  text-align: start;
+}
+
+.imgdesc-checks-place {
+  margin-block: 0.5rem;
+  overflow-wrap: anywhere;
+}
+
+.imgdesc-checks-preview {
+  margin-block-start: 0.25rem;
+  padding-inline-start: 0.75rem;
+  border-inline-start: 1px solid currentColor;
+}
+
+.imgdesc-checks-preview p {
+  margin: 0.15rem 0;
+}
+
 .imgdesc-checks-passed {
   margin-block-start: 1rem;
 }
@@ -3763,6 +3837,74 @@
 .imgdesc-checks-passed ul {
   margin: 0.5rem 0 0;
   padding-inline-start: 1.5rem;
+}
+
+/* OA-20: the colour-fix block under the text-colour result. The boxes sit in a grid: two or three across when wide, one
+   column at 320 (min() keeps a box inside a narrow container). Now and After saving sit side by side when there is room and stack
+   when not. DOM order is visual order; every line is start-aligned and wraps. The samples show the real text in the real colours
+   on purpose (faint text is the point), so they keep their own colours under forced colours and carry a neutral edge. */
+.imgdesc-colour-fix {
+  margin-block: 0.75rem;
+  text-align: start;
+}
+
+.imgdesc-colour-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(20rem, 100%), 1fr));
+  gap: 1rem;
+  margin-block: 0.75rem;
+}
+
+.imgdesc-colour-pair {
+  margin: 0;
+  padding: 0.5rem 0.75rem;
+  border: 1px solid currentColor;
+  min-width: 0;
+  text-align: start;
+}
+
+.imgdesc-colour-pair legend {
+  padding-inline: 0.25rem;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+/* OA-21c: the note and choices slots contain their lines' margins, so a slot's height is the whole of what it holds and the line-up
+   script (alignColourRows) can match it across boxes. The script sets min-height only. */
+.imgdesc-colour-note,
+.imgdesc-colour-choices {
+  display: flow-root;
+}
+
+.imgdesc-colour-samples {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-block: 0.5rem;
+}
+
+.imgdesc-colour-sample {
+  flex: 1 1 9rem;
+  min-width: 0;
+}
+
+.imgdesc-colour-line {
+  margin-block: 0.25rem;
+  overflow-wrap: anywhere;
+}
+
+.imgdesc-colour-text {
+  margin-block-start: 0.25rem;
+  padding: 0.25rem 0.5rem;
+  border: 1px solid #767676;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+  forced-color-adjust: none;
+}
+
+.imgdesc-colour-sentence {
+  margin-block-start: 0.5rem;
+  overflow-wrap: anywhere;
 }
 
 .imgdesc-doc-entry-label {

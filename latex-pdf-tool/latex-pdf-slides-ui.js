@@ -68,6 +68,9 @@ window.LatexPdfSlidesUI = (function () {
   function toastWarning(message) {
     return ctx.toastWarning(message);
   }
+  function convertFiles() {
+    return ctx.convertFiles();
+  }
   function dismissConvertFirstToast() {
     return ctx.dismissConvertFirstToast();
   }
@@ -144,6 +147,24 @@ window.LatexPdfSlidesUI = (function () {
   }
 
   /**
+   * One plain sentence, or two, on the deck's other files (6.15): how many were folded into the converted deck, and each one
+   * that was named and not folded. "" when the service folded and listed nothing. `conv` carries `folded` and `notFolded`.
+   */
+  function foldedSentence(conv) {
+    const folded = conv.folded || [];
+    const notFolded = conv.notFolded || [];
+    const parts = [];
+    if (folded.length > 0) parts.push(plural(folded.length, "file was", "files were") + " folded into the converted deck.");
+    if (notFolded.length > 0) {
+      const names = notFolded.map(function (item) {
+        return item.target;
+      });
+      parts.push("Not folded in: " + names.join(", ") + ".");
+    }
+    return parts.join(" ");
+  }
+
+  /**
    * What the converter changed and what it left for the person (D-95): both lists, and the download. Written
    * from state.conv; nothing is shown when this file did not come from a conversion.
    */
@@ -151,7 +172,12 @@ window.LatexPdfSlidesUI = (function () {
     const conv = state.conv;
     show(IDS.CONVERTED, Boolean(conv));
     if (!conv) return;
-    setText(IDS.CONVERTED_SUMMARY, plural(conv.changes.length, "change was", "changes were") + " made to your slides. Your beamer file is not changed. This page now works on the converted file, " + conv.name + ".");
+    const foldedWords = foldedSentence(conv);
+    const advice = deckTexAdvice(); // 6.18b: the same sentence the announcement ends with, so it is on screen too
+    setText(
+      IDS.CONVERTED_SUMMARY,
+      plural(conv.changes.length, "change was", "changes were") + " made to your slides. Your beamer file is not changed. This page now works on the converted file, " + conv.name + "." + (foldedWords ? " " + foldedWords : "") + (advice ? " " + advice : ""),
+    );
     setText(IDS.CONVERTED_CHANGES_LABEL, "The " + plural(conv.changes.length, "change", "changes"));
     const changes = clear(IDS.CONVERTED_LIST);
     conv.changes.forEach(function (item) {
@@ -190,8 +216,9 @@ window.LatexPdfSlidesUI = (function () {
   }
 
   /**
-   * "Convert to ltx-talk": POST /convert, then the check on the converted source, as one event with one
-   * announcement. If the conversion is refused or either call fails, the file stays as it was.
+   * "Convert and build PDF": POST /convert, then the check on the converted source, as one event with one
+   * announcement; then, when nothing is left for the person, the build (6.18). If the conversion is refused or
+   * either call fails, the file stays as it was.
    */
   async function onConvert() {
     if (state.working) return;
@@ -210,8 +237,12 @@ window.LatexPdfSlidesUI = (function () {
       "If the service has been idle it may take about 30 seconds to start; the conversion itself takes a moment.",
     );
     say("Converting your slides.");
+    let chained = false; // 6.18: the press went on into the build
     try {
-      const converted = await api().convert(state.tex.text);
+      // With the deck's other text files the body is JSON; with none it is the raw text, as it always was (6.15).
+      const files = convertFiles();
+      const sentFiles = Object.keys(files).length > 0;
+      const converted = await api().convert(state.tex.text, sentFiles ? files : null);
       if (myRun !== state.runId) return;
       if (!converted.ok) {
         stopProgress();
@@ -224,7 +255,9 @@ window.LatexPdfSlidesUI = (function () {
         showConvertProblem(String(reply.refused)); // the file stays as it was
         return;
       }
-      if (typeof reply.source !== "string" || !Array.isArray(reply.changes) || !Array.isArray(reply.leftForAPerson)) {
+      // A service from before 6.15 reads the JSON body as the deck and answers with garbage and no `folded`: never take it.
+      const olderService = sentFiles && (!Array.isArray(reply.folded) || !Array.isArray(reply.notFolded));
+      if (olderService || typeof reply.source !== "string" || !Array.isArray(reply.changes) || !Array.isArray(reply.leftForAPerson)) {
         stopProgress();
         showFailure({ ok: false, status: converted.status, body: null, failure: null, headers: {} }, "convert");
         return;
@@ -246,23 +279,73 @@ window.LatexPdfSlidesUI = (function () {
       resetResults();
       state.alts = {};
       state.tex = { name: name, text: reply.source, size: size };
-      state.conv = { changes: reply.changes, left: reply.leftForAPerson, source: reply.source, name: name };
-      setText(IDS.FILE_NAME, name + " (" + utils().formatBytes(size) + ")");
+      state.conv = { changes: reply.changes, left: reply.leftForAPerson, source: reply.source, name: name, folded: reply.folded || [], notFolded: reply.notFolded || [] };
+      ctx.setFileName(name + " (" + utils().formatBytes(size) + ")");
       const keptSentence = showCheckResult(checked.body);
       renderConverted();
       dismissConvertFirstToast(); // the "convert first" message is no longer true; closing it says nothing
-      // One announcement for the whole event: the conversion's counts, then the check's words and what was kept.
-      // The check that follows does not announce on its own (D-94, point 2).
+      // 6.18: with nothing for the person to do, the press goes straight on into the build.
+      const needs = whatNeedsThePerson(reply.leftForAPerson.length);
+      const advice = deckTexAdvice(); // 6.18b: a .tex the deck still names cannot be added as a file; the advice says what to do instead
+      const goOn = needs.length === 0 && !advice;
+      // One announcement for the whole event: the conversion's counts, then the check's words and what was kept, then
+      // either the build starting or the next thing to do. The check that follows does not announce on its own (D-94, point 2).
       say(
-        utils().convertedAnnouncement(reply.changes.length, reply.leftForAPerson.length) + " " + utils().checkAnnouncement(needsCounts(checked.body)) + (keptSentence ? " " + keptSentence : ""),
+        utils().convertedAnnouncement(reply.changes.length, reply.leftForAPerson.length) + (foldedSentence(state.conv) ? " " + foldedSentence(state.conv) : "") + " " + utils().checkAnnouncement(needsCounts(checked.body)) + (keptSentence ? " " + keptSentence : "") + (goOn ? " " + BUILDING_NOW : " " + nextStepSentence(needs, advice)),
       );
-      focusHeading(IDS.CONVERTED_HEADING);
+      if (!goOn) {
+        focusHeading(IDS.CONVERTED_HEADING);
+        return;
+      }
+      // The Convert button is hidden now that the file is converted. Put focus on Build PDF, which stays, while the build runs.
+      focusHeading(IDS.BUILD_BTN);
+      chained = true;
+      state.working = false; // buildFlow runs as its own working period; the buttons stay busy across the join
+      await ctx.buildFlow(null, { quietStart: true });
     } finally {
-      if (myRun === state.runId) {
+      if (myRun === state.runId || (chained && !state.working)) {
         state.working = false;
         setBusyButtons(false);
       }
     }
+  }
+
+  /** The words Convert and build PDF's announcement ends with when it goes on into the build (6.18). */
+  const BUILDING_NOW = "Building your PDF now. This can take a few minutes.";
+
+  /**
+   * What stops Convert and build PDF going on into the build, as short phrases (6.18). Empty when nothing needs the person.
+   * The same tests Build PDF makes before any request (pictures with no file, too much to send), plus the other files the
+   * check names, which the service would refuse the build for. They are called quietly: no toast, no focus move.
+   */
+  function whatNeedsThePerson(leftCount) {
+    const needs = [];
+    if (leftCount > 0) needs.push("decide the " + leftCount + " left for you");
+    const wanting = ctx.computeAssignments().wanting.length;
+    if (wanting > 0) needs.push("add the " + plural(wanting, "picture", "pictures") + " it names");
+    const files = window.LatexPdfFilesUI;
+    const missing = files ? files.missingCount() : 0;
+    if (missing > 0) needs.push("add the " + plural(missing, "other file", "other files") + " it names");
+    if ((ctx.updateLimitsAndBuild() || []).length > 0) needs.push("bring the files within the limit");
+    return needs;
+  }
+
+  /**
+   * "Decide the 2 left for you below, then press Build PDF." (6.18). With `advice` (6.18b) the last step is to convert again, so the
+   * sentence ends with the advice instead: "Decide the 2 left for you below. Put part-two.tex in your ZIP, choose the ZIP again, ...".
+   */
+  function nextStepSentence(needs, advice) {
+    if (needs.length === 0) return advice;
+    const joined = needs.join(" and ");
+    const lead = joined.charAt(0).toUpperCase() + joined.slice(1) + " below";
+    return advice ? lead + ". " + advice : lead + ", then press Build PDF.";
+  }
+
+  /** What to do about the .tex files the converted deck still names, as one sentence; "" when it names none (6.18b). */
+  function deckTexAdvice() {
+    const files = window.LatexPdfFilesUI;
+    const project = window.LatexPdfProjectUI;
+    return utils().deckTexAdvice(files ? files.deckTexNames() : [], Boolean(project && project.hasZip()));
   }
 
   /** After a handout of a slide deck builds: offer the projector PDF, and clear any projector PDF of an earlier build. */

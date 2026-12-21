@@ -3403,6 +3403,15 @@
       logWarn("Clear Local Saves: the page-check answers could not be reset:", pageChecksError);
     }
 
+    // LT-2c-2: the stored line ties go back to the ones the ZIP itself carries (none, if it carries none). Not
+    // the person's change, so it marks nothing unsaved.
+    try {
+      window.MathPixLineTieStore?.discard?.();
+      await this.extractAndRestoreLineTies?.();
+    } catch (lineTiesError) {
+      logWarn("Clear Local Saves: the line ties could not be reset:", lineTiesError);
+    }
+
     // Start a fresh persistence session so new edits are tracked cleanly
     this.startPersistenceSession(sourceFilename);
 

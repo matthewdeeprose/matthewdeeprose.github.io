@@ -4562,68 +4562,18 @@ window.MermaidParseAdapter = (function () {
     throw buildXychartReaderError(detail, lineNumber);
   }
 
-  /**
-   * The line shapes that hang Mermaid 11.6.0's xychart parser.
-   *
-   * `accDescr` has two spellings in Mermaid's accessibility grammar: the
-   * one-line colon form and a braced BLOCK form. On `xychart-beta` the block
-   * form does not parse — it HANGS, synchronously, and the whole page with it.
-   * Measured 23 August 2026 (docs/mermaid-xychart-adapter-2026-08-23.md § 7):
-   * four cases on their own fresh pages, each behind a positive control —
-   * multi-line block NO SETTLE in 20,000ms, single-line `accDescr { inline }`
-   * NO SETTLE in 20,000ms, one-line `accDescr:` ACCEPT in 12ms, and the same
-   * block form on a `flowchart` ACCEPT in 19ms. The loop is SYNCHRONOUS by
-   * inference rather than observation: two earlier probes raced the call
-   * against a `setTimeout` and the timeout never fired, which requires the JS
-   * thread to be blocked.
-   *
-   * `accDescription` is not Mermaid syntax at all and cannot hang; it is
-   * matched here because the block form of a near-miss spelling is exactly the
-   * thing a reader of this file will try next, and refusing is the safe
-   * direction — an unreadable source falls back, where a hang takes the page.
-   */
-  const XYCHART_ACC_BLOCK_PATTERN = /^accDesc(?:r|ription)\s*\{/;
-
-  /**
-   * Cheap pre-scan for the hanging form, run BEFORE the parse is queued.
-   *
-   * The adapter has no timeout machinery by design (see the queue's own
-   * declaration: a timeout would abandon a slot whose parse may still be
-   * mutating a singleton db), so a queued parse that never settles would
-   * stall ALL SIX surfaces for the life of the page. This is the only defence
-   * available, and it costs one pass over the source's lines.
-   *
-   * NOT COMMENT-STRIPPED BEYOND `%%`, and deliberately not frontmatter-aware:
-   * a false positive refuses a source and falls back, which is recoverable,
-   * where a false negative hangs the page, which is not.
-   *
-   * @param {string} code - The caller's raw Mermaid source
-   * @returns {number|null} The 1-based line number of the offending statement,
-   *   or null when the source carries none
-   */
-  function findXychartHangingAccBlock(code) {
-    // Same line-ending normalisation the source reader uses, and for the
-    // same reason: a CRLF source must split identically to an LF one.
-    const lines = String(code)
-      .split("\r\n")
-      .join("\n")
-      .split("\r")
-      .join("\n")
-      .split("\n");
-    for (let i = 0; i < lines.length; i += 1) {
-      if (XYCHART_ACC_BLOCK_PATTERN.test(stripXychartComment(lines[i]).trim())) {
-        return i + 1;
-      }
-    }
-    return null;
-  }
+  // THE ITEM 47 HANG GUARD WAS HERE and is deleted. An `accDescr { ... }`
+  // block hung Mermaid 11.6.0's xychart parser (measured 23 August 2026,
+  // docs/mermaid-xychart-adapter-2026-08-23.md § 7); on the shipped 11.17.2
+  // all four cases settle in under 100 ms and deliver the author's text
+  // (MU-2, 19 December 2026, .claude/measurements/mu-2-item-47-guard/).
 
   // The default tail on a reader refusal, and it states a PRECONDITION rather
   // than decorating the sentence: every refusal raised from readXychartSource
   // happens inside `getDiagramFromText(...).then`, so Mermaid has already
-  // judged the source valid by the time it is reached. The hang guard is the
-  // one refusal raised BEFORE the parse, so it must not claim this, and it
-  // passes its own tail.
+  // judged the source valid by the time it is reached. (A refusal raised
+  // BEFORE the parse would have to pass its own tail; the only one, the item
+  // 47 hang guard, was deleted by MU-2.)
   const XYCHART_READER_ERROR_TAIL =
     "Mermaid accepted this source, so the reader's grammar subset lags " +
     "Mermaid's own; the diagram must fall back rather than be described " +
@@ -5132,32 +5082,10 @@ window.MermaidParseAdapter = (function () {
    * @returns {Promise<Object>} Resolves to the normalised xychart
    */
   function parseXychart(code) {
-    // THE HANG GUARD, AND IT RUNS BEFORE EVERYTHING ELSE — before the memo,
-    // before the self-check trigger, before the queue. An `accDescr { ... }`
-    // block hangs Mermaid's xychart parser synchronously, and this adapter
-    // has no timeout machinery to recover a queue slot from that, so the one
-    // safe move is never to queue such a source at all. See
-    // findXychartHangingAccBlock for the measurements.
-    //
-    // It REJECTS rather than throwing, because this function's contract is
-    // that it never throws synchronously and awaiting the promise is the
-    // single error path. The rejection carries the reader's own error, so a
-    // generator awaiting it propagates and the core speaks its
-    // generation-failed statement, exactly as for any other refusal.
-    const hangingBlockLine = findXychartHangingAccBlock(code);
-    if (hangingBlockLine !== null) {
-      return Promise.reject(
-        buildXychartReaderError(
-          "an accDescr block (brace syntax), which Mermaid 11.6.0 cannot " +
-            "parse on an xychart at all",
-          hangingBlockLine,
-          "Mermaid has NOT judged this source: the block form hangs its " +
-            "xychart parser synchronously, so the parse was refused before " +
-            "it was queued rather than after it was accepted. Use the " +
-            "one-line `accDescr:` form, which is fully supported."
-        )
-      );
-    }
+    // No pre-parse refusal of `accDescr { ... }` here any more: item 47's hang
+    // was measured GONE on Mermaid 11.17.2, so the guard that refused the
+    // block form was deleted (MU-2, 19 December 2026,
+    // .claude/measurements/mu-2-item-47-guard/).
 
     // Lazy xychart self-check trigger, matching the other surfaces' ordering.
     // The check enqueues its own fixture parses first, so it holds the front

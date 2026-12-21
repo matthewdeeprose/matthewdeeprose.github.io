@@ -223,7 +223,13 @@ window.LatexPdfPicturesUI = (function () {
     const other = filesPanel ? filesPanel.sendFiles() : [];
     const panels = (bib() ? bib().sendFiles() : []).concat(other);
     const project = window.LatexPdfProjectUI;
-    if (!project || !project.hasZip()) return panels;
+    if (!project) return panels;
+    // 6.18b: a converted (ltx-talk) deck has its other .tex files folded in, and the service refuses one sent beside it, so
+    // none goes, from a panel or from the ZIP. Everything else (pictures, .bib, .bbl, other text types) still does.
+    const forThisSource = function (files) {
+      return project.forDeck(files, state && state.tex ? state.tex.text : "");
+    };
+    if (!project.hasZip()) return forThisSource(panels);
     const matched = Object.keys((assign || computeAssignments()).byPath);
     const claimed = matched.concat(
       panels.map(function (f) {
@@ -231,7 +237,7 @@ window.LatexPdfPicturesUI = (function () {
       }),
     );
     // The ZIP's text files go only to a service that can read a paper in several files (its /check carried `loads`).
-    return panels.concat(project.remainder(claimed, Boolean(filesPanel && filesPanel.isSupported())));
+    return forThisSource(panels.concat(project.remainder(claimed, Boolean(filesPanel && filesPanel.isSupported()))));
   }
 
   // ── Describe every picture (roadmap 2.4d, D-60) ───────────────────────────

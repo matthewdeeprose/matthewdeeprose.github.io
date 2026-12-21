@@ -1862,9 +1862,13 @@
    * @returns {{ text: string, rewritten: number[], refused: number[],
    *   rewrittenAt: Array<{ inputLine: number, outputLine: number, row: string }>,
    *   refusedAt: Array<{ inputLine: number, outputLine: number, row: string,
-   *   reason: string }> }}
+   *   reason: string }>, lineMap: (number[]|null), outputLineCount: (number|null) }}
    *   `rewritten` and `refused` hold each division's first line (1-based, in
    *   the input); `...At` also gives the line in the returned text.
+   *   NL-2: `lineMap[k]` is the line in the returned text of input line k + 1.
+   *   A line inside a replaced range (a stack's first row to its `aligned`
+   *   end) maps to that division's own `outputLine`. `lineMap` is null (the
+   *   identity) when the text was returned as it came in without being split.
    */
   function rewriteLongDivisionStacks(text) {
     const unchanged = {
@@ -1873,6 +1877,8 @@
       refused: [],
       rewrittenAt: [],
       refusedAt: [],
+      lineMap: null,
+      outputLineCount: null,
     };
     if (typeof text !== "string" || !/\\frac/.test(text)) return unchanged;
     if (!LONGDIV_STATEMENT.test(text)) return unchanged;
@@ -1936,11 +1942,18 @@
         block[block.length - 1].eol = lines[stack.endLine].eol;
       }
       divisionRows.set(stack.divLine, { kind: "rewritten" });
-      replaceFrom.set(stack.rows[0], { to: stack.endLine, lines: block });
+      replaceFrom.set(stack.rows[0], {
+        to: stack.endLine,
+        lines: block,
+        divLine: stack.divLine,
+      });
     }
 
     const out = [];
     const result = { ...unchanged, rewritten: [], refused: [], rewrittenAt: [], refusedAt: [] };
+    // NL-2: each input line's line in the output (see the JSDoc above).
+    const lineMap = new Array(lines.length);
+    const divisionOutputLine = new Map(); // division line index -> output line
     for (let i = 0; i < lines.length; i++) {
       const l = lines[i];
       const division = divisionRows.get(i);
@@ -1949,17 +1962,24 @@
         const at = { inputLine: i + 1, outputLine: out.length + 1, row: l.body };
         if (division.kind === "refused") at.reason = division.reason;
         result[division.kind + "At"].push(at);
+        divisionOutputLine.set(i, at.outputLine);
       }
       const swap = replaceFrom.get(i);
       if (swap) {
+        // The division's row comes before the stack, so its line is known.
+        const inside = divisionOutputLine.get(swap.divLine);
+        for (let k = i; k <= swap.to; k++) lineMap[k] = inside;
         swap.lines.forEach((x) => out.push(x));
         i = swap.to;
         continue;
       }
+      lineMap[i] = out.length + 1;
       out.push(l);
     }
     result.text =
       replaceFrom.size === 0 ? text : out.map((l) => l.body + l.eol).join("");
+    result.lineMap = lineMap;
+    result.outputLineCount = out.length;
     return result;
   }
 
@@ -5822,11 +5842,22 @@ Native is recommended for mathematics documents. Mistral OCR suits scanned docum
       const lineEndNote = /(?<!\\)%%\s*AI:\s*\S/;
       const noteSplit = /(?<!\\)%%\s*AI:/;
 
+      // NL-1: a note's lineNumber is the 1-based line in the FINAL text (the
+      // text with every note lifted out) that the note is about. A note at the
+      // end of a line is about its own kept line; a note on its own line is
+      // about the nearest non-blank line above it, or line 1 when none.
+      const aboveLine = () => {
+        for (let k = cleanedLines.length - 1; k >= 0; k--) {
+          if (cleanedLines[k].trim() !== "") return k + 1;
+        }
+        return 1;
+      };
+
       for (let i = 0; i < lines.length; i++) {
         const match = lines[i].match(/^%%\s*AI:\s*(.+)$/);
         if (match) {
           metadata.push({
-            lineNumber: i + 1,
+            lineNumber: aboveLine(),
             comment: match[1].trim(),
             contextLine: i > 0 ? lines[i - 1] : "(start of document)",
             // NS-4c: what the notes store quotes (contextLine is unchanged).
@@ -5854,7 +5885,7 @@ Native is recommended for mathematics documents. Mistral OCR suits scanned docum
         const ownLine = kept.length === 0;
         for (const note of notes) {
           metadata.push({
-            lineNumber: i + 1,
+            lineNumber: ownLine ? aboveLine() : cleanedLines.length + 1,
             comment: note,
             contextLine: ownLine
               ? i > 0
@@ -5900,6 +5931,24 @@ Native is recommended for mathematics documents. Mistral OCR suits scanned docum
       }
 
       this.enhancedMMD = result.text;
+
+      // NL-2: the notes were numbered on the text before this rewrite, which
+      // adds lines. Renumber each one through the rewrite's line map, so its
+      // number is the line in the FINAL text that the note is about. The
+      // division entries below take their own output line, so they are not
+      // renumbered.
+      const map = result.lineMap;
+      if (Array.isArray(map) && Array.isArray(this.uncertaintyMetadata)) {
+        const shift = result.outputLineCount - map.length;
+        this.uncertaintyMetadata = this.uncertaintyMetadata.map((entry) => {
+          const n = entry.lineNumber;
+          if (!Number.isInteger(n) || n < 1) return entry;
+          // Past the last split line (a text's closing newline): by the shift.
+          const mapped = n <= map.length ? map[n - 1] : n + shift;
+          return mapped === n ? entry : { ...entry, lineNumber: mapped };
+        });
+      }
+
       const entries = [
         ...result.rewrittenAt.map((d) => ({
           lineNumber: d.outputLine,
@@ -6057,7 +6106,18 @@ Native is recommended for mathematics documents. Mistral OCR suits scanned docum
         logWarn("Line ties: could not read the reply's markers:", error);
         run.read = null;
       }
+      this.emptyEmbedBox();
       return ties.stripLineMarkers(replyMMD);
+    }
+
+    /**
+     * LT-2d: empty the embed's hidden output box once a MARKED reply has been taken. The embed renders the raw
+     * reply there, part markers and all, and nothing reads it back (the reply comes from the embed's return
+     * value). Called only on a marked run, so with the trial switch off the box is left exactly as today.
+     */
+    emptyEmbedBox() {
+      const box = document.getElementById("ai-enhance-embed-container");
+      if (box) box.innerHTML = "";
     }
 
     /**
@@ -6106,8 +6166,27 @@ Native is recommended for mathematics documents. Mistral OCR suits scanned docum
           return value;
         };
         this._appliedLineTies = deepFreeze({ ...staged, text: this.enhancedMMD, appliedAt: Date.now() });
+        this.keepLineTiesWithSession(this._appliedLineTies);
       } catch (error) {
         logWarn("Line ties: could not record the ties:", error);
+      }
+    }
+
+    /**
+     * LT-2c-2: hand the just-applied ties to the line-tie store, which keeps them with the open session (switch on
+     * only; it decides), and write them into the browser's copy of the document. Says nothing. A missing or throwing
+     * store or restorer changes nothing: the Apply it follows has already happened.
+     *
+     * @param {object} applied the frozen record just made
+     */
+    keepLineTiesWithSession(applied) {
+      try {
+        const store = window.MathPixLineTieStore;
+        if (!store || typeof store.record !== "function" || store.record(applied) !== true) return;
+        const restorer = typeof window.getMathPixSessionRestorer === "function" ? window.getMathPixSessionRestorer() : null;
+        if (restorer && typeof restorer.saveLineTiesToStorage === "function") restorer.saveLineTiesToStorage();
+      } catch (error) {
+        logWarn("Line ties: could not keep the ties with the session:", error);
       }
     }
 

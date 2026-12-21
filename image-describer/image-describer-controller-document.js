@@ -81,12 +81,15 @@
   const ROOT_CLASS = "imgdesc-doc-mode";
   const VIEW_ATTRIBUTE = "data-doc-view";
   const OUTPUT_MODE_CLASS = "imgdesc-output-mode";
+  // OA-22s: the checks section's h2 inside the document panel. The panel's own default stays "Accessibility checks".
+  const PART_ONE_HEADING = "Part 1: Fix the document";
 
   /** What the status line of a card can say (design section 2). */
   const STATUS = Object.freeze({
     NONE: "No alt text",
     HAS: "Has alt text",
     DESCRIBED: "Described",
+    UNCHECKED: "Described, not checked yet",
     EDITED: "Edited",
     DECORATIVE: "Decorative",
   });
@@ -702,6 +705,9 @@
       if (bar) bar.hidden = false;
       const list = byId("imgdesc-doc-list");
       if (list) list.hidden = !isList;
+      // OA-22s: Part 3 (Save) is in the page while a document is open; image-describer.css gives it a box in the list view only.
+      const part3 = byId("imgdesc-doc-part3");
+      if (part3) part3.hidden = false;
       const back = byId("imgdesc-doc-back");
       if (back) back.hidden = isList;
 
@@ -754,6 +760,8 @@
     _docStatusOf(pic, e) {
       if (e.decorative) return STATUS.DECORATIVE;
       if (e.source === "hand") return STATUS.EDITED;
+      // OA-22u: a missing `checked` field means checked, so every older entry reads as it always did.
+      if (e.source === "ai" && e.checked === false) return STATUS.UNCHECKED;
       if (e.source === "ai") return STATUS.DESCRIBED;
       return pic.alt ? STATUS.HAS : STATUS.NONE;
     },
@@ -761,7 +769,14 @@
     _docIsDone(pic, e) {
       const status = this._docStatusOf(pic, e);
       if (status === STATUS.HAS) return e.kept;
+      // OA-22u: a description nobody has opened yet is still to do.
+      if (status === STATUS.UNCHECKED) return false;
       return status !== STATUS.NONE;
+    },
+
+    /** OA-22u: marks an unchecked description as checked. Does nothing for any other entry. */
+    _docMarkChecked(e) {
+      if (e && e.checked === false) e.checked = true;
     },
 
     _docCounts() {
@@ -957,14 +972,20 @@
       const d = this._doc;
       const panel = window.ImageDescriberChecksPanel;
       const root = byId("imgdesc-checks");
+      // OA-22s: Part 1's link in the numbered list is there only while the section is.
+      const partOneItem = byId("imgdesc-doc-parts-item-1");
+      if (partOneItem) partOneItem.hidden = !panel || !root;
       if (!d || !panel || !root) return;
       // The tick box arrives after the list is shown, so the save summary is made again once the section is filled.
       panel
-        .render(root, d.pkg, { kind: d.kind, onFixChange: () => this._docRefreshSave() })
+        .render(root, d.pkg, { kind: d.kind, heading: PART_ONE_HEADING, fixAll: true, onFixChange: () => this._docRefreshSave() })
         .then(() => {
           if (this._doc === d) this._docRefreshSave();
         })
-        .catch((e) => logWarn("The checks section failed:", e && e.message));
+        .catch((e) => {
+          logWarn("The checks section failed:", e && e.message);
+          if (partOneItem && this._doc === d) partOneItem.hidden = true;
+        });
     },
 
     /** Reads the hints once the reader has the file. A failed read leaves the cards as they were: no hint, and the stored-name button still works. */
@@ -1281,6 +1302,7 @@
       e.cutOff = from.cutOff;
       e.incomplete = from.incomplete;
       e.rawMarkdown = from.rawMarkdown || "";
+      delete e.checked; // OA-22u: a copy is a deliberate choice, so it never inherits "not checked yet"
       e.decorative = false;
       e.kept = false;
       e.changedInWord = false;
@@ -1322,6 +1344,15 @@
       const editor = li.querySelector("[data-role='editor']");
       const n = pic.number;
       editor.textContent = "";
+
+      // OA-22u: opening an unchecked description to read it is the check. The card is refreshed
+      // and the filter pinned so it stays visible while it is open.
+      if (e.checked === false) {
+        this._docMarkChecked(e);
+        d.unsaved = true;
+        this._docUpdateCard(key);
+        this._docApplyFilter(key);
+      }
 
       const altId = `imgdesc-doc-alt-${n}`;
       const altHint = `imgdesc-doc-alt-hint-${n}`;
@@ -1379,6 +1410,7 @@
         e.alt = alt;
         e.longDescription = long;
         e.source = "hand";
+        this._docMarkChecked(e); // OA-22u: editing it is the check
         e.decorative = false;
         e.incomplete = false;
         e.kept = false;
@@ -1513,6 +1545,37 @@
       return true;
     },
 
+    /**
+     * OA-22u: the one route that stores a model's reply on a picture's entry. "Use for this picture" calls it with
+     * { checked: true }; Describe all (OA-22v) will call it with { checked: false }. It says nothing and moves no
+     * focus: the caller refreshes the card, applies the filter and notifies. A checked entry carries no `checked`
+     * field, so an entry stored this way is byte-for-byte what it was before.
+     * @returns {boolean} true when the reply had no alt text (the entry is marked incomplete)
+     */
+    _docStoreDescription(key, raw, detail, { checked }) {
+      const d = this._doc;
+      const e = d.entries.get(key);
+      const parts = window.ImageDescriberDescriptionParts.split(raw);
+      const incomplete = !parts.alt;
+
+      e.source = "ai";
+      e.alt = parts.alt;
+      e.title = parts.title;
+      e.longDescription = incomplete ? parts.longDescription || raw.trim() : parts.longDescription;
+      e.textInImage = parts.textInImage;
+      e.model = detail.path === "cloud" ? this.getSelectedModel() : detail.path || "";
+      e.cutOff = !!detail.cutOff;
+      e.incomplete = incomplete;
+      e.rawMarkdown = raw;
+      if (checked) delete e.checked;
+      else e.checked = false;
+      e.decorative = false;
+      e.kept = false;
+      e.changedInWord = false;
+      d.unsaved = true;
+      return incomplete;
+    },
+
     async useForThisPicture() {
       const d = this._doc;
       if (!d || d.view !== VIEW.RESULT || !d.currentKey || !d.useShown) return false;
@@ -1532,22 +1595,7 @@
 
       const raw = typeof this.lastRawOutput === "string" ? this.lastRawOutput : "";
       const detail = d.pendingDetail || {};
-      const parts = window.ImageDescriberDescriptionParts.split(raw);
-      const incomplete = !parts.alt;
-
-      e.source = "ai";
-      e.alt = parts.alt;
-      e.title = parts.title;
-      e.longDescription = incomplete ? parts.longDescription || raw.trim() : parts.longDescription;
-      e.textInImage = parts.textInImage;
-      e.model = detail.path === "cloud" ? this.getSelectedModel() : detail.path || "";
-      e.cutOff = !!detail.cutOff;
-      e.incomplete = incomplete;
-      e.rawMarkdown = raw;
-      e.decorative = false;
-      e.kept = false;
-      e.changedInWord = false;
-      d.unsaved = true;
+      const incomplete = this._docStoreDescription(key, raw, detail, { checked: true });
 
       this._docLeavePicture();
       this._docUpdateCard(key);
@@ -2060,7 +2108,7 @@
         root.classList.remove(ROOT_CLASS);
         root.removeAttribute(VIEW_ATTRIBUTE);
       }
-      for (const id of ["imgdesc-doc-bar", "imgdesc-doc-list", "imgdesc-doc-result-actions", "imgdesc-doc-others", "imgdesc-doc-gone", "imgdesc-doc-reload", "imgdesc-doc-save", "imgdesc-doc-save-area"]) {
+      for (const id of ["imgdesc-doc-bar", "imgdesc-doc-list", "imgdesc-doc-part3", "imgdesc-doc-result-actions", "imgdesc-doc-others", "imgdesc-doc-gone", "imgdesc-doc-reload", "imgdesc-doc-save", "imgdesc-doc-save-area"]) {
         const node = byId(id);
         if (node) node.hidden = true;
       }

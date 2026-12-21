@@ -150,6 +150,27 @@
 .latex-pdf-upload-area .latex-pdf-help {
   margin-block: 0.4rem 0;
 }
+/* 6.17: the whole of Step 1's box opens the file picker, not only the label's own line. The label's hit area is stretched
+   over the box with a positioned ::after, so nothing new takes focus and the label stays the input's name. A drop still
+   reaches the step, because the pseudo-element belongs to the label inside it. */
+#latex-pdf-app #latex-pdf-choose {
+  position: relative;
+}
+#latex-pdf-app #latex-pdf-choose .latex-pdf-upload-label::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+}
+/* 6.17: a chosen file is a check icon and the name in bold, at normal text size rather than help size. The colour is
+   inherited, as the help line's was, so both themes and forced colours apply their own. */
+#latex-pdf-app #latex-pdf-file-name.latex-pdf-file-chosen {
+  font-size: 1rem;
+}
+#latex-pdf-app #latex-pdf-file-name.latex-pdf-file-chosen svg {
+  width: 1.4rem;
+  height: 1.4rem;
+  vertical-align: text-bottom;
+}
 /* Step 1: the border moves from the whole step to the chooser inside it. A file over the step, before or
    after a check, still shows: on the chooser while it is there, on the step once it has shrunk. */
 #latex-pdf-app #latex-pdf-step-one.latex-pdf-drop,
@@ -768,6 +789,22 @@ pre.latex-pdf-context.code-block-container {
 }
 .latex-pdf-fix-line code {
   white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* Roadmap 8.12: the Word-maths section. The result is told apart by a border and a heading, never by colour alone. */
+.latex-pdf .latex-pdf-wm-result {
+  border: 0.1rem solid currentColor;
+  border-radius: 0.5rem;
+  padding: 1rem 1.5rem;
+  margin-block: 1rem;
+}
+.latex-pdf .latex-pdf-wm-result h3:focus {
+  outline: 0.2rem solid currentColor;
+  outline-offset: 0.2rem;
+}
+.latex-pdf .latex-pdf-wm-download {
+  font-weight: bold;
   overflow-wrap: anywhere;
 }
 
