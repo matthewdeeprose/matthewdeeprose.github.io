@@ -15848,6 +15848,16 @@ Science,91</pre
                 <h2 id="imgdesc-doc-list-heading" tabindex="-1">Part 2: Describe the pictures</h2>
                 <!-- OA-15: the page order is Pictures, then Add Context, so one plain link lets a keyboard or screen-reader user skip the cards. Not a live region. -->
                 <p class="imgdesc-doc-context-link">Describing every picture the same way? <a href="#imgdesc-context-heading">Go to Add Context</a> first.</p>
+                <!-- OA-22vb: Describe all. Hidden until the script finds at least one picture to describe. No live region: speech comes from the shared announcer and a focus move. -->
+                <div id="imgdesc-batch-block" class="imgdesc-batch-block" hidden>
+                  <p id="imgdesc-batch-summary" class="imgdesc-batch-summary"></p>
+                  <button type="button" id="imgdesc-batch-button" class="imgdesc-batch-button" aria-describedby="imgdesc-batch-summary">Describe all</button>
+                  <p class="imgdesc-batch-option">
+                    <input type="checkbox" id="imgdesc-batch-include-existing" />
+                    <label for="imgdesc-batch-include-existing">Also describe pictures that already have alt text</label>
+                  </p>
+                </div>
+                <p id="imgdesc-batch-finish" class="imgdesc-batch-finish" tabindex="-1" hidden></p>
                 <div
                   id="imgdesc-doc-filter"
                   class="imgdesc-doc-filter"
@@ -25767,6 +25777,8 @@ Science,91</pre
     <script src="image-describer/image-describer-controller-document.js"></script>
     <!-- OA-5c: save and reload, split from the file above. -->
     <script src="image-describer/image-describer-controller-document-save.js"></script>
+    <!-- OA-22vb: Describe all, built on the request core. Must load after the save file, whose _docRefreshSave it follows. -->
+    <script src="image-describer/image-describer-controller-document-batch.js"></script>
     <!-- OA-14: the accessibility checks panel for an open Word or PowerPoint file. Reads no controller state. -->
     <script src="image-describer/image-describer-checks-panel.js"></script>
 
@@ -25786,6 +25798,18 @@ Science,91</pre
     <script
       type="application/dev-test"
       data-src="image-describer/testing/image-describer-document-tests.js"
+    ></script>
+
+    <!-- OA-22v0b: request core rows, run by the document rows; every model call is stubbed -->
+    <script
+      type="application/dev-test"
+      data-src="image-describer/testing/image-describer-request-core-tests.js"
+    ></script>
+
+    <!-- OA-22vb: Describe all rows, run by the document rows; every model call is stubbed -->
+    <script
+      type="application/dev-test"
+      data-src="image-describer/testing/image-describer-describe-all-tests.js"
     ></script>
 
     <!-- Test helpers: extractSummary(), waitForImages() -->

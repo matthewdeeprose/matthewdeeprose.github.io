@@ -8,6 +8,7 @@ Usage: python retag.py in.pdf out.pdf [--leaf-actualtext] [--all-pdf2-ns]
                       no per-token MCID exists to point at; the equation's MCID stays on the Formula).
   --all-pdf2-ns     : also put every other structure element in the PDF 2.0 namespace (/NS), as UA-2 asks of Document.
 Prints counts only, never document text."""
+import re
 import sys
 import xml.etree.ElementTree as ET
 import pypdf
@@ -40,6 +41,95 @@ def fix_accents(root):
             accent.text = ACCENT_BAR
             changed += 1
     return changed
+
+
+# 8.13c: Word also keeps the whole MathML as a string in each Formula's /A dictionary (key /MSFT_MathML), and Acrobat
+# hands a screen reader that string, not the tree or the attached file. The string is edited as text, so its entities
+# and everything else stay as Word wrote them; only the accent mo's hyphen changes.
+MSFT_KEY = "/MSFT_MathML"
+ACCENT_MO_AT_END = re.compile(r"(<mo(?:\s[^<>]*)?>)-(</mo></mover>)")
+
+
+def fix_msft_string(text):
+    """Return the string with each accent mo's hyphen changed to U+00AF, or the string itself when it has none."""
+    try:
+        root = ET.fromstring(text)
+    except (ET.ParseError, ValueError):
+        return text
+    expected = fix_accents(root)
+    if not expected:
+        return text
+    fixed, count = ACCENT_MO_AT_END.subn(lambda m: m.group(1) + ACCENT_BAR + m.group(2), text)
+    if count != expected:
+        raise SystemExit(f"/MSFT_MathML: {expected} accent(s) found by parsing but {count} edited as text; refusing")
+    return fixed
+
+
+def fix_msft_strings(formula_el):
+    """Apply fix_msft_string to every /MSFT_MathML string in a Formula's /A. Returns how many strings changed."""
+    a = formula_el.get("/A")
+    if a is None:
+        return 0
+    a = a.get_object()
+    changed = 0
+    for entry in (list(a) if isinstance(a, ArrayObject) else [a]):
+        entry = entry.get_object()
+        if not isinstance(entry, DictionaryObject) or MSFT_KEY not in entry:
+            continue
+        old = str(entry.raw_get(MSFT_KEY))
+        new = fix_msft_string(old)
+        if new != old:
+            entry[NameObject(MSFT_KEY)] = TextStringObject(new)
+            changed += 1
+    return changed
+
+
+def nested_formulas(formula_el):
+    """Every Formula structure element below this one, at any depth."""
+    found, seen = [], set()
+
+    def walk(node):
+        el = node.get_object()
+        if not isinstance(el, DictionaryObject):
+            return
+        if isinstance(node, IndirectObject):
+            if node.idnum in seen:
+                return
+            seen.add(node.idnum)
+        if str(el.get("/S")) == "/Formula":
+            found.append(el)
+        k = el.get("/K")
+        if k is None:
+            return
+        k = k.get_object()
+        for c in (list(k) if isinstance(k, ArrayObject) else [k]):
+            if isinstance(c, (DictionaryObject, IndirectObject)):
+                walk(c)
+
+    k = formula_el.get("/K")
+    if k is None:
+        return found
+    k = k.get_object()
+    for c in (list(k) if isinstance(k, ArrayObject) else [k]):
+        if isinstance(c, (DictionaryObject, IndirectObject)):
+            walk(c)
+    return found
+
+
+def fix_attached_file(formula_el):
+    """Give the accent in a Formula's attached MathML file the text U+00AF, rewriting the stream only if one changed."""
+    af = formula_el.get("/AF")
+    if af is None:
+        return 0
+    af = af.get_object()
+    spec = (af[0] if isinstance(af, ArrayObject) else af).get_object()
+    stream = spec["/EF"]["/F"].get_object()
+    root = ET.fromstring(stream.get_data())
+    n = fix_accents(root)
+    if n:
+        ET.register_namespace("", NS_MATHML)
+        stream.set_data(ET.tostring(root, encoding="unicode").encode("utf-8"))
+    return n
 
 
 def main():
@@ -134,6 +224,12 @@ def main():
             ET.register_namespace("", NS_MATHML)
             stream.set_data(ET.tostring(mml, encoding="unicode").encode("utf-8"))
             accents += 1
+        # 8.13c: the /MSFT_MathML string of this Formula and of every Formula nested in it, and each nested Formula's
+        # own attached file. This runs before the MathML structure is added under the Formula.
+        fix_msft_strings(fel)
+        for inner in nested_formulas(fel):
+            fix_msft_strings(inner)
+            fix_attached_file(inner)
         before = made
         math_ref = build(mml, f)
         old_k = fel["/K"].get_object()

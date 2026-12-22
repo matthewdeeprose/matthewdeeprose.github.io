@@ -3720,6 +3720,43 @@
   overflow-wrap: anywhere;
 }
 
+/* OA-22vb: "Describe all" in Part 2. The block and the finish line only ever show when the script un-hides them. */
+.imgdesc-batch-block {
+  margin: 0 0 1rem;
+  text-align: start;
+}
+
+.imgdesc-batch-block[hidden],
+.imgdesc-batch-finish[hidden] {
+  display: none;
+}
+
+.imgdesc-batch-summary,
+.imgdesc-batch-option,
+.imgdesc-batch-finish {
+  margin: 0 0 0.75rem;
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+
+.imgdesc-batch-option {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.5rem;
+}
+
+.imgdesc-batch-finish {
+  padding: 0.5rem 0.75rem;
+  border: 1px solid currentColor;
+  border-radius: 6px;
+}
+
+/* The finish line is focused by script, so it needs its own visible indicator (it is not a control). */
+.imgdesc-batch-finish:focus-visible {
+  outline: 0.2rem solid currentColor;
+  outline-offset: 0.2rem;
+}
+
 .imgdesc-doc-bar {
   margin-block-end: 1rem;
   padding: 0.75rem 1rem;
@@ -3905,6 +3942,40 @@
 .imgdesc-colour-sentence {
   margin-block-start: 0.5rem;
   overflow-wrap: anywhere;
+}
+
+/* OA-22xb: Part 1 on a wide screen (1024 px and up only; 320 wide, 200% zoom at 1280 and anything narrower are unchanged). A gap
+   from the side edges, and where a problem has both a list of places and a colour fix, the two sit side by side: places in column 1,
+   the fix in column 2. Placement is by grid-column only, so DOM order, reading order and Tab order do not change (SC 1.3.2, 2.4.3).
+   A browser without :has() skips the grid rules and keeps today's single column. */
+@media (min-width: 64rem) {
+  #imgdesc-checks {
+    padding-inline: 1.5rem;
+  }
+
+  #imgdesc-checks .imgdesc-checks-problem:has(.imgdesc-colour-fix) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    column-gap: 2rem;
+    align-items: start;
+  }
+
+  #imgdesc-checks .imgdesc-checks-problem:has(.imgdesc-colour-fix) > * {
+    grid-column: 1 / -1;
+  }
+
+  #imgdesc-checks .imgdesc-checks-problem:has(.imgdesc-colour-fix):has(.imgdesc-checks-places) > .imgdesc-checks-places {
+    grid-column: 1;
+  }
+
+  #imgdesc-checks .imgdesc-checks-problem:has(.imgdesc-colour-fix):has(.imgdesc-checks-places) > .imgdesc-colour-fix {
+    grid-column: 2;
+    margin-block-start: 0.25rem;
+  }
+
+  #imgdesc-checks .imgdesc-colour-grid {
+    grid-template-columns: repeat(auto-fill, minmax(min(18rem, 100%), 1fr));
+  }
 }
 
 .imgdesc-doc-entry-label {
@@ -4252,6 +4323,9 @@
 #imgdesc-doc-use:not(:where(:hover, :focus-visible)),
 #imgdesc-doc-save:not(:disabled):not(:where(:hover, :focus-visible)),
 .imgdesc-doc-editor [data-act="save"]:not(:where(:hover, :focus-visible)),
+/* OA-22xa: Fix all (id is the document panel's checks root, #imgdesc-checks, plus -fix-all, so no other host of the panel is reached) and Describe all (not while running, when it reads "Stop describing"). */
+#imgdesc-checks-fix-all:not(:disabled):not(:where(:hover, :focus-visible)),
+#imgdesc-batch-button:not(:disabled):not([aria-busy="true"]):not(:where(:hover, :focus-visible)),
 #image-describe-app:not(.imgdesc-doc-mode) .imgdesc-output-section:has(.imgdesc-status-success) #imgdesc-copy:not(:disabled):not(:where(:hover, :focus-visible)) {
   background: var(--imgdesc-primary-bg);
   color: var(--imgdesc-primary-fg);
@@ -4261,7 +4335,9 @@
 #imgdesc-generate,
 #imgdesc-doc-use,
 #imgdesc-doc-save,
-.imgdesc-doc-editor [data-act="save"] {
+.imgdesc-doc-editor [data-act="save"],
+#imgdesc-checks-fix-all,
+#imgdesc-batch-button:not([aria-busy="true"]) {
   font-weight: 700;
 }
 
@@ -4271,6 +4347,8 @@
   #imgdesc-doc-use,
   #imgdesc-doc-save:not(:disabled),
   .imgdesc-doc-editor [data-act="save"],
+  #imgdesc-checks-fix-all:not(:disabled),
+  #imgdesc-batch-button:not(:disabled):not([aria-busy="true"]),
   #image-describe-app:not(.imgdesc-doc-mode) .imgdesc-output-section:has(.imgdesc-status-success) #imgdesc-copy:not(:disabled) {
     border-width: 0.25rem;
   }

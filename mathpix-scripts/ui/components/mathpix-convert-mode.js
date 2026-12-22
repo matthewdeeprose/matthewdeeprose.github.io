@@ -1940,6 +1940,10 @@ class MathPixConvertMode {
       });
       this.updateProgressItem(ACCESSIBLE_PDF_FORMAT, "completed", "Complete");
       this._accessiblePdfOutcome = outcome;
+      // AP-B5: a failed check still gives the PDF, so its failed-rule details sit in the results list, never spoken.
+      if (result.validation && result.validation.status === "FAILED") {
+        this._accessiblePdfDetails = (outcome.details || []).slice();
+      }
       return "";
     } catch (error) {
       logError("Accessible tagged PDF failed", error);
@@ -2210,7 +2214,8 @@ class MathPixConvertMode {
     }
 
     // Show errors if any
-    if (errors.length > 0) {
+    // AP-B5: details of a failed check beside a delivered PDF show here too.
+    if (errors.length > 0 || (this._accessiblePdfDetails || []).length > 0) {
       this.showErrors(errors);
     }
 

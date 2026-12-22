@@ -120,8 +120,8 @@ window.MathPixAccessiblePdf = (function () {
     undescribedMany: "{count} pictures have no description, so a screen reader will read their file names.",
     cancelClause: "The PDF service may still finish it.",
     notAvailable: "The Accessible tagged PDF is only available when you are signed in with your University account.",
-    checkFailedLead: "The PDF was built, but it failed {count} PDF/UA-2 machine checks.",
-    checkFailedLeadOne: "The PDF was built, but it failed 1 PDF/UA-2 machine check.",
+    checkFailedLead: "The PDF was built, but it failed {count} PDF/UA-2 machine checks, so a screen reader may not read all of it.",
+    checkFailedLeadOne: "The PDF was built, but it failed 1 PDF/UA-2 machine check, so a screen reader may not read all of it.",
     notChecked: "The PDF was built, but the PDF/UA-2 checker was not available, so it was not checked.",
     notEmbedded: "Some pictures in this text are web addresses, not pictures stored in the text, so the PDF would have no pictures. No PDF was built.",
     refusals: Object.freeze({
@@ -437,7 +437,8 @@ window.MathPixAccessiblePdf = (function () {
 
       if (validation.status === VALIDATION.FAILED) {
         const lead = failedRules.length === 1 ? WORDS.checkFailedLeadOne : WORDS.checkFailedLead.replace(COUNT_TOKEN, String(failedRules.length));
-        return { level: LEVEL.ERROR, clause: [lead, pictures].filter(Boolean).join(" "), details: details };
+        // AP-B5: a failed check still gives the PDF, so it is a warning that stays, not an error.
+        return { level: LEVEL.WARNING, clause: [lead, pictures].filter(Boolean).join(" "), details: details };
       }
       if (validation.status !== VALIDATION.PASSED) {
         return { level: LEVEL.WARNING, clause: [WORDS.notChecked, pictures].filter(Boolean).join(" "), details: details };

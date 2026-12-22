@@ -3511,6 +3511,52 @@
     return { groups: candidates.filter(g => found.has(g)), branchCount };
   }
 
+  // 20 Dec 2026 (Phase 17-F140, KD-140): the two branches STANDARD and SHORT name when no group word does.
+  const UNNAMED_BRANCH_NAMES = Object.freeze({
+    isopropyl: Object.freeze({ std: "an isopropyl group (–CH(CH₃)₂)", stdPlural: " isopropyl groups (–CH(CH₃)₂)", short: "an isopropyl group", shortPlural: " isopropyl groups" }),
+    tertButyl: Object.freeze({ std: "a tert-butyl group (–C(CH₃)₃)", stdPlural: " tert-butyl groups (–C(CH₃)₃)", short: "a tert-butyl group", shortPlural: " tert-butyl groups" }),
+  });
+
+  // KD-140: the name of a ring branch that holds no group, or null when it is neither an isopropyl nor a tert-butyl (it is then "a side chain").
+  // Both are all-carbon, all single-bonded, joined to the ring by a single bond, with every other atom a leaf off the branch root.
+  function _unnamedBranchName(ids, rootId, bondType, graphData, adjacency) {
+    if (bondType !== "-") return null;
+    const elem = new Map(graphData.graph.vertices.map((v) => [v.id, v.value?.element || "C"]));
+    const inside = (id) => (adjacency.get(id) || []).filter((n) => ids.has(n.vertex.id));
+    const others = [...ids].filter((id) => id !== rootId);
+    const allSingleCarbon = [...ids].every((id) => elem.get(id) === "C" && inside(id).every((n) => n.edge.bondType === "-"));
+    if (!allSingleCarbon || !others.every((id) => inside(id).length === 1)) return null;
+    if (ids.size === 3 && inside(rootId).length === 2) return UNNAMED_BRANCH_NAMES.isopropyl;
+    if (ids.size === 4 && inside(rootId).length === 3) return UNNAMED_BRANCH_NAMES.tertButyl;
+    return null;
+  }
+
+  // KD-140: every ring branch that no detected group covers, with its name or null. STANDARD and SHORT used to leave these out of the count
+  // (an isopropyl on p-cymene was not a substituent). A branch holding another ring or a held-back group is skipped, as is a one-atom branch
+  // (a ring =O or =S, an N-oxide O): that is not a chain, and "Outside the ring it also contains ..." already says the atom.
+  function _unnamedRingBranches(ringMembers, branchPoints, groups, graphData, adjacency) {
+    const out = [];
+    for (const bp of branchPoints) {
+      const ids = _branchAtomIds(bp.branchRootId, ringMembers, adjacency);
+      if (_branchHoldsOtherRing(ids, graphData) || _branchHasHeldBackGroup(ids, groups)) continue;
+      if ((groups || []).some((g) => (g.atoms || []).some((a) => ids.has(a)))) continue;
+      if (ids.size === 1) continue;
+      out.push({ bp, name: _unnamedBranchName(ids, bp.branchRootId, bp.bondType, graphData, adjacency) });
+    }
+    return out;
+  }
+
+  // KD-140: the named branches as list items, each kind counted ("two isopropyl groups"); the unnamed ones are the caller's "side chain" items.
+  function _unnamedBranchItems(unnamed, tier) {
+    const items = [];
+    for (const kind of Object.values(UNNAMED_BRANCH_NAMES)) {
+      const hit = unnamed.filter((u) => u.name === kind);
+      if (hit.length === 0) continue;
+      items.push(hit.length === 1 ? kind[tier] : _numberWord(hit.length) + kind[tier + "Plural"]);
+    }
+    return items;
+  }
+
   /** "a and b" for two names (the wording KD-38 settled on); three or more use the Oxford list. */
   function _joinSideChainNames(items) {
     return items.length === 2 ? items[0] + " and " + items[1] : _formatList(items);
@@ -4836,6 +4882,12 @@
           : null;
 
       // Phase 17-R2: where a group sits on a five-membered heteroaromatic ring is said by relation.
+      // KD-140: ring branches no group covers (an isopropyl, a tert-butyl or any other chain) are counted too.
+      const unnamedBranches = _unnamedRingBranches(ringMemberSet, sortedBranchPoints, groups, _graphData, _adjacency);
+      const unnamedGeneric = unnamedBranches.filter((u) => !u.name).length;
+      const unnamedNamedItems = _unnamedBranchItems(unnamedBranches, "std");
+      const unnamedNamedCount = unnamedBranches.length - unnamedGeneric;
+      const unnamedTotal = unnamedBranches.length;
       const fiveRingSideFound = _findSideChainGroups(ringMemberSet, sortedBranchPoints, groups, _graphData, _adjacency);
       const fiveRingStd = _fiveRingPositionPlan(ring, ringSubstituents, fiveRingSideFound, sortedBranchPoints, groups, _graphData, _adjacency, "std");
       if (fiveRingStd) {
@@ -4853,6 +4905,30 @@
           else if (fiveRingSide) fiveRingSentence += " The ring also carries " + fiveRingSide + ".";
         }
         parts.push(fiveRingSentence);
+      } else if (unnamedTotal > 0) {
+        // KD-140: the unnamed branches are counted. Generic ones join the side-chain item; named ones are their own items.
+        const sideTotal = sideChainCount + unnamedGeneric;
+        const sideItem = sideTotal === 0 ? null : sideTotal === 1 ? "a side chain" : _numberWord(sideTotal) + " side chains";
+        const total = ringSubstituents.length + sideTotal + unnamedNamedCount;
+        const groupNamesUnnamed = ringSubstituents.length > 0 ? _collapseGroupList(_orderGroupsBySeniority(ringSubstituents)) : [];
+        const attachUnnamed = [
+          ...ringSubstituents.map((s) => ({ attachmentVertexId: s.attachmentVertexId })),
+          ...(sideChainCount > 0 ? sideChainBranches.map((b) => ({ attachmentVertexId: b.bp.attachmentVertexId })) : []),
+          ...unnamedBranches.map((u) => ({ attachmentVertexId: u.bp.attachmentVertexId })),
+        ];
+        const patternUnnamed = total === 2 && ring.size === 6 && attachUnnamed.length === 2 ? _detectSubstitutionPattern(ring, attachUnnamed, _graphData) : null;
+        const totalWordUnnamed = _numberWord(total);
+        const carryUnnamed = sideChainCount === 0
+          ? ""
+          : unnamedGeneric === 0
+            ? " " + sideChainCarry
+            : " " + _numberWord(sideChainCount).charAt(0).toUpperCase() + _numberWord(sideChainCount).slice(1) + " of the side chains " + (sideChainCount === 1 ? "carries " : "carry ") + _joinSideChainNames(sideChainNames) + ".";
+        parts.push(
+          _aOrAn(heavyAtomCount) + " " + heavyAtomCount + "-atom molecule built on " + ringArticle + " " + ringPhrase + ". " +
+          totalWordUnnamed.charAt(0).toUpperCase() + totalWordUnnamed.slice(1) + (total === 1 ? " substituent" : " substituents") + (patternUnnamed ? " " + patternUnnamed : "") + ": " +
+          _formatList([...groupNamesUnnamed, ...(sideItem ? [sideItem] : []), ...unnamedNamedItems]) + "." + carryUnnamed +
+          (sideChainCount === 0 && sideChainClause ? " The ring also carries " + sideChainClause + "." : "")
+        );
       } else if (ringSubstituents.length === 0 && sideChainClause) {
         parts.push(
           _aOrAn(heavyAtomCount) + " " + heavyAtomCount + "-atom molecule built on " +
@@ -4905,7 +4981,7 @@
       // KD-38: when the sentence above already names ring substituents, the
       // side-chain groups follow it as one more sentence (the zero-substituent
       // case wrote its own above).
-      if (!fiveRingStd && ringSubstituents.length > 0 && sideChainClause) {
+      if (!fiveRingStd && unnamedTotal === 0 && ringSubstituents.length > 0 && sideChainClause) {
         parts[parts.length - 1] += sideChainCount > 0 ? " " + sideChainCarry : " The ring also carries " + sideChainClause + ".";
       }
     } else if (scaffoldType === "fused-rings") {
@@ -5283,6 +5359,10 @@
       const sideChainTail = sideChainClauseShort ? ", and " + sideChainClauseShort : "";
 
       // Phase 17-R2: where a group sits on a five-membered heteroaromatic ring is said by relation.
+      // KD-140: ring branches no group covers are said too (named ones in the group list, the rest as "a side chain").
+      const unnamedBranchesShort = _unnamedRingBranches(ringMemberSet, sortedBranchPoints, groups, _graphData, _adjacency);
+      const unnamedGenericShort = unnamedBranchesShort.filter((u) => !u.name).length;
+      const unnamedNamedItemsShort = _unnamedBranchItems(unnamedBranchesShort, "short");
       const fiveRingShort = _fiveRingPositionPlan(ring, ringSubstituents, sideChainFoundShort, sortedBranchPoints, groups, _graphData, _adjacency, "short");
       if (fiveRingShort) {
         const fiveRingSide = sideChainClauseShort
@@ -5291,6 +5371,23 @@
         const fiveRingList = fiveRingShort.texts.length === 2 ? fiveRingShort.texts[0] + " and " + fiveRingShort.texts[1] : _formatList(fiveRingShort.texts);
         if (ringSubstituents.length === 0) parts.push(scaffold + shortWith + fiveRingSide + ".");
         else parts.push(scaffold + shortWith + fiveRingList + fiveRingShort.pair + (fiveRingSide ? ", and " + fiveRingSide : "") + ".");
+      } else if (unnamedBranchesShort.length > 0) {
+        // KD-140: the unnamed branches are said. Named ones join the group list; generic ones follow as "a side chain" / "N side chains".
+        const groupNamesShort = ringSubstituents.length > 0 ? _collapseGroupListShort(_orderGroupsBySeniority(ringSubstituents)) : [];
+        const genericItemShort = unnamedGenericShort === 0 ? null : unnamedGenericShort === 1 ? "a side chain" : _numberWord(unnamedGenericShort) + " side chains";
+        const attachShort = [
+          ...ringSubstituents.map((s) => ({ attachmentVertexId: s.attachmentVertexId })),
+          ...unnamedBranchesShort.map((u) => ({ attachmentVertexId: u.bp.attachmentVertexId })),
+        ];
+        const totalShortUnnamed = ringSubstituents.length + sideChainFoundShort.groups.length + unnamedBranchesShort.length;
+        if (ringSubstituents.length > 3) { // the existing threshold: more than three ring groups is a count, not a list
+          parts.push(scaffold + shortWith + _numberWord(totalShortUnnamed) + " functional groups.");
+        } else {
+          const listShort = [...groupNamesShort, ...unnamedNamedItemsShort, ...(genericItemShort ? [genericItemShort] : [])];
+          const groupListShort = listShort.length === 2 ? listShort[0] + " and " + listShort[1] : _formatList(listShort);
+          const patternShort = attachShort.length === 2 && ring.size === 6 && sideChainFoundShort.groups.length === 0 ? _detectSubstitutionPattern(ring, attachShort, _graphData) : null;
+          parts.push(scaffold + shortWith + groupListShort + (patternShort ? " " + patternShort : "") + sideChainTail + ".");
+        }
       } else if (ringSubstituents.length === 0) {
         parts.push(sideChainClauseShort ? scaffold + shortWith + sideChainClauseShort + "." : scaffold + ".");
       } else if (ringSubstituents.length <= 3) {

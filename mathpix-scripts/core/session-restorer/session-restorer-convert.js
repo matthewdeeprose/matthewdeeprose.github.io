@@ -1440,6 +1440,13 @@
       );
       this.updateConvertProgressItem(ACCESSIBLE_PDF_FORMAT, "completed");
       this._accessiblePdfOutcome = outcome;
+      // AP-B5: a failed check still gives the PDF, so its failed-rule details sit in the results list, never spoken.
+      if (result.validation && result.validation.status === "FAILED") {
+        (outcome.details || []).forEach((detail) => {
+          errorMessages.push(detail);
+          (errorMessages.silentTexts ||= []).push(detail);
+        });
+      }
     } catch (error) {
       logError("Accessible tagged PDF failed", error);
       stop(module.WORDS.unknownReason);

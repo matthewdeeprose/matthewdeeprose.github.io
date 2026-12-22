@@ -189,6 +189,25 @@
     "azure-openai/gpt-6.1-terra",
   ]);
   const LAYOUT_FIX_CONTAINER_ID = "imgdesc-layout-fix-output";
+
+  // OA-22v0b: the request core (_describeRequest) is sent through either the
+  // page's embed, which renders into the single-picture output box, or a batch
+  // embed (createBatchEmbed) for Describe all, which renders into this hidden
+  // container and is never shown. Not a live region.
+  const PAGE_OUTPUT_CONTAINER_ID = "imgdesc-output";
+  const BATCH_OUTPUT_CONTAINER_ID = "imgdesc-batch-output";
+
+  // OA-22v0b: the two ways the request core refuses or fails without throwing.
+  // generate() turns each into the person-facing line it has always shown.
+  const REQUEST_FAILURE = Object.freeze({
+    NOT_VISION: "not-vision",
+    EMPTY_REPLY: "empty-reply",
+  });
+
+  // OA-22v0b: the reasoning setting to put back after a declared effort (H-120),
+  // kept per embed, so two embeds never restore each other's setting.
+  const reasoningBeforeDeclared = new WeakMap();
+
   // IDQ H-207: before any AI fix, and for EVERY cloud model, the module's codeFix
   // makes the fixes that are a pure move or one number (TABLELATE, TEXTLATE,
   // COUNTLINE; H-206 cleared 289 of 289 such slips by code). Its text is kept only
@@ -816,10 +835,95 @@
     },
 
     /**
-     * Build the user prompt from form data
+     * Build the user prompt from form data. Reads the page, builds the prompt
+     * with buildUserPromptFrom, and sets _descriptionWrittenBeforeOcr from it
+     * (OA-22v0b: the prompt and the flag are what they were before).
      * @returns {string} User prompt with context
      */
     buildUserPrompt() {
+      const built = this.buildUserPromptFrom(this._userPromptInputsFromPage());
+      this._descriptionWrittenBeforeOcr = built.descriptionWrittenBeforeOcr;
+      return built.prompt;
+    },
+
+    /**
+     * The values buildUserPromptFrom needs, read from the page and the
+     * controller in the order the prompt builder always read them (OA-22v0b).
+     * Every read here is a pure read.
+     * @returns {Object} The inputs for buildUserPromptFrom
+     */
+    _userPromptInputsFromPage() {
+      const overlay = window.ImageDescriberOverlay;
+      const analysis = this.lastAnalysis || null;
+      // Only asked when there is an analysis, as before.
+      const hasCorrections =
+        !!analysis && typeof overlay !== "undefined" && overlay.hasCorrections();
+      const checkedOptionIds = (this.config?.checkboxOptions || [])
+        .filter((opt) => document.getElementById(`imgdesc-${opt.id}`)?.checked)
+        .map((opt) => opt.id);
+      // H-78: the colour analysis follows the "Include colour descriptions" box.
+      // No box on the page = today's behaviour (include).
+      const colourBox = document.getElementById("imgdesc-includeColours");
+      return {
+        subject: this.elements.subject?.value?.trim() || "",
+        topic: this.elements.topic?.value?.trim() || "",
+        objective: this.elements.objective?.value?.trim() || "",
+        context: this.elements.context?.value?.trim() || "",
+        module: this.elements.module?.value?.trim() || "",
+        documentPictureNotes: this.documentPictureNotes,
+        audience: this.elements.audience?.value || "",
+        checkedOptionIds,
+        analysis,
+        hasCorrections,
+        correctedAnalysis: hasCorrections ? overlay.getCorrectedAnalysis() : null,
+        // H-36: Generate is running on the quick result while text detection
+        // has not finished (and the person has not asked to skip it).
+        ranBeforeOcr:
+          !!analysis &&
+          !!this._immediateResult &&
+          analysis === this._immediateResult &&
+          !this._isSkipOcrTicked(),
+        includeColour: colourBox ? colourBox.checked : true,
+      };
+    },
+
+    /**
+     * The user prompt from explicit inputs (OA-22v0b). Reads no page field and
+     * sets no controller field, so Describe all can build a picture's prompt
+     * without touching the picture view. The prompt wording, order and options
+     * lists come from this.config, as before.
+     * @param {Object} inputs
+     * @param {string} [inputs.subject]
+     * @param {string} [inputs.topic]
+     * @param {string} [inputs.objective]
+     * @param {string} [inputs.context]
+     * @param {string} [inputs.module]
+     * @param {string|null} [inputs.documentPictureNotes]
+     * @param {string} [inputs.audience] - An audienceLevels value
+     * @param {string[]} [inputs.checkedOptionIds] - checkboxOptions ids ticked
+     * @param {Object|null} [inputs.analysis] - The local analysis, if any
+     * @param {boolean} [inputs.hasCorrections] - The person corrected the OCR
+     * @param {Object|null} [inputs.correctedAnalysis] - The corrected analysis
+     * @param {boolean} [inputs.ranBeforeOcr] - Text detection not yet finished
+     * @param {boolean} [inputs.includeColour] - Include the colour analysis
+     * @returns {{ prompt: string, descriptionWrittenBeforeOcr: boolean }}
+     */
+    buildUserPromptFrom(inputs) {
+      const {
+        subject = "",
+        topic = "",
+        objective = "",
+        context = "",
+        module = "",
+        documentPictureNotes = null,
+        audience = "",
+        checkedOptionIds = [],
+        analysis = null,
+        hasCorrections = false,
+        correctedAnalysis = null,
+        ranBeforeOcr = false,
+        includeColour = true,
+      } = inputs || {};
       const parts = [];
 
       // Basic context
@@ -829,31 +933,26 @@
       parts.push("");
 
       // Subject area
-      const subject = this.elements.subject?.value?.trim();
       if (subject) {
         parts.push(`**Subject Area:** ${subject}`);
       }
 
       // Specific topic
-      const topic = this.elements.topic?.value?.trim();
       if (topic) {
         parts.push(`**Topic:** ${topic}`);
       }
 
       // Learning objective
-      const objective = this.elements.objective?.value?.trim();
       if (objective) {
         parts.push(`**Learning Outcome:** ${objective}`);
       }
 
       // Additional context
-      const context = this.elements.context?.value?.trim();
       if (context) {
         parts.push(`**Additional Context:** ${context}`);
       }
 
       // Module code
-      const module = this.elements.module?.value?.trim();
       if (module) {
         parts.push(`**Module:** ${module}`);
       }
@@ -861,16 +960,15 @@
       // OA-7c: what the file says about a Word or PowerPoint picture, after Module and before the audience line. Only the document
       // panel sets this slot, and only while one of its pictures is open; this method is called only by generate(), the cloud route.
       // With the slot null the request is exactly as before.
-      if (typeof this.documentPictureNotes === "string" && this.documentPictureNotes !== "") {
+      if (typeof documentPictureNotes === "string" && documentPictureNotes !== "") {
         parts.push("");
-        parts.push(this.documentPictureNotes);
+        parts.push(documentPictureNotes);
       }
 
       // Audience level (with prompt modifier from config)
-      const audienceValue = this.elements.audience?.value;
-      if (audienceValue && this.config?.audienceLevels) {
+      if (audience && this.config?.audienceLevels) {
         const audienceConfig = this.config.audienceLevels.find(
-          (a) => a.value === audienceValue,
+          (a) => a.value === audience,
         );
         if (audienceConfig?.promptModifier) {
           parts.push("");
@@ -889,8 +987,7 @@
         const activeModifiers = [];
 
         this.config.checkboxOptions.forEach((opt) => {
-          const checkbox = document.getElementById(`imgdesc-${opt.id}`);
-          if (checkbox?.checked && opt.promptModifier) {
+          if (checkedOptionIds.includes(opt.id) && opt.promptModifier) {
             activeModifiers.push(opt.promptModifier);
           }
         });
@@ -905,22 +1002,18 @@
       }
 
       // Pre-analysis context (if available)
-      this._descriptionWrittenBeforeOcr = false;
-      if (this.lastAnalysis) {
+      let descriptionWrittenBeforeOcr = false;
+      if (analysis) {
         // Use corrected analysis if user has made OCR edits (Phase 5D-2)
-        let analysisToFormat = this.lastAnalysis;
-        if (
-          typeof window.ImageDescriberOverlay !== "undefined" &&
-          window.ImageDescriberOverlay.hasCorrections()
-        ) {
+        let analysisToFormat = analysis;
+        if (hasCorrections) {
           // getCorrectedAnalysis() returns _analysisRef — possibly null — when
           // it has no analysis to correct. Assigning that unguarded replaced a
           // perfectly good lastAnalysis with null, and formatForPrompt(null)
           // returns "", so the ENTIRE machine pre-analysis block vanished from
           // the prompt: OCR, colour and Florence alike.
-          const corrected = window.ImageDescriberOverlay.getCorrectedAnalysis();
-          if (corrected) {
-            analysisToFormat = corrected;
+          if (correctedAnalysis) {
+            analysisToFormat = correctedAnalysis;
             logDebug("Using corrected analysis with user OCR edits");
           } else {
             logWarn(
@@ -928,32 +1021,21 @@
             );
           }
         }
-        // H-36: Generate is running on the quick result while text detection has
-        // not finished (and the person has not asked to skip it). Say so to the
-        // model on a COPY — the stored analysis is never written to.
-        const ranBeforeOcr =
-          !!this._immediateResult &&
-          this.lastAnalysis === this._immediateResult &&
-          !this._isSkipOcrTicked();
-        this._descriptionWrittenBeforeOcr = ranBeforeOcr;
-        if (ranBeforeOcr) {
+        // H-36: say so to the model on a COPY — the stored analysis is never
+        // written to.
+        descriptionWrittenBeforeOcr = ranBeforeOcr === true;
+        if (descriptionWrittenBeforeOcr) {
           analysisToFormat = {
             ...analysisToFormat,
             ocr: { status: OCR_NOT_FINISHED_STATUS },
           };
         }
         // A person's corrected or added text is never dropped by the fragment rule (H-64).
-        const personCorrected =
-          typeof window.ImageDescriberOverlay !== "undefined" &&
-          window.ImageDescriberOverlay.hasCorrections();
-        // H-78: the colour analysis follows the "Include colour descriptions" box.
-        // No box on the page = today's behaviour (include).
-        const colourBox = document.getElementById("imgdesc-includeColours");
         const analysisText = window.ImageDescriberAnalyser.formatForPrompt(
           analysisToFormat,
           {
-            hasCorrections: personCorrected,
-            includeColour: colourBox ? colourBox.checked : true,
+            hasCorrections: hasCorrections,
+            includeColour: includeColour,
           },
         );
         if (analysisText) {
@@ -972,7 +1054,7 @@
 
       logDebug("User prompt built", { length: userPrompt.length });
 
-      return userPrompt;
+      return { prompt: userPrompt, descriptionWrittenBeforeOcr };
     },
 
     // ========================================================================
@@ -3042,23 +3124,77 @@ ${ESCAPE_GUARD_INSTRUCTION}`;
         // Create or get OpenRouter Embed instance
         const embed = this.getOrCreateEmbed();
 
-        // Update system prompt
-        embed.systemPrompt = systemPrompt;
+        // Check reduced motion preference (read before the send, so the request
+        // core is told which form to send; a pure read of the media query)
+        const useStreaming = !this.prefersReducedMotion();
 
-        // ── Layer 2: deterministic vision re-check (load-bearing) ──────────
-        // The population gate is filter-at-population only; bypass routes
-        // (show-all-models, restored preference, direct callers) can leave a
-        // non-vision model selected. Re-check the model ACTUALLY about to be
-        // used (embed.model — the embed is cached, so this is the real send
-        // target) before any image leaves the browser. Refuse loudly rather
-        // than silently confabulate. Cloud path only — local generators never
-        // reach this code.
-        const modelInUse = embed.model || this.getSelectedModel();
-        if (!this.isModelVisionCapable(modelInUse)) {
-          logWarn(
-            "Vision re-check FAILED — refusing to send image to non-vision model:",
-            modelInUse,
-          );
+        // Reasoning models (e.g. gpt-5-pro) can think for minutes before any
+        // visible text arrives; set in beforeSend below, read after the reply.
+        let isReasoningModel = false;
+        // Track the reasoning→writing transition: the first heartbeat keeps
+        // the reasoning state alive; the first real TEXT chunk ends it.
+        let firstTextChunkSeen = false;
+
+        // OA-22v0b: the cloud request itself is _describeRequest, which touches
+        // no page UI. Everything a person sees or hears stays here, in the same
+        // order: what used to run between attaching the picture and sending
+        // runs in beforeSend, and the refusal, cancel and empty-reply endings
+        // below are the ones generate() has always shown.
+        const request = await this._describeRequest({
+          embed,
+          file: this.currentFile,
+          systemPrompt,
+          userPrompt,
+          streaming: useStreaming,
+          signal: runSignal,
+          beforeSend: ({ model }) => {
+            this._notifyCompressionOutcome(embed);
+
+            // Stage 4: Generating
+            this.showProgress("GENERATING");
+
+            // Reset the per-run reasoning flags, and if this model reasons, set
+            // the reasoning-aware message up front so the wait never reads as a
+            // crash — even if no heartbeat events arrive.
+            this._reasoningAnnounced = false;
+            this._reasoningPhaseActive = false;
+            isReasoningModel = this._isReasoningModel(model);
+            if (isReasoningModel) {
+              this._enterReasoningState();
+            }
+
+            // Show output section BEFORE streaming
+            this.showOutputSection();
+
+            if (useStreaming) {
+              logInfo("Using streaming mode");
+              // Follow-mode: make output a scroll container + show thinking dots.
+              // The embed's own scrollToBottom() will keep tracking the latest
+              // content after each injectContent() once the box is scrollable.
+              // preWrap: false — the embed injects rendered HTML, not raw text.
+              this._prepareStreamingOutput({ preWrap: false });
+            } else {
+              logInfo("Using non-streaming mode (reduced motion)");
+              // This path never clears the box, so an earlier description stays
+              // on screen (and keeps its Copy) if the request fails (IDUX-F).
+              this._runClearedOutput = false;
+            }
+          },
+          onReasoning: (info) => {
+            logDebug("Reasoning heartbeat", info);
+            if (!firstTextChunkSeen) this._enterReasoningState();
+          },
+          onChunk: (chunk) => {
+            if (!firstTextChunkSeen && chunk && chunk.text) {
+              firstTextChunkSeen = true;
+              this._exitReasoningState();
+            }
+            logDebug("Chunk received", { length: chunk.text?.length });
+          },
+        });
+        const modelInUse = request.model;
+
+        if (request.failure === REQUEST_FAILURE.NOT_VISION) {
           this.hideProgress(false);
           this.showError(
             "Selected model cannot process images — choose a vision-capable model.",
@@ -3082,91 +3218,19 @@ ${ESCAPE_GUARD_INSTRUCTION}`;
           return; // finally{} resets isGenerating / abortController / buttons
         }
 
-        // H-17: the limit follows the model actually being sent, set on the
-        // cached embed before EVERY send (a model change must not keep the
-        // previous model's limit).
-        this._applyOutputBudget(embed, modelInUse);
-
-        // Attach the image (compression happens here for large files)
-        await embed.attachFile(this.currentFile);
-        this._notifyCompressionOutcome(embed);
-
-        // Stage 4: Generating
-        this.showProgress("GENERATING");
-
-        // Reasoning models (e.g. gpt-5-pro) can think for minutes before any
-        // visible text arrives. Reset the per-run reasoning flags, and if this
-        // model reasons, set the reasoning-aware message up front so the wait
-        // never reads as a crash — even if no heartbeat events arrive.
-        this._reasoningAnnounced = false;
-        this._reasoningPhaseActive = false;
-        const isReasoningModel = this._isReasoningModel(modelInUse);
-        if (isReasoningModel) {
-          this._enterReasoningState();
-        }
-
-        // Check reduced motion preference
-        const useStreaming = !this.prefersReducedMotion();
-
-        // Show output section BEFORE streaming
-        this.showOutputSection();
-
-        let response;
-
-        if (useStreaming) {
-          logInfo("Using streaming mode");
-          // Follow-mode: make output a scroll container + show thinking dots.
-          // The embed's own scrollToBottom() will keep tracking the latest
-          // content after each injectContent() once the box is scrollable.
-          // preWrap: false — the embed injects rendered HTML, not raw text.
-          this._prepareStreamingOutput({ preWrap: false });
-          // Track the reasoning→writing transition: the first heartbeat keeps
-          // the reasoning state alive; the first real TEXT chunk ends it.
-          let firstTextChunkSeen = false;
-          response = await embed.sendStreamingRequest({
-            userPrompt: userPrompt,
-            onReasoning: (info) => {
-              logDebug("Reasoning heartbeat", info);
-              if (!firstTextChunkSeen) this._enterReasoningState();
-            },
-            onChunk: (chunk) => {
-              if (!firstTextChunkSeen && chunk && chunk.text) {
-                firstTextChunkSeen = true;
-                this._exitReasoningState();
-              }
-              logDebug("Chunk received", { length: chunk.text?.length });
-            },
-            onComplete: (resp) => {
-              logInfo("Streaming complete");
-            },
-            onError: (error) => {
-              logError("Streaming error:", error);
-            },
-          });
-        } else {
-          logInfo("Using non-streaming mode (reduced motion)");
-          // sendStreamingRequest, not sendRequest (parcel 43e-2). Under
-          // reduced motion both reach the embed's non-streaming fallback;
-          // sendRequest only wraps it in its own "Processing request..." and
-          // "Request completed successfully" toasts, which the fallback
-          // already raises, and it raised the success one on a cancelled send.
-          // This path never clears the box, so an earlier description stays
-          // on screen (and keeps its Copy) if the request fails (IDUX-F).
-          this._runClearedOutput = false;
-          response = await embed.sendStreamingRequest({ userPrompt });
-        }
-
         // Cancel was pressed while the request was out (parcel 43e-2). A
         // stopped stream RESOLVES with `cancelled: true` and whatever text had
         // arrived; the reduced-motion fallback returns `cancelled: true` and
         // no text. Neither is a result. Leave through the catch, which says
         // and does nothing, because this run no longer owns the page.
-        if (runSignal.aborted || response?.cancelled) {
+        if (request.cancelled) {
           throw new DOMException("Aborted", "AbortError");
         }
 
+        const response = request.response;
+
         // Store raw markdown for plain text copying (preserves original markdown with H1)
-        this.lastRawOutput = response.text;
+        this.lastRawOutput = request.text;
 
         // ── Belt: never announce success on empty output (cloud path) ──────
         // The azure-responses adapter now throws on a completed-but-empty or
@@ -3175,10 +3239,7 @@ ${ESCAPE_GUARD_INSTRUCTION}`;
         // path: if the model returned no usable text for ANY reason, fail
         // loudly here rather than running verification and reporting
         // "Description generated successfully" on nothing.
-        if (
-          typeof this.lastRawOutput !== "string" ||
-          this.lastRawOutput.trim() === ""
-        ) {
+        if (request.failure === REQUEST_FAILURE.EMPTY_REPLY) {
           logWarn("Cloud generation returned empty output — failing loudly");
           this.hideProgress(false);
           this._settleFailedOutput();
@@ -3193,7 +3254,7 @@ ${ESCAPE_GUARD_INSTRUCTION}`;
         // the belt above lets it through. Keep the text, but do not verify it
         // (a second paid call on text known to be incomplete) and do not call
         // it a success below. Any other reason, null included, is unchanged.
-        const replyCutOff = response.finishReason === FINISH_REASON.LENGTH;
+        const replyCutOff = request.cutOff;
         if (replyCutOff) {
           logWarn("Reply cut off at the length limit — showing it as incomplete");
         }
@@ -3410,6 +3471,135 @@ ${ESCAPE_GUARD_INSTRUCTION}`;
           this.updateButtonStates();
         }
       }
+    },
+
+    /**
+     * The cloud description request with no page UI (OA-22v0b). Sends through
+     * the embed it is given: generate() passes the page's embed, Describe all
+     * a batch embed (createBatchEmbed). Touches no DOM except what that embed
+     * writes into its own container, and calls no announcer, toast or focus.
+     *
+     * In today's order: the system prompt on the embed, the vision re-check on
+     * that embed's model, the output budget, attaching the picture, beforeSend
+     * (the caller's own UI, if any), the send, the cancelled check and the
+     * empty-reply check. A thrown error (network, provider, compression) is
+     * not caught here; it reaches the caller as before.
+     *
+     * @param {Object} options
+     * @param {OpenRouterEmbed} options.embed - The sender
+     * @param {File} options.file - The picture
+     * @param {string} options.systemPrompt
+     * @param {string} options.userPrompt
+     * @param {boolean} options.streaming - Streaming form, or the non-streaming form
+     * @param {AbortSignal} [options.signal] - Aborted means the run was cancelled
+     * @param {Function} [options.beforeSend] - ({ model }) => void, after the attach
+     * @param {Function} [options.onReasoning] - Streaming reasoning heartbeat
+     * @param {Function} [options.onChunk] - Streaming chunk
+     * @returns {Promise<{ model: string, text: (string|null), cancelled: boolean,
+     *   cutOff: boolean, finishReason: (string|null), usage: (Object|null),
+     *   compression: (Object|null), response: (Object|null),
+     *   failure: (string|null) }>} failure is a REQUEST_FAILURE value or null
+     */
+    async _describeRequest({
+      embed,
+      file,
+      systemPrompt,
+      userPrompt,
+      streaming,
+      signal,
+      beforeSend,
+      onReasoning,
+      onChunk,
+    }) {
+      // Update system prompt
+      embed.systemPrompt = systemPrompt;
+
+      // ── Layer 2: deterministic vision re-check (load-bearing) ──────────
+      // The population gate is filter-at-population only; bypass routes
+      // (show-all-models, restored preference, direct callers) can leave a
+      // non-vision model selected. Re-check the model ACTUALLY about to be
+      // used (embed.model — the embed is cached, so this is the real send
+      // target) before any image leaves the browser. Refuse rather than
+      // silently confabulate; the caller says so. Cloud path only — local
+      // generators never reach this code.
+      const model = embed.model || this.getSelectedModel();
+      const result = {
+        model,
+        text: null,
+        cancelled: false,
+        cutOff: false,
+        finishReason: null,
+        usage: null,
+        compression: null,
+        response: null,
+        failure: null,
+      };
+      if (!this.isModelVisionCapable(model)) {
+        logWarn(
+          "Vision re-check FAILED — refusing to send image to non-vision model:",
+          model,
+        );
+        result.failure = REQUEST_FAILURE.NOT_VISION;
+        return result;
+      }
+
+      // H-17: the limit follows the model actually being sent, set on the
+      // embed before EVERY send (a model change must not keep the previous
+      // model's limit).
+      this._applyOutputBudget(embed, model);
+
+      // Attach the image (compression happens here for large files)
+      await embed.attachFile(file);
+
+      if (typeof beforeSend === "function") beforeSend({ model });
+
+      // sendStreamingRequest in both forms, not sendRequest (parcel 43e-2).
+      // Under reduced motion both reach the embed's non-streaming fallback;
+      // sendRequest only wraps it in its own "Processing request..." and
+      // "Request completed successfully" toasts, which the fallback already
+      // raises, and it raised the success one on a cancelled send.
+      let response;
+      if (streaming) {
+        response = await embed.sendStreamingRequest({
+          userPrompt: userPrompt,
+          onReasoning: (info) => {
+            if (typeof onReasoning === "function") onReasoning(info);
+          },
+          onChunk: (chunk) => {
+            if (typeof onChunk === "function") onChunk(chunk);
+          },
+          onComplete: (resp) => {
+            logInfo("Streaming complete");
+          },
+          onError: (error) => {
+            logError("Streaming error:", error);
+          },
+        });
+      } else {
+        response = await embed.sendStreamingRequest({ userPrompt });
+      }
+      result.response = response || null;
+
+      // A stopped stream resolves with `cancelled: true`; the reduced-motion
+      // fallback returns `cancelled: true` and no text. Neither is a result.
+      if ((signal && signal.aborted) || response?.cancelled) {
+        result.cancelled = true;
+        return result;
+      }
+
+      result.text = response.text;
+      result.finishReason = response.finishReason ?? null;
+      result.usage = response.metadata?.tokens ?? null;
+      result.compression = embed.currentFileAnalysis?.compressionMetrics ?? null;
+
+      // No usable text for any reason is a failure, never a result.
+      if (typeof result.text !== "string" || result.text.trim() === "") {
+        result.failure = REQUEST_FAILURE.EMPTY_REPLY;
+        return result;
+      }
+
+      result.cutOff = response.finishReason === FINISH_REASON.LENGTH;
+      return result;
     },
 
     /**
@@ -4567,24 +4757,27 @@ ${ESCAPE_GUARD_INSTRUCTION}`;
      * earlier send put there (H-120). The embed is reused across model changes,
      * so a model that declares no effort must not inherit the previous one's.
      * Only what this method set is undone; nothing else is touched.
+     * OA-22v0b: the saved setting is kept per embed (reasoningBeforeDeclared),
+     * not on the controller, so the page embed and a batch embed never restore
+     * each other's setting. For the page embed alone the behaviour is unchanged.
      * @param {OpenRouterEmbed} embed
      * @param {string|null} effort
      */
     _applyDeclaredReasoningEffort(embed, effort) {
       if (effort !== null) {
-        if (!this._reasoningBeforeDeclared) {
+        if (!reasoningBeforeDeclared.has(embed)) {
           const found = embed.getReasoningConfig();
-          this._reasoningBeforeDeclared = {
+          reasoningBeforeDeclared.set(embed, {
             enabled: found.enabled === true,
             effort: found.effort === undefined ? null : found.effort,
-          };
+          });
         }
         embed.configureReasoning({ enabled: true, effort });
         return;
       }
-      if (this._reasoningBeforeDeclared) {
-        embed.configureReasoning(this._reasoningBeforeDeclared);
-        this._reasoningBeforeDeclared = null;
+      if (reasoningBeforeDeclared.has(embed)) {
+        embed.configureReasoning(reasoningBeforeDeclared.get(embed));
+        reasoningBeforeDeclared.delete(embed);
       }
     },
 
@@ -4899,6 +5092,65 @@ ${ESCAPE_GUARD_INSTRUCTION}`;
 
       logInfo("Creating OpenRouter Embed instance with compression...");
 
+      const embedConfig = this._buildEmbedConfig({
+        containerId: PAGE_OUTPUT_CONTAINER_ID,
+        onRetry: (attempt, delay, error) => {
+          this.handleRetryAttempt(attempt, delay, error);
+        },
+        health: true,
+      });
+
+      this.embedInstance = new window.OpenRouterEmbed(embedConfig);
+
+      logInfo("OpenRouter Embed instance created with compression enabled");
+
+      // Show health indicator now that monitoring is active (Stage 7)
+      if (this.elements.healthIndicator) {
+        this.elements.healthIndicator.hidden = false;
+        logDebug("Health indicator shown");
+      }
+
+      return this.embedInstance;
+    },
+
+    /**
+     * A fresh embed for Describe all (OA-22v0b), never cached: the model is the
+     * one selected at the moment of the call, so a Model change never has to
+     * reach it. It renders into the hidden #imgdesc-batch-output, raises no
+     * toasts, runs no health monitoring and retries silently (a log line only),
+     * so sending through it changes nothing a person sees or hears.
+     * @returns {OpenRouterEmbed}
+     */
+    createBatchEmbed() {
+      if (!window.OpenRouterEmbed) {
+        throw new Error(
+          "OpenRouterEmbed not available. Ensure embed scripts are loaded.",
+        );
+      }
+      const embedConfig = this._buildEmbedConfig({
+        containerId: BATCH_OUTPUT_CONTAINER_ID,
+        onRetry: (attempt, delay, error) => {
+          logInfo(
+            `Batch request retry ${attempt} in ${delay}ms:`,
+            error && error.message,
+          );
+        },
+        health: false,
+      });
+      return new window.OpenRouterEmbed(embedConfig);
+    },
+
+    /**
+     * The description embed's configuration (OA-22v0b: split out of
+     * getOrCreateEmbed, which passes today's values, so the page embed's
+     * configuration is unchanged key for key).
+     * @param {Object} options
+     * @param {string} options.containerId - Where the embed renders
+     * @param {Function} options.onRetry - (attempt, delay, error) => void
+     * @param {boolean} options.health - Whether to add health monitoring
+     * @returns {Object} The OpenRouterEmbed configuration
+     */
+    _buildEmbedConfig({ containerId, onRetry, health }) {
       // Access config values via exposed _controllerConfig
       const cfg = this._controllerConfig || {};
 
@@ -4908,7 +5160,7 @@ ${ESCAPE_GUARD_INSTRUCTION}`;
 
       // Build configuration object
       const embedConfig = {
-        containerId: "imgdesc-output",
+        containerId: containerId,
 
         // The embed makes its container an aria-live region with
         // aria-atomic="true" unless told otherwise, and it does so AT RUNTIME —
@@ -4954,9 +5206,10 @@ ${ESCAPE_GUARD_INSTRUCTION}`;
         // (the two Foundry surfaces, both reading that same credential —
         // Task 5c).
         //
-        // The credential is read ONCE here, because the guard at the top of
-        // this method makes it idempotent — so this runs on the FIRST
-        // description of the page's life and never again. Keeping the live
+        // For the page embed the credential is read ONCE here, because the
+        // guard at the top of getOrCreateEmbed makes it idempotent — so this
+        // runs on the FIRST description of the page's life and never again
+        // (a batch embed is built fresh, so it reads it each time). Keeping the live
         // handle's copy current after a change in Set Up is
         // refreshFoundryProxyConfig's job, not this one's.
         providers: FOUNDRY_SURFACE_IDS.reduce(function (map, id) {
@@ -4977,7 +5230,7 @@ ${ESCAPE_GUARD_INSTRUCTION}`;
           jitter: true, // Add randomness to prevent thundering herd
           retryableStatuses: [408, 429, 500, 502, 503, 504],
           onRetry: (attempt, delay, error) => {
-            this.handleRetryAttempt(attempt, delay, error);
+            onRetry(attempt, delay, error);
           },
         };
         logInfo("Retry configuration enabled (Stage 7)");
@@ -4986,8 +5239,12 @@ ${ESCAPE_GUARD_INSTRUCTION}`;
       }
 
       // STAGE 7: Add health monitoring if monitor available
-      // Graceful degradation - only add if EmbedHealthMonitor is loaded
-      if (window.EmbedHealthMonitor || window.EmbedHealthMonitorClass) {
+      // Graceful degradation - only add if EmbedHealthMonitor is loaded.
+      // OA-22v0b: the batch embed passes health: false and gets no block, which
+      // is the embed's own default (monitoring off).
+      if (!health) {
+        logDebug("Health monitoring not requested for this embed");
+      } else if (window.EmbedHealthMonitor || window.EmbedHealthMonitorClass) {
         embedConfig.health = {
           enabled: true,
           checkInterval: 60000, // Check every 60 seconds
@@ -5003,17 +5260,7 @@ ${ESCAPE_GUARD_INSTRUCTION}`;
         );
       }
 
-      this.embedInstance = new window.OpenRouterEmbed(embedConfig);
-
-      logInfo("OpenRouter Embed instance created with compression enabled");
-
-      // Show health indicator now that monitoring is active (Stage 7)
-      if (this.elements.healthIndicator) {
-        this.elements.healthIndicator.hidden = false;
-        logDebug("Health indicator shown");
-      }
-
-      return this.embedInstance;
+      return embedConfig;
     },
   };
 

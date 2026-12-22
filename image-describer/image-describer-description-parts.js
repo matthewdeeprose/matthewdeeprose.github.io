@@ -65,6 +65,8 @@
   const HEADING_RE =
     /^[ \t]{0,3}#{1,3}[ \t]+(?:\d+[.)][ \t]*)?(Title|Alt Text|Long Description|Text Content)[ \t]*#*[ \t]*$/gim;
   const HR_RE = /^[ \t]{0,3}-{3,}[ \t]*$/gm;
+  // The same line as HR_RE, anchored to the end of a section. Not global, so it has no lastIndex to share with HR_RE.
+  const TRAILING_RULE_RE = /(?:^|\n)[ \t]{0,3}-{3,}[ \t]*$/;
 
   const NAME_TO_SECTION = Object.freeze({
     title: SECTION.TITLE,
@@ -90,6 +92,18 @@
     HR_RE.lastIndex = from;
     const hr = HR_RE.exec(text);
     return hr ? text.slice(0, hr.index) : text;
+  }
+
+  /**
+   * Removes any "---" lines at the end of a section, then trims (OA-22ve). Some models write a "---" line between
+   * the four sections, and it would otherwise stay on the end of the section before it. A "---" inside a section stays.
+   */
+  function stripTrailingRules(text) {
+    let out = text.trim();
+    while (TRAILING_RULE_RE.test(out)) {
+      out = out.replace(TRAILING_RULE_RE, "").trimEnd();
+    }
+    return out;
   }
 
   function findHeadings(text) {
@@ -136,9 +150,9 @@
       // The first heading of each name wins.
       if (result[h.section] !== "") return;
       const next = headings[i + 1];
-      result[h.section] = body
-        .slice(h.end, next ? next.start : body.length)
-        .trim();
+      result[h.section] = stripTrailingRules(
+        body.slice(h.end, next ? next.start : body.length),
+      );
     });
 
     result.complete =
