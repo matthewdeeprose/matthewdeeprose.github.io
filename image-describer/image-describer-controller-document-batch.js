@@ -16,16 +16,20 @@
  * card reads "Described, not checked yet". A picture that repeats an earlier one is
  * copied, not sent.
  *
- * Speech is two things only: one polite line after the confirm box has closed and
- * focus is back on the button, and the finish line, which is read because focus
- * moves to it. No live region is added.
+ * While the run goes, a window (OA-22y) shows how far it is: a count of PICTURES
+ * done, a Stop button and one row per picture, each with an icon and a status word.
+ * It closes by itself when the run ends, and focus goes to the finish line.
+ *
+ * Speech is two things only: the window's own title when it opens, and the finish
+ * line, which is read because focus moves to it. Nothing in the window is a live
+ * region and no line is announced. Per-picture progress is seen, not spoken.
  *
  * Mixed into window.ImageDescriberController via Object.assign.
  * Must load AFTER image-describer-controller-document-save.js.
  *
- * VERSION: 1.0.0
- * DATE: 21 December 2026
- * PHASE: OA-22vb
+ * VERSION: 1.1.0
+ * DATE: 22 December 2026
+ * PHASE: OA-22y
  * ═══════════════════════════════════════════════════════════════
  */
 
@@ -90,7 +94,35 @@
   const SOURCE_AI = "ai";
   const ROUTE_CLOUD = "cloud";
   const CONFIRM_TITLE = "Describe all";
-  const BUTTON_LABEL = Object.freeze({ IDLE: "Describe all", RUNNING: "Stop describing" });
+  const STOP_LABEL = Object.freeze({ IDLE: "Stop describing", STOPPING: "Stopping…" });
+  /** The status word of one picture's row. */
+  const ROW_WORDS = Object.freeze({
+    WAITING: "Waiting",
+    DESCRIBING: "Describing",
+    DESCRIBED: "Described",
+    COPIED: "Copied from picture",
+    FAILED: "Could not be described",
+    NOT_SENT: "Not sent",
+  });
+  const ROW_STATE = Object.freeze({
+    WAITING: "waiting",
+    DESCRIBING: "describing",
+    DESCRIBED: "described",
+    COPIED: "copied",
+    FAILED: "failed",
+    NOT_SENT: "not-sent",
+  });
+  /** A decorative icon beside the status word; never the only sign of the state. */
+  const ROW_ICONS = Object.freeze({
+    waiting: "hourglass",
+    describing: "refresh",
+    described: "checkCircle",
+    copied: "duplicate",
+    failed: "error",
+    "not-sent": "minusCircle",
+  });
+  /** The longest the run waits for the window to say it has closed (the close animation is 200 ms). */
+  const WINDOW_CLOSE_LIMIT_MS = 1000;
   /** The error classes that stop the run at once: a key or credit problem repeats for every picture. */
   const STOP_CLASSES = Object.freeze(["AUTH", "QUOTA"]);
   /** Failures in a row that stop the run by itself. */
@@ -146,11 +178,73 @@
     return new Promise((resolve) => setTimeout(resolve, ms));
   }
 
-  /** One polite line through the shared announcer, resolved at call time and never cached. */
-  function announce(message) {
-    const helpers = window.accessibilityHelpers;
-    if (helpers && typeof helpers.announce === "function") helpers.announce(message);
-    else logWarn("The shared announcer is not available; nothing said:", message);
+  function make(tag, attrs, text) {
+    const node = document.createElement(tag);
+    for (const [key, value] of Object.entries(attrs || {})) node.setAttribute(key, value);
+    if (text !== undefined) node.textContent = text;
+    return node;
+  }
+
+  /** The card's own heading names the picture; "Picture N" when there is no card. */
+  function rowLabel(pic) {
+    const card = document.querySelector(`#imgdesc-doc-cards > li[data-key="${CSS.escape(pic.key)}"] [data-role="heading"]`);
+    const name = card && card.textContent.trim();
+    return name || `Picture ${pic.number}`;
+  }
+
+  /** One row, "Waiting". The hidden comma keeps the label and the status apart when read. */
+  function makeRow(pic) {
+    const row = make("li", { class: "imgdesc-batch-row", "data-status": ROW_STATE.WAITING, "data-key": pic.key });
+    row.appendChild(make("span", { class: "imgdesc-batch-icon", "aria-hidden": "true", "data-icon": ROW_ICONS.waiting }));
+    const words = make("span", { class: "imgdesc-batch-words" });
+    words.appendChild(make("span", { class: "imgdesc-batch-label" }, rowLabel(pic)));
+    words.appendChild(make("span", { class: "visually-hidden" }, ", "));
+    words.appendChild(make("span", { class: "imgdesc-batch-status" }, ROW_WORDS.WAITING));
+    row.appendChild(words);
+    return row;
+  }
+
+  /** Keeps a row in view inside the list, without moving focus and without any animated scroll. */
+  function keepInView(box, row) {
+    const outer = box.getBoundingClientRect();
+    const inner = row.getBoundingClientRect();
+    if (inner.top < outer.top) box.scrollTop += inner.top - outer.top;
+    else if (inner.bottom > outer.bottom) box.scrollTop += inner.bottom - outer.bottom;
+  }
+
+  /**
+   * Builds the window's body. Nothing in it is a live region and no description points at text that changes.
+   * @returns {{ body: HTMLElement, count: HTMLElement, stop: HTMLElement, list: HTMLElement, rows: Map<string, HTMLElement> }}
+   */
+  function buildWindowBody(plan, onStop) {
+    const body = make("div", { class: "imgdesc-batch-window" });
+    const count = make("p", { class: "imgdesc-batch-count" });
+    const stop = make("button", { type: "button", class: "secondary-button imgdesc-batch-stop" }, STOP_LABEL.IDLE);
+    stop.addEventListener("click", onStop);
+    // A named, focusable box so a keyboard can scroll a long list.
+    const box = make("div", { class: "imgdesc-batch-scroll", role: "region", "aria-label": "Pictures", tabindex: "0" });
+    const list = make("ol", { class: "imgdesc-batch-list" });
+    const rows = new Map();
+    for (const item of plan.items) {
+      const row = makeRow(item.pic);
+      rows.set(item.pic.key, row);
+      list.appendChild(row);
+    }
+    box.appendChild(list);
+    body.appendChild(count);
+    body.appendChild(stop);
+    body.appendChild(box);
+    // Tab wraps between the window's two stops here, because the shared trap takes the modal's hidden dismiss button for
+    // the last control: Tab from the list left the window, and Shift+Tab from Stop did nothing.
+    body.addEventListener("keydown", (event) => {
+      if (event.key !== "Tab") return;
+      const next = event.shiftKey && event.target === stop ? box : !event.shiftKey && event.target === box ? stop : null;
+      if (!next) return;
+      event.preventDefault();
+      event.stopPropagation();
+      next.focus();
+    });
+    return { body, count, stop, box, rows };
   }
 
   // ============================================================================
@@ -242,8 +336,7 @@
       if (button && !button._docBatchBound) {
         button._docBatchBound = true;
         button.addEventListener("click", () => {
-          if (this._docBatch) this._docBatchStop();
-          else this.describeAll();
+          if (!this._docBatch) this.describeAll();
         });
       }
       const include = byId(ID.INCLUDE);
@@ -260,7 +353,7 @@
 
     /**
      * Shows the block with its summary when the run has at least one picture, and hides all of it otherwise. Called
-     * whenever a card's state changes. While a run is going it leaves the block alone: the run owns the summary line.
+     * whenever a card's state changes. While a run is going it leaves the block alone.
      * A later refresh (the person changed something) also puts the last run's finish line away.
      */
     _docBatchRefresh() {
@@ -365,6 +458,7 @@
       const run = this._docBatch;
       if (!run || run.stopRequested) return;
       run.stopRequested = true;
+      this._docBatchShowStopping(run);
       run.abort.abort();
       const embed = run.embed;
       try {
@@ -384,6 +478,7 @@
       if (run) {
         run.closed = true;
         this._docBatchStop();
+        this._docBatchCloseWindow(run);
       }
       this._docBatchStarting = false;
     },
@@ -391,10 +486,81 @@
     _docBatchSetRunning(running) {
       const button = byId(ID.BUTTON);
       if (!button) return;
-      const text = running ? BUTTON_LABEL.RUNNING : BUTTON_LABEL.IDLE;
-      if (button.textContent !== text) button.textContent = text;
       if (running) button.setAttribute("aria-busy", "true");
       else button.removeAttribute("aria-busy");
+    },
+
+    /** Opens the progress window over the page. Returns nothing; the window is kept on the run. */
+    _docBatchOpenWindow(run, plan) {
+      const view = buildWindowBody(plan, () => this._docBatchStop());
+      let closed;
+      view.closed = new Promise((resolve) => {
+        closed = resolve;
+      });
+      view.total = plan.items.length;
+      const modal = new window.UniversalModal.Modal({
+        title: `Describing ${pictures(plan.items.length)}`,
+        content: view.body,
+        className: "imgdesc-batch-modal",
+        closeOnOverlayClick: false,
+        returnFocusTo: () => byId(ID.FINISH),
+        onClose: () => closed(),
+      });
+      view.modal = modal;
+      run.view = view;
+      this._docBatchShowCount(run);
+      modal.open();
+      window.IconLibrary?.populateIcons?.(view.body);
+    },
+
+    /** "N of M pictures done", counting pictures: stored, copied and failed all count. */
+    _docBatchShowCount(run) {
+      if (!run.view) return;
+      const done = run.sent + run.copied + run.failed.length;
+      const text = `${done} of ${run.view.total} ${plural(run.view.total, "picture", "pictures")} done`;
+      if (run.view.count.textContent !== text) run.view.count.textContent = text;
+    },
+
+    /** One row's status word, its data-status and its icon; a changed icon is repopulated. */
+    _docBatchSetRow(run, key, state, words) {
+      const row = run.view && run.view.rows.get(key);
+      if (!row) return;
+      row.dataset.status = state;
+      const status = row.querySelector(".imgdesc-batch-status");
+      if (status.textContent !== words) status.textContent = words;
+      const icon = row.querySelector(".imgdesc-batch-icon");
+      if (icon.getAttribute("data-icon") !== ROW_ICONS[state]) {
+        icon.setAttribute("data-icon", ROW_ICONS[state]);
+        window.IconLibrary?.populateIcons?.(icon);
+      }
+      if (state === ROW_STATE.DESCRIBING) keepInView(run.view.box, row);
+    },
+
+    /** The rows that never ran. A row already being described keeps its word: that picture was sent. */
+    _docBatchMarkNotSent(run) {
+      if (!run.view) return;
+      for (const [key, row] of run.view.rows) {
+        if (row.dataset.status === ROW_STATE.WAITING) this._docBatchSetRow(run, key, ROW_STATE.NOT_SENT, ROW_WORDS.NOT_SENT);
+      }
+    },
+
+    /** Stop pressed: the button says so and stays focusable, and what will not run says so. */
+    _docBatchShowStopping(run) {
+      if (!run.view) return;
+      run.view.stop.textContent = STOP_LABEL.STOPPING;
+      run.view.stop.setAttribute("aria-disabled", "true");
+      this._docBatchMarkNotSent(run);
+    },
+
+    /** Closes the window through its own instance. Resolves when it has gone. Safe to call more than once. */
+    _docBatchCloseWindow(run) {
+      const view = run.view;
+      if (!view) return Promise.resolve();
+      if (!view.closing) {
+        view.closing = true;
+        view.modal.close();
+      }
+      return Promise.race([view.closed, sleep(WINDOW_CLOSE_LIMIT_MS)]);
     },
 
     /** Stores a repeat from the picture it repeats. Returns false when that picture was never stored. */
@@ -422,20 +588,41 @@
       this._docBatch = run;
       this._docBatchSetRunning(true);
 
-      // The box has closed and focus is back on the button after about this long; speak then, once, and start.
-      await sleep(MODAL_CLOSE_SETTLE_MS);
-      const button = byId(ID.BUTTON);
-      if (button && this._doc === d && document.activeElement !== button) button.focus();
-      if (this._doc === d && !run.stopRequested) {
-        announce(`Describing ${pictures(plan.items.length)}. Press ${BUTTON_LABEL.RUNNING} to stop.`);
-      }
+      try {
+        // The box has closed and focus is back on the button after about this long; open the window then, and start.
+        // Opening the window is what tells the person the run has begun: nothing is announced.
+        await sleep(MODAL_CLOSE_SETTLE_MS);
+        const button = byId(ID.BUTTON);
+        if (button && this._doc === d && document.activeElement !== button) button.focus();
+        if (this._doc === d && !run.closed) this._docBatchOpenWindow(run, plan);
+        await this._docBatchRunItems(d, plan, run);
 
-      const summary = byId(ID.SUMMARY);
+        if (run.closed || this._doc !== d) return false;
+        if (run.stopRequested && run.ending === ENDING.DONE) run.ending = ENDING.STOPPED;
+        await this._docBatchFinish(d, plan, run);
+        return true;
+      } finally {
+        // Every ending leaves no window behind, whatever threw.
+        await this._docBatchCloseWindow(run);
+        this._docBatchSetRunning(false);
+        if (this._docBatch === run) this._docBatch = null;
+      }
+    },
+
+    /** Works through the plan, updating the window as it goes. A thrown error ends the run, never the window. */
+    async _docBatchRunItems(d, plan, run) {
       try {
         run.embed = this.createBatchEmbed();
         const systemPrompt = this.buildSystemPrompt();
-        let sendIndex = 0;
         const handled = new Set();
+        const copied = (item) => {
+          const from = d.byKey.get(item.copyFrom);
+          this._docBatchSetRow(run, item.pic.key, ROW_STATE.COPIED, `${ROW_WORDS.COPIED} ${from.number}`);
+        };
+        const failed = (item) => {
+          run.failed.push(item.pic.number);
+          this._docBatchSetRow(run, item.pic.key, ROW_STATE.FAILED, ROW_WORDS.FAILED);
+        };
 
         // A repeat is copied straight after the picture it repeats is stored, and so is a repeat of that repeat.
         const copyDependents = (sourceKey) => {
@@ -446,6 +633,8 @@
             if (!this._docBatchCopy(dependent)) continue;
             handled.add(dependent.pic.key);
             run.copied += 1;
+            copied(dependent);
+            this._docBatchShowCount(run);
             this._docUpdateCard(dependent.pic.key);
             copyDependents(dependent.pic.key);
           }
@@ -464,23 +653,26 @@
             if (this._docBatchCopy(item)) {
               handled.add(key);
               run.copied += 1;
+              copied(item);
+              this._docBatchShowCount(run);
               this._docUpdateCard(key);
               copyDependents(key);
             } else {
-              run.failed.push(item.pic.number);
+              failed(item);
+              this._docBatchShowCount(run);
             }
             continue;
           }
 
-          sendIndex += 1;
-          if (summary) summary.textContent = `Describing picture ${sendIndex} of ${plan.requests}…`;
-
+          this._docBatchSetRow(run, key, ROW_STATE.DESCRIBING, ROW_WORDS.DESCRIBING);
           const outcome = await this._docBatchSendOne(d, run, item, systemPrompt);
           if (this._doc !== d || run.closed) break;
           if (outcome === "stored") {
             run.sent += 1;
             run.failuresInRow = 0;
             handled.add(key);
+            this._docBatchSetRow(run, key, ROW_STATE.DESCRIBED, ROW_WORDS.DESCRIBED);
+            this._docBatchShowCount(run);
             this._docUpdateCard(key);
             copyDependents(key);
           } else if (outcome === "cancelled") {
@@ -488,7 +680,8 @@
           } else if (outcome === "skipped") {
             continue;
           } else {
-            run.failed.push(item.pic.number);
+            failed(item);
+            this._docBatchShowCount(run);
             run.failuresInRow += 1;
             if (outcome === "key-or-credit") {
               run.ending = ENDING.KEY_OR_CREDIT;
@@ -504,14 +697,7 @@
         logError("Describe all stopped:", error);
         run.ending = ENDING.FAILED_IN_A_ROW;
       }
-
-      if (run.closed || this._doc !== d) {
-        this._docBatch = null;
-        return false;
-      }
-      if (run.stopRequested && run.ending === ENDING.DONE) run.ending = ENDING.STOPPED;
-      this._docBatchFinish(d, plan, run);
-      return true;
+      this._docBatchMarkNotSent(run);
     },
 
     /**
@@ -596,8 +782,12 @@
       return parts.join(" ");
     },
 
-    /** Puts the block away, shows the finish line and moves focus to it. The focus move is what reads it: no announcement. */
-    _docBatchFinish(d, plan, run) {
+    /**
+     * Puts the block away, shows the finish line and closes the window. The window's close returns focus to the finish
+     * line, and that focus move is what reads it: no announcement. The line is filled and shown BEFORE the close, because
+     * a hidden element cannot take focus and under reduced motion the close happens at once.
+     */
+    async _docBatchFinish(d, plan, run) {
       this._docBatchFinishing = true;
       try {
         const finish = byId(ID.FINISH);
@@ -606,14 +796,13 @@
         if (finish) {
           finish.textContent = this._docBatchFinishText(plan, run);
           finish.hidden = false;
-          finish.focus();
         }
         if (block) block.hidden = true;
         const summary = byId(ID.SUMMARY);
         if (summary) summary.textContent = "";
+        await this._docBatchCloseWindow(run);
         logInfo("Describe all ended:", run.ending, { sent: run.sent, copied: run.copied, failed: run.failed });
       } finally {
-        this._docBatch = null;
         this._docBatchFinishing = false;
       }
     },

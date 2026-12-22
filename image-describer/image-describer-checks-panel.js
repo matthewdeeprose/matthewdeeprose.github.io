@@ -231,7 +231,7 @@
     LEGEND_ON: " on ",
     // OA-21: a deck's block. The same boxes, with the words that differ for PowerPoint.
     CANNOT_FIX_DECK: "This page cannot fix this one. No text colour passes against this background with room to spare. Change the background in PowerPoint.",
-    LINK_NOTE: "PowerPoint draws a link in the theme's link colour, so changing the colour here may not change what is shown. Change the link colour in PowerPoint.",
+    LINK_NOTE: "This page does not change the colour of links. Change the link colour in PowerPoint.",
     LINKS_LEAD: "Left as they are, because they are links: ",
     LINKS_ONLY_LEAD: "All of this text is made of links, so this page leaves it as it is. ",
     SIZE_UNKNOWN: "The file does not say how big this text is, so the colours offered pass for small text too.",

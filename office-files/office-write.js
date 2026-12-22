@@ -126,6 +126,8 @@
   const WORD_MAIN = "word/document.xml";
   const JOIN_REASON = Object.freeze({ DECK_APPENDIX: "deck-appendix-not-joined", REGISTRY_PICTURE: "registry-picture-not-found" });
   const ISO_MILLIS_TAIL = /\.\d{3}Z$/;
+  /** OA-25a: where a deck's long descriptions go (the values the PowerPoint module publishes as PLACE). */
+  const APPENDIX_PLACE = Object.freeze({ SLIDES: "slides", DOCUMENT: "document" });
 
   const UTF8_BOM = Object.freeze([0xef, 0xbb, 0xbf]);
   const XML_HEAD = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>';
@@ -679,7 +681,12 @@
       // OA-5d: a deck is joined too, through the PowerPoint module (which itself needs the Word module's reader).
       if (state.kind === PACKAGE_KIND.PPTX && !OF.appendixPptx) throw fail(REFUSAL.DEPENDENCY_MISSING, "office-appendix-pptx.js (loaded after office-appendix-docx.js) must be loaded to write long descriptions slides.");
       // OA-11: toMathml is a function the page passes in (Word only); anything else means "no conversion", and maths stays the text the model wrote.
+      // OA-25a: a deck's long descriptions go on slides (the default) or into a separate Word document.
+      const place = o.appendix.place === undefined || o.appendix.place === null ? APPENDIX_PLACE.SLIDES : o.appendix.place;
+      if (!Object.values(APPENDIX_PLACE).includes(place)) throw badInput("The place for the long descriptions is \"slides\" or \"document\".");
+      if (place === APPENDIX_PLACE.DOCUMENT && state.kind !== PACKAGE_KIND.PPTX) throw badInput("A separate descriptions document is made for a PowerPoint file only.");
       join.appendix = { entries: o.appendix.entries, linkFromPicture: o.appendix.linkFromPicture !== false, toMathml: typeof o.appendix.toMathml === "function" ? o.appendix.toMathml : null };
+      Object.assign(join.appendix, { place, deckName: typeof o.appendix.deckName === "string" ? o.appendix.deckName : "" });
     }
     if (o.registry !== undefined && o.registry !== null) {
       const r = o.registry;
@@ -691,6 +698,20 @@
     return join;
   }
 
+  /** Each kind's own pointer wording: a Word file's section, a deck's slides. */
+  function kindWording(kind) {
+    // OA-5d: the pointer wording is each kind's own (section or slide), so a deck uses the PowerPoint module's.
+    const A = kind === PACKAGE_KIND.PPTX ? OF.appendixPptx : OF.appendixDocx;
+    return A;
+  }
+
+  /** OA-25a: the same, with the document's sentence in place of the slide's when `place` is given. */
+  function pointerWording(kind, place) {
+    const A = kindWording(kind);
+    if (!place) return A;
+    return { ...A, stripPointer: (text) => A.stripPointer(text, place), pointerSentence: (alt, title) => A.pointerSentence(alt, title, place) };
+  }
+
   /**
    * The pictures' queued edits with the appendix's pointer rule applied (design section 4), as a new map; the caller's queue is not
    * changed. A picture that gets an entry gets its plain alt text and one pointer sentence; one whose text ends with our pointer and
@@ -698,8 +719,9 @@
    * the SAME plain alt text, so the entry heading and the pointer name the same thing.
    */
   function planPointers(queue, before, appendix, kind) {
-    // OA-5d: the pointer wording is each kind's own (section or slide), so a deck uses the PowerPoint module's.
-    const A = kind === PACKAGE_KIND.PPTX ? OF.appendixPptx : OF.appendixDocx;
+    // OA-25a: undefined for slides and Word, so those calls are as they were.
+    const place = appendix.place === APPENDIX_PLACE.DOCUMENT ? appendix.place : undefined;
+    const A = pointerWording(kind, place);
     const byKey = new Map(before.pictures.map((p, index) => [p.key, { p, number: index + 1 }]));
     const wanted = new Map(queue);
     const buildEntries = [];
@@ -729,7 +751,19 @@
     // OA-6h: the entries are named together, in picture order (the order build() writes them), so a repeated name is numbered once and the
     // pointer takes the very name the heading, the slide title and the index line will.
     named.sort((a, b) => a.number - b.number);
-    const names = A.entryNames(named.map((x) => ({ title: x.e.title !== undefined ? x.e.title : x.p.title, alt: x.plain, number: x.number })));
+    // OA-25a: the document also lists pictures with alt text alone, and repeated names are numbered over everything it lists, so the pointer takes its
+    // name from the document's own list, built from the file as it will be once the queued edits are in.
+    let list = null;
+    if (place) {
+      const after = before.pictures.map((p) => {
+        const q = queue.get(p.key) || {};
+        const descr = q.alt !== undefined ? q.alt : p.descr;
+        return { ...p, alt: descr.trim() ? descr : p.title, decorative: q.decorative !== undefined ? q.decorative : p.decorative };
+      });
+      list = OF.appendixDocx.companionList(after, buildEntries.map(({ alt, ...rest }) => rest));
+    }
+    const listNames = list && new Map(list.map((x) => [x.key, x.name]));
+    const names = listNames ? named.map((x) => listNames.get(x.e.key)) : A.entryNames(named.map((x) => ({ title: x.e.title !== undefined ? x.e.title : x.p.title, alt: x.plain, number: x.number })));
     named.forEach((x, index) => {
       const descr = A.pointerSentence(x.plain, names[index]);
       if (x.queued.alt !== undefined || descr !== x.p.descr) wanted.set(x.e.key, { ...x.queued, alt: descr, decorative: false });
@@ -743,6 +777,8 @@
       const plain = A.stripPointer(current);
       if (plain !== current) wanted.set(p.key, { ...queued, alt: plain });
     }
+    // OA-25a: the list the pointer names came from, for companion() to write the same headings.
+    appendix.list = list;
     return { wanted, buildEntries };
   }
 
@@ -778,6 +814,15 @@
   }
 
   /**
+   * OA-25a: `place` is written for the document alone, so a slides save drops one an earlier save left in the record the page hands back.
+   * `longDescriptions` is null for slides and Word; for the document it is also the record's number of entries.
+   */
+  function markPlace(data, longDescriptions) {
+    delete data.appendix.place;
+    if (longDescriptions !== null) Object.assign(data.appendix, { entries: longDescriptions, place: APPENDIX_PLACE.DOCUMENT });
+  }
+
+  /**
    * One build of the file, from a fresh copy of the original bytes. `skipAppendix` is the APPENDIX_UNSAFE retry: the caller's alt
    * text is written plain and the appendix is neither built nor touched. Returns { unsafe } when the appendix cannot be placed.
    */
@@ -793,6 +838,7 @@
     let buildEntries = null;
     const isDeck = freshState.kind === PACKAGE_KIND.PPTX;
     if (join.appendix && !skipAppendix) ({ wanted, buildEntries } = planPointers(queue, before, join.appendix, freshState.kind));
+    const toDocument = !!join.appendix && join.appendix.place === APPENDIX_PLACE.DOCUMENT;
     // OA-5d: the slides an earlier save built, from the record in the file and from the record the caller hands in (the deck module removes them).
     let earlierSlideIds = [];
     if (isDeck && join.appendix) {
@@ -837,13 +883,25 @@
     // The appendix reads the live zip, so it sees the edited descr text; the record is built from the zip that holds the appendix.
     let appendix = null;
     if (buildEntries) {
-      appendix = isDeck
+      // OA-25a: for the document the deck gets no slides of ours, so earlier ones and our section come out, as a removal does.
+      appendix = toDocument
+        ? await OF.appendixPptx.build(freshPkg, [], { earlierSlideIds })
+        : isDeck
         ? await OF.appendixPptx.build(freshPkg, buildEntries, { earlierSlideIds })
         : await OF.appendixDocx.build(freshPkg, buildEntries, { linkFromPicture: join.appendix.linkFromPicture, toMathml: join.appendix.toMathml });
       if (!appendix.ok) return { unsafe: appendix };
       for (const [name, text] of Object.entries(appendix.parts)) setPart(name, encodeUtf8(text));
       // OA-5d: a deck's earlier appendix slides are deleted (a name in `removed` is a part to drop), and each counts as touched.
       for (const name of appendix.removed || []) dropPart(name);
+    }
+    // OA-25a: the document is made from the deck as it now stands, so its slide numbers are the ones the saved file has.
+    let companion = null;
+    let longDescriptions = 0;
+    if (toDocument && appendix) {
+      const entries = buildEntries.map(({ alt, ...rest }) => rest);
+      const made = await OF.appendixDocx.companion(freshPkg, entries, { deckName: join.appendix.deckName, date, toMathml: join.appendix.toMathml, list: join.appendix.list });
+      longDescriptions = made.counts.longDescriptions;
+      if (made.bytes) companion = { bytes: made.bytes, counts: made.counts, skipped: made.skipped };
     }
     let record = null;
     let data = null;
@@ -852,6 +910,7 @@
       // A deck's record keeps the new slides' ids (an unsafe build leaves the earlier slides where they were, so their ids stay).
       const slideIds = !isDeck || !join.appendix ? undefined : appendix ? appendix.slideIds : earlierSlideIds;
       data = recordData(state, join, before, writtenDescr, date, appendix ? appendix.counts.entries : 0, join.appendix && !isDeck ? join.appendix.linkFromPicture : null, slideIds);
+      if (join.appendix) markPlace(data, toDocument && appendix ? longDescriptions : null);
       record = await OF.registry.parts(freshPkg, data, { itemId: join.registry.itemId });
       for (const [name, text] of Object.entries(record.parts)) setPart(name, encodeUtf8(text));
       for (const name of record.removed) {
@@ -872,7 +931,7 @@
         ? { appendixEntries: appendix && !isDeck ? appendix.counts.entries : null, deckAppendix: appendix && isDeck ? appendix : null, registryData: data, touched, removed, added }
         : null;
     await readBack(state, bytes, before, results, joined);
-    return { bytes, before, results, appendix, record };
+    return { bytes, before, results, appendix, record, companion };
   }
 
   /**
@@ -886,6 +945,9 @@
    *    descriptions section (a deck's: slides at the end) is rebuilt from `entries` and each picture with an entry gets its alt text plus the pointer sentence.
    *    The result then carries `appendix`: { ok: true, counts, added, skipped } or, when the old section cannot be placed or replaced
    *    safely, { ok: false, code: "APPENDIX_UNSAFE", reason, message } with the alt text written and no pointers.
+   *    OA-25a: `appendix.place` is "slides" (the default) or, for a deck only, "document": the pointers name a separate Word document, our description
+   *    slides come out, and the result carries `companion: { bytes, counts, skipped }`, or null when nothing has a long description (or the old slides
+   *    cannot be removed safely). `appendix.deckName` names the deck in that document.
    *  - `registry: { data, itemId? }` (Word and PowerPoint): the reload record, with format, version, savedAt, kind and each picture's
    *    key, part, order, shapeId, name, mediaHash and writtenDescr filled in here. The result carries `registry`: { part, replaced }.
    * @param {object} pkg
@@ -916,6 +978,7 @@
         : { ok: true, counts: out.appendix.counts, added: out.appendix.added, skipped: out.appendix.skipped, ...(out.appendix.slideIds ? { slideIds: out.appendix.slideIds, slides: out.appendix.slides, removed: out.appendix.removed } : {}) };
     }
     if (join.registry) answer.registry = { part: out.record.registryPart, replaced: out.record.replaced };
+    if (join.appendix && join.appendix.place === APPENDIX_PLACE.DOCUMENT) answer.companion = unsafe ? null : out.companion;
     return answer;
   }
 

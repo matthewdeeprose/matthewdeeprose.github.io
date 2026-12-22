@@ -794,7 +794,11 @@
       }
       parts.push("The structure consists of " + ringDesc + " joined by " + bondPhrase + ".");
       // Position/implicit hydrogen detail for simple identical rings
-      if (rings.length === 2 && sample.heteroatoms.length === 0 && bondCount === 1) {
+      // Phase 17-F155: only when neither ring carries anything else. It used to be said of every such pair, so
+      // 4-chlorobiphenyl was told that all five carbons of its chlorinated ring hold a hydrogen.
+      const ringAtoms = new Set(rings.flatMap(r => r.memberVertexIds));
+      const nothingElseAttached = (graphData.graph.edges || []).every(e => ringAtoms.has(e.sourceId) === ringAtoms.has(e.targetId));
+      if (rings.length === 2 && sample.heteroatoms.length === 0 && bondCount === 1 && nothingElseAttached) {
         const implicitCount = sample.size - 1;
         parts.push("Each ring has " + helpers.numberWord(implicitCount) + " carbon atoms carrying implicit hydrogens; the remaining position of each ring connects to the other ring.");
         coversImplicitHydrogens = true;
@@ -879,6 +883,12 @@
     return capitalised + " " + sample.type + " rings" + _ringBondWordsList(rings, graphData) + " joined by " + bondPhrase;
   }
 
+  // Phase 17-F155: the joined-rings sentence spells its numbers. _numberWord stops at eight.
+  const JOINED_RING_NUMBER_WORDS = Object.freeze({
+    9: "nine", 10: "ten", 11: "eleven", 12: "twelve", 13: "thirteen", 14: "fourteen",
+    15: "fifteen", 16: "sixteen", 17: "seventeen", 18: "eighteen", 19: "nineteen", 20: "twenty",
+  });
+
   /**
    * 30 Nov 2026 (Phase 17-J2, KD-46, KD-63, KD-80, KD-81 in the short tiers): the SHORT and
    * STANDARD sentence for two or more non-fused rings joined by a bond or through atoms.
@@ -897,10 +907,11 @@
    * @param {Map} adjacency - precomputed adjacency map
    * @param {Object[]} groups - the engine's functional groups
    * @param {string} tier - "short" or "std"
+   * @param {Object[]} [sayableOut] - filled with the groups the sentence says (left empty when it falls back)
    * @returns {string|null} the sentence without its final full stop
    * @private
    */
-  function _describeJoinedRingsJ2(rings, graphData, adjacency, groups, tier) {
+  function _describeJoinedRingsJ2(rings, graphData, adjacency, groups, tier, sayableOut) {
     const fallback = () => _describeJoinedRingScaffoldShort(rings, graphData, adjacency);
     const MAX_RING_SIZE = 8;
     const elementOf = id => {
@@ -1041,6 +1052,7 @@
       elementOf(id) === "N" && nbOf(id).some(m => elementOf(m.vertex.id) === "N"));
     const sayable = (groups || []).filter(g => {
       if (isAcetalOxygen(g) || isHydrazineAmine(g)) return false;
+      if (linkAtoms && g.shortName === "hydrazine" && (g.atoms || []).every(id => linkAtoms.has(id))) return false;
       if (_ringBondCovers(g, rings, graphData)) return false;
       if (linkAtoms && linkAtoms.size === 1 && (g.atoms || []).some(id => linkAtoms.has(id))) return false;
       // An alkyl "group" made only of the link's own atoms is the bridge itself, not a substituent.
@@ -1049,6 +1061,7 @@
       if (_isAlkylShortName(g.shortName) && (g.atoms || []).some(id => bridgeAtoms.has(id))) return false;
       return true;
     });
+    if (sayableOut) sayableOut.push(...sayable);
     let sentence = scaffold;
     if (sayable.length > 0) {
       if (tier === "std") {
@@ -1059,9 +1072,9 @@
         if (names.length <= 3) sentence += ", with " + (names.length === 2 ? names[0] + " and " + names[1] : _formatList(names));
       }
     }
-    // A number is spelled, never a digit.
-    if (/[0-9]/.test(sentence)) return fallback();
-    return sentence;
+    // Phase 17-F155: a number is spelled up to twenty, and a larger one stays a digit. This sentence used to be thrown
+    // away for any digit, so a link of nine atoms, or nine hydroxyl groups, took the link and every group with it.
+    return sentence.replace(/(^|[ (])([0-9]+)(?= )/g, (whole, before, digits) => before + (JOINED_RING_NUMBER_WORDS[digits] || digits));
   }
 
   // Phase 15-2a: L15 lexical-suppression stereo prefix derivation. Consumes
@@ -1790,6 +1803,8 @@
     }
     const visitedGlobal = new Set(ringMembers);
     const ringMemberSet = new Set(ringMembers);
+    const saidGroups = new Set(); // Phase 17-F153: the groups this walk has named
+    parts.saidGroups = saidGroups;
 
     for (let i = 0; i < branches.length; i++) {
       const br = branches[i];
@@ -1836,6 +1851,7 @@
             : ringGroupAtAttach.shortName === "cyclic carbonate" ? "a cyclic carbonate (" + bondTriple + ")"
             : "a lactam (cyclic amide, " + bondTriple + ")";
           visitedGlobal.add(br.branchRootId);
+          saidGroups.add(ringGroupAtAttach);
           // Phase 10-7 (N8): single intro phrase for both fused and single-ring
           // hosts. The caller's per-ring "Ring A has …" scaffold disambiguates
           // which ring the C=O sits on; the prose doesn't need to repeat that.
@@ -1915,6 +1931,8 @@
       }
 
       for (const v of visited) visitedGlobal.add(v);
+      if (branchGroupList.some(g => g !== associatedGroup)) for (const g of branchGroupList) saidGroups.add(g);
+      else if (associatedGroup) saidGroups.add(associatedGroup);
 
       // Phase 8C-CT-3e: produce both plain-text and HTML <li> body forms.
       // plainLine keeps today's byte-identical output; htmlBody strips the
@@ -2247,9 +2265,17 @@
       // Phase 11-2c: joined non-fused rings have no locant table key — pass
       // null so mapAtomToLocant short-circuits and the legacy bucket prose
       // is preserved.
-      const tail = joined.coversImplicitHydrogens
+      const hydrogenTail = joined.coversImplicitHydrogens
         ? []
         : _buildImplicitHydrogenTail(allRingMembers, substitutedPos, _graphData, _adjacency, null, rings);
+      // Phase 17-F153 (KD-153): the first ring's walk runs along the link and uses up the other ring's
+      // branch, so a second group on the link went unsaid. Say, after the walk, any group it left out.
+      const sayableGroups = [];
+      _describeJoinedRingsJ2(rings, _graphData, _adjacency, groups, "std", sayableGroups);
+      const unsaidGroups = sayableGroups.filter(g => !branchEntries.saidGroups.has(g));
+      const tail = unsaidGroups.length
+        ? ["It also contains " + _formatList(_collapseGroupList(_orderGroupsBySeniority(unsaidGroups))) + "."].concat(hydrogenTail)
+        : hydrogenTail;
       if (branchEntries.length === 0 && tail.length === 0) return { singleParagraph: intro };
       return { intro, branches: branchEntries, tail };
     }
@@ -2965,6 +2991,12 @@
       alkyne: "a carbon-carbon triple bond",
       sulfonamide: "a sulfonamide group",
       "sulfonyl hydrazide": "a sulfonyl hydrazide group",
+      "sulfonyl isocyanate": "a sulfonyl isocyanate group",
+      "sulfonyl isothiocyanate": "a sulfonyl isothiocyanate group",
+      "N-sulfonyl imine": "an N-sulfonyl imine group",
+      hydrazide: "a hydrazide group",
+      hydrazine: "a hydrazine group",
+      "sulfonyl hydrazone": "a sulfonyl hydrazone group",
       nitrate: "a nitrate group",
       isocyanide: "an isocyanide group",
       "sulfonic acid": "a sulfonic acid group",
@@ -3064,6 +3096,12 @@
       alkyne: "a triple bond",
       sulfonamide: "a sulfonamide",
       "sulfonyl hydrazide": "a sulfonyl hydrazide",
+      "sulfonyl isocyanate": "a sulfonyl isocyanate",
+      "sulfonyl isothiocyanate": "a sulfonyl isothiocyanate",
+      "N-sulfonyl imine": "an N-sulfonyl imine",
+      hydrazide: "a hydrazide",
+      hydrazine: "a hydrazine",
+      "sulfonyl hydrazone": "a sulfonyl hydrazone",
       nitrate: "a nitrate group",
       isocyanide: "an isocyanide",
       "sulfonic acid": "a sulfonic acid",
@@ -3162,7 +3200,7 @@
       if (n > 1 && !seen.has(_collapseKey(g))) {
         seen.add(_collapseKey(g));
         // Phase 17-F130 (KD-130): sulfonamide groups whose formulas differ share no formula, so the count is said with none.
-        const mixedFormulas = g.shortName === "sulfonamide" && groups.some((x) => _collapseKey(x) === _collapseKey(g) && x.shorthand !== g.shorthand);
+        const mixedFormulas = ["sulfonamide", "amide", "secondary amide", "tertiary amide", "hydrazide", "hydrazine"].includes(g.shortName) && groups.some((x) => _collapseKey(x) === _collapseKey(g) && x.shorthand !== g.shorthand);
         const base = _groupDisplayName(mixedFormulas ? { ...g, shorthand: null } : g).replace(/^an? /, "");
         const plural = base.includes(" (") ? base.replace(" (", "s (") : base + "s";
         out.push(_numberWord(n) + " " + plural);
@@ -3509,6 +3547,21 @@
       if (carries) branchCount += 1;
     }
     return { groups: candidates.filter(g => found.has(g)), branchCount };
+  }
+
+  /**
+   * Phase 17-F141 (KD-141): the side-chain groups of a single ring, split by what their branch starts with.
+   * `own` holds those on a branch that is a side chain (its first atom is in no group). `far` holds those on a
+   * branch whose first atom belongs to a group the ring sentence already names: they hang from that group, so
+   * calling them "a side chain" of the ring counted one branch twice. `total` is both together.
+   * @returns {{own: {groups: Object[], branchCount: number}, far: Object[], total: number}}
+   */
+  function _splitSideChainGroups(ringMembers, branchPoints, groups, graphData, adjacency) {
+    const all = _findSideChainGroups(ringMembers, branchPoints, groups, graphData, adjacency);
+    const inAGroup = new Set((groups || []).flatMap(g => g.atoms || []));
+    const ownBranches = branchPoints.filter(bp => !inAGroup.has(bp.branchRootId));
+    const own = _findSideChainGroups(ringMembers, ownBranches, groups, graphData, adjacency);
+    return { own, far: all.groups.filter(g => !own.groups.includes(g)), total: all.groups.length };
   }
 
   // 20 Dec 2026 (Phase 17-F140, KD-140): the two branches STANDARD and SHORT name when no group word does.
@@ -4844,16 +4897,15 @@
       // when the first atom off the ring is one of its atoms, so a group one
       // atom further out was dropped. Read those from the engine's own group
       // list and say them after whatever the sentence already says.
-      const sideChainClause = _sideChainClauseStd(
-        _findSideChainGroups(ringMemberSet, sortedBranchPoints, groups, _graphData, _adjacency)
-      );
+      const sideChainSplit = _splitSideChainGroups(ringMemberSet, sortedBranchPoints, groups, _graphData, _adjacency);
+      const sideChainFound = sideChainSplit.own;
+      const sideChainClause = _sideChainClauseStd(sideChainFound);
 
       // 18 Dec 2026 (Phase 17-F58, KD-58): a side chain is a substituent, so the count of
       // substituents includes it. The side chain is ONE list item ("a side chain", "two side
       // chains") and what it carries is the sentence after the list ("The side chain carries
-      // X and Y."). It is counted only when every side-chain group sits on its own branch off
-      // the ring; a group on a ring group's own branch keeps "The ring also carries ..." below.
-      const sideChainFound = _findSideChainGroups(ringMemberSet, sortedBranchPoints, groups, _graphData, _adjacency) || { groups: [], branchCount: 0 };
+      // X and Y."). A group further along a ring group's own branch is not a side chain of the
+      // ring: it is said last, by furtherSentence (Phase 17-F141, KD-141).
       const sideChainSeen = new Set();
       const sideChainBranches = [];
       for (const bp of sortedBranchPoints) {
@@ -4861,16 +4913,11 @@
         if (_branchHoldsOtherRing(ids, _graphData) || _branchHasHeldBackGroup(ids, groups)) continue;
         const carried = sideChainFound.groups.filter((g) => !sideChainSeen.has(g) && g.atoms.some((a) => ids.has(a)));
         carried.forEach((g) => sideChainSeen.add(g));
-        if (carried.length > 0) sideChainBranches.push({ bp, carried, rootIsGroup: atomToGroup.has(bp.branchRootId) });
+        if (carried.length > 0) sideChainBranches.push({ bp, carried });
       }
-      const sideChainCounted =
-        sideChainClause !== "" &&
-        sideChainBranches.length > 0 &&
-        sideChainBranches.length === sideChainFound.branchCount &&
-        sideChainBranches.every((b) => !b.rootIsGroup);
-      const sideChainCount = sideChainCounted ? sideChainBranches.length : 0;
+      const sideChainCount = sideChainBranches.length;
       const sideChainItem = sideChainCount === 1 ? "a side chain" : _numberWord(sideChainCount) + " side chains";
-      const sideChainNames = sideChainCounted ? _collapseGroupList(_orderGroupsBySeniority(sideChainFound.groups)) : [];
+      const sideChainNames = _collapseGroupList(_orderGroupsBySeniority(sideChainFound.groups));
       const sideChainCarry =
         sideChainCount === 0
           ? ""
@@ -4888,8 +4935,12 @@
       const unnamedNamedItems = _unnamedBranchItems(unnamedBranches, "std");
       const unnamedNamedCount = unnamedBranches.length - unnamedGeneric;
       const unnamedTotal = unnamedBranches.length;
-      const fiveRingSideFound = _findSideChainGroups(ringMemberSet, sortedBranchPoints, groups, _graphData, _adjacency);
-      const fiveRingStd = _fiveRingPositionPlan(ring, ringSubstituents, fiveRingSideFound, sortedBranchPoints, groups, _graphData, _adjacency, "std");
+      // Phase 17-F141 (KD-141): "it" is the molecule. After a sentence that mentions a side chain "it" could be heard as the side chain, so say "the molecule".
+      const furtherSubject = sideChainCount + unnamedGeneric > 0 ? "the molecule" : "it";
+      const furtherSentence = sideChainSplit.far.length === 0
+        ? ""
+        : " Further from the ring " + furtherSubject + " also has " + _formatList(_collapseGroupList(_orderGroupsBySeniority(sideChainSplit.far))) + ".";
+      const fiveRingStd = _fiveRingPositionPlan(ring, ringSubstituents, sideChainFound, sortedBranchPoints, groups, _graphData, _adjacency, "std");
       if (fiveRingStd) {
         const fiveRingCount = ringSubstituents.length + sideChainCount;
         const fiveRingSide = sideChainClause
@@ -4902,7 +4953,7 @@
           const fiveRingWord = _numberWord(fiveRingCount);
           fiveRingSentence += " " + fiveRingWord.charAt(0).toUpperCase() + fiveRingWord.slice(1) + (fiveRingCount === 1 ? " substituent: " : " substituents: ") + _formatList(sideChainCount > 0 ? [...fiveRingStd.texts, sideChainItem + (fiveRingStd.sideWords ? " on " + fiveRingStd.sideWords : "")] : fiveRingStd.texts) + fiveRingStd.pair + ".";
           if (sideChainCount > 0) fiveRingSentence += " " + sideChainCarry;
-          else if (fiveRingSide) fiveRingSentence += " The ring also carries " + fiveRingSide + ".";
+          fiveRingSentence += furtherSentence;
         }
         parts.push(fiveRingSentence);
       } else if (unnamedTotal > 0) {
@@ -4926,8 +4977,7 @@
         parts.push(
           _aOrAn(heavyAtomCount) + " " + heavyAtomCount + "-atom molecule built on " + ringArticle + " " + ringPhrase + ". " +
           totalWordUnnamed.charAt(0).toUpperCase() + totalWordUnnamed.slice(1) + (total === 1 ? " substituent" : " substituents") + (patternUnnamed ? " " + patternUnnamed : "") + ": " +
-          _formatList([...groupNamesUnnamed, ...(sideItem ? [sideItem] : []), ...unnamedNamedItems]) + "." + carryUnnamed +
-          (sideChainCount === 0 && sideChainClause ? " The ring also carries " + sideChainClause + "." : "")
+          _formatList([...groupNamesUnnamed, ...(sideItem ? [sideItem] : []), ...unnamedNamedItems]) + "." + carryUnnamed + furtherSentence
         );
       } else if (ringSubstituents.length === 0 && sideChainClause) {
         parts.push(
@@ -4981,8 +5031,8 @@
       // KD-38: when the sentence above already names ring substituents, the
       // side-chain groups follow it as one more sentence (the zero-substituent
       // case wrote its own above).
-      if (!fiveRingStd && unnamedTotal === 0 && ringSubstituents.length > 0 && sideChainClause) {
-        parts[parts.length - 1] += sideChainCount > 0 ? " " + sideChainCarry : " The ring also carries " + sideChainClause + ".";
+      if (!fiveRingStd && unnamedTotal === 0 && ringSubstituents.length > 0) {
+        parts[parts.length - 1] += (sideChainCount > 0 ? " " + sideChainCarry : "") + furtherSentence;
       }
     } else if (scaffoldType === "fused-rings") {
       // Fused ring system — describe each ring by size
@@ -5354,9 +5404,19 @@
       // 28 Nov 2026 (Phase 17-F5, KD-38): groups one atom further out than the
       // ring-branch root were dropped by the lookup above; add them after the
       // ring's own groups, from the same shared helper STD and COMP use.
-      const sideChainFoundShort = _findSideChainGroups(ringMemberSet, sortedBranchPoints, groups, _graphData, _adjacency);
+      const sideChainSplitShort = _splitSideChainGroups(ringMemberSet, sortedBranchPoints, groups, _graphData, _adjacency);
+      const sideChainFoundShort = sideChainSplitShort.own;
       const sideChainClauseShort = _sideChainClauseShort(sideChainFoundShort);
-      const sideChainTail = sideChainClauseShort ? ", and " + sideChainClauseShort : "";
+      // Phase 17-F141 (KD-141): a group further along a ring group's branch is said as "... further from the ring", before
+      // any side-chain clause, so it is never heard as something the side chain bears.
+      const furtherShort = sideChainSplitShort.far.length === 0
+        ? ""
+        : _joinSideChainNames(_collapseGroupListShort(_orderGroupsBySeniority(sideChainSplitShort.far))) + " further from the ring";
+      const tailShort = (clause) => {
+        if (furtherShort && clause) return ", " + furtherShort + ", and " + clause;
+        return furtherShort || clause ? ", and " + (furtherShort || clause) : "";
+      };
+      const sideChainTail = tailShort(sideChainClauseShort);
 
       // Phase 17-R2: where a group sits on a five-membered heteroaromatic ring is said by relation.
       // KD-140: ring branches no group covers are said too (named ones in the group list, the rest as "a side chain").
@@ -5370,7 +5430,7 @@
           : "";
         const fiveRingList = fiveRingShort.texts.length === 2 ? fiveRingShort.texts[0] + " and " + fiveRingShort.texts[1] : _formatList(fiveRingShort.texts);
         if (ringSubstituents.length === 0) parts.push(scaffold + shortWith + fiveRingSide + ".");
-        else parts.push(scaffold + shortWith + fiveRingList + fiveRingShort.pair + (fiveRingSide ? ", and " + fiveRingSide : "") + ".");
+        else parts.push(scaffold + shortWith + fiveRingList + fiveRingShort.pair + tailShort(fiveRingSide) + ".");
       } else if (unnamedBranchesShort.length > 0) {
         // KD-140: the unnamed branches are said. Named ones join the group list; generic ones follow as "a side chain" / "N side chains".
         const groupNamesShort = ringSubstituents.length > 0 ? _collapseGroupListShort(_orderGroupsBySeniority(ringSubstituents)) : [];
@@ -5379,7 +5439,7 @@
           ...ringSubstituents.map((s) => ({ attachmentVertexId: s.attachmentVertexId })),
           ...unnamedBranchesShort.map((u) => ({ attachmentVertexId: u.bp.attachmentVertexId })),
         ];
-        const totalShortUnnamed = ringSubstituents.length + sideChainFoundShort.groups.length + unnamedBranchesShort.length;
+        const totalShortUnnamed = ringSubstituents.length + sideChainSplitShort.total + unnamedBranchesShort.length;
         if (ringSubstituents.length > 3) { // the existing threshold: more than three ring groups is a count, not a list
           parts.push(scaffold + shortWith + _numberWord(totalShortUnnamed) + " functional groups.");
         } else {
@@ -5416,7 +5476,7 @@
         // Ruling A (F5-2): the count is the molecule's total, so it includes the
         // side-chain groups and no side-chain clause follows (a listener reads
         // "four functional groups" as everything the molecule carries).
-        const totalGroups = ringSubstituents.length + sideChainFoundShort.groups.length;
+        const totalGroups = ringSubstituents.length + sideChainSplitShort.total;
         parts.push(scaffold + shortWith + _numberWord(totalGroups) + " functional groups.");
       }
     } else if (scaffoldType === "fused-rings") {

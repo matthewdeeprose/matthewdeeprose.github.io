@@ -3354,6 +3354,13 @@ const buildFoundryModels = () => [
     ],
     imageSupportNote:
       "Vision measured on this deployment 24 November 2026: accepted-reads on all three sampled runs (ratio 1.00 each), sentinel named.",
+    // MR-17 item 30 (22 December 2026): gpt-6-sol's two request settings, because
+    // gpt-6.2-sol replaces it as the Captions Fixer's Foundry model. COPIED, NOT
+    // MEASURED on this deployment. Without them it would go out at that tool's
+    // 4,000-token default with no effort, the shape that stopped round cf-8. The
+    // Image Describer reads the same two fields.
+    reasoningEffort: GPT_6_SOL_REASONING_EFFORT,
+    maxOutputTokens: GPT_6_SOL_MAX_OUTPUT_TOKENS,
   }),
 
   // ── gpt-6.2-astra (chat — reasoning; deployed 24 November 2026 by the owner, registered the same day) ──
@@ -3435,6 +3442,87 @@ const buildFoundryModels = () => [
     ],
     imageSupportNote:
       "Vision measured on this deployment 24 November 2026: accepted-reads on all three sampled runs (ratio 1.00 each), sentinel named.",
+  }),
+
+  // ── gpt-6.3-astra (chat — reasoning; deployed 22 December 2026 by the owner, registered the same day) ──
+  // MR-17T. Probed BEFORE registration. Measured 22 December 2026 by
+  // .claude/foundry-catalogue/probe.mjs, 13 requests (0 retries), artefact
+  // results/probe-gpt-6.3-astra-2026-12-22.json:
+  //   token field : max_completion_tokens (max_tokens refused,
+  //                 unsupported_parameter)
+  //   sampling    : ALL FOUR refused — temperature unsupported_value, top_p /
+  //                 presence_penalty / frequency_penalty unsupported_parameter.
+  //   image       : accepted-reads, 3 of 3 runs, ratio 1.00 each
+  //   pdf         : accepted-reads, ratio 1.00 (platform preprocessing, as above)
+  //   effort triad: omitted / explicit-default / explicit-high ALL accepted.
+  // Completion tokens on the image task were 7 / 7 / 7, never empty at a high
+  // cap, so the STANDARD REASONING_BUDGET_FLOOR (1024) is sufficient.
+  // NO toolCalls: no tool probe has been run on this deployment (TC-7d rule: a live probe proves it
+  // first). OpenAI's page lists efforts low to max and does not mention `none`.
+  createFoundryModel({
+    deploymentName: "gpt-6.3-astra",
+    displayName: "GPT-6.3 Astra",
+    description:
+      "GPT-6.3 flagship, for the most demanding work, at the same price as GPT-6.2 Astra. Routed via Microsoft Foundry, serving on the OpenAI-v1 surface through the existing Foundry adapter. Rejects temperature/top_p (reasoning model) and requires max_completion_tokens. Measured 22 December 2026: reads images; reads PDF attachments. Available on the credit-funded accesstools-foundry-uk (UK South) deployment.",
+    // Source: Azure retail price list, meters "6.3 astra ShortCo Inp Std Gl 1M
+    // Tokens" (8) and "6.3 astra ShortCo Opt Std Gl 1M Tokens" (40), Global
+    // Standard, USD per 1M, effective 2026-12-01, uksouth present, read 22
+    // December 2026 (.claude/measurements/mr-17t-foundry-gpt63/T-price.json).
+    // Controls on the same pass: 6.1-sol 2 / 10 and 6-astra 10 / 50, as
+    // registered. LongCo rates also exist (16 / 60); this entry records the
+    // short-context rate. OpenAI's page agrees.
+    costs: { input: 8.0, output: 40.0 },
+    capabilities: [
+      "text",
+      "dialogue",
+      "reasoning",
+      "vision",
+      "pdf",
+    ],
+    // Source: OpenAI's model page, https://developers.openai.com/api/docs/models/gpt-6.3-astra,
+    // read 22 December 2026 ("1,050,000" context window; 922,000 maximum input
+    // tokens; 128,000 max output tokens).
+    maxContext: 1050000,
+    // Never cross the provider streams (register item 107). gpt-6.2-astra is the
+    // same tier (Astra), the same price (8 / 40), the same 1,050,000 context and
+    // capability set, and its chain (gpt-6.2-astra -> gpt-6-astra -> gpt-6-sol ->
+    // gpt-5.5 -> end) terminates.
+    fallbackTo: "azure-openai/gpt-6.2-astra",
+    releaseDate: "2026-12-11",
+    categoryDescription:
+      "Newest-generation flagship routed via Microsoft Foundry",
+    modelArchitecture: {
+      parameters: "Unknown",
+      type: "reasoning-instruction-tuned",
+      optimisedFor: "general-purpose-capability",
+    },
+    bestFor: [
+      "the most demanding general-purpose work",
+      "advanced analysis and deep research",
+      "mixed image and document tasks",
+      "UK data residency requirements",
+    ],
+    preferredFor: [
+      "foundry-routed-workloads",
+      "uk-data-residency",
+      "general-purpose-capability",
+      "adapter-smoke-testing",
+    ],
+    supportedParams: [
+      "reasoning",
+      "include_reasoning",
+      "seed",
+      "max_tokens",
+      "response_format",
+      "system-prompt",
+    ],
+    features: [
+      "reasoning-support",
+      "vision-inputs",
+      "system-prompt",
+    ],
+    imageSupportNote:
+      "Vision measured on this deployment 22 December 2026: accepted-reads on all three sampled runs (ratio 1.00 each), sentinel named.",
   }),
 
   // ══════════════════════════════════════════════════════════════════════════

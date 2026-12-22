@@ -92,10 +92,26 @@
   },
   "models": {
     "openrouter": {
+      "opus56": {
+        "id": "anthropic/claude-opus-5.6",
+        "label": "Claude Opus 5.6",
+        "description": "The default. In the December 2026 comparison on three documents it left the fewest errors of three models: 5 across nine runs, against 14 for Claude Fable 5.2 and 18 for Claude Fable 5.1. It made no wrong changes and cost the least, at about 17 cents a run against 48 and 42. Long documents were not part of that comparison, so check its changes as you would any other.",
+        "recommended": true,
+        "supportsReasoning": true,
+        "reasoningMode": "effort"
+      },
+      "fable52": {
+        "id": "anthropic/claude-fable-5.2",
+        "label": "Claude Fable 5.2",
+        "description": "The newest Claude Fable. In the December 2026 comparison on three documents it left more errors than Claude Opus 5.6 (14 across nine runs, against 5) and cost more, at about 48 cents a run against 17.",
+        "recommended": true,
+        "supportsReasoning": true,
+        "reasoningMode": "effort"
+      },
       "fable51": {
         "id": "anthropic/claude-fable-5.1",
         "label": "Claude Fable 5.1",
-        "description": "The default. In the October 2026 comparison on the same five documents it matched Claude Fable 5 on every check, with no picture lost and no corrected text cut short, and it cost about a fifth less (about 77 cents a run against 96). Both models made very few mistakes, so the reading shows them level on quality, not this one ahead.",
+        "description": "The default until December 2026. In the December 2026 comparison on three documents it left more errors than Claude Opus 5.6 (18 across nine runs, against 5) and cost more, at about 42 cents a run against 17.",
         "recommended": true,
         "supportsReasoning": true,
         "reasoningMode": "effort"
@@ -103,7 +119,7 @@
       "fable": {
         "id": "anthropic/claude-fable-5",
         "label": "Claude Fable 5",
-        "description": "The previous default. Placed first of five models across five documents in the September 2026 comparison, leading on correction quality and on the blind reading, and completing every run. It is also the most expensive of the three per document, so check the cost estimate below before starting a long one.",
+        "description": "The default before Claude Fable 5.1. Placed first of five models across five documents in the September 2026 comparison, leading on correction quality and on the blind reading, and completing every run. It is also the most expensive of the three per document, so check the cost estimate below before starting a long one.",
         "recommended": true,
         "supportsReasoning": true,
         "reasoningMode": "effort"
@@ -126,10 +142,18 @@
       }
     },
     "azure-openai": {
+      "sol62": {
+        "id": "azure-openai/gpt-6.2-sol",
+        "label": "GPT-6.2 Sol",
+        "description": "The default for Microsoft Foundry. The newest GPT Sol, at the same price as GPT-6.1 Sol. It has not been compared with the older versions on this task, so check its changes as you would any other.",
+        "recommended": true,
+        "supportsReasoning": true,
+        "reasoningMode": "effort"
+      },
       "sol61": {
         "id": "azure-openai/gpt-6.1-sol",
         "label": "GPT-6.1 Sol",
-        "description": "The default for Microsoft Foundry. In the October 2026 comparison on the same five documents it lost no picture and made fewer wrong changes than GPT-5.6 Sol, at about a third of the cost. It changes less and comments more, so it can leave a few more errors in place for you to check.",
+        "description": "The previous default for Microsoft Foundry. In the October 2026 comparison on the same five documents it lost no picture and made fewer wrong changes than GPT-5.6 Sol, at about a third of the cost. It changes less and comments more, so it can leave a few more errors in place for you to check.",
         "recommended": true,
         "supportsReasoning": true,
         "reasoningMode": "effort"
@@ -137,7 +161,7 @@
       "sol": {
         "id": "azure-openai/gpt-5.6-sol",
         "label": "GPT-5.6 Sol",
-        "description": "The previous default for Microsoft Foundry. Placed joint first of five models across five documents in the September 2026 comparison, leading on net improvement and completing every run. Handwritten material was its weakest document type, so consider an OpenRouter model for handwriting.",
+        "description": "The Microsoft Foundry default before GPT-6.1 Sol. Placed joint first of five models across five documents in the September 2026 comparison, leading on net improvement and completing every run. Handwritten material was its weakest document type, so consider an OpenRouter model for handwriting.",
         "recommended": true,
         "supportsReasoning": true,
         "reasoningMode": "effort"

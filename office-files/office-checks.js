@@ -128,6 +128,9 @@
     DC: "http://purl.org/dc/elements/1.1/",
     MATH: "http://schemas.openxmlformats.org/officeDocument/2006/math",
   });
+  /** OA-23a: the namespace of a link's colour extension, and its value for "draw this link as ordinary text". */
+  const NS_HLINK_COLOUR = "http://schemas.microsoft.com/office/drawing/2018/hyperlinkcolor";
+  const LINK_AS_TEXT = "tx";
 
   const PART = Object.freeze({
     CORE: "docProps/core.xml",
@@ -1053,17 +1056,29 @@
       return { sz, b: !!b };
     }
 
+    /**
+     * OA-23a: true for a link whose markup tells PowerPoint to draw it as ordinary text (a hlinkClr extension saying "tx"): the run's own colour, or the
+     * one it would inherit. Our description slides write it, and PowerPoint does when a person recolours a link.
+     */
+    function linkTakesTextColour(run) {
+      const link = child(child(run, NS.A, "rPr"), NS.A, "hlinkClick");
+      return descendants(link, NS_HLINK_COLOUR, "hlinkClr").some((e) => stated(e, "val") === LINK_AS_TEXT);
+    }
+
     function foreground(chain, run) {
+      // OA-23c: any other link is drawn in the theme's link colour, whatever fill it carries (measured in a text box, OA-23r and OA-23a). That this
+      // holds in a table cell or a styled shape too is inferred, not measured.
+      const link = child(child(run, NS.A, "rPr"), NS.A, "hlinkClick");
+      if (link && !linkTakesTextColour(run)) {
+        const h = theme.colours[clrMap.hlink || "hlink"];
+        return h ? { hex: h, viaParent: false, viaMod: false } : { unknown: DECK_REASON.FG_UNKNOWN };
+      }
       for (const c of chain) {
         if (c.tableStyle) return { unknown: DECK_REASON.FG_UNKNOWN };
         if (c.fontRef) return resolveColour(c.fontRef);
         if (!c.el) continue;
         const f = fillIn(c.el);
         if (f) return f.none ? { unknown: DECK_REASON.FG_UNKNOWN } : f;
-        if (c.el === child(run, NS.A, "rPr") && child(c.el, NS.A, "hlinkClick")) {
-          const h = theme.colours[clrMap.hlink || "hlink"];
-          if (h) return { hex: h, viaParent: false, viaMod: false };
-        }
       }
       return { unknown: DECK_REASON.FG_UNKNOWN };
     }

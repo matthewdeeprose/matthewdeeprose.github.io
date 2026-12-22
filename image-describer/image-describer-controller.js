@@ -102,7 +102,8 @@
 
   const CONTROLLER_CONFIG = {
     // AI model to use. H-183: was "anthropic/claude-haiku-5.5" (H-46 to H-182).
-    model: "anthropic/claude-sonnet-5.5",
+    // MR-17 item 30 (owner, 22 December 2026): was "anthropic/claude-sonnet-5.5".
+    model: "anthropic/claude-sonnet-5.6",
 
     // Token limits
     maxTokens: 4000,

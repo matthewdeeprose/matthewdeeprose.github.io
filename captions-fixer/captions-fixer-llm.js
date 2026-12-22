@@ -230,10 +230,13 @@ const CaptionsFixerLLM = (function () {
       "azure-openai": "azure-openai/gpt-5.4-mini",
     }),
     [PASSES.PASS]: Object.freeze({
-      openrouter: "anthropic/claude-fable-5.1",
+      // MR-17 item 30 (owner, 22 December 2026): Fable 5.2 (was 5.1),
+      // and gpt-6.2-sol for gpt-6-sol here and in PLAUSIBILITY. No round has
+      // measured either on this tool; the rounds below are about the old ids.
+      openrouter: "anthropic/claude-fable-5.2",
       // Stage `mp`, 1 October 2026: gpt-6-sol, on round cf-10. Was
       // azure-openai/gpt-5.4-mini.
-      "azure-openai": "azure-openai/gpt-6-sol",
+      "azure-openai": "azure-openai/gpt-6.2-sol",
     }),
     // Stage `pl`, 1 October 2026: the plausibility score, on the one model
     // round cf-10 measured it on (Foundry). Stage `mp-2`, Matthew's decision of
@@ -245,8 +248,8 @@ const CaptionsFixerLLM = (function () {
     // still reads as "this pass does not run on this provider"
     // (PASS_UNAVAILABLE) for any future null entry.
     [PASSES.PLAUSIBILITY]: Object.freeze({
-      openrouter: "openai/gpt-6-sol",
-      "azure-openai": "azure-openai/gpt-6-sol",
+      openrouter: "openai/gpt-6.2-sol",
+      "azure-openai": "azure-openai/gpt-6.2-sol",
     }),
   });
 
@@ -392,10 +395,16 @@ const CaptionsFixerLLM = (function () {
     [PASSES.PASS]: Object.freeze({
       "anthropic/claude-fable-5.1": 2230,
       "azure-openai/gpt-6-sol": 871,
+      // CARRIED OVER from the two ids above, not measured (MR-17 item 30).
+      "anthropic/claude-fable-5.2": 2230,
+      "azure-openai/gpt-6.2-sol": 871,
     }),
     [PASSES.PLAUSIBILITY]: Object.freeze({
       "azure-openai/gpt-6-sol": 398,
       "openai/gpt-6-sol": 888,
+      // CARRIED OVER from the two ids above, not measured (MR-17 item 30).
+      "azure-openai/gpt-6.2-sol": 398,
+      "openai/gpt-6.2-sol": 888,
     }),
   });
 

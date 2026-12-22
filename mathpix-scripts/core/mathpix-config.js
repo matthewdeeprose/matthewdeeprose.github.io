@@ -916,10 +916,10 @@ const MATHPIX_CONFIG = {
       // PDF pane draws the pages near the view first. One switch for both. Per-browser override:
       // localStorage["mathpix-fast-resume-view"] = "off" | "on" (read at call time).
       FAST_RESUME_VIEW: true,
-      // AP-B2: the "Accessible tagged PDF" tick box in Resume's convert list. OFF by default, so nothing reaches a
-      // person until the owner rules and the PDF service is rebuilt. Per-browser override:
+      // AP-B2: the "Accessible tagged PDF" tick box in the Resume and Convert MMD lists. ON by default since AP-B6
+      // (the owner's ruling, 22 December 2026). It is shown only to a signed-in person. Per-browser override:
       // localStorage["mathpix-accessible-pdf"] = "on" | "off" (read at call time).
-      ACCESSIBLE_PDF: false,
+      ACCESSIBLE_PDF: true,
     },
 
     /** AP-B2: storage key for the Accessible tagged PDF override. */

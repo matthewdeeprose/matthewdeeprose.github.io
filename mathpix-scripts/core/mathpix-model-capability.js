@@ -383,6 +383,16 @@ const MathPixModelCapability = (function () {
     "anthropic/claude-sonnet-5.5",
   ]);
 
+  // DECLARED, NOT MEASURED (MR-17 item 30, 22 December 2026). GET /models that
+  // day marks all four `reasoning.mandatory: true`. The first three became
+  // defaults, so the correction's reasoning box and the output budget must know.
+  const REASONING_MANDATORY_DECLARED_IDS = Object.freeze([
+    "anthropic/claude-fable-5.2",
+    "anthropic/claude-opus-5.6",
+    "anthropic/claude-sonnet-5.6",
+    "openai/gpt-6.2-sol",
+  ]);
+
   const PROVIDER_ID_FOUNDRY = "foundry";
   const PROVIDER_ID_OPENROUTER = "openrouter";
   const OUTPUT_BUDGET_DEFAULT = 2000;
@@ -394,7 +404,8 @@ const MathPixModelCapability = (function () {
   (function assertListsDisjoint() {
     const accepted = new Set(REASONING_OFF_ACCEPTED_IDS);
     const both = REASONING_MANDATORY_IDS.concat(
-      REASONING_MANDATORY_MEASURED_IDS
+      REASONING_MANDATORY_MEASURED_IDS,
+      REASONING_MANDATORY_DECLARED_IDS
     ).filter((id) => accepted.has(id));
     if (both.length > 0) {
       throw new Error(
@@ -703,11 +714,11 @@ const MathPixModelCapability = (function () {
    * M-10bl (11 November 2026), for M-10bh Debt 1: `anthropic/claude-fable-5.1`,
    * the correction default, refuses reasoning off with HTTP 400 (measured at
    * M-10bi, `120beec`), so the correction's reasoning box must say so instead
-   * of offering a choice that fails. This is the single reader of the two
+   * of offering a choice that fails. This is the single reader of the three
    * mandatory lists; outputBudgetFor uses it for its OpenRouter branch.
    *
-   * Exact membership of REASONING_MANDATORY_IDS or
-   * REASONING_MANDATORY_MEASURED_IDS and nothing else: no prefix derivation, no
+   * Exact membership of REASONING_MANDATORY_IDS, REASONING_MANDATORY_MEASURED_IDS
+   * or REASONING_MANDATORY_DECLARED_IDS and nothing else: no prefix derivation, no
    * selector, no fall-through, the same discipline as reasoningOffAccepted.
    *
    * @param {string} modelId - the resolved model id.
@@ -718,7 +729,8 @@ const MathPixModelCapability = (function () {
     if (typeof modelId !== "string" || !modelId) return false;
     return (
       REASONING_MANDATORY_IDS.includes(modelId) ||
-      REASONING_MANDATORY_MEASURED_IDS.includes(modelId)
+      REASONING_MANDATORY_MEASURED_IDS.includes(modelId) ||
+      REASONING_MANDATORY_DECLARED_IDS.includes(modelId)
     );
   }
 

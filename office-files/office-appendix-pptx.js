@@ -96,17 +96,46 @@
   /** The marker every appendix slide's p:cSld carries (design section 5). */
   const MARKER = "ImgDescAppendix";
   /**
-   * OA-6c, ruling 41 (Matthew, 8 December 2026): our slides carry their OWN text sizes, written on their runs and never on the layout or master, so a
-   * deck whose layout says 32pt and one whose layout says 18pt get the same slides. 24pt is the house body target and the floor for body text is 20pt,
-   * which this module never goes near (it splits instead of shrinking); 28pt bold is the house section-header size, since the house 36 to 44pt title
-   * does not fit these long titles.
+   * OA-24a: our slides sit in their own PowerPoint section. A section of ours is known by its id and NEVER by its name: a person may have their own
+   * section called "Long descriptions", or may rename ours. PowerPoint keeps the id through a save. The lead section is the one we add, for the
+   * author's slides, when the deck had none: PowerPoint puts every slide in the first section if ours is the only one.
    */
-  const BODY_SIZE_PT = 24;
+  const SECTION_ID_OURS = "{1B0A6C52-7D1E-4C0B-9A35-0A24A0A24A01}";
+  const SECTION_ID_LEAD = "{1B0A6C52-7D1E-4C0B-9A35-0A24A0A24A02}";
+  const SECTION_LEAD_NAME = "Default Section";
+  const SECTION_EXT_URI = "{521415D9-36F7-43E2-AB2F-B90AF26B5E84}";
+  const NS_P14 = "http://schemas.microsoft.com/office/powerpoint/2010/main";
+  /** OA-24a: what was done to the section list, reported as counts.sectionCase. */
+  const SECTION_CASE = Object.freeze({
+    NONE: "none",
+    CREATED: "created",
+    ADDED: "added",
+    REWRITTEN: "rewritten",
+    JOINED_LAST: "joined-last",
+    UNTOUCHED: "untouched",
+    REMOVED_OURS: "removed-ours",
+    REMOVED_LIST: "removed-list",
+  });
+  /**
+   * OA-6c, ruling 41 (Matthew, 8 December 2026): our slides carry their OWN text sizes, written on their runs and never on the layout or master, so a
+   * deck whose layout says 32pt and one whose layout says 18pt get the same slides. OA-23b (Matthew, 22 December 2026): body text on our description
+   * slides is 20pt (it was 24pt). 20pt is also ruling 41's floor, so this module never goes below it (it splits instead of shrinking). 28pt bold is
+   * the house section-header size, since the house 36 to 44pt title does not fit these long titles.
+   */
+  const BODY_SIZE_PT = 20;
   const TITLE_SIZE_PT = 28;
   const SIZE_HUNDREDTHS = 100;
   /** Line spacing and space before are written on every paragraph too, so the fit does not depend on what the template's master happens to say. */
   const LINE_SPACING_PERCENT_THOUSANDTHS = 100000;
   const SPACE_BEFORE_PERCENT_THOUSANDTHS = 20000;
+  /** OA-23a: no space after our paragraphs, said on each one, because a template's master can add its own (6pt on one real deck), which the fit does not count. */
+  const SPACE_AFTER_HUNDREDTHS_PT = 0;
+  /**
+   * OA-23a: inside a link, tells PowerPoint to draw it in the slide's own text colour, still underlined, instead of the theme's link colour, which was
+   * too pale to read on two of four real decks. This is the markup PowerPoint itself saves when a person recolours a link.
+   */
+  const LINK_TEXT_COLOUR_EXT =
+    '<a:extLst><a:ext uri="{A12FA001-AC4F-418D-AE19-62706E023703}"><ahyp:hlinkClr xmlns:ahyp="http://schemas.microsoft.com/office/drawing/2018/hyperlinkcolor" val="tx"/></a:ext></a:extLst>';
   const PERCENT_DIVISOR = 100000;
   /** The widest slide number the back link is expected to carry, for the room it keeps free. */
   const BACK_NUMBER_WIDEST = "0000";
@@ -133,17 +162,23 @@
    * Average advance of a character in ems on description-like text (`width`), the same text in bold over regular (`bold`), and the font's own line
    * height in ems (`line`), MEASURED in Chromium for each font (`.claude/image-describer-document/measure-font-constants.mjs`, 8 December 2026)
    * and rounded UP. A font not listed gets the widest and tallest values here, so an unknown font splits earlier rather than overflowing.
+   * OA-23a (22 December 2026): Aptos, Gill Sans MT and Avenir Next LT Pro are MEASURED in PowerPoint instead (OA-23r). PowerPoint draws one line at 1.20
+   * times the type size in every font tried, so a line height below that was raised to it (Arial, Cambria, Georgia, Trebuchet MS, Times New Roman);
+   * the higher ones stay.
    */
   const FONT_METRICS = Object.freeze({
+    Aptos: Object.freeze({ width: 0.43, bold: 1.06, line: 1.2 }),
+    "Gill Sans MT": Object.freeze({ width: 0.41, bold: 1.15, line: 1.2 }),
+    "Avenir Next LT Pro": Object.freeze({ width: 0.46, bold: 1.08, line: 1.2 }),
     Calibri: Object.freeze({ width: 0.42, bold: 1.03, line: 1.23 }),
-    Arial: Object.freeze({ width: 0.45, bold: 1.08, line: 1.16 }),
+    Arial: Object.freeze({ width: 0.45, bold: 1.08, line: 1.2 }),
     Verdana: Object.freeze({ width: 0.52, bold: 1.12, line: 1.23 }),
     "Segoe UI": Object.freeze({ width: 0.45, bold: 1.08, line: 1.34 }),
     Tahoma: Object.freeze({ width: 0.46, bold: 1.14, line: 1.22 }),
-    Cambria: Object.freeze({ width: 0.43, bold: 1.08, line: 1.18 }),
-    Georgia: Object.freeze({ width: 0.45, bold: 1.17, line: 1.15 }),
-    "Trebuchet MS": Object.freeze({ width: 0.47, bold: 1.05, line: 1.17 }),
-    "Times New Roman": Object.freeze({ width: 0.41, bold: 1.07, line: 1.16 }),
+    Cambria: Object.freeze({ width: 0.43, bold: 1.08, line: 1.2 }),
+    Georgia: Object.freeze({ width: 0.45, bold: 1.17, line: 1.2 }),
+    "Trebuchet MS": Object.freeze({ width: 0.47, bold: 1.05, line: 1.2 }),
+    "Times New Roman": Object.freeze({ width: 0.41, bold: 1.07, line: 1.2 }),
   });
   const UNKNOWN_FONT_METRICS = Object.freeze({ width: 0.52, bold: 1.17, line: 1.34 });
   /** A slide id is at least 256 and below 2147483648 (ST_SlideId). */
@@ -158,7 +193,11 @@
     BACK_PREFIX: "Back to slide ",
     POINTER_LEAD: "A long description is on the slide titled",
     POINTER_TAIL: "at the end of this presentation.",
+    DOCUMENT_POINTER_LEAD: "A long description is in the Word document that goes with this presentation, under",
   });
+
+  /** OA-25a: where a deck's long descriptions go. "slides" is the default; "document" is a separate Word document (the docx module's companion). */
+  const PLACE = Object.freeze({ SLIDES: "slides", DOCUMENT: "document" });
   const { AI_NOTICE, NO_TEXT_SENTINEL, entryName, entryNames, stripAiNotice } = DOCX;
 
   const LANGUAGE = "en-GB";
@@ -174,6 +213,15 @@
   const INVALID_XML_CHARS = new RegExp(`[^\\t\\n\\r\\u0020-${hexChar(0xd7ff)}${hexChar(0xe000)}-${hexChar(0xfffd)}\\u{10000}-\\u{10FFFF}]`, "gu");
   const POINTER_TAIL = /\sA long description is on the slide titled "Description of [^"]*", at the end of this presentation\.$/;
   const POINTER_ONLY = /^A long description is on the slide titled "Description of [^"]*", at the end of this presentation\.$/;
+  /** OA-25a: the document sentence. A name may hold a quotation mark, so anything on the line is allowed between the quotes. */
+  const DOCUMENT_POINTER_TAIL = /\sA long description is in the Word document that goes with this presentation, under "Description of [^\n]*"\.$/;
+  const DOCUMENT_POINTER_ONLY = /^A long description is in the Word document that goes with this presentation, under "Description of [^\n]*"\.$/;
+  /**
+   * OA-25a: the slide sentence with a quotation mark in its name, which the two patterns above miss. Used only when saving for the document, so that
+   * a deck moving from slides to the document keeps no slide pointer; a slides save behaves as it did.
+   */
+  const QUOTED_POINTER_TAIL = /\sA long description is on the slide titled "Description of [^\n]*", at the end of this presentation\.$/;
+  const QUOTED_POINTER_ONLY = /^A long description is on the slide titled "Description of [^\n]*", at the end of this presentation\.$/;
   /** OA-5d: alt text that already ends a sentence (a closing quote or bracket may follow the mark) gets no full stop added before the pointer. */
   const SENTENCE_END = /[.!?][)\]}"'”’»]*$/;
   const SENTENCE_STOP = ".";
@@ -193,12 +241,15 @@
   /**
    * The `descr` text for a picture that has a long description: the alt text, then one pointer sentence naming the entry's slide.
    * With no title (no long description) it is the alt text alone, and a text that already ends with a pointer is returned unchanged.
+   * OA-25a: with `place` "document" the sentence names the Word document instead of a slide.
    */
-  function pointerSentence(alt, title) {
+  function pointerSentence(alt, title, place) {
     const text = typeof alt === "string" ? alt : "";
     if (typeof title !== "string" || title.trim() === "") return text;
     if (POINTER_TAIL.test(text) || POINTER_ONLY.test(text.trim())) return text;
-    const sentence = `${TEXT.POINTER_LEAD} "${TEXT.ENTRY_PREFIX}${flat(title)}", ${TEXT.POINTER_TAIL}`;
+    if (DOCUMENT_POINTER_TAIL.test(text) || DOCUMENT_POINTER_ONLY.test(text.trim())) return text;
+    const named = `"${TEXT.ENTRY_PREFIX}${flat(title)}"`;
+    const sentence = place === PLACE.DOCUMENT ? `${TEXT.DOCUMENT_POINTER_LEAD} ${named}.` : `${TEXT.POINTER_LEAD} ${named}, ${TEXT.POINTER_TAIL}`;
     const lead = text.trim();
     return lead === "" ? sentence : `${lead}${SENTENCE_END.test(lead) ? "" : SENTENCE_STOP} ${sentence}`;
   }
@@ -207,9 +258,16 @@
    * OA-5d: the alt text with our pointer sentence taken off its end, or the text unchanged when it has none. A full stop that
    * pointerSentence added stays, because it cannot be told from one the person wrote: stripPointer(pointerSentence(a, t)) is `a` when
    * `a` already ended a sentence, and `a` plus ".", trimmed, when it did not. Saving again therefore gives the same text.
+   * OA-25a: either sentence comes off. With `place` "document", so does a slide sentence whose name holds a quotation mark.
    */
-  function stripPointer(text) {
+  function stripPointer(text, place) {
     if (typeof text !== "string") return "";
+    const patterns = [[DOCUMENT_POINTER_ONLY, DOCUMENT_POINTER_TAIL]];
+    if (place === PLACE.DOCUMENT) patterns.push([QUOTED_POINTER_ONLY, QUOTED_POINTER_TAIL]);
+    for (const [only, tail] of patterns) {
+      if (only.test(text.trim())) return "";
+      if (tail.test(text)) return text.replace(tail, "");
+    }
     if (POINTER_ONLY.test(text.trim())) return "";
     return POINTER_TAIL.test(text) ? text.replace(POINTER_TAIL, "") : text;
   }
@@ -320,7 +378,7 @@
   }
 
   // ============================================================================
-  // FIT (OA-6c): how tall a paragraph is at 24pt in the slide's own body box, and where the slides are cut
+  // FIT (OA-6c): how tall a paragraph is at BODY_SIZE_PT (20pt since 22 December 2026) in the slide's own body box, and where the slides are cut
   // ============================================================================
 
   const unitText = (u) => u.segs.map((s) => cleanXmlText(s.text)).join("");
@@ -453,16 +511,16 @@
   /** One run: bold, italic, a code face, and optionally a slide-jump link (relationship id). A line break inside the text becomes a:br. */
   function runsXml(seg) {
     const attrs = ` lang="${LANGUAGE}" sz="${BODY_SIZE_PT * SIZE_HUNDREDTHS}"${seg.b ? ' b="1"' : ""}${seg.i ? ' i="1"' : ""}`;
-    const inner = (seg.code ? `<a:latin typeface="${CODE_FONT}"/>` : "") + (seg.linkId ? `<a:hlinkClick r:id="${escAttr(seg.linkId)}" action="ppaction://hlinksldjump"/>` : "");
+    const inner = (seg.code ? `<a:latin typeface="${CODE_FONT}"/>` : "") + (seg.linkId ? `<a:hlinkClick r:id="${escAttr(seg.linkId)}" action="ppaction://hlinksldjump">${LINK_TEXT_COLOUR_EXT}</a:hlinkClick>` : "");
     const rPr = inner ? `<a:rPr${attrs}>${inner}</a:rPr>` : `<a:rPr${attrs}/>`;
     return cleanXmlText(seg.text).split("\n").map((t) => `<a:r>${rPr}<a:t>${escText(t)}</a:t></a:r>`).join("<a:br/>");
   }
 
-  /** One paragraph. `startAt` is written only on a numbered paragraph that does not continue the one before it. */
+  /** One paragraph. `startAt` is the first number of the run a numbered paragraph belongs to, or 0 when that run starts at 1 (see bodyXml). */
   function paragraphXml(u, startAt) {
     let pPr;
-    // Line spacing and space before come first in a:pPr, as the schema orders them; written so the fit does not depend on the template's master.
-    const spacing = `<a:lnSpc><a:spcPct val="${LINE_SPACING_PERCENT_THOUSANDTHS}"/></a:lnSpc><a:spcBef><a:spcPct val="${SPACE_BEFORE_PERCENT_THOUSANDTHS}"/></a:spcBef>`;
+    // Line spacing, space before and space after come first in a:pPr, as the schema orders them; written so the fit does not depend on the template's master.
+    const spacing = `<a:lnSpc><a:spcPct val="${LINE_SPACING_PERCENT_THOUSANDTHS}"/></a:lnSpc><a:spcBef><a:spcPct val="${SPACE_BEFORE_PERCENT_THOUSANDTHS}"/></a:spcBef><a:spcAft><a:spcPts val="${SPACE_AFTER_HUNDREDTHS_PT}"/></a:spcAft>`;
     if (u.kind === "plain") pPr = `<a:pPr marL="0" indent="0">${spacing}<a:buNone/></a:pPr>`;
     else {
       const level = u.level ? ` lvl="${u.level}"` : "";
@@ -474,15 +532,24 @@
     return `<a:p>${pPr}${u.segs.map(runsXml).join("")}</a:p>`;
   }
 
-  /** The paragraphs of one slide's body. */
+  /**
+   * The paragraphs of one slide's body. OA-23a: PowerPoint counts on from one numbered item to the next only when both say the same `startAt`, so every
+   * item of a run that starts above 1 (a list cut across slides) carries the run's first number. A run lives through deeper items inside it, and ends
+   * at a plain paragraph, a shallower item, a bullet at its own level or a number that does not follow on.
+   */
   function bodyXml(units) {
-    let previous = null;
+    const runs = []; // by level: { first, last } of the numbered run open there
     return units
       .map((u) => {
-        const continues = previous && previous.kind === "number" && previous.level === u.level;
-        const startAt = u.kind === "number" && u.ordinal > 1 && !continues ? u.ordinal : 0;
-        previous = u;
-        return paragraphXml(u, startAt);
+        runs.length = u.kind === "plain" ? 0 : Math.min(runs.length, u.level + 1);
+        if (u.kind !== "number") {
+          if (runs.length > u.level) runs[u.level] = null;
+          return paragraphXml(u, 0);
+        }
+        const open = runs[u.level];
+        const first = open && u.ordinal === open.last + 1 ? open.first : u.ordinal;
+        runs[u.level] = { first, last: u.ordinal };
+        return paragraphXml(u, first > 1 ? first : 0);
       })
       .join("");
   }
@@ -672,6 +739,99 @@
     }
     for (let candidate = SLIDE_ID_MIN; ids.length < count && candidate <= SLIDE_ID_MAX; candidate++) if (!used.has(candidate)) ids.push(candidate);
     return ids.length === count ? ids : null;
+  }
+
+  // ============================================================================
+  // SECTIONS (OA-24a)
+  // ============================================================================
+
+  /**
+   * The edits to presentation.xml's section list: the removed slide ids out of every section, and the new ones into a section of ours, added last.
+   *
+   * With slides to write:
+   *   no list, or no section but (at most) an empty one of ours: a lead section holding every author slide, then ours;
+   *   sections, none ours: ours added last; ours and empty: taken out and written again last, keeping its own tag, so a rename survives;
+   *   ours holding an author's slide: it stays where it is and the new slides join the LAST section.
+   * With none to write (old ones are being removed): our empty section goes; if that leaves only the lead one we added, still under the name we
+   * gave it, or nothing, the whole list goes, with its p:ext, and the p:extLst too when it then holds nothing. A lead one a person has renamed
+   * holds their words, so it stays (OA-24b).
+   *
+   * No two edits overlap an insertion: splice() skips a removal inside an earlier removal, so ids inside a section being taken out need no care.
+   */
+  function sectionEdits(xml, els, root, pp, removedIds, keptIds, newIds) {
+    const edits = [];
+    const writing = newIds.length > 0;
+    const listEl = els.find((e) => e.local === "sectionLst") || null;
+    const sections = listEl ? childrenOf(els, listEl).filter((e) => e.local === "section") : [];
+    const idListOf = (section) => childrenOf(els, section).find((e) => e.local === "sldIdLst") || null;
+    const idsOf = (section) => {
+      const list = idListOf(section);
+      return list ? childrenOf(els, list).filter((c) => c.local === "sldId" && removedIds.has(Number(attrOf(xml, c, "id")))) : [];
+    };
+    const staysEmpty = (section) => {
+      const list = idListOf(section);
+      return !list || childrenOf(els, list).filter((c) => c.local === "sldId").length === idsOf(section).length;
+    };
+    for (const section of sections) for (const el of idsOf(section)) edits.push({ from: el.openStart, to: el.end });
+
+    const sp = listEl ? prefixOf(listEl.qname) : "p14:";
+    const ids = (list) => `<${sp}sldIdLst>${list.map((id) => `<${sp}sldId id="${id}"/>`).join("")}</${sp}sldIdLst>`;
+    const section = (name, id, list) => `<${sp}section name="${escAttr(name)}" id="${id}">${ids(list)}</${sp}section>`;
+    const ours = sections.find((s) => attrOf(xml, s, "id") === SECTION_ID_OURS) || null;
+    const others = sections.filter((s) => s !== ours);
+    const oursEmpty = !!ours && staysEmpty(ours);
+    const takeOut = (el) => edits.push({ from: el.openStart, to: el.end });
+    /** Ours, written again: its own open tag as it stands (so its name, however written, is kept), with the new ids. */
+    const oursAgain = () => {
+      if (!ours) return section(TEXT.INDEX_TITLE, SECTION_ID_OURS, newIds);
+      const open = xml.slice(ours.openStart, ours.openEnd).replace(/\s*\/?>$/, ">");
+      return `${open}${ids(newIds)}</${ours.qname}>`;
+    };
+
+    if (writing) {
+      if (!others.length && (!ours || oursEmpty)) {
+        const markup = `${section(SECTION_LEAD_NAME, SECTION_ID_LEAD, keptIds)}${oursAgain()}`;
+        if (ours) takeOut(ours);
+        if (listEl) edits.push(appendChildEdit(xml, listEl, markup));
+        else {
+          const ext = `<${pp}ext uri="${SECTION_EXT_URI}"><p14:sectionLst xmlns:p14="${NS_P14}">${markup}</p14:sectionLst></${pp}ext>`;
+          const extLst = childrenOf(els, root).find((e) => e.qname === `${pp}extLst`) || null;
+          edits.push(extLst ? appendChildEdit(xml, extLst, ext) : appendChildEdit(xml, root, `<${pp}extLst>${ext}</${pp}extLst>`));
+        }
+        return { edits, sectionCase: SECTION_CASE.CREATED };
+      }
+      if (!ours) {
+        edits.push(appendChildEdit(xml, listEl, oursAgain()));
+        return { edits, sectionCase: SECTION_CASE.ADDED };
+      }
+      if (oursEmpty) {
+        takeOut(ours);
+        edits.push(appendChildEdit(xml, listEl, oursAgain()));
+        return { edits, sectionCase: SECTION_CASE.REWRITTEN };
+      }
+      const last = sections[sections.length - 1];
+      const lastList = idListOf(last);
+      const markup = newIds.map((id) => `<${sp}sldId id="${id}"/>`).join("");
+      if (lastList) edits.push(appendChildEdit(xml, lastList, markup));
+      else edits.push(appendChildEdit(xml, last, ids(newIds)));
+      return { edits, sectionCase: SECTION_CASE.JOINED_LAST };
+    }
+
+    if (!listEl) return { edits, sectionCase: SECTION_CASE.NONE };
+    const left = sections.filter((s) => !(s === ours && oursEmpty));
+    const isUntouchedLead = (s) => attrOf(xml, s, "id") === SECTION_ID_LEAD && attrOf(xml, s, "name") === SECTION_LEAD_NAME;
+    const onlyOurLead = left.length === 0 || (left.length === 1 && isUntouchedLead(left[0]));
+    if (sections.length && onlyOurLead) {
+      const ext = els[listEl.parent];
+      const extLst = els[ext.parent];
+      takeOut(extLst.parent === root.index && childrenOf(els, extLst).length === 1 ? extLst : ext);
+      return { edits, sectionCase: SECTION_CASE.REMOVED_LIST };
+    }
+    if (oursEmpty) {
+      takeOut(ours);
+      return { edits, sectionCase: SECTION_CASE.REMOVED_OURS };
+    }
+    return { edits, sectionCase: SECTION_CASE.UNTOUCHED };
   }
 
   // ============================================================================
@@ -888,7 +1048,9 @@
       parts[PRESENTATION_RELS_PART] = relsOut;
     }
 
-    // presentation.xml: the removed slide ids out, the new ones at the end of the list, and the same in a section list if the file has one.
+    // presentation.xml: the removed slide ids out, the new ones at the end of the list, and the sections kept to match (OA-24a, sectionEdits):
+    // our slides go in their own section, last, and the file is given a section list if it has none.
+    let sectionCase = SECTION_CASE.NONE;
     if (removedSlides.length || slideTotal) {
       const edits = removedSlides.map((s) => ({ from: s.el.openStart, to: s.el.end }));
       const rPrefix = bindingOf(presText, presEls, slideList, NS.R);
@@ -899,15 +1061,9 @@
         edits.push(appendChildEdit(presText, slideList, markup));
       }
       const removedIdSet = new Set(removedSlides.map((s) => s.id));
-      const sectionLists = presEls.filter((e) => e.local === "sldIdLst" && e.parent !== presRoot.index && presEls[e.parent] && presEls[e.parent].local === "section");
-      for (const list of sectionLists) {
-        for (const el of childrenOf(presEls, list).filter((c) => c.local === "sldId" && removedIdSet.has(Number(attrOf(presText, c, "id"))))) edits.push({ from: el.openStart, to: el.end });
-      }
-      const lastSection = sectionLists[sectionLists.length - 1];
-      if (slideTotal && lastSection) {
-        const sp = prefixOf(lastSection.qname);
-        edits.push(appendChildEdit(presText, lastSection, slideInfo.map((info) => `<${sp}sldId id="${info.id}"/>`).join("")));
-      }
+      const sections = sectionEdits(presText, presEls, presRoot, pp, removedIdSet, kept.map((s) => s.id), slideInfo.map((info) => info.id));
+      sectionCase = sections.sectionCase;
+      edits.push(...sections.edits);
       parts[PRESENTATION_PART] = splice(presText, edits);
     }
 
@@ -943,6 +1099,7 @@
       layout: layout ? { part: layout.part, type: layout.type, rule: layout.rule } : null,
       removed: { slides: removedSlides.length, parts: removedFiles.length, leftBehind },
       firstPartNumber: slideTotal ? partNumber + 1 : null,
+      sectionCase,
       fit: fit ? { font: fit.font, fontKnown: fit.fontKnown, boxFrom: fit.source, widthPt: fit.widthPt, heightPt: fit.bodyPt, titleWidthPt: fit.titleWidthPt, longTitles, indexOverflows } : null,
     };
     logInfo(`appendix: ${counts.entries} entries on ${counts.slides} slides, ${removedSlides.length} earlier slides removed`);
@@ -957,7 +1114,7 @@
     logWarn("OfficeFiles.appendixPptx is already published; keeping the first one");
   } else {
     OF.appendixPptx = Object.freeze({
-      build, pointerSentence, stripPointer, entryName, entryNames, stripAiNotice, AI_NOTICE, NO_TEXT_SENTINEL, MARKER, BODY_SIZE_PT, TITLE_SIZE_PT, TEXT, CODE_UNSAFE, UNSAFE_REASON, LAYOUT_RULE,
+      build, pointerSentence, stripPointer, entryName, entryNames, stripAiNotice, AI_NOTICE, NO_TEXT_SENTINEL, MARKER, PLACE, BODY_SIZE_PT, TITLE_SIZE_PT, TEXT, CODE_UNSAFE, UNSAFE_REASON, LAYOUT_RULE,
     });
   }
 })();

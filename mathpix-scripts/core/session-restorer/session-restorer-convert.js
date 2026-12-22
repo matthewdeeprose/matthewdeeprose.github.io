@@ -928,8 +928,9 @@
     // An error toast stays until dismissed; a success or plain warning vanishes.
     // The appendix-copies clause alone is information and keeps its type.
     const accessibilityLost = Boolean(headingsClause || altClause || htmlAltClause);
-    // AP-B2: the Accessible tagged PDF adds its clause after the UT-8 clause, on this same line. A passed or
-    // warned build only: a refusal or a failed check is in the failure lines, and sets no result.
+    // AP-B2: the Accessible tagged PDF adds its clause after the UT-8 clause, on this same line. A build that
+    // gave a PDF, including one that failed the PDF/UA-2 check: a refusal or a failed build is in the failure
+    // lines, and sets no result.
     const accessibleOutcome = this._accessiblePdfOutcome;
     const accessibleClause = accessibleOutcome?.clause ? ` ${accessibleOutcome.clause}` : "";
     const accessibleWarning = accessibleOutcome?.level === "warning";

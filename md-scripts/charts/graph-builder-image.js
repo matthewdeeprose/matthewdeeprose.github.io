@@ -134,13 +134,15 @@ const GraphBuilderImage = (function () {
     FOUNDRY_SURFACES: Object.freeze(["azure-openai", "azure-responses"]),
   });
 
-  // Default model per provider; the person can still pick another model. OpenRouter: gemini-3.6-flash, chosen on
-  // IC-4 and B-7 readings (closest on every real chart image, three readings each). Foundry (azure-openai only):
-  // gpt-5.4, chosen on F-1's readings as the best measured Foundry option, not because it passed every check.
-  // The azure-responses surface has no entry (gpt-5.4 is not on it), so it uses the picker's first option.
+  // Default model per provider; the person can still pick another model. OpenRouter: gemini-3.8-flash, the
+  // owner's choice (22 December 2026) to follow gemini-3.6-flash, which was closest on the IC-4 and B-7 readings
+  // and expires on 28 January 2027. Foundry (azure-openai only):
+  // gpt-6.2-sol, the owner's choice of the same day, not read on any chart image. It replaced gpt-5.4, the best
+  // of the four Foundry models F-1 measured. The azure-responses surface has no entry, so it uses the picker's
+  // first option.
   const DEFAULT_MODEL = Object.freeze({
-    [PROVIDER.OPENROUTER]: "google/gemini-3.6-flash",
-    [PROVIDER.FOUNDRY_SURFACES[0]]: "azure-openai/gpt-5.4",
+    [PROVIDER.OPENROUTER]: "google/gemini-3.8-flash",
+    [PROVIDER.FOUNDRY_SURFACES[0]]: "azure-openai/gpt-6.2-sol",
   });
 
   const ACCEPTED_TYPES = Object.freeze(["image/png", "image/jpeg", "image/webp"]);

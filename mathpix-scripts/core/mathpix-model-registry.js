@@ -263,7 +263,16 @@ const MathPixModelRegistry = (function () {
   ].join(",");
 
   /**
-   * THE RECOMMENDED MODEL PER PURPOSE PER PROVIDER — measured, not preferred.
+   * THE RECOMMENDED MODEL PER PURPOSE PER PROVIDER.
+   *
+   * SINCE 22 DECEMBER 2026 SEVEN OF THE EIGHT ARE THE OWNER'S CHOICE, NOT
+   * MEASURED (MR-17 item 30): each moved to the newer version of its model with
+   * no round run, and each entry says so. The exception is the OpenRouter MMD
+   * correction, measured later the same day (CM-1 and CM-2). For the seven, the
+   * rounds described in the comments below chose the PREVIOUS ids. Their full records are in git history at
+   * 6d53e0a and, for correction and context, in mathpix-model-evidence.json.
+   * One recorded risk: at Q3-F1 gpt-6.1-sol left the Context tab's audience
+   * level empty in 18 of 18 cells, and gpt-6.2-sol has not been checked for it.
    *
    * Frozen at every level: the outer map, each purpose's provider map, and each
    * entry. So a consumer cannot re-point a recommendation at run time, which is
@@ -298,39 +307,31 @@ const MathPixModelRegistry = (function () {
      */
     [PURPOSES.ALT_TEXT]: Object.freeze({
       [PROVIDERS.OPENROUTER]: entry(
-        "anthropic/claude-opus-5.5",
-        "MA-4 to MA-12c",
-        "2026-10-01",
+        "anthropic/claude-opus-5.6",
+        "MR-17, not measured",
+        "2026-12-22",
         {
-          instrument:
-            "MA-10c blinded errors-first reading, 11 images by 3 runs, side-assist reader, shuffle control committed",
-          promptHash: PROMPT_HASH_11_IMAGES,
-          opponents: [
-            "anthropic/claude-opus-5",
-            "anthropic/claude-fable-5",
-            "anthropic/claude-sonnet-5.5",
-          ],
-          margin:
-            "3 errors in 29 letters against 19, 7 and 7; 11 top-three credits of 33 against 10, 9 and 3; errors below the two-sided shuffle band, picks not above the 95th percentile",
-          finishReasons: { stop: 29, length: 4 },
+          instrument: "none: not measured",
+          promptHash: null,
+          opponents: [],
+          margin: "not measured, so there is no margin to report",
+          finishReasons: {},
           notes:
-            "4 of 33 cells lost to the 2,000-token ceiling before MA-12a; 3 of 3 re-run cells finished stop at the 3,000 budget; reasoning mandatory on the wire, mean 397.6 tokens; cost per cell 0.038 USD at 2,000 and about 0.052 at 3,000, wire-priced; sonnet-5 the previous default was measured in round 1 only, where it carried 12 of 16 named misreadings; the reader's length self-check sat on the 95th percentile",
+            "NOT A RATING. The owner's choice on 22 December 2026 to follow the newer version, with no round run. The previous default, anthropic/claude-opus-5.5, was chosen or recorded at MA-4 to MA-12c (2026-10-01).",
         }
       ),
       [PROVIDERS.AZURE_OPENAI]: entry(
-        "azure-openai/gpt-6-astra",
-        "MA-12 to MA-12c",
-        "2026-10-01",
+        "azure-openai/gpt-6.3-astra",
+        "MR-17, not measured",
+        "2026-12-22",
         {
-          instrument:
-            "MA-12c blinded errors-first reading, 11 images by 3 runs, side-assist reader, shuffle control committed",
-          promptHash: PROMPT_HASH_11_IMAGES,
-          opponents: ["azure-openai/gpt-5.6-sol", "azure-openai/gpt-6-sol"],
-          margin:
-            "1 error in 33 letters against 6 and 4; 19 top-three credits of 33 against 14 and 0, above the 99th percentile; errors inside the shuffle bands, so not separated",
-          finishReasons: { stop: 33 },
+          instrument: "none: not measured",
+          promptHash: null,
+          opponents: [],
+          margin: "not measured, so there is no margin to report",
+          finishReasons: {},
           notes:
-            "cost per cell 0.044 USD at list price, Foundry is unpriced at the wire; reasoning mean 90.1 tokens against the incumbent's 566.1; the reader's length self-check was above the 99.9th percentile and the short letters were all gpt-6-sol's, which omitted the radius label and the test charge in every letter, so the credit gap is confounded with length; not worse than the incumbent on any measure, better on two, neither statistically separated",
+            "NOT A RATING. The owner's choice on 22 December 2026 to follow the newer version, with no round run. The previous default, azure-openai/gpt-6-astra, was chosen or recorded at MA-12 to MA-12c (2026-10-01).",
         }
       ),
     }),
@@ -358,38 +359,43 @@ const MathPixModelRegistry = (function () {
      * Foundry: no picture lost against the incumbent's 2, a blinded reading
      * no worse (1 worse-than-median reply against 3), and cheaper by list-price
      * estimate. The Foundry Context default did NOT move (see CONTEXT below).
+     *
+     * CM-1 and CM-2 (22 December 2026) MOVED THE OPENROUTER DEFAULT to
+     * `anthropic/claude-opus-5.6`: fewest errors in a blind reading of three
+     * documents against Fable 5.2 and 5.1, and the cheapest of the three.
      */
     [PURPOSES.MMD_CORRECTION]: Object.freeze({
       [PROVIDERS.OPENROUTER]: entry(
-        "anthropic/claude-fable-5.1",
-        "Q3-1 and Q3-2",
-        "2026-10-20",
+        "anthropic/claude-opus-5.6",
+        "CM-1 and CM-2",
+        "2026-12-22",
         {
           instrument:
-            "Q3-1 live round, 5 documents by 3 runs against the stored AW-21 cells, mechanical screen plus a blinded errors-first side-assist reading (documents 1, 3, 4, 5 blind), rule Q3-D5",
-          promptHash: "eb3db7e929d68e79",
-          opponents: ["anthropic/claude-fable-5"],
+            "CM-1 live round and CM-2 blind errors-first reading with the page images, reader Claude Sonnet 5.6, three documents by three runs, prompt 2.12.0, reasoning effort high, slip check off",
+          promptHash: "286b960c0033a882",
+          opponents: [
+            "anthropic/claude-fable-5.2",
+            "anthropic/claude-fable-5.1",
+          ],
           margin:
-            "blind worse-than-median replies 1 against 4, better 4 against 2, no change that made the maths wrong; 0 pictures lost, 0 alts blanked, 0 ratio warnings in both arms; mean cost 0.768 against 0.960 USD a run, cheaper on all five documents; gold distance tied",
-          finishReasons: { stop: 15 },
+            "wrong changes plus missed errors over nine replies each: 5 against 14 (Fable 5.2) and 18 (Fable 5.1); mean cost per run US$0.174 against 0.477 and 0.423",
+          finishReasons: { stop: 9 },
           notes:
-            "Evidence record: mathpix-scripts/core/mathpix-model-evidence.json (mmd-correction|openrouter). Both arms sat at the error floor, so the reading shows parity, not superiority; the win is on cost at parity. Document 2 of the reading was not blind (blob id leak). The incumbent arm is the 15 stored AW-21 cells, not a re-run.",
+            "Evidence record: mathpix-scripts/core/mathpix-model-evidence.json (mmd-correction|openrouter). Three documents, none of them long. The slip check was off, so the cost on the Run question is still an estimate.",
         }
       ),
       [PROVIDERS.AZURE_OPENAI]: entry(
-        "azure-openai/gpt-6.1-sol",
-        "Q3-F1 and Q3-F3",
-        "2026-10-20",
+        "azure-openai/gpt-6.2-sol",
+        "MR-17, not measured",
+        "2026-12-22",
         {
-          instrument:
-            "Q3-F1 live round, 5 documents by 3 runs against the 15 stored AW-21 gpt-5.6-sol cells, mechanical screen plus a blinded errors-first side-assist reading (all five documents blind, keys opened at Q3-F3), rule Q3-D6",
-          promptHash: "eb3db7e929d68e79",
-          opponents: ["azure-openai/gpt-5.6-sol"],
-          margin:
-            "blind worse-than-median replies 1 against 3, better 1 against 2, wrong changes 1 minor against 5 (2 of them changing maths); 0 pictures lost against 2 of 15 incumbent cells; list-price estimate 0.0859 against 0.2833 USD a cell, cheaper on all five documents",
-          finishReasons: { stop: 15 },
+          instrument: "none: not measured",
+          promptHash: null,
+          opponents: [],
+          margin: "not measured, so there is no margin to report",
+          finishReasons: {},
           notes:
-            "Evidence record: mathpix-scripts/core/mathpix-model-evidence.json (mmd-correction|foundry). Foundry is unpriced at the wire; both costs are list-price estimates (Q3-D4), not wire figures. The candidate comments more and changes less, so it left more errors in place (16 missed items against 13). The incumbent's two picture losses cut a URL inside a kept image line, which the reading pack's placeholder hid. The incumbent arm is the stored AW-21 cells, not a re-run, on the same prompt hash.",
+            "NOT A RATING. The owner's choice on 22 December 2026 to follow the newer version, with no round run. The previous default, azure-openai/gpt-6.1-sol, was chosen or recorded at Q3-F1 and Q3-F3 (2026-10-20). Its record is in mathpix-scripts/core/mathpix-model-evidence.json (mmd-correction|foundry).",
         }
       ),
     }),
@@ -410,35 +416,31 @@ const MathPixModelRegistry = (function () {
      */
     [PURPOSES.CONTEXT]: Object.freeze({
       [PROVIDERS.OPENROUTER]: entry(
-        "anthropic/claude-fable-5",
-        "AW-27, re-verified AW-34",
-        "2026-09-11",
+        "anthropic/claude-fable-5.2",
+        "MR-17, not measured",
+        "2026-12-22",
         {
-          instrument:
-            "FV-2 blinded Context round, 6 documents by 3 runs, fable-5 against fable-5.1, side-assist reading and FV-3 key opening; no rating produced",
+          instrument: "none: not measured",
           promptHash: null,
-          opponents: ["anthropic/claude-fable-5.1"],
-          margin:
-            "no winner: fable-5.1 wrote the fuller reply on 5 of 6 documents, 2 contradictions in 162 of its claims against 0 in 101 for fable-5; cost per cell 0.198 against 0.196 USD",
-          finishReasons: { stop: 18 },
+          opponents: [],
+          margin: "not measured, so there is no margin to report",
+          finishReasons: {},
           notes:
-            "Evidence record: mathpix-scripts/core/mathpix-model-evidence.json (context|openrouter). The default stays fable-5; FV-3 made no recommendation. finishReasons counts the 18 fable-5 cells; the 18 fable-5.1 cells also finished stop.",
+            "NOT A RATING. The owner's choice on 22 December 2026 to follow the newer version, with no round run. The previous default, anthropic/claude-fable-5, was chosen or recorded at AW-27, re-verified AW-34 (2026-09-11). Its record is in mathpix-scripts/core/mathpix-model-evidence.json (context|openrouter).",
         }
       ),
       [PROVIDERS.AZURE_OPENAI]: entry(
-        "azure-openai/gpt-5.6-sol",
-        "AW-27, re-verified AW-34",
-        "2026-09-11",
+        "azure-openai/gpt-6.2-sol",
+        "MR-17, not measured",
+        "2026-12-22",
         {
-          instrument:
-            "Q3-F1 live Context round on today's prompt, 6 documents by 3 runs, gpt-5.6-sol against gpt-6.1-sol, mechanical score plus a blinded errors-first side-assist reading, keys opened at Q3-F3",
-          promptHash: "fa242a66ab6cb3ee",
-          opponents: ["azure-openai/gpt-6.1-sol"],
-          margin:
-            "incumbent kept: the candidate left the audience level empty in 18 of 18 cells against 3 of 18, 9 of them where the module code answers it; blind worse-than-median replies 0 against 6, no wrong claims in either arm; mean fields filled 6.50 against 5.67 of 8",
-          finishReasons: { stop: 18 },
+          instrument: "none: not measured",
+          promptHash: null,
+          opponents: [],
+          margin: "not measured, so there is no margin to report",
+          finishReasons: {},
           notes:
-            "Evidence record: mathpix-scripts/core/mathpix-model-evidence.json (context|foundry). Rule Q3-D6 keeps this default. The candidate was cheaper (list-price estimate 0.0393 against 0.0985 USD a cell, not wire figures). The round and date above still name AW-27 and AW-34, the rounds that chose the id; Q3-F1 re-measured it on today's prompt and kept it.",
+            "NOT A RATING. The owner's choice on 22 December 2026 to follow the newer version, with no round run. The previous default, azure-openai/gpt-5.6-sol, was chosen or recorded at AW-27, re-verified AW-34 (2026-09-11). Its record is in mathpix-scripts/core/mathpix-model-evidence.json (context|foundry).",
         }
       ),
     }),
@@ -456,25 +458,9 @@ const MathPixModelRegistry = (function () {
      */
     [PURPOSES.PRACTICE_QUIZ]: Object.freeze({
       [PROVIDERS.OPENROUTER]: entry(
-        "anthropic/claude-fable-5.1",
-        "QZ-9",
-        "2026-11-23",
-        {
-          instrument:
-            "QZ-5 and QZ-9 paid rounds: 16 real sends (8 on prompt qz4-1.0.0, 8 on qz6-1.1.0), 2 documents (capacitors, electric), 2 settings, 2 runs each; every quiz read by Claude Code against its document",
-          promptHash: null,
-          opponents: [],
-          margin:
-            "no opponent: this model alone. 80 questions read, 0 wrong keys; 14 of 16 replies held by the format check; one refused for two paragraphs in its prompts (QZ-5 send 4, qz4-1.0.0), one for a bare less-than sign inside maths (QZ-9 send 4, qz6-1.1.0), which the writer now makes safe (QZ-10)",
-          finishReasons: { stop: 16 },
-          notes:
-            "NOT A RATING BEYOND THAT. One model, two documents, n = 16. Prompt qz6-1.1.0 is measured (QZ-9); the prompt now in the repo, qz10-1.2.0, is NOT measured. Cost US$0.21 to 0.27 a send at 4 to 6 questions, reasoning included. The id was copied from MMD_CORRECTION and was never ranked against another model for this task.",
-        }
-      ),
-      [PROVIDERS.AZURE_OPENAI]: entry(
-        "azure-openai/gpt-6.1-sol",
-        "QZ-4, not measured",
-        "2026-11-22",
+        "anthropic/claude-fable-5.2",
+        "MR-17, not measured",
+        "2026-12-22",
         {
           instrument: "none: not measured",
           promptHash: null,
@@ -482,7 +468,21 @@ const MathPixModelRegistry = (function () {
           margin: "not measured, so there is no margin to report",
           finishReasons: {},
           notes:
-            "NOT A RATING. The id was copied from MMD_CORRECTION (azure-openai) pending the paid quiz round, so the quiz writer has a model to send to. No quiz has been generated by it yet.",
+            "NOT A RATING. The owner's choice on 22 December 2026 to follow the newer version, with no round run. The previous default, anthropic/claude-fable-5.1, was chosen or recorded at QZ-9 (2026-11-23).",
+        }
+      ),
+      [PROVIDERS.AZURE_OPENAI]: entry(
+        "azure-openai/gpt-6.2-sol",
+        "MR-17, not measured",
+        "2026-12-22",
+        {
+          instrument: "none: not measured",
+          promptHash: null,
+          opponents: [],
+          margin: "not measured, so there is no margin to report",
+          finishReasons: {},
+          notes:
+            "NOT A RATING. The owner's choice on 22 December 2026 to follow the newer version, with no round run. The previous default, azure-openai/gpt-6.1-sol, had not been measured for this either.",
         }
       ),
     }),

@@ -635,7 +635,7 @@
           if (recoloured.bytes) {
             download = recoloured.bytes;
             fixedLine += ` ${recoloured.fixed} ${recoloured.fixed === 1 ? "piece" : "pieces"} of text recoloured.`;
-            if (d.kind === KIND.PPTX && recoloured.kept.length) warnings.push(`${recoloured.kept.length} ${recoloured.kept.length === 1 ? "link" : "links"} with faint text ${recoloured.kept.length === 1 ? "was" : "were"} left as ${recoloured.kept.length === 1 ? "it was" : "they were"}, because PowerPoint draws a link in the theme's link colour.`);
+            if (d.kind === KIND.PPTX && recoloured.kept.length) warnings.push(`${recoloured.kept.length} ${recoloured.kept.length === 1 ? "link" : "links"} with faint text ${recoloured.kept.length === 1 ? "was" : "were"} left as ${recoloured.kept.length === 1 ? "it was" : "they were"}. Change the link colour in PowerPoint.`);
             else if (recoloured.kept.length) warnings.push(`${recoloured.kept.length} ${recoloured.kept.length === 1 ? "piece" : "pieces"} of faint text in a tracked change or a field ${recoloured.kept.length === 1 ? "was" : "were"} left as ${recoloured.kept.length === 1 ? "it was" : "they were"}.`);
           } else {
             warnings.push(WORDS.COLOUR_FIX_COULD_NOT);

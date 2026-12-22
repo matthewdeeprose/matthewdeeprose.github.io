@@ -1699,7 +1699,7 @@ class MathPixChemistryPanelImpl {
           );
           if (provEl) {
             const modelName =
-              service._embed?.model || "anthropic/claude-haiku-4.5";
+              service._embed?.model || "anthropic/claude-haiku-5.5";
             const shortModel = modelName.split("/").pop();
             const now = new Date();
             const dateStr = now.toLocaleDateString("en-GB", {

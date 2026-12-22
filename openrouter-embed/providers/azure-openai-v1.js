@@ -217,6 +217,12 @@
     // Anchored exactly, per the parcel-9 rule above.
     /^gpt-6\.2-sol$/i,
     /^gpt-6\.2-astra$/i,
+
+    // Added 22 December 2026, MR-17T. Deployed by the owner that day and PROBED
+    // BEFORE REGISTRATION (results/probe-gpt-6.3-astra-2026-12-22.json): all
+    // four sampling parameters refused with the same code pair as gpt-6.2-astra.
+    // Anchored exactly, per the parcel-9 rule above.
+    /^gpt-6\.3-astra$/i,
   ];
 
   // Deployment-name patterns for models whose strict MaaS schema rejects
@@ -304,6 +310,12 @@
     // sufficient.
     /^gpt-6\.2-sol$/i,
     /^gpt-6\.2-astra$/i,
+
+    // Added 22 December 2026, MR-17T. gpt-6.3-astra's image task produced 7 / 7 / 7
+    // completion tokens across three runs, never empty at a high cap
+    // (results/probe-gpt-6.3-astra-2026-12-22.json), so the standard floor is
+    // sufficient.
+    /^gpt-6\.3-astra$/i,
 
     // Added 13 October 2026, MR-7. grok-4.7 spends hidden reasoning: 25 / 26 /
     // 29 reasoning tokens on the effort rows, and 3 completion tokens on each

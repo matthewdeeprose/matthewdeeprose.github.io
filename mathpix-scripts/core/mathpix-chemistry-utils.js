@@ -3028,7 +3028,11 @@ const MathPixChemistryUtils = (function () {
         if (!this._embed) {
           this._embed = new window.OpenRouterEmbed({
             apiKey: apiKey,
-            model: "anthropic/claude-haiku-4.5",
+            // MR-17 item 30 (owner, 22 December 2026): was claude-haiku-4.5.
+            // Haiku 5.5 reasons unless told not to, and that would spend the
+            // reply's own token limit, so the off switch goes with it.
+            model: "anthropic/claude-haiku-5.5",
+            sendReasoningOff: true,
             maxTokens: 400,
             temperature: 0.3,
             systemPrompt: CHEMISTRY_SYSTEM_PROMPT,

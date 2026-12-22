@@ -3,6 +3,52 @@
   "note": "Sibling record beside mathpix-model-registry.js (Q3-D1, Matthew, 19 October 2026). Read by people and by guard rows, never loaded by the page. The registry evidence field for each entry below points here by path in its notes. Figures were copied from the cited files on 20 October 2026.",
   "records": {
     "mmd-correction|openrouter": {
+      "modelId": "anthropic/claude-opus-5.6",
+      "incumbent": "anthropic/claude-fable-5.2",
+      "challengers": ["anthropic/claude-fable-5.2", "anthropic/claude-fable-5.1"],
+      "round": "CM-1, read blind and key-opened at CM-2",
+      "measured": "2026-12-22",
+      "rule": {
+        "id": "CM-2",
+        "decidedBy": "Matthew, 22 December 2026: run a comparison of Fable 5.1, Fable 5.2 and Opus 5.6 and make the winner the default",
+        "text": "Fewest errors (wrong changes plus missed errors) wins; a gap under 3 is level and the cheaper wins.",
+        "caveat": "Three documents, none of them long."
+      },
+      "cells": { "perModel": 9, "documents": 3, "runsPerDocument": 3, "judge": "none" },
+      "mechanical": {
+        "finishStop": { "opus-5.6": 9, "fable-5.2": 9, "fable-5.1": 9 },
+        "lengthFinishes": 0,
+        "refusals": 0,
+        "cellsLosingPictures": 0,
+        "cellsBlankingAlts": 0,
+        "meanCellSeconds": { "opus-5.6": 38, "fable-5.2": 73, "fable-5.1": 49 }
+      },
+      "costUsdPerRun": {
+        "mean": { "opus-5.6": 0.174, "fable-5.2": 0.477, "fable-5.1": 0.423 },
+        "totalOverNineCells": { "opus-5.6": 1.564164, "fable-5.2": 4.297048, "fable-5.1": 3.81093 },
+        "source": "each cell's wire usage.cost, slip check off (.claude/measurements/cm-1-three-models-correction/scores.txt)"
+      },
+      "goldDistance": {
+        "documents": "handwritten-maths-moderate-33, 3 runs per model, 151 lines",
+        "range": { "opus-5.6": [0.099, 0.106], "fable-5.2": [0.106, 0.119], "fable-5.1": [0.113, 0.119] }
+      },
+      "blindedReading": {
+        "reader": "Claude Sonnet 5.6, blind, with the page images",
+        "readingPath": ".claude/measurements/cm-2-blind-reading/reading.md",
+        "readingCommit": "5c2dabc",
+        "packSha256Prefix": "9166a06ef1e13d15",
+        "keySha256Prefix": "4234b24e945ef182",
+        "keyOpenedRecord": "mathpix-scripts/docs/mathpix-ai-lane/ROADMAP-mathpix-ai-lane.md, CM-2 VERIFIED",
+        "wrongChanges": { "opus-5.6": 0, "fable-5.2": 3, "fable-5.1": 1 },
+        "missedErrors": { "opus-5.6": 5, "fable-5.2": 11, "fable-5.1": 17 },
+        "totalErrors": { "opus-5.6": 5, "fable-5.2": 14, "fable-5.1": 18 },
+        "blindingLimit": "the pack builder found that reply-length differences lean by model on documents 1 and 2"
+      },
+      "promptHash": "286b960c0033a882",
+      "promptHashBasis": "prompt 2.12.0, M-10bc-3 method, one file for all three arms (.claude/measurements/cm-1-three-models-correction/step1-variant-proof.txt)",
+      "roundRecord": ".claude/measurements/cm-1-three-models-correction/report.md"
+    },
+    "mmd-correction|openrouter|2026-10-20": {
       "modelId": "anthropic/claude-fable-5.1",
       "incumbent": "anthropic/claude-fable-5",
       "round": "Q3-1, read and key-opened at Q3-2",

@@ -485,7 +485,99 @@
   const REASONING_DEFAULT_ON_MODELS = Object.freeze([
     "azure-openai/gpt-6.1-sol",
     "anthropic/claude-fable-5.1",
+    // MR-17 item 30 (22 December 2026): the newer versions, now the defaults.
+    // Carried over from the two above, not tested.
+    "azure-openai/gpt-6.2-sol",
+    "anthropic/claude-fable-5.2",
   ]);
+
+  /** CM-4: where the correction's saved preferences live. */
+  const PREFS_KEY = "ai-enhance-preferences";
+
+  /**
+   * CM-4: every model the correction has ever selected by itself. Until CM-4
+   * a save wrote the selected model even when the person had only changed the
+   * engine, so a saved id from this list WITHOUT the `modelChosen` marker is
+   * not a choice. Derived from history (.claude/measurements/cm-4-*).
+   *
+   * THE TWO CURRENT DEFAULTS ARE LISTED TOO, so that an automatic save made
+   * before CM-4 does not stick when the default next moves. A new correction
+   * default in the registry belongs here as well (a Stage 8 row holds this).
+   */
+  const AUTOMATIC_DEFAULT_MODELS = Object.freeze([
+    "anthropic/claude-sonnet-4", // the constructor's seed, 20 April to 9 September 2026
+    "anthropic/claude-haiku-4.5", // first recommended radio, 20 April to 9 September 2026
+    "azure-openai/gpt-5.4-nano", // first recommended Foundry radio, 25 August to 9 September 2026
+    "anthropic/claude-fable-5", // default, 9 September to 20 October 2026
+    "azure-openai/gpt-5.6-sol", // Foundry default, 9 September to 20 October 2026
+    "anthropic/claude-fable-5.1", // default, 20 October to 22 December 2026
+    "azure-openai/gpt-6.1-sol", // Foundry default, 20 October to 22 December 2026
+    "anthropic/claude-fable-5.2", // default for part of 22 December 2026
+    "anthropic/claude-opus-5.6", // current default, from 22 December 2026
+    "azure-openai/gpt-6.2-sol", // current Foundry default, from 22 December 2026
+  ]);
+
+  /** CM-4: the saved preferences object, or null. Reads only. */
+  function readStoredPrefs(key) {
+    try {
+      const stored = localStorage.getItem(key);
+      const prefs = stored ? JSON.parse(stored) : null;
+      return prefs && typeof prefs === "object" ? prefs : null;
+    } catch (error) {
+      logWarn("Saved enhancer preferences could not be read:", error);
+      return null;
+    }
+  }
+
+  /** CM-4: the vision test the dialog's advanced list applies to a registry model. */
+  function isVisionListed(model) {
+    if (model.supportsImages === true) return true;
+    if (model.capabilities?.includes("vision")) return true;
+    if (model.capabilities?.includes("image")) return true;
+    const id = (model.id || "").toLowerCase();
+    return id.includes("vision") || id.includes("-v");
+  }
+
+  /** CM-4: is this id served by the ACTIVE provider? An absent facade is a page fault, so true. */
+  function isServedByProvider(modelId) {
+    const capability = window.MathPixContextAI;
+    if (typeof capability?.isModelProviderAvailable !== "function") return true;
+    return capability.isModelProviderAvailable(modelId);
+  }
+
+  /** CM-4: do the correction's menus offer this id on the active provider? */
+  function isOfferedByMenus(modelId) {
+    if (!isServedByProvider(modelId)) return false;
+    const capability = window.MathPixContextAI;
+    if (
+      typeof capability?.isModelPdfCapable === "function" &&
+      !capability.isModelPdfCapable(modelId)
+    ) {
+      return false;
+    }
+    const all = window.modelRegistry?.getAllModels?.() || [];
+    return all.some((model) => model.id === modelId && isVisionListed(model));
+  }
+
+  /**
+   * CM-4: THE ONE READER of the saved model choice, for the load and for the AI
+   * tab. Needs no instance, creates nothing and writes nothing.
+   *
+   * @param {string} [key] - the preferences key
+   * @returns {string|null} the chosen model id, or null to use the default
+   */
+  function readSavedModelChoice(key = PREFS_KEY) {
+    const prefs = readStoredPrefs(key);
+    const modelId = prefs?.model;
+    if (typeof modelId !== "string" || !modelId) return null;
+    if (
+      prefs.modelChosen !== true &&
+      AUTOMATIC_DEFAULT_MODELS.includes(modelId)
+    ) {
+      return null;
+    }
+    return isOfferedByMenus(modelId) ? modelId : null;
+  }
 
   /**
    * M-10br-3: the constants behind the correction's cost RANGE. Each part of
@@ -2114,7 +2206,7 @@
        * localStorage key for model + engine preferences (Phase 7.4)
        * @type {string}
        */
-      this.enhancerPrefsKey = "ai-enhance-preferences";
+      this.enhancerPrefsKey = PREFS_KEY;
 
       // EA-2b: provider:changed subscriber handle, and the radio count the
       // picker's two-sided empty-state branch reads. Declared here so the shape
@@ -2566,7 +2658,7 @@
           openrouter: {
             fable: {
               id: this._defaultModelForProvider("openrouter"),
-              name: "Claude Fable 5",
+              name: "Claude Opus 5.6",
               description: "Balanced performance",
               recommended: true,
             },
@@ -2676,56 +2768,42 @@
      */
     loadEnhancerPreferences() {
       try {
-        const stored = localStorage.getItem(this.enhancerPrefsKey);
-        if (!stored) {
+        // CM-4: the model comes from the one reader the AI tab also uses.
+        const choice = readSavedModelChoice(this.enhancerPrefsKey);
+        if (choice) {
+          this.selectedModel = choice;
+          logDebug("Restored model preference:", choice);
+        } else if (
+          this._restoredModel &&
+          this.selectedModel === this._restoredModel
+        ) {
+          // The selection came from a saved choice that no longer counts.
+          this.selectedModel =
+            this._defaultModelForProvider() || this.selectedModel;
+        }
+        this._restoredModel = choice;
+
+        const prefs = readStoredPrefs(this.enhancerPrefsKey);
+        if (!prefs) {
           // M-10g: nothing saved, so the per-model default decides.
           this._applyReasoningDefault();
           return;
         }
-
-        const prefs = JSON.parse(stored);
         logDebug("Loading enhancer preferences:", prefs);
 
-        // Validate and apply model preference
-        if (prefs.model) {
-          const inPrompts = Object.values(this.models || {}).some(
-            (m) => m.id === prefs.model,
-          );
-          const inRegistry =
-            window.modelRegistry &&
-            typeof window.modelRegistry.getAllModels === "function" &&
-            window.modelRegistry
-              .getAllModels()
-              .some((m) => m.id === prefs.model);
-
-          // EA-2b: a remembered id can be perfectly valid AND belong to a
-          // provider the user is no longer on — the switch persists separately
-          // from these preferences, and either can change while the other does
-          // not. Validation here was provider-blind before this parcel, so a
-          // Foundry id remembered from a previous session was silently restored
-          // under OpenRouter and sent there.
-          //
-          // The discard is DELIBERATELY SILENT: logWarn only, no announcement.
-          // It runs at picker build, before the person has chosen anything, so
-          // there is nothing to tell them about — and a spoken line at build
-          // time would land in a surface they have only just opened, which is
-          // the placement contract's fact 3 caveat.
-          const providerOk =
-            typeof window.MathPixContextAI?.isModelProviderAvailable !==
-            "function"
-              ? true // absent facade is a page fault, not a membership finding
-              : window.MathPixContextAI.isModelProviderAvailable(prefs.model);
-
-          if ((inPrompts || inRegistry) && providerOk) {
-            this.selectedModel = prefs.model;
-            logDebug("Restored model preference:", prefs.model);
-          } else if (inPrompts || inRegistry) {
+        // EA-2b: a remembered id can be valid AND belong to a provider the
+        // person is no longer on. The discard is DELIBERATELY SILENT: logged,
+        // never announced (it runs before the person has chosen anything).
+        if (prefs.model && !choice) {
+          if (!isServedByProvider(prefs.model)) {
             logWarn(
               "Saved model is not available with the current provider; falling back to the default:",
               prefs.model,
             );
-          } else {
+          } else if (!isOfferedByMenus(prefs.model)) {
             logWarn("Saved model no longer available:", prefs.model);
+          } else {
+            logDebug("Saved model was a default, not a choice:", prefs.model);
           }
         }
 
@@ -2832,11 +2910,29 @@
 
     /**
      * Save current model and engine preferences to localStorage
+     *
+     * CM-4: the model is written only for a choice. A pick of the provider's
+     * default means "follow the default"; with no pick, whatever choice is
+     * already stored is carried over untouched.
+     *
+     * @param {Object} [options]
+     * @param {string} [options.pickedModel] - a model the person has just picked
      */
-    saveEnhancerPreferences() {
+    saveEnhancerPreferences({ pickedModel } = {}) {
       try {
+        const stored = readStoredPrefs(this.enhancerPrefsKey) || {};
+        let model = stored.model;
+        let modelChosen = stored.modelChosen === true;
+        if (pickedModel && pickedModel !== this._defaultModelForProvider()) {
+          model = pickedModel;
+          modelChosen = true;
+        } else if (pickedModel && model && isServedByProvider(model)) {
+          // Picking the default forgets this provider's choice, never the other's.
+          model = undefined;
+          modelChosen = false;
+        }
+
         const prefs = {
-          model: this.selectedModel,
           engine: this.selectedEngine,
           // M-10g: before any choice the saved value is `false`, whatever the
           // per-model default has switched on, so a default is never read back
@@ -2846,6 +2942,8 @@
         };
         // M-10g: the marker is written only once the person has chosen.
         if (this.reasoningChosen) prefs.reasoningChosen = true;
+        if (model) prefs.model = model;
+        if (model && modelChosen) prefs.modelChosen = true;
         localStorage.setItem(this.enhancerPrefsKey, JSON.stringify(prefs));
         logDebug("Saved enhancer preferences:", prefs);
       } catch (error) {
@@ -3594,14 +3692,7 @@
         // passes on capabilities. It was also function-local, referenced once,
         // and shared with nothing; the two 27-entry lists elsewhere are separate
         // module-scope copies in different files and cannot see it.
-        const visionModels = allModels.filter((model) => {
-          if (model.supportsImages === true) return true;
-          if (model.capabilities?.includes("vision")) return true;
-          if (model.capabilities?.includes("image")) return true;
-          const id = (model.id || "").toLowerCase();
-          if (id.includes("vision") || id.includes("-v")) return true;
-          return false;
-        });
+        const visionModels = allModels.filter(isVisionListed);
 
         // Deduplicate against recommended models
         const recommendedIds = new Set(
@@ -4717,7 +4808,7 @@ Native is recommended for mathematics documents. Mistral OCR suits scanned docum
       this.updateCostDisplay();
       this.updateReasoningHelpText();
       this.updateEngineWarning();
-      this.saveEnhancerPreferences();
+      this.saveEnhancerPreferences({ pickedModel: modelId });
     }
 
     /**
@@ -4746,7 +4837,7 @@ Native is recommended for mathematics documents. Mistral OCR suits scanned docum
       this.updateCostDisplay();
       this.updateReasoningHelpText();
       this.updateEngineWarning();
-      this.saveEnhancerPreferences();
+      this.saveEnhancerPreferences({ pickedModel: modelId });
     }
 
     /**
@@ -10438,6 +10529,10 @@ Native is recommended for mathematics documents. Mistral OCR suits scanned docum
   const DEV_ONLY_REFUSAL =
     "Dev-only console harness. Load tools.html?dev=1 to use it.";
   MathPixAIEnhancer.DEV_ONLY_REFUSAL = DEV_ONLY_REFUSAL;
+
+  // CM-4: the one reader of the saved model choice, and the list it applies.
+  MathPixAIEnhancer.readSavedModelChoice = readSavedModelChoice;
+  MathPixAIEnhancer.AUTOMATIC_DEFAULT_MODELS = AUTOMATIC_DEFAULT_MODELS;
 
   window.MathPixAIEnhancer = MathPixAIEnhancer;
   window.getMathPixAIEnhancer = getMathPixAIEnhancer;

@@ -21,8 +21,14 @@
  * at its end ("Source B:", "The chart below shows…"), which go to the second as its text before; a lead-in line is never a
  * picture's text after; pictures with nothing between them share the first one's text before.
  *
- * @version 1.2.0 (OA-7b3)
- * @date 11 December 2026
+ * OA-24b: what our own save adds to a deck is not read as the author's: the section PowerPoint calls "Default Section" is left
+ * out, and our description slides at the end of the deck are not counted in "slide 2 of 6".
+ *
+ * OA-24c: nor are our link lines under a Word picture ("Long description of …", known by their anchor) or the pointer sentence
+ * our save adds to alt text, and a description slide a person has put a picture on is counted.
+ *
+ * @version 1.4.0 (OA-24c)
+ * @date 22 December 2026
  */
 
 (function () {
@@ -153,6 +159,16 @@
   const TITLE_STYLE = /^title$/i;
   const CAPTION_STYLE = /^caption$/i;
   const BODY_OUTLINE_LEVEL = 9;
+  /** PowerPoint's own name for the section it makes for the earlier slides; it says nothing about them, so it is never sent (OA-24b). */
+  const DEFAULT_SECTION_NAME = "Default Section";
+  /** The p:cSld name our description slides carry: office-appendix-pptx.js MARKER, repeated because that module may not be loaded yet. */
+  const APPENDIX_MARKER = "ImgDescAppendix";
+  /** The start of the anchor of our link under a Word picture: office-appendix-docx.js BOOKMARK.LONG, repeated for the same reason. */
+  const LINK_ANCHOR = "_ImgDescLong";
+  /** What may sit beside our link in a paragraph that is still wholly ours (the test office-appendix-docx.js removeEarlier uses). */
+  const BESIDE_OUR_LINK = Object.freeze(["pPr", "bookmarkStart", "bookmarkEnd"]);
+  /** The module whose stripPointer knows the sentence our save adds to alt text, by the kind of file. */
+  const POINTER_MODULE = Object.freeze({ [PACKAGE_KIND.DOCX]: "appendixDocx", [PACKAGE_KIND.PPTX]: "appendixPptx" });
   const SENTENCE_BREAK = /(?<=[.!?])\s+/;
   const PICTURE_MARK = "[picture]";
   const ELLIPSIS = "…";
@@ -256,9 +272,28 @@
     return own && low === own ? "" : t;
   }
 
+  /**
+   * A picture's alt text without our pointer sentence. The appendix modules load after this file, so they are looked up when the
+   * notes are read; with none, the alt text is used as it is.
+   */
+  function withoutPointer(alt, kind) {
+    const module = OF[POINTER_MODULE[kind]];
+    const text = clean(alt);
+    return module && typeof module.stripPointer === "function" ? module.stripPointer(text) : text;
+  }
+
   // ============================================================================
   // WORD
   // ============================================================================
+
+  /** Our link to a long description: known by its anchor, never by its words. */
+  const isOurLink = (n) => n.namespaceURI === NS.W && n.localName === "hyperlink" && (attrNS(n, NS.W, "anchor") || "").startsWith(LINK_ANCHOR);
+
+  /** A paragraph that holds our link and nothing a person wrote. */
+  function isOurLinkParagraph(p) {
+    const parts = Array.from(p.childNodes).filter((n) => n.nodeType === 1);
+    return parts.some(isOurLink) && parts.every((n) => isOurLink(n) || (n.namespaceURI === NS.W && BESIDE_OUR_LINK.includes(n.localName)));
+  }
 
   /** styleId to { level, caption }: a heading level (Title is 0) or null, and whether it is the Caption style. */
   async function wordStyles(reader) {
@@ -278,8 +313,8 @@
   }
 
   /**
-   * A paragraph's words as a reader sees them: text runs, tabs and breaks, with deleted (tracked) text, text boxes and backup
-   * copies left out. `mark`, when given, is a w:drawing whose place is written as PICTURE_MARK.
+   * A paragraph's words as a reader sees them: text runs, tabs and breaks, with deleted (tracked) text, text boxes, backup
+   * copies and our own link left out. `mark`, when given, is a w:drawing whose place is written as PICTURE_MARK.
    */
   function paragraphText(p, mark) {
     const out = [];
@@ -288,6 +323,7 @@
         if (n.nodeType !== 1) continue;
         const local = n.localName;
         if (n.namespaceURI === NS.MC && local === "Fallback") continue;
+        if (isOurLink(n)) continue;
         if (n.namespaceURI === NS.W) {
           if (local === "txbxContent" || local === "del" || local === "moveFrom" || local === "delText" || local === "instrText") continue;
           if (local === "t") out.push(n.textContent || "");
@@ -306,7 +342,9 @@
 
   function wordParagraphs(dom, styles) {
     const list = descendants(dom, NS.W, "p").filter((p) => !nearestAncestor(p, NS.W, "txbxContent") && !inFallback(p));
-    return list.map((p) => {
+    // Our link lines are left out, so a caption is next to its picture again; one that ends a section stays, for sectionFor.
+    const authors = list.filter((p) => !isOurLinkParagraph(p) || child(child(p, NS.W, "pPr"), NS.W, "sectPr"));
+    return authors.map((p) => {
       const pPr = child(p, NS.W, "pPr");
       const style = styles.get(attrNS(child(pPr, NS.W, "pStyle"), NS.W, "val")) || { level: null, caption: false };
       const ownOutline = attrNS(child(pPr, NS.W, "outlineLvl"), NS.W, "val");
@@ -685,6 +723,31 @@
     return best;
   }
 
+  /** Whether a slide is one of our description slides. A slide that cannot be read is not. */
+  async function isAppendixSlide(reader, partPath) {
+    try {
+      const dom = await reader.xml(partPath);
+      return !!dom && attr(child(dom.documentElement, NS.P, "cSld"), "name") === APPENDIX_MARKER;
+    } catch (e) {
+      logWarn(`could not read ${partPath}, so it is counted as the author's slide`, e && e.message);
+      return false;
+    }
+  }
+
+  /**
+   * How many of our description slides end the deck (OA-24b). Read back from the last slide and stop at the first that is not ours:
+   * one of ours placed before an author's slide stays counted, and a deck without ours costs one extra slide read. One a person has
+   * put a listed picture on is counted too (OA-24c), so "slide 8 of 6" cannot happen.
+   */
+  async function trailingAppendixSlides(reader, partPaths, pictureParts) {
+    let found = 0;
+    for (let i = partPaths.length - 1; i >= 0; i--) {
+      if (pictureParts.has(partPaths[i]) || !(await isAppendixSlide(reader, partPaths[i]))) break;
+      found++;
+    }
+    return found;
+  }
+
   async function readSlides(state, reader, listing) {
     const pres = await reader.xml(PART.PRESENTATION);
     const presRels = await readRelationships(reader, PART.PRESENTATION);
@@ -693,13 +756,17 @@
     const slideH = Number(attr(size, "cy")) || null;
     const ids = children(descendants(pres, NS.P, "sldIdLst")[0], NS.P, "sldId");
     const idOfPart = new Map();
+    const slidePaths = [];
     for (const id of ids) {
       const rel = presRels.get(attrNS(id, NS.R, "id"));
+      slidePaths.push(rel ? rel.path : null);
       if (rel) idOfPart.set(rel.path, attr(id, "id"));
     }
     const sectionOfId = new Map();
     for (const section of descendants(pres, NS_EXTRA.P14, "section")) {
-      for (const id of descendants(section, NS_EXTRA.P14, "sldId")) sectionOfId.set(attr(id, "id"), clean(attr(section, "name")));
+      const name = clean(attr(section, "name"));
+      const sent = name === DEFAULT_SECTION_NAME ? "" : name;
+      for (const id of descendants(section, NS_EXTRA.P14, "sldId")) sectionOfId.set(attr(id, "id"), sent);
     }
 
     const byKey = new Map();
@@ -755,7 +822,7 @@
         });
       }
     }
-    return { byKey, slideCount: ids.length };
+    return { byKey, slideCount: ids.length - (await trailingAppendixSlides(reader, slidePaths, new Set(parts))) };
   }
 
   // ============================================================================
@@ -783,11 +850,12 @@
     const list = listing.pictures.map((p, i) => ({ ...p, number: i + 1 }));
     const read = pkg.kind === PACKAGE_KIND.DOCX ? await readWord(state, reader, list) : await readSlides(state, reader, list);
 
+    const quotableAlt = (alt) => realAlt(withoutPointer(alt, pkg.kind));
     const entries = list.map((p, i) => {
       const r = read.byKey.get(p.key) || {};
       const sameStoredFileAs = p.media ? numbersWhere(list, p, (q) => q.media && q.media.part === p.media.part) : [];
       const sameContentAs = p.media && p.media.hash ? numbersWhere(list, p, (q) => q.media && q.media.hash === p.media.hash && q.media.part !== p.media.part) : [];
-      const neighbour = (q) => (q ? { number: q.number, alt: clipStart(realAlt(q.alt), within(LINE_LIMIT.NEIGHBOUR_ALT)) } : null);
+      const neighbour = (q) => (q ? { number: q.number, alt: clipStart(quotableAlt(q.alt), within(LINE_LIMIT.NEIGHBOUR_ALT)) } : null);
       return {
         key: p.key,
         number: p.number,
@@ -808,7 +876,7 @@
         notes: r.notes || "",
         picturesOnSlide: r.picturesOnSlide === undefined ? null : r.picturesOnSlide,
         aloneOnSlide: r.aloneOnSlide === undefined ? null : r.aloneOnSlide,
-        alt: realAlt(p.alt),
+        alt: quotableAlt(p.alt),
         decorative: !!p.decorative,
         inHeaderFooter: HEADER_FOOTER.includes(p.place.kind),
         sameStoredFileAs,
@@ -916,6 +984,7 @@
     OF.pictureContextBlock = pictureContextBlock;
     OF.CONTEXT_LIMITS = Object.freeze({ lines: LINE_LIMIT, block: BLOCK_MAX, read: READ });
     OF.NOT_REAL_ALT = NOT_REAL_ALT;
+    OF.CONTEXT_APPENDIX_MARKER = APPENDIX_MARKER;
     logDebug("published pictureContext and pictureContextBlock");
   }
 })();

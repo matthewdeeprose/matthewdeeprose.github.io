@@ -77,8 +77,10 @@
    * Default model ID — fallback when no model is selected.
    * Mirrors CONTROLLER_CONFIG.model in the core file.
    * H-183: was "anthropic/claude-haiku-5.5" (the default from H-46 to H-182).
+   * MR-17 item 30 (owner, 22 December 2026): was "anthropic/claude-sonnet-5.5".
+   * Sonnet 5.6 is NOT in TESTED_MODEL_IDS below: no round has measured it.
    */
-  const DEFAULT_MODEL = "anthropic/claude-sonnet-5.5";
+  const DEFAULT_MODEL = "anthropic/claude-sonnet-5.6";
 
   /**
    * Models shown first, in their own group, as "Tested for describing pictures".
@@ -832,6 +834,11 @@
     TOKEN_ESTIMATES_BY_MODEL: Object.freeze({
       // h181 __S__: 9,998 in, 4,309 out
       "anthropic/claude-sonnet-5.5": Object.freeze({
+        INPUT_TOTAL: 10000,
+        OUTPUT: 4300,
+      }),
+      // CARRIED OVER from Sonnet 5.5, not measured (MR-17 item 30)
+      "anthropic/claude-sonnet-5.6": Object.freeze({
         INPUT_TOTAL: 10000,
         OUTPUT: 4300,
       }),
@@ -1769,7 +1776,7 @@
     },
 
     /**
-     * Set default model (Claude Sonnet 5.5 since H-183; Claude Haiku before that)
+     * Set default model (Claude Sonnet 5.6 since MR-17 item 30; Sonnet 5.5 since H-183; Claude Haiku before that)
      * Used when no saved preference exists or preference is invalid
      * Prefers the configured default, falls back to Haiku 5.5, then any Haiku, then first available
      */
@@ -1796,7 +1803,7 @@
       }
 
       // Priority 2: Claude Haiku 5.5, the previous default (H-183; before that
-      // Haiku 4.5, H-46). This is the fallback when Sonnet 5.5 (Priority 1) is
+      // Haiku 4.5, H-46). This is the fallback when Sonnet 5.6 (Priority 1) is
       // missing from the list or disabled.
       const haiku55 = optionsArray.find(
         (opt) => opt.value === "anthropic/claude-haiku-5.5",

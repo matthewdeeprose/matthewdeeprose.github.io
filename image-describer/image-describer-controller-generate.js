@@ -186,6 +186,7 @@
   // unchanged.
   const LAYOUT_REPAIR_MODELS = Object.freeze([
     "anthropic/claude-sonnet-5.5",
+    "anthropic/claude-sonnet-5.6", // MR-17 item 30: the default follows; the repair is not measured on it
     "azure-openai/gpt-6.1-terra",
   ]);
   const LAYOUT_FIX_CONTAINER_ID = "imgdesc-layout-fix-output";

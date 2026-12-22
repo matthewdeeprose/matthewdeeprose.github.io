@@ -220,6 +220,37 @@
     return typeof slip === "number" ? figure + slip : undefined;
   }
 
+  /**
+   * MR-17 item 30 (22 December 2026): when a default moves to a newer version that no round has measured, its figure is
+   * an ESTIMATE: the measured figure of the model it replaced, times the new price over the old one. It assumes the same
+   * token counts. Each entry is new id: [measured id, price ratio]. The model line then reads "cost estimated".
+   * Moving a default again means one new line here, not a missing price on the Run question.
+   */
+  const ESTIMATED_COST_FROM = Object.freeze({
+    correction: Object.freeze({
+      // CM-3: measured totals over nine CM-1 cells with the slip check off, 1.564 and 4.297 against Fable 5.1's 3.810;
+      // the estimate assumes the slip check scales the same way.
+      "anthropic/claude-opus-5.6": ["anthropic/claude-fable-5.1", 0.41],
+      "anthropic/claude-fable-5.2": ["anthropic/claude-fable-5.1", 1.13],
+    }),
+    context: Object.freeze({
+      "anthropic/claude-fable-5.2": ["anthropic/claude-fable-5", 0.8], // 8 / 40 against 10 / 50
+    }),
+    pictures: Object.freeze({
+      "anthropic/claude-opus-5.6": ["anthropic/claude-opus-5.5", 1], // 4 / 20, unchanged
+      "azure-openai/gpt-6.3-astra": ["azure-openai/gpt-6-astra", 0.8], // 8 / 40 against 10 / 50
+    }),
+  });
+
+  /** A step's cost for a model: measured, or estimated from the model it replaced, or undefined (never zero). */
+  function costFor(stepKey, modelId) {
+    const measured = measuredCostFor(stepKey, modelId);
+    if (typeof measured === "number") return measured;
+    const [fromId, priceRatio] = (ESTIMATED_COST_FROM[stepKey] || {})[modelId] || [];
+    const base = fromId ? measuredCostFor(stepKey, fromId) : undefined;
+    return typeof base === "number" ? base * priceRatio : undefined;
+  }
+
   /** AV-3 (AV-D3 E2): the two cost words on a model line (QZ-15: and a range that is only an estimate). */
   const COST_WORDS = Object.freeze({
     MEASURED: "cost measured",
@@ -493,9 +524,8 @@
 
   /**
    * The model id the person has set in a step's own picker, or null.
-   * Context and Picture descriptions keep an explicit pick; the enhancer keeps
-   * only its selected model, so a choice is a selection that differs from the
-   * recommendation (read through the peek, which never creates the singleton).
+   * Context and Picture descriptions keep an explicit pick; the correction's is
+   * the SAVED choice, from the enhancer's reader (CM-4), which needs no instance.
    */
   function chosenIdFor(step, recommendedId) {
     // QZ-15: the quiz writer takes the registry's recommendation only. Without this line the quiz would fall
@@ -545,17 +575,23 @@
       enhancer.syncModelToProvider();
     }
     const selected = enhancer && enhancer.selectedModel;
-    if (typeof selected !== "string" || !selected || selected === recommendedId) {
-      return null;
-    }
     // AV-1b: a selection the correction dialog does not offer is replaced by the
     // registry default, as syncModelToProvider replaces one from another provider.
     // Set on the enhancer directly, so nothing is written to the saved preferences.
-    if (recommendedId && isStrandedPick(step, selected)) {
+    if (
+      typeof selected === "string" &&
+      selected &&
+      recommendedId &&
+      selected !== recommendedId &&
+      isStrandedPick(step, selected)
+    ) {
       enhancer.selectedModel = recommendedId;
-      return null;
     }
-    return selected;
+    // CM-4: what is shown is what a run will load: the saved choice, read by the
+    // same function the enhancer loads it with, whether or not one exists yet.
+    const read = window.MathPixAIEnhancer?.readSavedModelChoice;
+    const choice = typeof read === "function" ? read() : null;
+    return choice && choice !== recommendedId ? choice : null;
   }
 
   /**
@@ -596,7 +632,8 @@
       return { lead, name: null, plain: `none recommended for ${providerLabel(providerId)}` };
     }
     const measured = typeof measuredCostFor(step.key, modelId) === "number";
-    const estimated = step.key === QUIZ_KEY && quizRange() !== null;
+    const estimated =
+      step.key === QUIZ_KEY ? quizRange() !== null : !measured && typeof costFor(step.key, modelId) === "number";
     return {
       lead,
       name: (displayNameFor(modelId, providerId) || modelId).replace(PROVIDER_NAME_SUFFIX, ""),
@@ -903,7 +940,7 @@
         }
         return;
       }
-      const figure = measuredCostFor(step.key, resolvedModelId(step));
+      const figure = costFor(step.key, resolvedModelId(step));
       if (typeof figure !== "number") {
         unmeasured += 1;
         return;
@@ -972,7 +1009,7 @@
         );
         return quizParts.join(", ");
       }
-      const figure = modelId ? measuredCostFor(step.key, modelId) : undefined;
+      const figure = modelId ? costFor(step.key, modelId) : undefined;
       const isPictures = step.key === "pictures";
       const parts = [step.label];
       if (name) parts.push(name);
@@ -2836,6 +2873,8 @@
     readSlipCount,
     readNoteCount,
     measuredCostFor,
+    costFor,
+    ESTIMATED_COST_FROM,
     SLIP_COST_USD,
     SLIP_NOT_RUN_TEXT,
     SLIP_ROW_KEY,

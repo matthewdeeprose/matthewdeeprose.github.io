@@ -241,11 +241,14 @@
           (n) => (el(n.vertex) === "O" || el(n.vertex) === "N") && n.edge.bondType === "-" && !claimed.has(n.vertex.id) && _isSulfonylPartner(n.vertex, adjacency),
         );
         // Phase 17-F136 (KD-133): no unclaimed partner left, so this sulfur may be the second on a nitrogen a sulfonamide group already claimed.
-        if (!singleOorN) return _sharedNitrogenSulfonamide(sVertex, neighbours, claimed, adjacency, doubleOs);
+        if (!singleOorN) return _sulfonylDoubleBondedNitrogen(sVertex, neighbours, claimed, adjacency, doubleOs) || _sharedNitrogenSulfonamide(sVertex, neighbours, claimed, adjacency, doubleOs);
         // Phase 17-F134 (KD-134): an ester sulfur is a sulfonate ester, a sulfate ester or a sulfamate, not a sulfonic acid.
         const esterGroup = _sulfonylEster(sVertex, neighbours, claimed, adjacency, doubleOs);
         if (esterGroup === null) return null;
         if (esterGroup) return esterGroup;
+        // Phase 17-F142 (KD-144): an acyclic S-NH-N=C is one sulfonyl hydrazone group, not a sulfonamide plus a loose nitrogen.
+        const hydrazoneGroup = _sulfonylHydrazoneGroup(sVertex, singleOorN, doubleOs, adjacency, claimed);
+        if (hydrazoneGroup) return hydrazoneGroup;
         // Phase 17-F139 (KD-139): an acyclic S-N-N is one sulfonyl hydrazide group, not a sulfonamide plus an amine.
         const hydrazideGroup = _sulfonylHydrazide(sVertex, singleOorN, doubleOs, adjacency, claimed);
         if (hydrazideGroup) return hydrazideGroup;
@@ -420,6 +423,15 @@
         };
       },
     },
+    { id: "hydrazide", smarts: "[CX3](=[OX1])[NX3][NX3]", name: null, shortName: null, shorthand: null,
+      refine: function (matchAtoms, ctx) {
+        for (const id of matchAtoms) {
+          const rec = _hydrazideGroup(ctx.vertices.find((x) => x.id === id), ctx.adjacency, ctx.claimed);
+          if (rec) return rec;
+        }
+        return null;
+      },
+    },
     {
       id: "amide",
       smarts: "[CX3](=[OX1])[NX3]",
@@ -445,14 +457,7 @@
         }
         if (!doubleO || !singleN) return null;
         const atoms = [cVertex.id, doubleO.id, singleN.id];
-        const nCarbonNeighbours = (adjacency.get(singleN.id) || []).filter(
-          (n) => n.vertex.id !== cVertex.id && el(n.vertex) === "C",
-        );
-        let amideName, amideShorthand;
-        if (nCarbonNeighbours.length === 0) { amideName = "amide"; amideShorthand = "–CONH₂"; }
-        else if (nCarbonNeighbours.length === 1) { amideName = "secondary amide"; amideShorthand = "–CONHR"; }
-        else { amideName = "tertiary amide"; amideShorthand = "–CONR₂"; }
-        return { name: amideName, shortName: amideName, shorthand: amideShorthand, atoms };
+        return { ..._amideWords(singleN, cVertex, adjacency), atoms };
       },
     },
     {
@@ -600,6 +605,11 @@
     //     construction. amine supplies the subtype payload (subtype /
     //     nSubstituents / nHydrogenCount) via the widened refine-push guards;
     //     imine fits the existing refine-push shape.
+    { id: "hydrazine", smarts: "[NX3][NX3]", name: null, shortName: null, shorthand: null,
+      refine: function (matchAtoms, ctx) {
+        return _hydrazineGroup(ctx.vertices.find((x) => x.id === matchAtoms[0]), ctx.adjacency, ctx.claimed);
+      },
+    },
     {
       id: "amine",
       smarts: "[NX3;!$([NX3]=*);!$([NX3]#*)]",
@@ -1219,6 +1229,107 @@
     return { name: "sulfonyl hydrazide", shortName: "sulfonyl hydrazide", shorthand: formula, atoms };
   };
 
+  // KD-138: a sulfonyl sulfur whose single-bonded, uncharged, non-ring nitrogen is double bonded to a carbon is one group, not a sulfonamide:
+  //   R–SO2–N=C=O  a sulfonyl isocyanate, R–SO2–N=C=S  a sulfonyl isothiocyanate, R–SO2–N=CR'2  an N-sulfonyl imine (the carbon's other bonds single, none to N, O or S,
+  //   so an N-sulfonyl amidine or imidate is left alone). The sulfur must also carry a single-bonded carbon: chlorosulfonyl isocyanate keeps its base text, its only carbon being inside the group.
+  function _sulfonylDoubleBondedNitrogen(sVertex, neighbours, claimed, adjacency, doubleOs) {
+    const el = (v) => (v && v.value && v.value.element) || "";
+    const inRing = (v) => !!(v && v.value && v.value.rings && v.value.rings.length > 0);
+    const charge = (v) => (v && v.value && v.value._rdkit && v.value._rdkit.formalCharge) || 0;
+    const nb = neighbours.find((n) => el(n.vertex) === "N" && n.edge.bondType === "-" && !claimed.has(n.vertex.id));
+    if (!nb || !neighbours.some((n) => el(n.vertex) === "C" && n.edge.bondType === "-")) return null;
+    const nV = nb.vertex;
+    if (inRing(nV) || charge(nV) !== 0) return null;
+    const nAdj = (adjacency.get(nV.id) || []).filter((m) => m.vertex.id !== sVertex.id);
+    if (nAdj.length !== 1 || nAdj[0].edge.bondType !== "=" || el(nAdj[0].vertex) !== "C" || claimed.has(nAdj[0].vertex.id)) return null;
+    const cV = nAdj[0].vertex;
+    if (charge(cV) !== 0) return null;
+    const cAdj = (adjacency.get(cV.id) || []).filter((m) => m.vertex.id !== nV.id);
+    const coreAtoms = [sVertex.id, ...doubleOs.map((d) => d.vertex.id), nV.id];
+    const tail = cAdj.length === 1 && cAdj[0].edge.bondType === "=" && !claimed.has(cAdj[0].vertex.id) ? cAdj[0].vertex : null;
+    if (tail && (el(tail) === "O" || el(tail) === "S")) {
+      const isOxygen = el(tail) === "O";
+      const name = isOxygen ? "sulfonyl isocyanate" : "sulfonyl isothiocyanate";
+      return { name, shortName: name, shorthand: isOxygen ? "–SO₂NCO" : "–SO₂NCS", atoms: [...coreAtoms, cV.id, tail.id] };
+    }
+    if (cAdj.every((m) => m.edge.bondType === "-") && !cAdj.some((m) => ["N", "O", "S"].includes(el(m.vertex)))) {
+      return { name: "N-sulfonyl imine", shortName: "N-sulfonyl imine", shorthand: null, atoms: coreAtoms };
+    }
+    return null;
+  }
+
+  // Phase 17-F142 (KD-142): an amide's word and formula, read from ALL the nitrogen's heavy neighbours. A formula is said only when it is exactly true.
+  function _amideWords(nVertex, cVertex, adjacency) {
+    const all = adjacency.get(nVertex.id) || [];
+    const others = all.filter((n) => n.vertex.id !== cVertex.id);
+    const name = others.length === 0 ? "amide" : others.length === 1 ? "secondary amide" : "tertiary amide";
+    const charge = (nVertex.value && nVertex.value._rdkit && nVertex.value._rdkit.formalCharge) || 0;
+    const h = nVertex.value?.bracket?.hcount ?? (3 - all.length);
+    const exact = charge === 0 && h + all.length === 3 && !all.some((n) => n.edge.bondType === "=" || n.edge.bondType === "#");
+    const shorthand = !exact ? null : h === 2 ? "–CONH₂" : h === 1 ? "–CONHR" : "–CONR₂";
+    return { name, shortName: name, shorthand };
+  }
+
+  // Phase 17-F142 (KD-142): one hydrazide group and one hydrazine group.
+  const _nnElement = (v) => (v && v.value && v.value.element) || "";
+  const _nnInRing = (v) => !!(v && v.value && v.value.rings && v.value.rings.length > 0);
+  const _nnCharge = (v) => (v && v.value && v.value._rdkit && v.value._rdkit.formalCharge) || 0;
+  const _nnHydrogens = (v, adjacency) => v.value?.bracket?.hcount ?? (3 - (adjacency.get(v.id) || []).length);
+  const _nnAllSingle = (v, adjacency) => (adjacency.get(v.id) || []).every((n) => n.edge.bondType === "-");
+  const _nnIsCarbonylC = (v, adjacency) => _nnElement(v) === "C" && (adjacency.get(v.id) || []).some((n) => n.edge.bondType === "=" && _nnElement(n.vertex) === "O");
+  const _nnIsSulfonylS = (v, adjacency) => _nnElement(v) === "S" && (adjacency.get(v.id) || []).filter((n) => n.edge.bondType === "=" && _nnElement(n.vertex) === "O").length >= 2;
+  const _nnIsNitrosoN = (v, adjacency) => _nnElement(v) === "N" && (adjacency.get(v.id) || []).some((n) => n.edge.bondType === "=" && _nnElement(n.vertex) === "O");
+  const _nnPlainN = (v, adjacency, claimed) => _nnElement(v) === "N" && !claimed.has(v.id) && !_nnInRing(v) && _nnCharge(v) === 0 && _nnAllSingle(v, adjacency);
+
+  function _hydrazideGroup(cVertex, adjacency, claimed) {
+    if (!cVertex || claimed.has(cVertex.id) || _nnElement(cVertex) !== "C" || _nnInRing(cVertex)) return null;
+    const nbs = adjacency.get(cVertex.id) || [];
+    const dO = nbs.find((n) => _nnElement(n.vertex) === "O" && n.edge.bondType === "=" && !claimed.has(n.vertex.id));
+    if (!dO) return null;
+    const hetero = nbs.filter((n) => n !== dO && _nnElement(n.vertex) !== "C");
+    if (hetero.length !== 1 || hetero[0].edge.bondType !== "-") return null; // a semicarbazide or carbazate is not a hydrazide
+    const n1 = hetero[0].vertex;
+    if (!_nnPlainN(n1, adjacency, claimed)) return null;
+    const n1Adj = (adjacency.get(n1.id) || []).filter((n) => n.vertex.id !== cVertex.id);
+    if (n1Adj.some((n) => _nnIsCarbonylC(n.vertex, adjacency))) return null; // a diacylated N is left to the amide row
+    for (const link of n1Adj) {
+      const n2 = link.vertex;
+      if (!_nnPlainN(n2, adjacency, claimed)) continue;
+      const far = (adjacency.get(n2.id) || []).filter((n) => n.vertex.id !== n1.id);
+      if (far.some((n) => _nnIsCarbonylC(n.vertex, adjacency) || _nnIsSulfonylS(n.vertex, adjacency) || _nnIsNitrosoN(n.vertex, adjacency))) continue;
+      const exact = (adjacency.get(n1.id) || []).length === 2 && _nnHydrogens(n1, adjacency) === 1 && (adjacency.get(n2.id) || []).length === 1 && _nnHydrogens(n2, adjacency) === 2;
+      return { name: "hydrazide", shortName: "hydrazide", shorthand: exact ? "–CONHNH₂" : null, atoms: [cVertex.id, dO.vertex.id, n1.id, n2.id] };
+    }
+    return null;
+  }
+
+  function _hydrazineGroup(nVertex, adjacency, claimed) {
+    if (!nVertex || !_nnPlainN(nVertex, adjacency, claimed)) return null;
+    const blocks = (self, other) => (adjacency.get(self.id) || []).some((n) => n.vertex.id !== other.id &&
+      (["O", "N", "F", "Cl", "Br", "I"].includes(_nnElement(n.vertex)) || _nnIsCarbonylC(n.vertex, adjacency) || _nnIsSulfonylS(n.vertex, adjacency)));
+    for (const link of adjacency.get(nVertex.id) || []) {
+      const n2 = link.vertex;
+      if (!_nnPlainN(n2, adjacency, claimed) || blocks(nVertex, n2) || blocks(n2, nVertex)) continue;
+      const shape = (a, b) => (adjacency.get(a.id) || []).length === 2 && _nnHydrogens(a, adjacency) === 1 && (adjacency.get(b.id) || []).length === 1 && _nnHydrogens(b, adjacency) === 2;
+      return { name: "hydrazine", shortName: "hydrazine", shorthand: shape(nVertex, n2) || shape(n2, nVertex) ? "–NHNH₂" : null, atoms: [nVertex.id, n2.id] };
+    }
+    return null;
+  }
+
+  // Phase 17-F142 (KD-144): R-SO2-N(H)-N=C, acyclic, is one sulfonyl hydrazone group (S, =O, =O, N, N); the hydrazone carbon is not claimed.
+  function _sulfonylHydrazoneGroup(sVertex, partner, doubleOs, adjacency, claimed) {
+    const sn = partner.vertex;
+    if (_nnElement(sn) !== "N" || _nnInRing(sn) || _nnCharge(sn) !== 0) return null;
+    if (!(adjacency.get(sVertex.id) || []).some((n) => _nnElement(n.vertex) === "C" && n.edge.bondType === "-")) return null;
+    if ((adjacency.get(sn.id) || []).length !== 2 || _nnHydrogens(sn, adjacency) !== 1) return null;
+    const link = (adjacency.get(sn.id) || []).find((n) => n.vertex.id !== sVertex.id && _nnElement(n.vertex) === "N" && n.edge.bondType === "-" && !claimed.has(n.vertex.id));
+    if (!link) return null;
+    const n2 = link.vertex;
+    if (_nnInRing(n2) || _nnCharge(n2) !== 0 || (adjacency.get(n2.id) || []).length !== 2) return null;
+    if (!(adjacency.get(n2.id) || []).some((n) => n.edge.bondType === "=" && _nnElement(n.vertex) === "C" && _nnCharge(n.vertex) === 0)) return null;
+    return { name: "sulfonyl hydrazone", shortName: "sulfonyl hydrazone", shorthand: null, atoms: [sVertex.id, ...doubleOs.map((d) => d.vertex.id), sn.id, n2.id] };
+  }
+
   // =========================================================================
   // Detection passes (Step 2)
   //   _classifyRingInternalCarbonyl, _detectFunctionalGroupsFromGraph,
@@ -1516,6 +1627,14 @@
       }
     }
 
+    // Phase 17-F142 (KD-142): hydrazide, mirrored for the legacy pass.
+    for (const v of vertices) {
+      const rec = _hydrazideGroup(v, adjacency, claimed);
+      if (!rec) continue;
+      rec.atoms.forEach(a => claimed.add(a));
+      groups.push({ ...rec, attachmentVertexId: findRingAttachment(rec.atoms) });
+    }
+
     // 3. Amides — C with =O and -N
     for (const v of vertices) {
       if (claimed.has(v.id) || elem(v) !== "C") continue;
@@ -1534,21 +1653,7 @@
         const atoms = [v.id, doubleO.id, singleN.id];
         atoms.forEach(a => claimed.add(a));
         // Classify amide as primary, secondary, or tertiary based on nitrogen's other neighbours
-        const nNeighbours = (adjacency.get(singleN.id) || []).filter(
-          n => n.vertex.id !== v.id
-        );
-        const nCarbonNeighbours = nNeighbours.filter(n => elem(n.vertex) === "C");
-        let amideName, amideShorthand;
-        if (nCarbonNeighbours.length === 0) {
-          amideName = "amide";
-          amideShorthand = "–CONH₂";
-        } else if (nCarbonNeighbours.length === 1) {
-          amideName = "secondary amide";
-          amideShorthand = "–CONHR";
-        } else {
-          amideName = "tertiary amide";
-          amideShorthand = "–CONR₂";
-        }
+        const { name: amideName, shorthand: amideShorthand } = _amideWords(singleN, v, adjacency);
         groups.push({
           name: amideName,
           shortName: amideName,
@@ -1572,7 +1677,7 @@
       );
       // Phase 17-F136 (KD-133): as in the catalogue refine above, for the legacy pass: no unclaimed partner left, so a second sulfur on a claimed nitrogen.
       if (!singleOorN) {
-        const sharedGroup = _sharedNitrogenSulfonamide(v, neighbours, claimed, adjacency, doubleOs);
+        const sharedGroup = _sulfonylDoubleBondedNitrogen(v, neighbours, claimed, adjacency, doubleOs) || _sharedNitrogenSulfonamide(v, neighbours, claimed, adjacency, doubleOs);
         if (sharedGroup) {
           sharedGroup.atoms.forEach(a => claimed.add(a));
           groups.push({ ...sharedGroup, attachmentVertexId: findRingAttachment(sharedGroup.atoms) });
@@ -1588,6 +1693,12 @@
         continue;
       }
       if (singleOorN) {
+        const hydrazone = _sulfonylHydrazoneGroup(v, singleOorN, doubleOs, adjacency, claimed);
+        if (hydrazone) {
+          hydrazone.atoms.forEach(a => claimed.add(a));
+          groups.push({ ...hydrazone, attachmentVertexId: findRingAttachment(hydrazone.atoms) });
+          continue;
+        }
         const atoms = [v.id, ...doubleOs.map(d => d.vertex.id), singleOorN.vertex.id];
         atoms.forEach(a => claimed.add(a));
         const isSulphonamide = elem(singleOorN.vertex) === "N";
@@ -1797,6 +1908,14 @@
         atoms,
         attachmentVertexId: findRingAttachment(atoms),
       });
+    }
+
+    // Phase 17-F142 (KD-142): hydrazine, mirrored for the legacy pass.
+    for (const v of vertices) {
+      const rec = _hydrazineGroup(v, adjacency, claimed);
+      if (!rec) continue;
+      rec.atoms.forEach(a => claimed.add(a));
+      groups.push({ ...rec, attachmentVertexId: findRingAttachment(rec.atoms) });
     }
 
     // 9. Amines — N, non-ring, all neighbour edges single-bonded.
@@ -3257,7 +3376,7 @@
   // present. Landed INERT: no catalogue row emits either name yet (17-4b adds
   // the rows). Ranking reads this array only by relative index, so the insertion
   // shifts absolute indices without changing any ordering decision.
-  const PCG_CASCADE = ["acid", "anhydride", "acid chloride", "nitrile", "aldehyde", "ketone", "hydroxyl", "thiol", "amine"];
+  const PCG_CASCADE = ["acid", "anhydride", "acid chloride", "nitrile", "aldehyde", "ketone", "hydroxyl", "thiol", "amine", "hydrazine"];
 
   // Phase 15-2b: identify the chain-attachment carbon of the highest-priority
   // PCG group, per IUPAC P-14.5 lowest-locant rule. Returned anchor atom-id

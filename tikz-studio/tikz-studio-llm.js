@@ -123,10 +123,11 @@
   /**
    * The owner's ruling of 10 October 2026: per provider, a fast model first and a better model that takes over once when the first
    * fails. Both must be eligible on the provider and pass MathPixModelCapability.isModelVisionCapable, or they are not used.
+   * MR-17 item 30 (owner, 22 December 2026): the better models here and in DRAW_MODEL_BY_PROVIDER moved to Claude Opus 5.6 and GPT-6.2 Sol, untested here. Item 31, the same day: the Foundry first model here moved from GPT-5.2 to GPT-6.1 Terra.
    */
   const MODEL_BY_PROVIDER = Object.freeze({
-    openrouter: Object.freeze({ first: "anthropic/claude-haiku-5.5", better: "anthropic/claude-opus-5.5" }),
-    "azure-openai": Object.freeze({ first: "azure-openai/gpt-5.2", better: "azure-openai/gpt-6-sol" }),
+    openrouter: Object.freeze({ first: "anthropic/claude-haiku-5.5", better: "anthropic/claude-opus-5.6" }),
+    "azure-openai": Object.freeze({ first: "azure-openai/gpt-6.1-terra", better: "azure-openai/gpt-6.2-sol" }),
   });
 
   /**
@@ -136,8 +137,8 @@
    * the first model, then the better one once; an id that is not eligible on the provider (or, with a picture, not vision-capable) is not used.
    */
   const DRAW_MODEL_BY_PROVIDER = Object.freeze({
-    openrouter: Object.freeze({ first: "google/gemini-4-argon", better: "anthropic/claude-opus-5.5" }),
-    "azure-openai": Object.freeze({ first: "azure-openai/gpt-6-sol", better: "azure-openai/gpt-6.1-sol" }),
+    openrouter: Object.freeze({ first: "google/gemini-4-argon", better: "anthropic/claude-opus-5.6" }),
+    "azure-openai": Object.freeze({ first: "azure-openai/gpt-6-sol", better: "azure-openai/gpt-6.2-sol" }),
   });
 
   /** A press makes at most this many sends in all: a parse retry, a number correction and the better model's turn share it. */

@@ -1174,6 +1174,323 @@
   }
 
   // ============================================================================
+  // OA-25a: THE COMPANION, a new Word document of a deck's descriptions
+  // ============================================================================
+
+  const EMU_PER_PIXEL = 9525;
+  /** The largest a picture is drawn in the document (15.24 by 11.43 cm), in EMU. A picture is scaled down to fit, never up. */
+  const PICTURE_MAX = Object.freeze({ W: 5486400, H: 4114800 });
+  /** The picture types Word draws from a plain picture part. An SVG or a WebP is left out, and the entry's text still appears. */
+  const COMPANION_IMAGE_TYPES = Object.freeze(["image/png", "image/jpeg", "image/gif", "image/bmp", "image/tiff", "image/x-emf", "image/x-wmf"]);
+  const CROP_SIDES = Object.freeze(["l", "t", "r", "b"]);
+  const CROP_VALUE = /^-?\d+(\.\d+)?%?$/;
+  const PICTURE_LEFT_OUT = Object.freeze({ LINKED: "linked", NOT_STORED: "no-stored-picture", TYPE: "unknown-type" });
+  const COMPANION_TEXT = Object.freeze({
+    TITLE_LEAD: "Long descriptions for",
+    UNNAMED: "this presentation",
+    WHERE: "Where: ",
+    SLIDE: "slide",
+    ALT: "Alt text: ",
+    LANGUAGE: "en-GB",
+    FONT: "Arial",
+  });
+  const PAGE = Object.freeze({ W: 11906, H: 16838, MARGIN: 1440, HEADER: 708 });
+  const BODY_HALF_POINTS = 24;
+  const CELL_MARGIN_TWIPS = 108;
+  const XML_DECLARATION = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n';
+  const NS_PACKAGE = "http://schemas.openxmlformats.org/package/2006";
+  const NS_MATHS = "http://schemas.openxmlformats.org/officeDocument/2006/math";
+  const NS_DRAWING = "http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing";
+  const CONTENT_TYPE = Object.freeze({
+    RELATIONSHIPS: "application/vnd.openxmlformats-package.relationships+xml",
+    XML: "application/xml",
+    MAIN: "application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml",
+    STYLES: "application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml",
+    CORE: "application/vnd.openxmlformats-package.core-properties+xml",
+  });
+
+  /**
+   * Which pictures the document lists, and what each is called: every picture that is not decorative and has alt text (its pointer taken off) or a
+   * long description, in picture order. write() takes its pointer names from this very list, so a pointer and its heading cannot differ.
+   */
+  function companionList(pictures, entries) {
+    const deck = OF.appendixPptx;
+    if (!deck) throw fail(REFUSAL.DEPENDENCY_MISSING, "office-appendix-pptx.js must be loaded to write the descriptions of a deck into a document.");
+    const given = new Map();
+    for (const e of entries) if (e && !given.has(e.key)) given.set(e.key, e);
+    const list = [];
+    pictures.forEach((picture, index) => {
+      const entry = given.get(picture.key) || {};
+      if (picture.decorative || entry.decorative) return;
+      const alt = deck.stripPointer(entry.alt !== undefined ? entry.alt : picture.alt, deck.PLACE.DOCUMENT);
+      const long = typeof entry.longDescription === "string" ? stripAiNotice(entry.longDescription) : { text: "", had: false };
+      if (!alt.trim() && !long.text.trim()) return;
+      list.push({ key: picture.key, entry, alt, long, number: index + 1, title: entry.title !== undefined ? entry.title : picture.title });
+    });
+    const names = uniqueNames(entryNames(list.map((x) => ({ title: x.title, alt: x.alt, number: x.number }))));
+    return list.map((x, i) => ({ ...x, name: names[i] }));
+  }
+
+  /**
+   * In the document a pointer must name one heading and no other, so a repeat is numbered here even when both names are titles the person gave
+   * (ruling 44 leaves those alike on slides). The first keeps its name; the titles in the deck are not touched.
+   */
+  function uniqueNames(names) {
+    const used = new Set(names);
+    const taken = new Set();
+    return names.map((base) => {
+      let candidate = base;
+      for (let n = NAME_REPEAT_FIRST; taken.has(candidate) || (candidate !== base && used.has(candidate)); n++) candidate = `${base}${NAME_REPEAT_OPEN}${n}${NAME_REPEAT_CLOSE}`;
+      taken.add(candidate);
+      return candidate;
+    });
+  }
+
+  /** The nearest ancestor (or the node) that is this element of the presentation namespace, or null. */
+  function presentationAncestor(node, local) {
+    for (let n = node; n; n = n.parentNode) if (n.namespaceURI === NS.P && n.localName === local) return n;
+    return null;
+  }
+
+  const childOf = (node, ns, local) => (node ? Array.from(node.childNodes).find((c) => c.namespaceURI === ns && c.localName === local) || null : null);
+
+  /**
+   * How much the groups round a picture stretch it: a picture inside a group gives its size in the group's own units (a:chExt), which the group draws
+   * at a:ext. Returns { w, h } factors, 1 and 1 outside any group.
+   */
+  function groupScale(pic) {
+    const scale = { w: 1, h: 1 };
+    for (let group = presentationAncestor(pic.parentNode, "grpSp"); group; group = presentationAncestor(group.parentNode, "grpSp")) {
+      const xfrm = childOf(childOf(group, NS.P, "grpSpPr"), NS.A, "xfrm");
+      const ext = childOf(xfrm, NS.A, "ext");
+      const inner = childOf(xfrm, NS.A, "chExt");
+      if (!ext || !inner) continue;
+      const w = Number(ext.getAttribute("cx")) / Number(inner.getAttribute("cx"));
+      const h = Number(ext.getAttribute("cy")) / Number(inner.getAttribute("cy"));
+      if (Number.isFinite(w) && w > 0) scale.w *= w;
+      if (Number.isFinite(h) && h > 0) scale.h *= h;
+    }
+    return scale;
+  }
+
+  /** Each listed picture's crop (as the attributes of a:srcRect) and group scale, read from its slide. */
+  async function slideFacts(state, reader, parts) {
+    const facts = new Map();
+    for (const part of parts) {
+      for (const loc of await OF.locators.pptx(state, reader, part, await reader.xml(part))) {
+        const pic = presentationAncestor(loc.elements.read, "pic");
+        if (!pic) continue;
+        const source = childOf(childOf(pic, NS.P, "blipFill"), NS.A, "srcRect");
+        const crop = CROP_SIDES.map((side) => [side, source && source.getAttribute(side)]).filter(([, v]) => v && CROP_VALUE.test(v));
+        facts.set(loc.key, { crop: crop.map(([side, v]) => ` ${side}="${v}"`).join(""), scale: groupScale(pic) });
+      }
+    }
+    return facts;
+  }
+
+  /** The size a picture is drawn in the document: its size on the slide, scaled down to fit; a square of the largest size that fits when the slide gives none. */
+  function pictureSize(drawn, scale) {
+    const w = drawn ? drawn.w * EMU_PER_PIXEL * scale.w : 0;
+    const h = drawn ? drawn.h * EMU_PER_PIXEL * scale.h : 0;
+    if (!(w > 0 && h > 0)) {
+      const side = Math.min(PICTURE_MAX.W, PICTURE_MAX.H);
+      return { cx: side, cy: side, guessed: true };
+    }
+    const fit = Math.min(1, PICTURE_MAX.W / w, PICTURE_MAX.H / h);
+    return { cx: Math.round(w * fit), cy: Math.round(h * fit), guessed: false };
+  }
+
+  function drawingXml({ rid, id, cx, cy, crop, descr }) {
+    const name = `Picture ${id}`;
+    return (
+      `<w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0"><wp:extent cx="${cx}" cy="${cy}"/><wp:docPr id="${id}" name="${name}" descr="${escAttr(descr)}"/>` +
+      `<a:graphic><a:graphicData uri="${NS.PIC}"><pic:pic><pic:nvPicPr><pic:cNvPr id="${id}" name="${name}"/><pic:cNvPicPr/></pic:nvPicPr>` +
+      `<pic:blipFill><a:blip r:embed="${rid}"/><a:srcRect${crop}/><a:stretch><a:fillRect/></a:stretch></pic:blipFill>` +
+      `<pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${cx}" cy="${cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing>`
+    );
+  }
+
+  /** A title's line in a slide title, or "" when the context module is missing or cannot read the deck. */
+  async function slideTitles(pkg) {
+    const titles = new Map();
+    if (typeof OF.pictureContext !== "function") return titles;
+    try {
+      for (const e of (await OF.pictureContext(pkg)).entries) if (e.slideTitle) titles.set(e.key, flat(e.slideTitle));
+    } catch (e) {
+      logWarn("the slide titles could not be read, so each picture is placed by its slide number alone:", e && e.message);
+    }
+    return titles;
+  }
+
+  /**
+   * A new Word document of a deck's descriptions. Returns { ok: true, bytes, counts, skipped }; `bytes` is null when no picture has a long description,
+   * since there is nothing to point to. `skipped` names the pictures whose image is left out (their text still appears).
+   * @param {object} pkg      a Package from OfficeFiles.open (a .pptx)
+   * @param {Array} entries   as for build(); an entry's `alt`, when given, is used in place of the picture's own
+   * @param {{ deckName?: string, date?: Date, toMathml?: function, list?: Array }} [options]  `list` is write()'s companionList; the same date gives the same bytes
+   */
+  async function companion(pkg, entries, options) {
+    const state = stateOf(pkg);
+    if (state.kind !== PACKAGE_KIND.PPTX) throw fail(REFUSAL.BAD_INPUT, "The descriptions document is made from a PowerPoint file.");
+    if (!Array.isArray(entries)) throw fail(REFUSAL.BAD_INPUT, "The entries must be a list.");
+    const opts = options || {};
+    const date = opts.date instanceof Date || Object.prototype.toString.call(opts.date) === "[object Date]" ? opts.date : new Date();
+    const deckName = typeof opts.deckName === "string" && opts.deckName.trim() ? flat(opts.deckName) : COMPANION_TEXT.UNNAMED;
+    const reader = createReader(state);
+
+    const listing = await OF.pictures(pkg);
+    const byKey = new Map(listing.pictures.map((p) => [p.key, p]));
+    const wanted = (opts.list || companionList(listing.pictures, entries)).filter((x) => byKey.has(x.key));
+    const counts = { entries: wanted.length, longDescriptions: wanted.filter((x) => x.long.text.trim()).length, pictures: 0, mediaFiles: 0, sizeGuessed: 0, equations: 0, mathSpans: 0, mathKept: NO_MATHS_COUNTS() };
+    const skipped = [];
+    if (!counts.longDescriptions) return { ok: true, bytes: null, counts, skipped };
+    if (typeof state.deps.JSZip !== "function") throw fail(REFUSAL.DEPENDENCY_MISSING, "A new Word document needs JSZip, and it cannot make one here.");
+
+    const W = makeWriter("w");
+    const listNumbers = [];
+    let nextNumber = 1;
+    let bulletNumber = null;
+    const numbering = {
+      bulletNum() {
+        if (bulletNumber === null) {
+          bulletNumber = nextNumber++;
+          listNumbers.push(W.el("num", { numId: bulletNumber }, W.el("abstractNumId", { val: 0 })));
+        }
+        return bulletNumber;
+      },
+      newOrderedList(level) {
+        const id = nextNumber++;
+        listNumbers.push(W.el("num", { numId: id }, W.el("abstractNumId", { val: 1 }) + W.el("lvlOverride", { ilvl: level }, W.el("startOverride", { val: 1 }))));
+        return id;
+      },
+    };
+    const usedLevels = new Set();
+    const headingFor = (level) => {
+      usedLevels.add(level);
+      return { id: `Heading${level}`, points: HEADING_POINTS[Math.min(level, HEADING_POINTS.length) - 1] };
+    };
+    const mathMap = await convertMaths(wanted.map((x) => x.long.text), opts.toMathml);
+    const R = makeRenderer({ W, headingFor, linkStyle: { id: null }, numbering, mathMap });
+
+    const textRun = (text) => W.el("r", {}, cleanXmlText(text).split("\n").map((line) => W.el("t", { "xml:space": "preserve" }, escText(line))).join(W.el("br")));
+    const plainPara = (content, keepNext) => W.el("p", {}, (keepNext ? W.el("pPr", {}, W.el("keepNext")) : "") + content);
+
+    const facts = await slideFacts(state, reader, new Set(wanted.map((x) => byKey.get(x.key).part)));
+    const titles = await slideTitles(pkg);
+    const media = new Map(); // one stored file per different picture: key (content hash, else part) to { name, rid, mime, bytes }
+    const title = `${COMPANION_TEXT.TITLE_LEAD} ${deckName}`;
+    const pieces = [R.headingXml(TOP_LEVEL, title, { literal: true })];
+    let drawingId = 1;
+    let sawNotice = false;
+
+    for (const item of wanted) {
+      const picture = byKey.get(item.key);
+      pieces.push(R.headingXml(ENTRY_LEVEL, `${TEXT.ENTRY_PREFIX}${item.name}`, { literal: true }));
+      const slideTitle = titles.get(item.key);
+      pieces.push(plainPara(textRun(`${COMPANION_TEXT.WHERE}${COMPANION_TEXT.SLIDE} ${picture.place.slideNumber}${slideTitle ? `, "${slideTitle}"` : ""}`), true));
+
+      let leftOut = null;
+      if (picture.linked) leftOut = PICTURE_LEFT_OUT.LINKED;
+      else if (!picture.media) leftOut = PICTURE_LEFT_OUT.NOT_STORED;
+      else if (!COMPANION_IMAGE_TYPES.includes(picture.media.mime)) leftOut = PICTURE_LEFT_OUT.TYPE;
+      if (!leftOut) {
+        const id = picture.media.hash || picture.media.part;
+        let file = media.get(id);
+        if (!file) {
+          try {
+            const bytes = await OF.mediaBytes(pkg, picture.key);
+            const extension = picture.media.part.slice(picture.media.part.lastIndexOf(".") + 1).toLowerCase();
+            file = { name: `media/picture${media.size + 1}.${extension}`, rid: `rIdP${media.size + 1}`, extension, mime: picture.media.mime, bytes };
+            media.set(id, file);
+          } catch (e) {
+            logWarn(`picture ${picture.key} could not be read:`, e && e.code);
+            leftOut = PICTURE_LEFT_OUT.NOT_STORED;
+          }
+        }
+        if (file) {
+          const fact = facts.get(item.key) || { crop: "", scale: { w: 1, h: 1 } };
+          const size = pictureSize(picture.drawn, fact.scale);
+          if (size.guessed) counts.sizeGuessed++;
+          // A picture with a long description and no alt text is named after its entry, so it is not left without a description.
+          const descr = item.alt.trim() ? item.alt : `${TEXT.ENTRY_PREFIX}${item.name}`;
+          pieces.push(plainPara(W.el("r", {}, drawingXml({ rid: file.rid, id: drawingId++, cx: size.cx, cy: size.cy, crop: fact.crop, descr })), true));
+          counts.pictures++;
+        }
+      }
+      if (leftOut) skipped.push({ key: item.key, reason: leftOut });
+
+      if (item.alt.trim()) pieces.push(plainPara(textRun(`${COMPANION_TEXT.ALT}${item.alt}`), false));
+      if (item.long.text.trim()) pieces.push(...R.render(item.long.text));
+      if (item.long.had) sawNotice = true;
+      const imageText = typeof item.entry.textInImage === "string" ? item.entry.textInImage.trim() : "";
+      const imageHeadingText = TEXT.TEXT_IN_IMAGE;
+      const imageHeading = () => R.headingXml(FIRST_INNER_LEVEL, imageHeadingText, { literal: true });
+      if (imageText && imageText !== NO_TEXT_SENTINEL) pieces.push(imageHeading(), ...R.renderPlain(imageText));
+    }
+    if (sawNotice) pieces.push(plainPara(textRun(AI_NOTICE), false));
+
+    counts.mediaFiles = media.size;
+    Object.assign(counts, { equations: R.stats.equations, mathSpans: R.stats.mathSpans, mathKept: R.stats.mathKept });
+
+    const styles = [...usedLevels]
+      .sort((a, b) => a - b)
+      .map((level) => {
+        const points = HEADING_POINTS[Math.min(level, HEADING_POINTS.length) - 1];
+        return W.el(
+          "style",
+          { type: "paragraph", styleId: `Heading${level}` },
+          W.el("name", { val: `heading ${level}` }) + W.el("basedOn", { val: "Normal" }) + W.el("next", { val: "Normal" }) + W.el("uiPriority", { val: 9 }) + W.el("qFormat") +
+            W.el("pPr", {}, W.el("keepNext") + W.el("spacing", { before: 240, after: 120 }) + W.el("outlineLvl", { val: level - 1 })) +
+            W.el("rPr", {}, W.el("b") + W.el("sz", { val: points * HALF_POINTS }) + W.el("szCs", { val: points * HALF_POINTS }))
+        );
+      })
+      .join("");
+    const defaults = W.el(
+      "docDefaults",
+      {},
+      W.el("rPrDefault", {}, W.el("rPr", {}, W.el("rFonts", { ascii: COMPANION_TEXT.FONT, hAnsi: COMPANION_TEXT.FONT, cs: COMPANION_TEXT.FONT }) + W.el("sz", { val: BODY_HALF_POINTS }) + W.el("szCs", { val: BODY_HALF_POINTS }) + W.el("lang", { val: COMPANION_TEXT.LANGUAGE }))) +
+        W.el("pPrDefault", {}, W.el("pPr", {}, W.el("spacing", { after: 160, line: 276, lineRule: "auto" })))
+    );
+    const normal = W.el("style", { type: "paragraph", default: 1, styleId: "Normal" }, W.el("name", { val: "Normal" }) + W.el("qFormat"));
+    // A new document has no table style of its own, so without this the words in a table touch its borders.
+    const cellMargins = ["left", "right"].map((side) => W.el(side, { w: CELL_MARGIN_TWIPS, type: "dxa" })).join("");
+    const tableNormal = W.el("style", { type: "table", default: 1, styleId: "TableNormal" }, W.el("name", { val: "Normal Table" }) + W.el("tblPr", {}, W.el("tblCellMar", {}, cellMargins)));
+    const hasLists = listNumbers.length > 0;
+    const extensions = new Map([...media.values()].map((f) => [f.extension, f.mime]));
+    const override = (name, type) => `<Override PartName="/${name}" ContentType="${type}"/>`;
+    const relationship = (id, type, target) => `<Relationship Id="${id}" Type="${type}" Target="${escAttr(target)}"/>`;
+    const relationships = (items) => `${XML_DECLARATION}<Relationships xmlns="${NS.PKG_REL}">${items.join("")}</Relationships>`;
+    const created = date.toISOString().replace(/\.\d+Z$/, "Z");
+
+    const parts = {
+      [CONTENT_TYPES_PART]:
+        `${XML_DECLARATION}<Types xmlns="${NS.CT}"><Default Extension="rels" ContentType="${CONTENT_TYPE.RELATIONSHIPS}"/><Default Extension="xml" ContentType="${CONTENT_TYPE.XML}"/>` +
+        [...extensions].map(([extension, mime]) => `<Default Extension="${escAttr(extension)}" ContentType="${mime}"/>`).join("") +
+        override(MAIN_PART, CONTENT_TYPE.MAIN) + override("word/styles.xml", CONTENT_TYPE.STYLES) + (hasLists ? override(NUMBERING_PART, NUMBERING_CONTENT_TYPE) : "") + override("docProps/core.xml", CONTENT_TYPE.CORE) +
+        "</Types>",
+      "_rels/.rels": relationships([relationship("rId1", `${REL_BASE}/officeDocument`, MAIN_PART), relationship("rId2", `${NS_PACKAGE}/relationships/metadata/core-properties`, "docProps/core.xml")]),
+      "docProps/core.xml":
+        `${XML_DECLARATION}<cp:coreProperties xmlns:cp="${NS_PACKAGE}/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:dcterms="http://purl.org/dc/terms/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">` +
+        `<dc:title>${escText(title)}</dc:title><dc:language>${COMPANION_TEXT.LANGUAGE}</dc:language><dcterms:created xsi:type="dcterms:W3CDTF">${created}</dcterms:created></cp:coreProperties>`,
+      [MAIN_RELS_PART]: relationships([relationship("rIdS", REL_STYLES, "styles.xml"), ...(hasLists ? [relationship("rIdN", REL_NUMBERING, "numbering.xml")] : []), ...[...media.values()].map((f) => relationship(f.rid, `${REL_BASE}/image`, f.name))]),
+      "word/styles.xml": `${XML_DECLARATION}<w:styles xmlns:w="${NS.W}">${defaults}${normal}${tableNormal}${styles}</w:styles>`,
+      ...(hasLists ? { [NUMBERING_PART]: `${XML_DECLARATION}<w:numbering xmlns:w="${NS.W}">${abstractNumXml(W, 0, false)}${abstractNumXml(W, 1, true)}${listNumbers.join("")}</w:numbering>` } : {}),
+      [MAIN_PART]:
+        `${XML_DECLARATION}<w:document xmlns:w="${NS.W}" xmlns:r="${NS.R}" xmlns:m="${NS_MATHS}" xmlns:wp="${NS_DRAWING}" xmlns:a="${NS.A}" xmlns:pic="${NS.PIC}"><w:body>${pieces.join("")}` +
+        `<w:sectPr><w:pgSz w:w="${PAGE.W}" w:h="${PAGE.H}"/><w:pgMar w:top="${PAGE.MARGIN}" w:right="${PAGE.MARGIN}" w:bottom="${PAGE.MARGIN}" w:left="${PAGE.MARGIN}" w:header="${PAGE.HEADER}" w:footer="${PAGE.HEADER}" w:gutter="0"/></w:sectPr></w:body></w:document>`,
+    };
+    for (const [name, text] of Object.entries(parts)) checkWellFormed(state, text, name);
+
+    const zip = new state.deps.JSZip();
+    const stamp = { date, createFolders: false, compression: "DEFLATE" };
+    for (const [name, text] of Object.entries(parts)) zip.file(name, OF.writeKit.encodeUtf8(text), stamp);
+    for (const f of media.values()) zip.file(`word/${f.name}`, f.bytes, stamp);
+    const bytes = await zip.generateAsync({ type: "uint8array", compression: "DEFLATE" });
+    logInfo(`companion: ${counts.entries} entries, ${counts.pictures} pictures`);
+    return { ok: true, bytes, counts, skipped };
+  }
+
+  // ============================================================================
   // PUBLISH
   // ============================================================================
 
@@ -1181,7 +1498,7 @@
     logWarn("OfficeFiles.appendixDocx is already published; keeping the first one");
   } else {
     OF.appendixDocx = Object.freeze({
-      build, pointerSentence, entryName, entryNames, stripAiNotice, stripPointer, parseBlocks, inlineSegments, scan, splice, LIST_NAME, AI_NOTICE, NO_TEXT_SENTINEL, BOOKMARK, TEXT, CODE_UNSAFE, UNSAFE_REASON,
+      build, companion, companionList, pointerSentence, entryName, entryNames, stripAiNotice, stripPointer, parseBlocks, inlineSegments, scan, splice, LIST_NAME, AI_NOTICE, NO_TEXT_SENTINEL, BOOKMARK, TEXT, CODE_UNSAFE, UNSAFE_REASON,
     });
   }
 })();

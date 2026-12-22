@@ -3757,6 +3757,82 @@
   outline-offset: 0.2rem;
 }
 
+/* OA-22y: the progress window Describe all shows. Rows follow the MathPix progress rows (icon, label, status word). */
+.imgdesc-batch-window {
+  text-align: start;
+}
+
+.imgdesc-batch-count {
+  margin: 0 0 0.75rem;
+  font-weight: 700;
+}
+
+.imgdesc-batch-stop {
+  margin: 0 0 0.75rem;
+}
+
+/* The list scrolls on its own, so Stop and the count stay in view. No smooth scrolling in any motion setting. */
+.imgdesc-batch-scroll {
+  max-height: min(45vh, 22rem);
+  overflow-y: auto;
+  scroll-behavior: auto;
+  border: 1px solid var(--imgdesc-rule);
+  border-radius: 6px;
+}
+
+.imgdesc-batch-scroll:focus-visible {
+  outline: 0.2rem solid currentColor;
+  outline-offset: 0.15rem;
+}
+
+.imgdesc-batch-list {
+  list-style: none;
+  margin: 0;
+  padding: 0.25rem;
+}
+
+.imgdesc-batch-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.75rem;
+  margin: 0;
+  padding: 0.5rem 0.75rem;
+  border-inline-start: 0.25rem solid transparent;
+  border-radius: 4px;
+}
+
+.imgdesc-batch-row[data-status="describing"] {
+  border-inline-start-color: var(--imgdesc-rule);
+}
+
+.imgdesc-batch-row[data-status="failed"] {
+  border-inline-start-color: currentColor;
+}
+
+.imgdesc-batch-icon {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+}
+
+.imgdesc-batch-words {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.imgdesc-batch-label {
+  display: block;
+  font-weight: 500;
+}
+
+.imgdesc-batch-status {
+  display: block;
+  font-size: 0.9rem;
+}
+
 .imgdesc-doc-bar {
   margin-block-end: 1rem;
   padding: 0.75rem 1rem;
