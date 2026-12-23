@@ -143,6 +143,42 @@
     return `${shared().countWord(count)} ${count === 1 ? "point" : "points"}`;
   }
 
+  /** A row with both numbers: the only kind that is a point. A row with `null` or `undefined` for either is a gap. */
+  const isPoint = (p) => p.x !== null && p.x !== undefined && p.y !== null && p.y !== undefined;
+
+  /**
+   * The sentence for a series' rows that are not points: how many, which value each has not got, and that they are not points.
+   * With one series it follows the chart's count ("One more row has no y value, so it is not a point."); with several it names the series.
+   * No runs when every row is a point.
+   * @param {Object} one - A prepared series
+   * @param {boolean} several - Whether the chart has more than one series
+   * @returns {Array} The sentence, as runs
+   */
+  function gapRuns(one, several) {
+    const { text } = modelCore();
+    const gaps = one.rows.filter((p) => !isPoint(p));
+    if (gaps.length === 0) return [];
+    const absent = (v) => v === null || v === undefined;
+    const noX = gaps.map((p) => absent(p.x));
+    const noY = gaps.map((p) => absent(p.y));
+    let missing;
+    if (noX.every((v, i) => v && noY[i])) missing = "no x value and no y value";
+    else if (noX.every((v) => !v)) missing = "no y value";
+    else if (noY.every((v) => !v)) missing = "no x value";
+    else missing = "no x value or no y value";
+    const one1 = gaps.length === 1;
+    const count = shared().capitalise(shared().countWord(gaps.length));
+    const rows = one1 ? "row" : "rows";
+    const has = one1 ? "has" : "have";
+    const tail = one1 ? "so it is not a point." : "so they are not points.";
+    if (!several) return [text(` ${count} more ${rows} ${has} ${missing}, ${tail}`)];
+    const label = [text(" "), ...capitaliseRuns(one.label)];
+    if (one.points.length === 0) {
+      return [...label, text(` has ${shared().countWord(gaps.length)} ${rows} with ${missing}, so it has no points.`)];
+    }
+    return [...label, text(` has ${shared().countWord(gaps.length)} more ${rows} with ${missing}, ${tail}`)];
+  }
+
   /** A title or name that the picture draws as text, or null. */
   const drawnText = (value) => (typeof value === "string" && !BLANK_TEXT.test(value) ? value : null);
 
@@ -179,7 +215,8 @@
             : repeated(name)
               ? [author(name), text(` (series ${number})`)]
               : [author(name)];
-        return { ...one, name, label, cell };
+        // `rows` is every row in the author's order; `points` only those Chart.js draws, which every figure uses.
+        return { ...one, name, label, cell, rows: one.points, points: one.points.filter(isPoint) };
       }),
     };
   }
@@ -276,7 +313,7 @@
       const one = chart.series[0];
       return drawnText(one.name) ? [text("It has one series, "), ...one.label, text(".")] : [];
     }
-    const entries = chart.series.map((one) => [...one.label, text(` with ${pointCount(one.points.length)}`)]);
+    const entries = chart.series.map((one) => [...one.label, text(one.points.length === 0 ? " with no points" : ` with ${pointCount(one.points.length)}`)]);
     return [text(`It has ${shared().countWord(chart.series.length)} series: `), ...joinRuns(entries), text(".")];
   }
 
@@ -289,12 +326,15 @@
     const { joinRuns } = shared();
     const joined = chart.series.filter((one) => one.joined && one.points.length > 1);
     if (joined.length === 0) return [];
+    const broken = joined.some((one) => one.broken);
     if (chart.series.length === 1) {
-      return [text("The points are joined by a line, in the order they are listed in the data table.")];
+      const where = broken ? ", with a break at each row that has no point" : "";
+      return [text(`The points are joined by a line, in the order they are listed in the data table${where}.`)];
     }
     const names = capitaliseRuns(joinRuns(joined.map((one) => one.label)));
     const has = joined.length === 1 ? "has its" : "each have their";
-    return [...names, text(` ${has} points joined by a line, in the order they are listed in the data table.`)];
+    const where = broken ? " A line breaks at each row that has no point." : "";
+    return [...names, text(` ${has} points joined by a line, in the order they are listed in the data table.${where}`)];
   }
 
   function buildConstructionBlocks(chart) {
@@ -309,7 +349,8 @@
     ];
     const series = seriesRuns(chart);
     const joined = joinedRuns(chart);
-    const blocks = [paragraph(series.length ? [...opening, text(" "), ...series] : opening)];
+    const gaps = chart.series.flatMap((one) => gapRuns(one, chart.series.length > 1));
+    const blocks = [paragraph([...opening, ...(series.length ? [text(" "), ...series] : []), ...gaps])];
     blocks.push(list([axisItem(chart, "x"), axisItem(chart, "y")]));
     if (joined.length) blocks.push(paragraph(joined));
     return blocks;
@@ -339,6 +380,7 @@
     if (chart.series.length < 2) return [];
     return chart.series.map((one) => {
       const label = capitaliseRuns(one.label);
+      if (one.points.length === 0) return item([...label, text(": no points.")]);
       if (one.points.length === 1) {
         const [only] = one.points;
         return item([...label, text(`: one point, at x ${numberDigits(only.x)}, y ${numberDigits(only.y)}.`)]);
@@ -370,7 +412,9 @@
   function sharedSpots(chart) {
     const spots = new Map();
     chart.series.forEach((one, seriesIndex) => {
-      one.points.forEach((p, pointIndex) => {
+      one.rows.forEach((p, pointIndex) => {
+        // The index is the row's own, which `drawnSpots` is keyed by.
+        if (!isPoint(p)) return;
         // Object.is would split 0 from -0, which Chart.js draws at one spot, so the key uses the digits.
         const digits = `${numberDigits(p.x)}|${numberDigits(p.y)}`;
         const drawnKey = Array.isArray(chart.drawnSpots) && Array.isArray(chart.drawnSpots[seriesIndex]) ? chart.drawnSpots[seriesIndex][pointIndex] : undefined;
@@ -437,21 +481,26 @@
     });
   }
 
-  /** Every point, in the order listed, numbered from 1 across the whole chart. */
+  /**
+   * Every row, in the order listed, numbered from 1 across the whole chart. The number column is headed "Point", or "Row" where a row
+   * has no point, and such a row says "no value" in its empty cell.
+   */
   function buildTableModel(chart) {
     const { text, table } = modelCore();
     const several = chart.series.length > 1;
-    const fixedHeaders = ["Point", ...(several ? ["Series"] : [])];
+    const gapped = chart.series.some((one) => one.rows.length !== one.points.length);
+    const fixedHeaders = [gapped ? "Row" : "Point", ...(several ? ["Series"] : [])];
+    const figure = (value) => text(value === null || value === undefined ? "no value" : numberDigits(value));
     const [xHeader, yHeader] = axisHeaders(chart, fixedHeaders);
     const columns = [...fixedHeaders.map((words) => [text(words)]), xHeader, yHeader];
     const rows = [];
     let number = 0;
     for (const one of chart.series) {
-      for (const p of one.points) {
+      for (const p of one.rows) {
         number += 1;
         rows.push({
           header: [text(String(number))],
-          cells: [...(several ? [one.cell] : []), [text(numberDigits(p.x))], [text(numberDigits(p.y))]],
+          cells: [...(several ? [one.cell] : []), [figure(p.x)], [figure(p.y)]],
         });
       }
     }

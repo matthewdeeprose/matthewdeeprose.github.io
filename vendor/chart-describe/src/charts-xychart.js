@@ -127,7 +127,8 @@
   // The picture may draw a series name, for example in a legend. The option is
   // ON unless a caller whose picture does not draw a series name says
   // otherwise.
-  const DEFAULT_DESCRIBE_OPTIONS = Object.freeze({ drawsSeriesName: true });
+  // `saysSameValues` is OFF unless a caller asks for the sentences that say where series have the same value.
+  const DEFAULT_DESCRIBE_OPTIONS = Object.freeze({ drawsSeriesName: true, saysSameValues: false });
   // The comma that closes the span clause (", from "A" to "B"") when the
   // sentence has no y-axis descriptor and so merges into one sentence.
   const MERGED_SPAN_CLOSE = ",";
@@ -1528,6 +1529,7 @@
    * @returns {Object} The statistics
    */
   function computeStatistics(values) {
+    if (hasGap(values)) return statisticsAroundGaps(values);
     const count = values.length;
     if (count === 0) throw new Error("xychart: a series has no values");
     const largest = values.reduce((most, value) => Math.max(most, Math.abs(value)), 0);
@@ -1605,6 +1607,56 @@
     };
   }
 
+  // ---------------------------------------------------------------------
+  // Gaps: places a series has no value for
+  // ---------------------------------------------------------------------
+
+  /** A null, an undefined or a hole. NaN is not a gap. */
+  function isGap(value) {
+    return value === null || value === undefined;
+  }
+
+  /** `includes` reads a hole as undefined, where `some` would skip it. */
+  function hasGap(values) {
+    return values.includes(null) || values.includes(undefined);
+  }
+
+  /** The values there are, in order. */
+  function withoutGaps(values) {
+    return values.filter((value) => !isGap(value));
+  }
+
+  /** The values up to the last one there is: gaps at the end read as a shorter list does. */
+  function withoutTrailingGaps(values) {
+    let end = values.length;
+    while (end > 0 && isGap(values[end - 1])) end -= 1;
+    return values.slice(0, end);
+  }
+
+  /** The places, among those given, that hold a value. */
+  function placesWithValues(values) {
+    const places = [];
+    for (let i = 0; i < values.length; i += 1) if (!isGap(values[i])) places.push(i);
+    return places;
+  }
+
+  /**
+   * The statistics of the values there are, with every position given back as the place it holds among the labels.
+   * @param {Array<number|null>} values - The series values in source order, with gaps
+   * @returns {Object} As computeStatistics
+   */
+  function statisticsAroundGaps(values) {
+    const places = placesWithValues(values);
+    const stats = computeStatistics(places.map((i) => values[i]));
+    return {
+      ...stats,
+      maxIndex: places[stats.maxIndex],
+      minIndex: places[stats.minIndex],
+      maxIndices: stats.maxIndices.map((i) => places[i]),
+      minIndices: stats.minIndices.map((i) => places[i]),
+    };
+  }
+
   /**
    * True when every value in the series is the same one. A series of a single
    * value counts as this degenerate case of no variance, not as a separate
@@ -1675,8 +1727,9 @@
   function countStretches(values, onFarSide) {
     let stretches = 0;
     let previous = false;
+    // A gap ends a stretch: nothing says the values on the two sides of it belong to one.
     for (const value of values) {
-      const current = onFarSide(value);
+      const current = !isGap(value) && onFarSide(value);
       if (current && !previous) stretches += 1;
       previous = current;
     }
@@ -1692,7 +1745,8 @@
    * @param {number} low - The lowest value
    * @returns {string} A TRENDS member
    */
-  function levelFallbackTrend(values, high, low) {
+  function levelFallbackTrend(allValues, high, low) {
+    const values = withoutGaps(allValues);
     const level = levelOf(values);
     if (values.filter((value) => value !== level).length > LEVEL_APART_MAX_POINT_SHARE * values.length) return TRENDS.NONE;
     const margin = LEVEL_APART_MIN_SHARE * (high - low);
@@ -1701,14 +1755,14 @@
     if (values.some(farAbove) && values.some(farBelow)) {
       // A side whose departures are all single points says points; a side with a run says stretches. Two sides of points read
       // "raised and lowered points"; one side of points beside a run names each side.
-      const raisedPoints = values.filter(farAbove).length === countStretches(values, farAbove);
-      const loweredPoints = values.filter(farBelow).length === countStretches(values, farBelow);
+      const raisedPoints = values.filter(farAbove).length === countStretches(allValues, farAbove);
+      const loweredPoints = values.filter(farBelow).length === countStretches(allValues, farBelow);
       if (raisedPoints && loweredPoints) return TRENDS.LEVEL_APART_POINTS;
       // Points on one side, a run on the other: the singular is used on a side that has exactly one ("a raised point and a lowered
       // stretch"), the plural otherwise, so the wording counts what the series holds.
       if (raisedPoints) {
         const onePoint = values.filter(farAbove).length === 1;
-        const oneStretch = countStretches(values, farBelow) === 1;
+        const oneStretch = countStretches(allValues, farBelow) === 1;
         if (onePoint && oneStretch) return TRENDS.LEVEL_APART_ONE_POINT_ONE_STRETCH;
         if (onePoint) return TRENDS.LEVEL_APART_ONE_POINT_STRETCHES;
         if (oneStretch) return TRENDS.LEVEL_APART_POINTS_ONE_STRETCH;
@@ -1716,7 +1770,7 @@
       }
       if (loweredPoints) {
         const onePoint = values.filter(farBelow).length === 1;
-        const oneStretch = countStretches(values, farAbove) === 1;
+        const oneStretch = countStretches(allValues, farAbove) === 1;
         if (onePoint && oneStretch) return TRENDS.LEVEL_APART_ONE_STRETCH_ONE_POINT;
         if (onePoint) return TRENDS.LEVEL_APART_STRETCHES_ONE_POINT;
         if (oneStretch) return TRENDS.LEVEL_APART_ONE_STRETCH_POINTS;
@@ -1730,7 +1784,7 @@
     const below = (value) => value < midpoint;
     const raised = values.filter(above).length <= values.filter(below).length;
     const farSide = raised ? above : below;
-    const stretches = countStretches(values, farSide);
+    const stretches = countStretches(allValues, farSide);
     if (stretches === 1) return raised ? TRENDS.LEVEL_RAISED : TRENDS.LEVEL_LOWERED;
     // Every stretch one point long: a run of values it is not.
     const oneEach = values.filter(farSide).length === stretches;
@@ -1749,14 +1803,14 @@
     let stretches = 0;
     let previous = false;
     for (const value of values) {
-      const current = onFarSide(value);
+      const current = !isGap(value) && onFarSide(value);
       if (current) {
         far += 1;
         if (!previous) stretches += 1;
       }
       previous = current;
     }
-    return far > 0 && stretches === 1 && far <= LEVEL_SPIKE_MAX_POINT_SHARE * values.length;
+    return far > 0 && stretches === 1 && far <= LEVEL_SPIKE_MAX_POINT_SHARE * withoutGaps(values).length;
   }
   // A generally-increasing or decreasing trend needs a fitted line that agrees with the end points and rises
   // (or falls) by at least this share of the range across the whole series.
@@ -1791,7 +1845,9 @@
    * @param {Array<number>} values - The series values in source order
    * @returns {string} One of the TRENDS vocabulary
    */
-  function analyseTrend(values) {
+  function analyseTrend(allValues) {
+    // The trend is that of the values there are; only the stretches look at where the gaps are.
+    const values = withoutGaps(allValues);
     if (values.length < 2) return TRENDS.UNKNOWN;
 
     let positive = 0;
@@ -1838,10 +1894,10 @@
       if (range > LEVEL_SPIKE_MIN_SHARE * scale) {
         const ends = [values[0], values[values.length - 1]];
         const midpoint = (high + low) / 2;
-        if (Math.max(...values) - Math.max(...ends) > LEVEL_SPIKE_STICK_OUT * range && isOneShortStretch(values, (value) => value > midpoint)) return TRENDS.LEVEL_SPIKE;
-        if (Math.min(...ends) - Math.min(...values) > LEVEL_SPIKE_STICK_OUT * range && isOneShortStretch(values, (value) => value < midpoint)) return TRENDS.LEVEL_DIP;
+        if (Math.max(...values) - Math.max(...ends) > LEVEL_SPIKE_STICK_OUT * range && isOneShortStretch(allValues, (value) => value > midpoint)) return TRENDS.LEVEL_SPIKE;
+        if (Math.min(...ends) - Math.min(...values) > LEVEL_SPIKE_STICK_OUT * range && isOneShortStretch(allValues, (value) => value < midpoint)) return TRENDS.LEVEL_DIP;
         // A large range that no spike or dip explains is not "stable".
-        return levelFallbackTrend(values, high, low);
+        return levelFallbackTrend(allValues, high, low);
       }
       return TRENDS.STABLE;
     }
@@ -1879,13 +1935,25 @@
   }
 
   /**
+   * True when two equal values have nothing but gaps between them. Whether that is one peak or two cannot be said.
+   * @param {Array<number|null>} values - The series values in source order
+   * @returns {boolean}
+   */
+  function hasRunAcrossGap(values) {
+    const places = placesWithValues(values);
+    return places.some((place, n) => n > 0 && place > places[n - 1] + 1 && values[place] === values[places[n - 1]]);
+  }
+
+  /**
    * The words that say the highest value sits on an end point, which the peak count leaves out (an end point has one neighbour).
    * Without them "peaks at 100 during L4, L7 and L13" is followed by "two peaks".
    * @param {Array<number>} values - The series values in source order
    * @returns {string} "" or ", and it starts at its highest value" and so on
    */
-  function highestAtEndsClause(values) {
-    const highest = Math.max(...values);
+  function highestAtEndsClause(allValues) {
+    // A gap first is not a start. Gaps at the end are left off, as a shorter list is.
+    const values = withoutTrailingGaps(allValues);
+    const highest = Math.max(...withoutGaps(values));
     const parts = [];
     if (values[0] === highest) parts.push("starts");
     if (values[values.length - 1] === highest) parts.push("ends");
@@ -1972,7 +2040,7 @@
    */
   function turnClauseRuns(chart, values, withLabel) {
     const { text } = modelCore();
-    const shape = turnShape(values);
+    const shape = turnShape(withoutGaps(values));
     if (!shape) return null;
     const clause = TURN_CLAUSE[shape];
     if (!withLabel) return [text(clause.plain)];
@@ -2559,13 +2627,43 @@
     if (!hasDeclaredCategories(chart)) return [];
     const declared = declaredCategories(chart).length;
     return chart.series
-      .filter((one) => one.values.length !== declared)
       .map((one) => ({
         series: one,
-        values: one.values.length,
+        values: valueCount(one),
+        length: pastLabelCount(one) + one.values.length,
         declared: declared,
-        overflow: one.values.length > declared,
-      }));
+        overflow: pastLabelCount(one) + one.values.length > declared,
+        gapped: hasGap(one.values.slice(0, declared)),
+      }))
+      .filter((m) => m.gapped || m.length !== declared);
+  }
+
+  /** Up to this many places without a value are named; from one more, they are counted. */
+  const GAP_LABELS_MAX = 4;
+
+  /**
+   * The sentence for a series with a gap: every declared place it has no value for, whether the list holds a null there or
+   * stops short of it.
+   * @param {Object} chart - The adapter's chart
+   * @param {{series: Object, declared: number}} m - A member of mismatchedSeries
+   * @returns {Array<Object>} Runs for one sentence
+   */
+  function gapSentence(chart, m) {
+    const { text } = modelCore();
+    const label = capitaliseRuns(seriesLabelRuns(m.series, chart.series));
+    if (presentCount(m.series) === 0) return [...label, text(" has no values.")];
+    const missing = [];
+    for (let i = 0; i < m.declared; i += 1) if (isGap(m.series.values[i])) missing.push(i);
+    const noun = axisNoun(chart);
+    const categories = declaredCategories(chart);
+    // A blank label has no name, and a repeated one does not say which place is meant, so those are counted.
+    const canName =
+      missing.length <= GAP_LABELS_MAX &&
+      missing.every((i) => typeof categories[i] === "string" && !BLANK_LABEL.test(categories[i]) && !isDuplicatedLabel(chart, i));
+    const where = canName
+      ? [text(" for "), ...joinRuns(missing.map((i) => referenceRuns(pointReferencePartRuns(chart, i), REFERENCE_STYLE.STANDALONE)))]
+      : [text(` for ${countWord(missing.length)} of the ${countWord(m.declared)} ${countedNoun(noun, m.declared)}`)];
+    return [...label, text(" has no value"), ...where, text(".")];
   }
 
   /**
@@ -2685,13 +2783,18 @@
         }
         const clauses = series.map((one) => [
           ...seriesLabelRuns(one, series),
-          text(` has ${countWord(valueCount(one))}`),
+          text(` has ${valueCount(one) === 0 ? "none" : countWord(valueCount(one))}`),
         ]);
         return [
           text("The chart's series have different numbers of values: "),
           ...joinRuns(clauses),
           text("."),
         ];
+      }
+
+      // As many values each, but not at the same places: averages of different days are not compared either.
+      if (series.some((one) => hasGap(one.values)) && new Set(series.map((one) => placesWithValues(one.values).join())).size > 1) {
+        return [text(`The chart's series do not all have values for the same ${axisNoun(chart).plural}.`)];
       }
 
       // Means count as equal when they differ by no more than a relative gap of 1e-14, so that sums which differ
@@ -3144,7 +3247,7 @@
     // ever speaks over the other.
     const wantsValueCounts = !hasYDescriptor && !openerSpeaksCount;
     const valuesOf = (series) =>
-      text(` of ${countWord(series.values.length)} ${countedNoun(VALUE_NOUN, series.values.length)}`);
+      text(` of ${countWord(presentCount(series))} ${countedNoun(VALUE_NOUN, presentCount(series))}`);
 
     const seriesClause = [text(`${countWord(chart.series.length)} data series`)];
     if (chart.series.length > 1) {
@@ -3187,17 +3290,19 @@
     // immediately after the series sentence. The mismatch sentences follow it
     // and do not displace it. Nothing decides this order for certain: it is a
     // choice.
-    const mismatchSentences = mismatchedSeries(chart).map((m) => {
+    const mismatchSentences = mismatchedSeries(chart).flatMap((m) => {
       // "against" for an overflow, "for" for a shortfall. The two directions
       // read differently.
       const joiner = m.overflow ? "against" : "for";
-      return [
+      const countSentence = [
         ...capitaliseRuns(seriesLabelRuns(m.series, chart.series)),
         text(
           ` has ${countWord(m.values)} ${countedNoun(VALUE_NOUN, m.values)} ${joiner} ` +
             `${countWord(m.declared)} declared ${countedNoun(noun, m.declared)}.`
         ),
       ];
+      if (!m.gapped) return [countSentence];
+      return m.overflow ? [gapSentence(chart, m), countSentence] : [gapSentence(chart, m)];
     });
 
     // Orientation is not decoration. Mermaid's `xychart-beta horizontal` renames
@@ -3303,6 +3408,101 @@
     return null;
   }
 
+  // ---------------------------------------------------------------------
+  // Where series have the same value
+  // ---------------------------------------------------------------------
+
+  // Up to this many shared labels are named; from one more, they are counted.
+  const SAME_VALUE_LABELS_MAX = 4;
+
+  /** "A, B and C", with no comma before the "and", over entries that are lists of runs. */
+  function joinSameValueRuns(entries) {
+    const { text } = modelCore();
+    const runs = [];
+    entries.forEach((entry, index) => {
+      if (index > 0) runs.push(text(index === entries.length - 1 ? " and " : ", "));
+      runs.push(...entry);
+    });
+    return runs;
+  }
+
+  /**
+   * A series as the same-value sentence names it: its name in quotes. An unnamed series, and one whose name another series
+   * shares, is named as the neighbouring sentences name it (`seriesLabelRuns`).
+   * @param {Object} series - One adapter series
+   * @param {Array<Object>} allSeries - Every series on the chart
+   * @returns {Array<Object>} Runs
+   */
+  function sameValueNameRuns(series, allSeries) {
+    const { text, author } = modelCore();
+    const isOwnName = !!series.name && allSeries.filter((one) => seriesNameKey(one) === seriesNameKey(series)).length === 1;
+    return isOwnName ? [text('"'), author(series.name), text('"')] : seriesLabelRuns(series, allSeries);
+  }
+
+  /**
+   * True when two series hold the same numbers in the same places, gaps included, and at least two of those places are drawn
+   * and hold a number. Numbers are the same only when they are equal (`===`): there is no tolerance.
+   * @param {Object} first - One series, with every value it holds
+   * @param {Object} second - Another
+   * @param {number} total - How many labels the x-axis declares
+   * @returns {boolean}
+   */
+  function haveSameValuesThroughout(first, second, total) {
+    const length = Math.max(first.values.length, second.values.length);
+    let drawn = 0;
+    for (let i = 0; i < length; i += 1) {
+      const [a, b] = [first.values[i], second.values[i]];
+      if (Number.isFinite(a) !== Number.isFinite(b)) return false;
+      if (!Number.isFinite(a)) continue;
+      if (a !== b) return false;
+      if (i < total) drawn += 1;
+    }
+    return drawn >= 2;
+  }
+
+  /**
+   * The list items that say where series have the same value. Series that are the same all along get one sentence for each
+   * group of them. A chart of exactly two series that are not also says at which labels they are equal. Three or more series
+   * say nothing of part matches, because the pairs would run away.
+   * @param {Object} chart - The adapter's chart, whole, so that a value past the last label still counts against "throughout"
+   * @returns {Array<Object>} List items (model items), often none
+   */
+  function sameValueItems(chart) {
+    const { text, item } = modelCore();
+    const total = declaredCategories(chart).length;
+    const series = chart.series;
+    if (total < 2 || series.length < 2) return [];
+    const sentence = (members, tail) =>
+      item([...capitaliseRuns(joinSameValueRuns(members.map((one) => sameValueNameRuns(one, series)))), ...tail]);
+
+    const groups = [];
+    series.forEach((one) => {
+      const group = groups.find((members) => haveSameValuesThroughout(members[0], one, total));
+      if (group) group.push(one);
+      else groups.push([one]);
+    });
+    const alike = groups.filter((members) => members.length > 1);
+    if (alike.length > 0 || series.length !== 2) {
+      return alike.map((members) => sentence(members, [text(" have the same values throughout.")]));
+    }
+
+    const [first, second] = series;
+    const shared = [];
+    for (let i = 0; i < total; i += 1) {
+      if (Number.isFinite(first.values[i]) && first.values[i] === second.values[i]) shared.push(i);
+    }
+    if (shared.length === 0) return [];
+    // A blank label has no name, and a repeated one does not say which place is meant, so those places are counted.
+    const categories = declaredCategories(chart);
+    const canName =
+      shared.length <= SAME_VALUE_LABELS_MAX &&
+      shared.every((i) => typeof categories[i] === "string" && !BLANK_LABEL.test(categories[i]) && !isDuplicatedLabel(chart, i));
+    const where = canName
+      ? joinSameValueRuns(shared.map((i) => pointReferencePartRuns(chart, i).runs))
+      : [text(`${countWord(shared.length)} of the ${countWord(total)} ${countedNoun(axisNoun(chart), total)}`)];
+    return [sentence(series, [text(" have the same value at "), ...where, text(".")])];
+  }
+
   /**
    * The Key Insights list items, with the takeaway first and in bold.
    *
@@ -3317,10 +3517,12 @@
    * @param {Object} chart - The adapter's chart
    * @returns {Object} One list block (model list), never empty
    */
-  function buildInsightsModel(chart, wholeChart = chart) {
+  function buildInsightsModel(chart, wholeChart = chart, options) {
     const { list, item, strong } = modelCore();
     const takeawayRuns = buildTakeawayRuns(chart, TIERS.DETAILED);
-    const items = [item([strong(takeawayRuns)]), ...undrawnValueItems(wholeChart)];
+    // Only a caller that asks says where series have the same value (the Chart.js adapter does).
+    const sameValues = { ...DEFAULT_DESCRIBE_OPTIONS, ...(options || {}) }.saysSameValues ? sameValueItems(wholeChart) : [];
+    const items = [item([strong(takeawayRuns)]), ...sameValues, ...undrawnValueItems(wholeChart)];
     // Only a takeaway that is the range sentence speaks an average beside the range, and the "Average value:" bullet then repeats that figure.
     const printsRangeSentence = takeawayRuns.length > 0 && String(takeawayRuns[0].value).startsWith(RANGE_SENTENCE_OPENING);
     const isRangeAxis = !chart.xAxis || chart.xAxis.kind === AXIS_KINDS.RANGE;
@@ -3341,12 +3543,13 @@
     // series has the mean 275.0 and whose bar series has the mean 274.8333
     // gives the same order either way. Treat the rule as an inference, not as
     // settled.
+    // A series with no values has no highest, lowest or trend to state.
     for (const one of chart.series) {
-      if (one.kind !== SERIES_KINDS.LINE) continue;
+      if (one.kind !== SERIES_KINDS.LINE || presentCount(one) === 0) continue;
       items.push(...buildLineInsights(chart, one, isRangeAxis, false));
     }
     for (const one of chart.series) {
-      if (one.kind !== SERIES_KINDS.BAR) continue;
+      if (one.kind !== SERIES_KINDS.BAR || presentCount(one) === 0) continue;
       items.push(...buildBarInsights(chart, one, false));
     }
     return list(items);
@@ -3558,7 +3761,7 @@
     }
 
     if (isRangeAxis) {
-      if (isUnimodal(series.values)) {
+      if (isUnimodal(withoutGaps(series.values))) {
         items.push(item([text("Values rise to a single peak and fall away after it.")]));
       }
       return items;
@@ -3567,10 +3770,11 @@
     if (!isOnlySeries) return items;
     if (stats.count <= LINE_ADVANCED_MIN_POINTS) return items;
 
-    const shape = countPeaksAndTroughs(series.values);
+    const present = withoutGaps(series.values);
+    const shape = countPeaksAndTroughs(present);
     const lineTrend = analyseTrend(series.values);
     const saysConsistent = lineTrend === TRENDS.UP || lineTrend === TRENDS.DOWN;
-    if (shape.peaks > 1 && shape.troughs > 1 && !saysConsistent) {
+    if (shape.peaks > 1 && shape.troughs > 1 && !saysConsistent && !hasRunAcrossGap(series.values)) {
       items.push(
         item([
           text(
@@ -3581,12 +3785,13 @@
     }
 
     const first = series.values[0];
-    const last = series.values[series.values.length - 1];
-    if (first !== 0) {
+    const last = present[present.length - 1];
+    // A series with no value in the first place has no "start" to measure from.
+    if (!isGap(first) && first !== 0) {
       const percentChange = ((last - first) / Math.abs(first)) * 100;
       if (Math.abs(percentChange) > OVERALL_CHANGE_MIN_PERCENT) {
         // A start that is near zero, or on the other side of zero from the end, makes the percentage a function of the start.
-        const scale = Math.max(...series.values.map((value) => Math.abs(value)));
+        const scale = Math.max(...present.map((value) => Math.abs(value)));
         if (first < 0 || first * last < 0 || Math.abs(first) < NEAR_ZERO_START_SHARE * scale) {
           items.push(item([text(`Overall, the values go from ${formatAuthorValue(first)} at the start to ${formatAuthorValue(last)} at the end.`)]));
           return items;
@@ -3693,7 +3898,7 @@
         // tell an empty cell from a recorded zero.
         // A cell value is the describer's own formatting, never escaped
         // (formatAuthorValue is String(value)).
-        if (value === undefined) return [text(NO_VALUE_TEXT)];
+        if (isGap(value)) return [text(NO_VALUE_TEXT)];
         return [text(isUndrawnIndex(chart, i) ? `${formatAuthorValue(value)} (${UNDRAWN_NOTE})` : formatAuthorValue(value))];
       });
       tableRows.push({ header: rowLabel, cells });
@@ -3726,7 +3931,17 @@
    * @returns {number} The count
    */
   function valueCount(series) {
-    return series.totalValues === undefined ? series.values.length : series.totalValues;
+    return presentCount(series) + pastLabelCount(series);
+  }
+
+  /** How many places among the labels hold a value. */
+  function presentCount(series) {
+    return placesWithValues(series.values).length;
+  }
+
+  /** How many values the code holds past the last label. */
+  function pastLabelCount(series) {
+    return series.totalValues === undefined ? 0 : series.totalValues - series.values.length;
   }
   /**
    * One insight per series that holds values past the last label: it names them, with the disclosure.
@@ -3789,7 +4004,7 @@
     const figures = drawnOnly(chart);
 
     // The short tier says so when the picture leaves values out, because its figures cover the drawn ones only.
-    const undrawnTotal = figures.series.reduce((sum, one) => sum + valueCount(one) - one.values.length, 0);
+    const undrawnTotal = figures.series.reduce((sum, one) => sum + pastLabelCount(one), 0);
     const undrawnShort =
       undrawnTotal === 1
         ? [text(" One further value is written in the code and not drawn.")]
@@ -3807,7 +4022,7 @@
       section(buildConstructionBlocks(chart, options), {
         heading: [text("Chart Construction")],
       }),
-      section([buildInsightsModel(figures, chart)], { heading: [text("Key Insights")] }),
+      section([buildInsightsModel(figures, chart, options)], { heading: [text("Key Insights")] }),
       section([buildTableModel(chart)], { heading: [text("Data Table")] }),
     ];
 

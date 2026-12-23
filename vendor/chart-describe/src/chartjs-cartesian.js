@@ -192,6 +192,8 @@
     // Chart.js reads the category names by index, so a list with none gives every value no place: it draws no bar or point. The shared builders
     // would say the values are drawn, so a bar or line with values and an empty list of names is refused.
     if (model.domainAxis.labels.length === 0) return REASONS.MISSING_LABELS;
+    // Gaps in every place of every series leave nothing to describe.
+    if (model.series.every((r) => !hasValues(r))) return REASONS.NO_DATA;
 
     // Finite values can still sum past the largest number, and the average of an infinite total is not a number
     // a reader can be told.
@@ -265,6 +267,12 @@
     return null;
   }
 
+  /** The values a series holds: a gap (null) is not one. */
+  const presentValues = (series) => series.values.filter((value) => value !== null);
+
+  /** False for a series that is gaps in every place: it has no mark to hide, to cover or to colour. */
+  const hasValues = (series) => series.values.some((value) => value !== null);
+
   // How far a bar may be painted from its value, in pixels (the drawn call's BAR_END_PIXELS): Chart.js's own inflateAmount "auto" is a third.
   const BAR_END_PIXELS = 1;
 
@@ -332,7 +340,7 @@
   function valuesPastSetEnds(model) {
     const axis = model.valueAxis;
     if (!axis || (axis.min === null && axis.max === null)) return false;
-    return model.series.some((series) => series.values.some((v) => (axis.min !== null && v < axis.min) || (axis.max !== null && v > axis.max)));
+    return model.series.some((series) => presentValues(series).some((v) => (axis.min !== null && v < axis.min) || (axis.max !== null && v > axis.max)));
   }
 
   // The fill targets Chart.js 4.5.1's filler reads (its own list), and the fill a dataset of each type has where none is set.
@@ -440,10 +448,21 @@
     };
     // Chart.js draws the first of its sorted list last, on top: sorted by `order`, then by index.
     const drawOrder = datasets.map((_, index) => index).sort((a, b) => (Number(datasets[a].order) || 0) - (Number(datasets[b].order) || 0) || a - b);
+    // Null where the place falls in a gap, so that nothing is taken to be drawn there.
     const at = (values, x) => {
       const i = Math.max(0, Math.min(values.length - 2, Math.floor(x)));
       if (values.length === 1) return values[0];
+      if (x === i) return values[i];
+      if (x === i + 1) return values[i + 1];
+      if (values[i] === null || values[i + 1] === null) return null;
       return values[i] + (values[i + 1] - values[i]) * (x - i);
+    };
+    // Is there a stretch of fill at x? A value with gaps on both sides has no area under it.
+    const hasStretch = (values, i) => values[i] !== null && values[i] !== undefined && values[i + 1] !== null && values[i + 1] !== undefined;
+    const isFilledAt = (values, x) => {
+      if (!values.includes(null)) return true;
+      const i = Math.floor(x);
+      return hasStretch(values, i) || (x === i && hasStretch(values, i - 1));
     };
 
     const isCurved = (index) => !bars.includes(index) && isCurvedLine(config, index);
@@ -454,7 +473,7 @@
     const unitsPerPixel =
       valueScale.type !== undefined && valueScale.type !== "linear"
         ? null
-        : unitsForPixel([...model.series.flatMap((series) => series.values), ...(bars.length > 0 ? [0] : [])], valueScale, NOMINAL_PLOT_PIXELS);
+        : unitsForPixel([...model.series.flatMap(presentValues), ...(bars.length > 0 ? [0] : [])], valueScale, NOMINAL_PLOT_PIXELS);
     const reachInUnits = (index, atValue) => {
       const pixels = pixelReach(index, atValue);
       if (pixels === 0) return 0;
@@ -470,6 +489,7 @@
         const place = barPlace(config, index, grouped);
         if (place === null || place.inPixels) return covers;
         series.values.forEach((v, i) => {
+          if (v === null) return;
           const fillAlpha = alpha(optionOf(config, index, "backgroundColor", "bar", i, DEFAULTS.bar.backgroundColor));
           const [from, to] = [i + place.centre - place.width / 2, i + place.centre + place.width / 2];
           covers.push({ contains: (x, value) => (x >= from - EPSILON && x <= to + EPSILON && value >= Math.min(0, v) - EPSILON && value <= Math.max(0, v) + EPSILON ? fillAlpha : 0) });
@@ -500,8 +520,9 @@
       const below = alpha(isOptionObject(fillOption) && fillOption.below !== undefined ? fillOption.below : background);
       covers.push({
         contains: (x, value) => {
-          if (x < -EPSILON || x > series.values.length - 1 + EPSILON) return 0;
+          if (x < -EPSILON || x > series.values.length - 1 + EPSILON || !isFilledAt(series.values, x)) return 0;
           const [line, level] = [at(series.values, x), target(x)];
+          if (line === null || level === null) return 0;
           // The front's own line and points paint past its value on the line's side of the area.
           const past = reachInUnits(index, Number.isInteger(x));
           const [from, to] = [Math.min(line, level), Math.max(line, level)];
@@ -520,6 +541,7 @@
         const place = barPlace(config, index, grouped);
         if (place === null || place.inPixels) return null;
         values.forEach((v, i) => {
+          if (v === null) return;
           // Across the part of the bar inside the plot, edges included, so a sliver the plot shows is sampled.
           const from = Math.max(i + place.centre - place.width / 2, plot[0]);
           const to = Math.min(i + place.centre + place.width / 2, plot[1]);
@@ -530,9 +552,15 @@
           }
         });
       } else {
-        values.forEach((v, i) => {
-          out.push({ x: i, value: v });
-          if (i + 1 < values.length) for (let s = 1; s < LINE_SAMPLES; s += 1) out.push({ x: i + s / LINE_SAMPLES, value: v + ((values[i + 1] - v) * s) / LINE_SAMPLES });
+        // A stretch is sampled from each value to the next. One that crosses a gap is drawn only where the line spans gaps.
+        const spans = !!optionOf(config, index, "spanGaps", undefined, index, false);
+        const places = values.map((_, i) => i).filter((i) => values[i] !== null);
+        places.forEach((i, n) => {
+          out.push({ x: i, value: values[i] });
+          const next = places[n + 1];
+          if (next === undefined || (next > i + 1 && !spans)) return;
+          const steps = LINE_SAMPLES * (next - i);
+          for (let s = 1; s < steps; s += 1) out.push({ x: i + s / LINE_SAMPLES, value: values[i] + ((values[next] - values[i]) * s) / steps });
         });
       }
       // Only what lies inside the plot can be seen (clipped to the plot).
@@ -595,7 +623,7 @@
       return { index, kind: "bar", colours };
     }
     try {
-      const colours = drawnColoursOf(config, index, { lineShows: lineIsVisible(config, index, series.values.length), count: series.values.length });
+      const colours = drawnColoursOf(config, index, { lineShows: lineIsVisible(config, index, presentValues(series).length), count: series.values.length });
       return colours === null ? null : { index, kind: "line", colours };
     } catch (problem) {
       if (problem === CANNOT_READ) return null;
@@ -611,7 +639,7 @@
    * @returns {Object[]} `same-colour` notes, each with the group's series indexes in `members`
    */
   function seriesInOneColour(config, model, skip) {
-    const members = model.series.map((series, index) => (skip.has(index) || (series.kind !== "bar" && series.kind !== "line") ? null : colourMember(config, index, series)));
+    const members = model.series.map((series, index) => (skip.has(index) || !hasValues(series) || (series.kind !== "bar" && series.kind !== "line") ? null : colourMember(config, index, series)));
     return readCore()
       .groupsInOneColour(members)
       .map((group) => ({ kind: "same-colour", series: group[0], members: group }));
@@ -638,7 +666,7 @@
   /** Is every bar of a bar series filled at full opacity? False where a fill cannot be read: nothing is known then. */
   function frontBarsAreSolid(config, model, index) {
     try {
-      return model.series[index].values.every((_, item) => alphaOf(config, index, "backgroundColor", "bar", item) >= 1 - EPSILON);
+      return model.series[index].values.every((value, item) => value === null || alphaOf(config, index, "backgroundColor", "bar", item) >= 1 - EPSILON);
     } catch (problem) {
       if (problem === CANNOT_READ) return false;
       throw problem;
@@ -887,6 +915,10 @@
     // such mark at all is judged on every item.
     const valued = items.filter((index) => Number.isFinite(series.values[index]) && !(series.kind === "bar" && series.values[index] === 0));
     const marks = valued.length > 0 ? valued : items;
+    // A series that is all gaps has no mark, so none is hidden.
+    if (items.length > 0 && !hasValues(series)) return SERIES_STATE.DRAWN;
+    // How many values the line joins and the area lies under.
+    const held = presentValues(series).length;
     // Every mark seen, none seen, or some of each.
     const ofMarks = (seen) => (seen === marks.length ? SERIES_STATE.DRAWN : seen === 0 ? SERIES_STATE.NOT_DRAWN : SERIES_STATE.PARTLY);
     try {
@@ -899,13 +931,13 @@
       const points = items.map((index) => pointIsVisible(config, datasetIndex, index));
       const seen = marks.filter((index) => points[index]).length;
       if (seen === marks.length) {
-        lineIsReadable(config, datasetIndex, items.length);
+        lineIsReadable(config, datasetIndex, held);
         return SERIES_STATE.DRAWN;
       }
       // A filled area at or over the opacity floor shows the series, line or no line (a large blue area, whose
       // outline is clear, is plain to see). A line that is seen settles it first, so a fill is read only for a series the line does not show.
       // A series whose line or area shows says nothing of its points.
-      if (lineIsVisible(config, datasetIndex, items.length) || areaIsVisible(config, datasetIndex, items.length)) return SERIES_STATE.DRAWN;
+      if (lineIsVisible(config, datasetIndex, held) || areaIsVisible(config, datasetIndex, held)) return SERIES_STATE.DRAWN;
       return ofMarks(seen);
     } catch (problem) {
       if (problem === CANNOT_READ) return SERIES_STATE.UNREADABLE;
@@ -962,6 +994,7 @@
       drawOrder.forEach((top, position) =>
         drawOrder.slice(position + 1).forEach((behind) => {
           if (grouped.includes(top) && grouped.includes(behind)) return;
+          if (!hasValues(model.series[top]) || !hasValues(model.series[behind])) return;
           const front = places.get(top);
           const back = places.get(behind);
           if (front === null || back === null || front.inPixels !== back.inPixels) return;
@@ -1015,11 +1048,12 @@
    * buildXychartModel rendered under PROFILES.lines.
    * @param {Object} chart - the xychart shape
    * @param {Object} [options] - `{ drawsSeriesName: boolean }`, passed to the
-   *   shared builders. It is on when omitted
+   *   shared builders. It is on when omitted. A Chart.js chart always says where
+   *   its series have the same value (`saysSameValues`); Mermaid's do not ask.
    * @returns {{short: string, shortHTML: string, detailed: string}}
    */
   function composeXychart(chart, options) {
-    const model = chartsCore().buildXychartModel(chart, options);
+    const model = chartsCore().buildXychartModel(chart, { ...options, saysSameValues: true });
     const rendered = renderCore().renderHtml(model, renderCore().PROFILES.lines);
     // The plain short is the runs joined into text. It is never escaped,
     // because it is not HTML.

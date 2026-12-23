@@ -849,10 +849,20 @@
     if (model.domainAxis.labels.some((l) => typeof l !== "string")) {
       return unsupported(REASONS.NON_STRING_LABEL);
     }
-    if (model.series.some((r) => r.values.some((v) => v === null))) {
+    // A gap (a null at a place that has a label, or on a radar an axis name) is described: the words say there is no value there.
+    // A null past the last one is refused. A pie's, a doughnut's or a radar's list shorter or longer than its places is refused too,
+    // as it was; a bar's or a line's shorter list is described.
+    const gapPlaces = (series) => {
+      if (type === "bar" || type === "line") return model.domainAxis.labels.length;
+      // A radar's places are its axis names, which need not be `data.labels`. A page without chartjs-radial.js is told so below.
+      if (model.family === "radial" && !radialIsLoaded()) return 0;
+      const places = model.family === "radial" ? radialCore().axisCount(model, config) : model.domainAxis.labels.length;
+      return series.values.length === places ? places : 0;
+    };
+    if (model.series.some((r) => r.values.includes(null) && r.values.some((v, i) => v === null && i >= gapPlaces(r)))) {
       return unsupported(REASONS.NULL_VALUES);
     }
-    if (model.series.some((r) => r.values.some((v) => !isFiniteNumber(v)))) {
+    if (model.series.some((r) => r.values.some((v) => v !== null && !isFiniteNumber(v)))) {
       return unsupported(REASONS.NON_NUMERIC_VALUES);
     }
 

@@ -705,13 +705,46 @@
   const NEGATIVE_SENTENCE =
     "Some values are negative, so shares are not given.";
 
+  // The most segments with no value that the sentence names; a longer list is counted.
+  const GAP_NAMES_CAP = 4;
+
+  /**
+   * The sentence that says which categories have no value, so each share is of the others: "Car has no value, so each share is a share of
+   * the other three." Up to four are named; more, or any whose name is blank or repeated, are counted. Where no share is given (a negative
+   * value), only the first half is said.
+   * @param {Array} gaps - The segments with no value, in the order written
+   * @param {number} others - How many segments have a value
+   * @param {boolean} statesShares - Whether the chart states shares
+   * @returns {Array} The sentence, as runs
+   */
+  function gapSentence(gaps, others, statesShares) {
+    const { text } = modelCore();
+    const count = gaps.length;
+    const named = count <= GAP_NAMES_CAP && gaps.every((segment) => {
+      const facts = SEGMENT_NAMES.get(segment);
+      return facts && !facts.unlabelled && !facts.repeated;
+    });
+    const total = count + others;
+    const subject = named
+      ? joinRuns(gaps.map((segment, index) => [segmentLabel(segment, { opening: index === 0 })]))
+      : [text(`${shared().capitalise(countWord(count))} of the ${countWord(total)} ${categoryNoun(total)}`)];
+    const verb = count === 1 ? " has no value" : " have no value";
+    // One value left: "a share of the other one" reads badly, so it says what the one share is of.
+    const rest = others === 1 ? "the share is of the one value there is" : `each share is a share of the other ${countWord(others)}`;
+    const share = statesShares ? `, so ${rest}.` : ".";
+    return [...subject, text(verb + share)];
+  }
+
   /**
    * The sentence that names the largest segment(s), as runs. This is the one
    * place the short description and the Key Insights read from, so they
    * cannot drift apart.
+   * @param {Array} segments - The segments that have a value, largest first
+   * @param {number} total - Their total
+   * @param {Object} [facts] - `{ gapped: true }` when the chart also has segments with no value
    * @returns {Array} The runs of the sentence
    */
-  function largestSentence(segments, total) {
+  function largestSentence(segments, total, { gapped = false } = {}) {
     const { text, term } = modelCore();
     if (hasNegativeValue(segments)) return [text(NEGATIVE_SENTENCE)];
     if (total === 0 && segments.length === 1) {
@@ -739,7 +772,8 @@
 
     if (ties.allEqual) {
       return [
-        text(`${allEqualLead(segments.length, ties.largestSame)}, at `),
+        // "All three segments are equal" would be untrue beside a fourth with no value.
+        text(`${allEqualLead(segments.length, ties.largestSame).replace("segments", gapped ? "segments with a value" : "segments")}, at `),
         ...sharedShareRuns(segments, total, wholeTotal, exactTotal),
         text(" each."),
       ];
@@ -804,25 +838,30 @@
 
     registerSegmentNames(segments);
 
-    // Sort segments by value (descending)
-    segments.sort((a, b) => b.value - a.value);
+    // Sort segments by value (descending), with any that have no value last, in the order written.
+    const hasValue = (segment) => segment.value !== null && segment.value !== undefined;
+    segments.sort((a, b) => (hasValue(a) && hasValue(b) ? b.value - a.value : Number(hasValue(b)) - Number(hasValue(a))));
 
     logDebug("Processed " + segments.length + " segments");
 
-    const total = compensatedSum(segments.map((segment) => segment.value));
+    // Every total, share, largest and smallest uses only the segments that have a value.
+    const present = segments.filter(hasValue);
+    const gaps = segments.filter((segment) => !hasValue(segment));
+    const total = compensatedSum(present.map((segment) => segment.value));
 
     // Finite values whose float sum overflows would give every segment a share of 0%. Refuse, as a thrown
     // error with a stable message, rather than describe a chart wrongly. (NaN and Infinity inputs are not this case.)
-    if (!Number.isFinite(total) && segments.every((segment) => Number.isFinite(segment.value))) {
+    if (!Number.isFinite(total) && present.every((segment) => Number.isFinite(segment.value))) {
       throw new RangeError(PIE_TOTAL_OVERFLOW);
     }
 
     logDebug("Total value across all segments: " + total);
 
     // The exact sum when every value prints as a whole number, so a share is worked out exactly above 2^53 too.
-    const wholeTotal = exactWholeSum(segments);
+    const wholeTotal = exactWholeSum(present);
     // The sum of the digits the values print as, whole or decimal, so "the whole" is decided on what is written.
-    const exactTotal = exactDecimalSum(segments);
+    const exactTotal = exactDecimalSum(present);
+    const largestRuns = () => largestSentence(present, total, { gapped: gaps.length > 0 });
 
     const titleRuns = hasTitle(title)
       ? [text(' titled "'), term("title", [author(String(title))]), text('"')]
@@ -834,7 +873,7 @@
       : " with no categories.";
     const short = [text(`A ${chartWord} chart`), ...titleRuns, text(countClause)];
     if (segments.length > 0) {
-      short.push(text(" "), ...largestSentence(segments, total));
+      short.push(text(" "), ...largestRuns());
     }
 
     // 2. Chart Construction
@@ -865,18 +904,19 @@
     const insightItems = [];
     if (segments.length > 0) {
       insightItems.push(
-        item([strong(largestSentence(segments, total))], {
+        item([strong(largestRuns())], {
           role: PIE_ROLES.PRIMARY,
         })
       );
     }
+    if (gaps.length > 0) insightItems.push(item(gapSentence(gaps, present.length, sharesAreStated(present, total))));
 
     // The total, with float noise removed
     insightItems.push(
       item(
         [
           text("Total: "),
-          term("value", [text(totalText(segments, total))]),
+          term("value", [text(totalText(present, total))]),
         ],
         { role: PIE_ROLES.TOTAL }
       )
@@ -885,9 +925,9 @@
     // Largest and smallest segments. When every value is zero there are no
     // percentages to narrate; when every slice is equal the primary insight
     // has said so, and a largest and a smallest line would contradict it.
-    if (segments.length > 0 && sharesAreStated(segments, total)) {
-      const ties = readTies(segments);
-      if (!ties.allEqual && segments.length > 1) {
+    if (present.length > 0 && sharesAreStated(present, total)) {
+      const ties = readTies(present);
+      if (!ties.allEqual && present.length > 1) {
         insightItems.push(
           extremeItem(PIE_ROLES.LARGEST, "Largest", ties.largest, total, ties.largestSame, wholeTotal, exactTotal),
           extremeItem(PIE_ROLES.SMALLEST, "Smallest", ties.smallest, total, ties.smallestSame, wholeTotal, exactTotal)
@@ -897,14 +937,14 @@
 
     // 4. Complete Data Points: every segment with its value, and its
     // percentage unless every value is zero (there is no share to state).
-    const statesShares = sharesAreStated(segments, total);
+    const statesShares = sharesAreStated(present, total);
     const dataItems = segments.map((segment) =>
       item(
         [
           segmentLabel(segment, { opening: true }),
           text(": "),
-          term("value", [text(formatValue(segment.value))]),
-          ...(statesShares
+          term("value", [text(hasValue(segment) ? formatValue(segment.value) : "no value")]),
+          ...(statesShares && hasValue(segment)
             ? [
                 text(" ("),
                 term("percentage", [
@@ -940,11 +980,11 @@
 
     // The pattern section needs enough segments to identify patterns, and a
     // total to state them against
-    if (segments.length >= 3 && statesShares) {
+    if (present.length >= 3 && statesShares) {
       logDebug(
-        "Generating pattern analysis for " + segments.length + " segments"
+        "Generating pattern analysis for " + present.length + " segments"
       );
-      const pattern = generatePatternSection(segments, total, wholeTotal, exactTotal);
+      const pattern = generatePatternSection(present, total, wholeTotal, exactTotal);
       if (pattern) sections.push(pattern);
     }
 

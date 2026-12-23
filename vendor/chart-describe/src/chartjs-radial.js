@@ -450,7 +450,7 @@
     const max = authorBound(scale.max);
     if (min !== null && max !== null && min >= max) return true;
     // A value below the author's minimum is drawn on the far side of the centre, and one above the maximum outside the grid.
-    const values = model.series.flatMap((r) => r.values);
+    const values = model.series.flatMap((r) => r.values).filter((v) => v !== null);
     if (min !== null && values.some((v) => v < min)) return true;
     if (max !== null && values.some((v) => v > max)) return true;
     // A span past MAX_DRAWN_SPAN, or a value or end past it, is drawn in the wrong place or not at all.
@@ -502,6 +502,8 @@
     // A series with fewer values than axes leaves axes empty, and one with more wraps round onto the first axes (measured).
     if (model.series.some((r) => r.values.length !== names.length)) return REASONS.INVALID_CONFIG;
     if (names.length < MIN_AXES) return REASONS.INVALID_CONFIG;
+    // Every value of every series missing: there is nothing to describe.
+    if (model.series.every((r) => r.values.every((v) => v === null))) return REASONS.NO_DATA;
 
     // Finite values can still sum past the largest number, and the average of an infinite total is not a number a reader can be told.
     if (model.series.some((r) => !Number.isFinite(r.values.reduce((sum, v) => sum + v, 0)))) {
@@ -536,10 +538,12 @@
     const { drawnColoursOf, groupsInOneColour } = readCore();
     const { lineIsVisible } = cartesianCore();
     const members = model.series.map((series, index) => {
-      if (skip.has(index)) return null;
+      // A series with no values draws nothing to be alike.
+      const held = series.values.filter((v) => v !== null).length;
+      if (skip.has(index) || held === 0) return null;
       try {
         const count = series.values.length;
-        const colours = drawnColoursOf(config, index, { lineShows: lineIsVisible(config, index, count), count, fillDefault: RADAR_DEFAULT_FILL });
+        const colours = drawnColoursOf(config, index, { lineShows: lineIsVisible(config, index, held), count, fillDefault: RADAR_DEFAULT_FILL });
         return colours === null ? null : { index, kind: RADAR_KIND, colours };
       } catch (problem) {
         // cartesian's own "cannot be read" mark, thrown by lineIsVisible.
@@ -613,7 +617,7 @@
     };
     const drawOrder = datasets.map((_, index) => index).sort((a, b) => (Number(datasets[a].order) || 0) - (Number(datasets[b].order) || 0) || a - b);
     const { isCurvedLine, linePixelReach, unitsForPixel } = cartesianCore();
-    const unitsPerPixel = unitsForPixel(model.series.flatMap((series) => series.values), scale, NOMINAL_RADIUS_PIXELS);
+    const unitsPerPixel = unitsForPixel(model.series.flatMap((series) => series.values).filter((v) => v !== null), scale, NOMINAL_RADIUS_PIXELS);
     // How far a series paints past its value, in the axis's units, and whether its line is curved. Null where the settings cannot say: nothing
     // is then said of a series behind it, or of it.
     const shapeOf = (index) => {
@@ -647,6 +651,8 @@
         if (!model.series[at] || at === index) return null;
         level = model.series[at].values;
       } else return null;
+      // A gap breaks the outline the fill follows, so what such a fill covers is not known from the config.
+      if (values.includes(null) || level.includes(null)) return null;
       // The front's own line and points paint past its value on the line's side of the area.
       const past = shapeOf(index);
       if (past === null) return null;
@@ -661,9 +667,11 @@
       if (fills.length === 0) return;
       const reach = shapeOf(behind);
       if (reach === null) return;
-      // Each value must be covered at its place and, where the series behind paints past it, above and below as well.
-      const covered = model.series[behind].values.every((v, axis) =>
-        (reach === 0 ? [v] : [v - reach, v, v + reach]).every((height) => {
+      // Each value must be covered at its place and, where the series behind paints past it, above and below as well. A missing
+      // value has no mark, and a series with none at all is not under anything.
+      const { values: own } = model.series[behind];
+      const covered = own.some((v) => v !== null) && own.every((v, axis) =>
+        v === null || (reach === 0 ? [v] : [v - reach, v, v + reach]).every((height) => {
           const through = fills.reduce((left, fill) => (height >= fill.low[axis] - COVER_TOLERANCE && height <= fill.high[axis] + COVER_TOLERANCE ? left * (1 - fill.alpha) : left), 1);
           return 1 - through >= COVER_OPACITY - COVER_TOLERANCE;
         }),
@@ -742,9 +750,20 @@
     };
   }
 
+  /**
+   * How many axes Chart.js draws for this radar: the number of its axis names, from the reading the rules and words share.
+   * @param {Object} model - from toModel(config)
+   * @param {Object} config - the same Chart.js config
+   * @returns {number} The count
+   */
+  function axisCount(model, config) {
+    return namesOf(readingFor(model, config), config).length;
+  }
+
   logDebug("Chart.js radar adapter initialised");
 
   const api = {
+    axisCount,
     classify,
     toRadarFacts,
     composeRadar,

@@ -622,10 +622,13 @@
     // Chart.js draws nothing for a pie whose values are all zero (measured in 4.5.1), and the words would give each a share.
     // A pie with no values at all is the empty pie it always was, and is not refused here.
     const values = model.series[0].values;
-    if (values.length > 0 && values.every((value) => value === 0)) return REASONS.INVALID_CONFIG;
+    const present = values.filter((value) => value !== null);
+    if (values.length > 0 && present.length === 0) return REASONS.NO_DATA;
+    if (values.length > 0 && present.every((value) => value === 0)) return REASONS.INVALID_CONFIG;
     // A segment drawn with nothing a reader could see is described as if it were in the picture, with a note for each. One
-    // flat disc, and a segment whose colour cannot be read, are described with no note: nothing is known about those.
-    const unseen = segmentsNotSeen(config, model.series[0].values.length);
+    // flat disc, and a segment whose colour cannot be read, are described with no note: nothing is known about those. A segment
+    // with no value draws nothing, which the words say, so it is not noted.
+    const unseen = segmentsNotSeen(config, model.series[0].values.length).filter((item) => values[item] !== null);
     if (!ringIsOutlines) unseen.forEach((item) => notes.push({ kind: "segment-not-seen", item }));
     notes.push(...effects.notes);
     // Segments drawn in one colour, wherever they are; a segment the picture does not show is not told by its colour.

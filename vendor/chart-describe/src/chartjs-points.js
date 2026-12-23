@@ -387,7 +387,14 @@
         showLineUnread = true;
       }
       // String(-0) is "0", and Chart.js draws 0 and -0 at one spot. A line through points that all share one spot has no length.
-      const spots = new Set(series.points.map((p) => `${String(p.x)}|${String(p.y)}`));
+      // Chart.js breaks the line at a row with no point unless `spanGaps` is set, so then only neighbouring points are joined.
+      const spanning = !!readOption(config, index, "spanGaps").value;
+      const spotOf = (p) => (isPoint(p) ? `${String(p.x)}|${String(p.y)}` : null);
+      const spots = series.points.map(spotOf);
+      const drawn = spots.filter((spot) => spot !== null);
+      const hasLength = spanning ? new Set(drawn).size > 1 : spots.some((spot, i) => spot !== null && spots[i + 1] !== undefined && spots[i + 1] !== null && spots[i + 1] !== spot);
+      const first = spots.findIndex((spot) => spot !== null);
+      const broken = !spanning && first >= 0 && spots.slice(first, spots.length - [...spots].reverse().findIndex((spot) => spot !== null)).includes(null);
       datasets.push({
         type: ds.type,
         parsingSet: readOption(config, index, "parsing").found,
@@ -397,7 +404,8 @@
         yAxisID: ds.yAxisID,
         series,
         showLineUnread,
-        joined: drawsLine && spots.size > 1,
+        joined: drawsLine && hasLength,
+        broken: drawsLine && hasLength && broken,
       });
     }
 
@@ -412,6 +420,9 @@
   }
 
   const isFiniteNumber = (v) => typeof v === "number" && Number.isFinite(v);
+  const isMissing = (v) => v === null || v === undefined;
+  /** A row with both numbers, so Chart.js draws a point for it. */
+  const isPoint = (p) => !isMissing(p.x) && !isMissing(p.y);
 
   // ---------------------------------------------------------------------
   // Reading the axes and the line
@@ -469,11 +480,12 @@
       if (series.nullRow) return REASONS.NULL_VALUES;
       // Plain numbers have no x and are not drawn (measured), and mixed shapes are read the wrong way.
       if (series.shape === ROW_SHAPES.OTHER) return REASONS.INVALID_CONFIG;
-      // Chart.js skips a point whose x or y is missing or null (measured).
-      if (series.points.some((p) => p.x === null || p.x === undefined || p.y === null || p.y === undefined)) return REASONS.NULL_VALUES;
+      // Chart.js skips a point whose x or y is missing or null (measured): that is a gap, which the words say.
       // Chart.js reads a numeric string as its number; the words say only numbers they were given as numbers.
-      if (series.points.some((p) => !isFiniteNumber(p.x) || !isFiniteNumber(p.y))) return REASONS.NON_NUMERIC_VALUES;
+      if (series.points.some((p) => [p.x, p.y].some((v) => !isMissing(v) && !isFiniteNumber(v)))) return REASONS.NON_NUMERIC_VALUES;
     }
+    // No row has both numbers, so there is no point to describe.
+    if (datasets.every((ds) => ds.series.points.every((p) => !isPoint(p)))) return REASONS.NO_DATA;
 
     // Chart.js stacks scatter points on a stacked axis (measured), so the drawn y is not the value given.
     if (Object.keys(scales).some((id) => scales[id].stacked)) return REASONS.STACKED;
@@ -497,7 +509,7 @@
       if (Array.isArray(title) || (typeof title === "string" && /[\r\n]/.test(title))) return REASONS.MULTI_LINE_TITLE;
       if (title !== null && typeof title !== "string") return REASONS.INVALID_CONFIG;
 
-      const values = datasets.flatMap((ds) => ds.series.points.map((p) => p[id]));
+      const values = datasets.flatMap((ds) => ds.series.points.filter(isPoint).map((p) => p[id]));
       // A logarithmic axis does not draw zero or a negative value (measured).
       if (type === SCALE_LOGARITHMIC && values.some((v) => v <= 0)) return REASONS.INVALID_CONFIG;
 
@@ -535,8 +547,8 @@
       // with a note for the warning; a value the config cannot answer for (a function, a colour the reader cannot
       // read) is described with no note.
       try {
-        const count = ds.series.points.length;
-        const hidden = ds.series.points.filter((_, point) => !pointIsDrawn(config, index, point)).length;
+        const count = ds.series.points.filter(isPoint).length;
+        const hidden = ds.series.points.filter((p, point) => isPoint(p) && !pointIsDrawn(config, index, point)).length;
         // A series whose joined line or filled area shows is in the picture, whether or not its points are (a line of best fit has none).
         if (hidden > 0 && !shownByLineOrArea(config, index, ds)) notes.push(hidden === count ? { kind: "series-not-seen", series: index } : { kind: "marks-not-seen", series: index, mark: "point" });
       } catch (problem) {
@@ -546,7 +558,7 @@
       // for the warning; a line the config cannot answer for is described with no note. An area that shows is told
       // whether or not the line does, and then in place of the missing line.
       if (ds.joined) {
-        const area = fillShows(config, index, ds.series.points.length);
+        const area = fillShows(config, index, ds.series.points.filter(isPoint).length);
         try {
           const unseen = lineState(config, index) === LINE_STATE.NOT_SEEN;
           if (area) notes.push({ kind: "line-filled", series: index, ...(unseen ? { line: false } : {}) });
@@ -574,7 +586,8 @@
   function seriesInOneColour(config, datasets, skip) {
     const { drawnColoursOf, groupsInOneColour } = readCore();
     const members = datasets.map((ds, index) => {
-      if (skip.has(index)) return null;
+      // A series with no point draws nothing to be alike.
+      if (skip.has(index) || !ds.series.points.some(isPoint)) return null;
       try {
         const lineShows = ds.joined && lineState(config, index) !== LINE_STATE.NOT_SEEN;
         const colours = drawnColoursOf(config, index, { lineShows, count: ds.series.points.length });
@@ -650,6 +663,7 @@
         const byPlace = new Map();
         for (const top of tops) {
           datasets[top].series.points.forEach((p, index) => {
+            if (!isPoint(p)) return;
             const list = byPlace.get(key(p)) || [];
             list.push(pointCover(config, top, index));
             byPlace.set(key(p), list);
@@ -657,8 +671,9 @@
         }
         const points = datasets[behind].series.points;
         const covered =
-          points.length > 0 &&
+          points.some(isPoint) &&
           points.every((p, index) => {
+            if (!isPoint(p)) return true;
             const covers = byPlace.get(key(p));
             if (!covers) return false;
             const option = (name) => optionOf(config, behind, name, "point", index, POINT_DEFAULTS[name]);
@@ -706,6 +721,7 @@
       series: chart.datasets.map((ds) => ({
         name: typeof ds.label === "string" ? ds.label : null,
         joined: ds.joined,
+        ...(ds.broken ? { broken: true } : {}),
         points: ds.series.points,
       })),
     };

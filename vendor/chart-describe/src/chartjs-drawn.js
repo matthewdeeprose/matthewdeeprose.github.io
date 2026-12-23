@@ -683,8 +683,13 @@
       const visible = !(width === null || lineBelowFloor(width) || alpha === null || markIsBelowFloor(alpha)) && dashSeen(pattern);
       const offset = isFiniteNumber(style("borderDashOffset")) ? style("borderDashOffset") : 0;
       const edges = [];
-      for (let i = segment.start; i < segment.end; i += 1) edges.push([i % count, (i + 1) % count]);
-      if (segment.loop) edges.push([segment.end % count, segment.start % count]);
+      // With `spanGaps` a segment runs across points Chart.js skips, and its line joins the points on each side of them.
+      const joinedPoints = [];
+      // A closed line broken by a gap can run past the last point and round to the first, and its end is then before its start.
+      const last = segment.end < segment.start ? segment.end + count : segment.end;
+      for (let i = segment.start; i <= last; i += 1) if (!meta.data[i % count].skip) joinedPoints.push(i % count);
+      for (let i = 1; i < joinedPoints.length; i += 1) edges.push([joinedPoints[i - 1], joinedPoints[i]]);
+      if (segment.loop && joinedPoints.length > 1) edges.push([joinedPoints[joinedPoints.length - 1], joinedPoints[0]]);
       let walked = 0;
       for (const [a, b] of edges) {
         const length = distance(points[a], points[b]);
@@ -752,8 +757,32 @@
     return area.right - area.left < least || area.bottom - area.top < least ? [difference(`the plot is under ${MIN_DRAWN_PIXELS} px`, "chart-too-small", {})] : [];
   }
 
+  /** True when the words give no value at this place: a null in the config, or for a scatter chart a row without both numbers. */
+  function saidMissing(claims, index, item) {
+    if (claims.family === "scatter") {
+      const point = claims.shape.series[index] && claims.shape.series[index].points[item];
+      return !!point && (point.x === null || point.x === undefined || point.y === null || point.y === undefined);
+    }
+    const series = claims.model.series[index];
+    return !!series && series.values[item] === null;
+  }
+
+  /**
+   * A place with no value: the words say there is none, and Chart.js parsed none, so there is no mark to be anywhere. A pie or doughnut
+   * parses a null as 0 and draws the segment with no sweep. Where only one of the two has no value, the checks go on and report it.
+   */
+  function isGapItem(claims, meta, index, item) {
+    if (!saidMissing(claims, index, item)) return false;
+    const parsed = meta.controller.getParsed(item);
+    if (claims.family === "proportion") return !isFiniteNumber(parsed) || parsed === 0;
+    if (claims.family === "radial") return !isFiniteNumber(parsed && parsed.r);
+    if (claims.family === "scatter") return !(parsed && isFiniteNumber(parsed.x) && isFiniteNumber(parsed.y));
+    return !isFiniteNumber(parsed && parsed[meta.vScale ? meta.vScale.axis : "y"]);
+  }
+
   /** Every series the words describe is shown, and every element ends at a position Chart.js could draw. */
-  function checkElementsPlaced(chart, family) {
+  function checkElementsPlaced(chart, claims) {
+    const { family } = claims;
     const found = [];
     for (const [index, dataset] of chart.config.data.datasets.entries()) {
       if (!chart.isDatasetVisible(index)) {
@@ -763,6 +792,7 @@
       const meta = chart.getDatasetMeta(index);
       const kind = family === "proportion" ? ARC_PROPS : meta.type === "bar" ? BAR_PROPS : POINT_PROPS;
       meta.data.forEach((element, item) => {
+        if (isGapItem(claims, meta, index, item)) return;
         const end = endOf(element, kind);
         if (!kind.every((name) => isFiniteNumber(end[name]))) found.push(difference(`series ${index} item ${item} has no position`));
       });
@@ -795,6 +825,7 @@
       const series = model.series[index];
       if (!series) continue;
       for (let item = 0; item < meta.data.length; item += 1) {
+        if (isGapItem(claims, meta, index, item)) continue;
         const parsed = meta.controller.getParsed(item);
         let drawn;
         let stated;
@@ -969,7 +1000,7 @@
     for (const { index, meta } of visibleMetas(chart)) {
       for (let item = 0; item < meta.data.length; item += 1) {
         const parsed = meta.controller.getParsed(item);
-        if (!parsed) continue;
+        if (!parsed || isGapItem(claims, meta, index, item)) continue;
         let off = 0;
         if (claims.family === "radial") {
           const scale = chart.scales.r;
@@ -1026,7 +1057,8 @@
         .map((_, item) => item)
         .filter((item) => {
           const parsed = meta.controller.getParsed(item);
-          return !!parsed && isFiniteNumber(parsed[axis]) && !(meta.type === "bar" && parsed[axis] === 0);
+          // A scatter row with no x still has a parsed y, so the gap test is asked too.
+          return !!parsed && isFiniteNumber(parsed[axis]) && !(meta.type === "bar" && parsed[axis] === 0) && !isGapItem(claims, meta, index, item);
         });
       // Some marks hidden and some shown is told as some bars or points (`some`); none shown is told as the series.
       const missing = (shows, some) => {
@@ -1065,7 +1097,8 @@
    * A mark lies where its clip lets it be drawn: a point (line, radar, scatter) with its own size; a bar's centre and its value end, inside
    * the plot too. A clip with an edge that is not a number, or one too large for a canvas, draws nothing.
    */
-  function checkClip(chart, family) {
+  function checkClip(chart, claims) {
+    const { family } = claims;
     const found = [];
     const area = chart.chartArea;
     for (const { index, meta } of visibleMetas(chart)) {
@@ -1085,6 +1118,8 @@
       const bar = meta.type === "bar";
       const horizontal = bar && meta.vScale && meta.vScale.axis === "x";
       meta.data.forEach((element, item) => {
+        // A radar or scatter gap has no point to lie anywhere.
+        if (family !== "cartesian" && isGapItem(claims, meta, index, item)) return;
         const end = endOf(element, bar ? BAR_PROPS : POINT_PROPS);
         const options = optionsOf(meta, item);
         const own = bar ? 0 : (isFiniteNumber(options.radius) ? options.radius : 0) + (isFiniteNumber(options.borderWidth) ? options.borderWidth : 0);
@@ -1118,6 +1153,7 @@
     for (const { index, meta } of visibleMetas(chart)) {
       const shape = claims.shape.series[index];
       meta.data.forEach((element, item) => {
+        if (isGapItem(claims, meta, index, item)) return;
         const point = shape.points[item];
         const key = `${String(point.x)}|${String(point.y)}`;
         const end = endOf(element, POINT_PROPS);
@@ -1181,7 +1217,12 @@
    */
   function drawnSpots(chart, claims) {
     const all = [];
-    for (const { index, meta } of visibleMetas(chart)) meta.data.forEach((element, item) => all.push({ index, item, at: endOf(element, POINT_PROPS) }));
+    for (const { index, meta } of visibleMetas(chart)) {
+      meta.data.forEach((element, item) => {
+        // A gap is at no spot.
+        if (!isGapItem(claims, meta, index, item)) all.push({ index, item, at: endOf(element, POINT_PROPS) });
+      });
+    }
     // Points sorted along x, so each spot's first point only looks at the points within half a pixel of it across.
     const order = all.map((_, i) => i).sort((a, b) => all[a].at.x - all[b].at.x || a - b);
     const spotOf = new Array(all.length).fill(-1);
@@ -1227,6 +1268,7 @@
     let total = 0;
     claims.shape.series.forEach((series, s) => {
       series.points.forEach((point, p) => {
+        if (saidMissing(claims, s, p)) return;
         const value = `${point.x === 0 ? 0 : String(point.x)}|${point.y === 0 ? 0 : String(point.y)}`;
         byDrawn.set(keys[s][p], (byDrawn.get(keys[s][p]) || 0) + 1);
         pairs.add(`${keys[s][p]}#${value}`);
@@ -1344,6 +1386,8 @@
       meta.data.forEach((element, item) => {
         // A segment the page switched off is told as that and nothing else (itemSwitchedOff).
         if (itemSwitchedOff(chart, item)) return;
+        // A segment with no value draws nothing, and the words say it has none.
+        if (isGapItem(claims, meta, index, item)) return;
         const end = endOf(element, ARC_PROPS);
         const options = optionsOf(meta, item);
         // A spacing or offset Chart.js could not use as a number (a list, which a doughnut does not index for spacing) draws no segment
@@ -1562,9 +1606,9 @@
       });
     };
     const claims = claimsOf(config);
-    const differences = [...checkRoom(chart, claims), ...checkElementsPlaced(chart, claims.family), ...checkValues(chart, claims)];
+    const differences = [...checkRoom(chart, claims), ...checkElementsPlaced(chart, claims),...checkValues(chart, claims)];
     differences.push(...checkChangedAfterDrawing(chart, claims), ...checkScaleWords(chart, claims), ...checkAnimations(chart), ...checkPositions(chart, claims));
-    differences.push(...checkMarks(chart, claims), ...checkClip(chart, claims.family), ...checkActive(chart, claims));
+    differences.push(...checkMarks(chart, claims), ...checkClip(chart, claims), ...checkActive(chart, claims));
     differences.push(...checkNames(chart, claims), ...wideLines(claims));
     if (claims.family === "scatter") differences.push(...checkScatterSpots(chart, claims));
     if (claims.family === "cartesian") differences.push(...checkCartesianEnds(chart, claims), ...checkCoveredBars(chart, claims));
@@ -1770,6 +1814,17 @@
         if (seen.legendUnseen && claims.family === "cartesian") overrides.legendNames = true;
         if (seen.legendUnseen && claims.family === "radial") found.push(difference("the words say a legend names the series, and none is seen", "legend-not-seen", {}));
       }
+      // A series with no value at any place has no mark, so nothing about it can be hidden in the picture. Nor has a segment with none.
+      const hasNoValues = (index) => {
+        if (claims.family === "scatter") {
+          const series = claims.shape.series[index];
+          return !!series && series.points.every((_, item) => saidMissing(claims, index, item));
+        }
+        const series = claims.model.series[index];
+        return !!series && series.values.every((value) => value === null);
+      };
+      const gapSegment = (item) => claims.family === "proportion" && saidMissing(claims, 0, item);
+      found.splice(0, found.length, ...found.filter((item) => !(isWarning(item) && ((Number.isInteger(item.series) && hasNoValues(item.series)) || (Number.isInteger(item.item) && gapSegment(item.item))))));
       // Where the picture only shows less than the words, the words are given with a sentence for each thing it hides.
       found.splice(0, found.length, ...oneColourOfWhatShows(chart, found, claims));
       // A bar chart shows 0 by drawing no bar, so a series of such bars is no warning.

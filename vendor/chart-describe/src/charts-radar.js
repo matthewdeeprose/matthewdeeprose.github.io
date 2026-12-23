@@ -981,6 +981,45 @@
     return rounded === 0 ? 0 : rounded;
   }
 
+  // ---------------------------------------------------------------------
+  // Gaps: axes a series has no value for
+  // ---------------------------------------------------------------------
+
+  // The most missing axes a series' gap sentence names; a longer list is counted.
+  const GAP_AXES_CAP = 4;
+
+  /** A null or an undefined. NaN is not a gap. */
+  function isGap(value) {
+    return value === null || value === undefined;
+  }
+
+  /** The values there are, in axis order. */
+  function presentValues(values) {
+    return values.filter((value) => !isGap(value));
+  }
+
+  /** A value as a list item or a table cell gives it: its digits, or "no value". */
+  function valueText(value) {
+    return isGap(value) ? "no value" : numberText(value);
+  }
+
+  /**
+   * The sentence that names the axes a series has no value for: "No value on "English"." Up to four are named; more, or any whose
+   * name is blank or shared with another axis, are counted. No runs when the series has every value.
+   *
+   * @param {Object[]} axes - The delivered axes
+   * @param {Array} values - The series' values, in axis order
+   * @returns {Array} The sentence, as runs, with a leading space
+   */
+  function gapSentence(axes, values) {
+    const { text } = modelCore();
+    const missing = values.map((value, index) => (isGap(value) ? index : -1)).filter((index) => index >= 0);
+    if (missing.length === 0) return [];
+    const named = missing.length <= GAP_AXES_CAP && missing.every((index) => !isUnlabelled(axes[index].label) && !isRepeatedAxisLabel(axes, index));
+    if (!named) return [text(` No value on ${radarCountWord(missing.length)} of the ${axesPhrase(axes.length)}.`)];
+    return [text(" No value on "), ...joinRunsNoSerial(missing.map((index) => axisName(axes, index))), text(".")];
+  }
+
   /**
    * The highest and lowest sentence of a series. THIS IS THE ONLY PLACE THAT
    * FINDS THE EXTREMES.
@@ -998,9 +1037,15 @@
    */
   function extremesSentence(axes, values) {
     const { text } = modelCore();
-    const highest = Math.max(...values);
-    const lowest = Math.min(...values);
-    if (highest === lowest) return [text("The same value on every axis.")];
+    const held = presentValues(values);
+    const highest = Math.max(...held);
+    const lowest = Math.min(...held);
+    if (held.length === 1 && values.length > 1) {
+      return [text(`Its one value, ${numberText(held[0])}, is on `), ...axisName(axes, values.indexOf(held[0])), text(".")];
+    }
+    if (highest === lowest) {
+      return [text(held.length < values.length ? "The same value on every axis that has one." : "The same value on every axis.")];
+    }
 
     // A tie of more than TIE_AXES_CAP axes is given as a count ("Highest on 19 axes"); the nested
     // list under the series still names every axis with its value, so nothing is lost.
@@ -1023,7 +1068,7 @@
     const { text, list, item } = modelCore();
     return list(
       axes.map((axis, index) =>
-        item([...openingAxisName(axes, index), text(`: ${numberText(values[index])}`)])
+        item([...openingAxisName(axes, index), text(`: ${valueText(values[index])}`)])
       )
     );
   }
@@ -1086,12 +1131,18 @@
     // A config-form series with no label has no name in the code either, so only the describer's own phrase is given.
     const unnamedInCode = !!facts.configForm && isUnlabelled(curve.label);
     const disclosure = facts.legend || unnamedInCode ? "" : " (named in the code, not in the picture)";
-    const averaging = facts.noRange ? "" : `, averaging ${averagePhrase(curve.values)}`;
+    const held = presentValues(curve.values);
+    // A series with no values at all has no average, highest or lowest.
+    if (curve.values.length > 0 && held.length === 0) return item([...label, text(`${disclosure} has no values.`)]);
+    // One value among gaps is not averaged.
+    const oneOfMany = held.length === 1 && curve.values.length > 1;
+    const averaging = facts.noRange || oneOfMany ? "" : `, averaging ${averagePhrase(held)}`;
     return item(
       [
         ...label,
         text(`${disclosure}${averaging}. `),
         ...extremesSentence(facts.axes, curve.values),
+        ...gapSentence(facts.axes, curve.values),
       ],
       { children: [axisValueList(facts.axes, curve.values)] }
     );
@@ -1128,6 +1179,8 @@
     facts.axes.forEach((axis, index) => {
       const a = first.values[index];
       const b = second.values[index];
+      // An axis counts only where both series have a value.
+      if (isGap(a) || isGap(b)) return;
       const name = axisName(facts.axes, index);
       if (a > b) higher.push(name);
       else if (a < b) lower.push(name);
@@ -1138,7 +1191,10 @@
     const subject = openingSeriesName(facts, first);
     const other = seriesName(facts, second);
     const total = facts.axes.length;
+    // No axis both have a value on: nothing to compare.
+    if (total > 0 && higher.length + lower.length + equal.length === 0) return null;
 
+    // "On every axis" is said only when no axis was left out: the "total" counts them all.
     if (higher.length === total) {
       return [...subject, text(" is higher than "), ...other, text(" on every axis.")];
     }
@@ -1147,6 +1203,11 @@
     }
     if (equal.length === total) {
       return [...subject, text(" and "), ...other, text(" are equal on every axis.")];
+    }
+
+    // Only equal axes, with some left out: the list, since "every axis" would not be true.
+    if (higher.length === 0 && lower.length === 0) {
+      return [...subject, text(" and "), ...other, text(" are equal on "), ...joinRunsNoSerial(equal), text(".")];
     }
 
     // Each part is a list of runs; the parts are joined by a comma.
@@ -1204,7 +1265,8 @@
     const series = facts.compared;
     for (let i = 0; i < series.length; i += 1) {
       for (let j = i + 1; j < series.length; j += 1) {
-        items.push(item(buildPairSentence(facts, series[i], series[j])));
+        const sentence = buildPairSentence(facts, series[i], series[j]);
+        if (sentence !== null) items.push(item(sentence));
       }
     }
     if (items.length <= MAX_LISTED_PAIRS) return items;
@@ -1214,7 +1276,10 @@
       ...items.slice(0, MAX_LISTED_PAIRS),
       item([
         text(
-          `The remaining ${radarCountWord(remaining)} pairs are not listed; the data table has every value.`
+          // With no pair left out for gaps the number is at least four; with some it can be one.
+          remaining === 1
+            ? "The remaining one pair is not listed; the data table has every value."
+            : `The remaining ${radarCountWord(remaining)} pairs are not listed; the data table has every value.`
         ),
       ]),
     ];
@@ -1250,7 +1315,7 @@
       ],
       rows: facts.axes.map((axis, index) => ({
         header: axisHeaderCell(facts.axes, index),
-        cells: facts.tabled.map((curve) => [text(numberText(curve.values[index]))]),
+        cells: facts.tabled.map((curve) => [text(valueText(curve.values[index]))]),
       })),
     });
   }
@@ -1292,10 +1357,10 @@
       ),
     ];
 
-    if (facts.compared.length >= 2) {
-      sections.push(
-        section([list(comparisonItems(facts))], { heading: [text("Comparison")] })
-      );
+    // With gaps no pair may share an axis, and the section is then left out.
+    const comparisons = facts.compared.length >= 2 ? comparisonItems(facts) : [];
+    if (comparisons.length > 0) {
+      sections.push(section([list(comparisons)], { heading: [text("Comparison")] }));
     }
 
     if (facts.tabled.length > 0) {
