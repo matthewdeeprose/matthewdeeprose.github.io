@@ -1207,7 +1207,7 @@
    */
   function averageNearMean(spoken, ends, stats) {
     const figure = (written) => Number(written.replace(/^about /, ""));
-    // An average that is the mean rounded to the decimals of the printed ends (trailing zeros dropped) is the ruled form: the ends' own decimals are all the range offers.
+    // An average that is the mean rounded to the decimals of the printed ends (trailing zeros dropped) is the form to print: the ends' own decimals are all the range offers.
     const endDecimals = Math.max(printedDecimals(ends.min), printedDecimals(ends.max));
     if (!Number.isFinite(stats.mean) || spoken === atLeastDecimals(spoken, stats.mean, endDecimals, meanExactOf(stats))) return spoken;
     if (printedDecimals(spoken) >= endDecimals) return spoken;

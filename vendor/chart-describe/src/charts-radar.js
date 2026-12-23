@@ -11,6 +11,12 @@
  * The Comparison section compares each pair of plotted series. The Data Table
  * section gives every value.
  *
+ * The facts have two forms. Mermaid's facts carry the scale's ends and the
+ * grid's ring count, which its renderer works out from the diagram. A chart
+ * described from its config alone (Chart.js) carries `configForm` instead:
+ * the scale's ends only where the author set them, and no ring count. Facts
+ * with no `configForm` take the present path unchanged.
+ *
  * The file reads the helpers in charts-shared.js when a function runs, never
  * when the file loads. It needs text.js, model.js and charts-shared.js to load
  * before it. charts.js is the front door that callers use.
@@ -569,6 +575,11 @@
     const { text } = modelCore();
     const labels = facts.axes.map((axis, index) => axisName(facts.axes, index));
     if (facts.N === 0) return [text("There are no axes.")];
+    // A chart turned by its start angle has its axes in the same clockwise order, with the first one away from the top.
+    if (facts.configForm && !facts.configForm.firstAxisAtTop) {
+      if (facts.N === 1) return [text("The one axis is "), ...labels[0], text(".")];
+      return [text("The axes, in clockwise order, are "), ...joinRunsNoSerial(labels), text(".")];
+    }
     if (facts.N === 1) {
       return [text("The one axis is at the top and is "), ...labels[0], text(".")];
     }
@@ -693,6 +704,44 @@
       sentences.push(clampedSentence(below, "below", options.min, CENTRE_PLACE));
     }
     return sentences.join(" ");
+  }
+
+  /**
+   * Overview paragraph three in the CONFIG FORM: the scale, from what the author set and nothing else.
+   *
+   * A chart drawn from a config (Chart.js) has its scale worked out when it is drawn, so its ends are known only where the author set them,
+   * and each set end is drawn exactly where it is set. This sentence names each end the author set, where it is drawn (the centre or the outer
+   * edge), and a reversed scale. It never names an end the author did not set. It returns null when the author set neither end and did not
+   * reverse the scale, and the paragraph is then left out. No value lies outside a set end, because the adapter refuses such a chart.
+   *
+   * @param {Object} facts - The radar facts, with `configForm`
+   * @returns {string|null} The paragraph's text, or null when omitted
+   */
+  function buildConfigScaleSentence(facts) {
+    const { min, max, reverse } = facts.configForm;
+    // On a reversed scale the maximum is drawn at the centre and the minimum at the outer edge.
+    const centre = reverse ? max : min;
+    const edge = reverse ? min : max;
+    let ends = null;
+    if (centre !== null && edge !== null) {
+      ends = `runs from ${numberText(centre)} at the centre to ${numberText(edge)} at the outer edge`;
+    } else if (centre !== null) {
+      ends = `has ${numberText(centre)} at the centre`;
+    } else if (edge !== null) {
+      ends = `has ${numberText(edge)} at the outer edge`;
+    }
+    if (!reverse) return ends === null ? null : `The scale ${ends}.`;
+    const reversed = "The scale is reversed, so higher values are drawn nearer the centre.";
+    return ends === null ? reversed : `${reversed} It ${ends}.`;
+  }
+
+  /**
+   * Overview paragraph four in the CONFIG FORM: the legend alone. The grid's ring count is worked out when the chart is drawn, so it is not given.
+   * @param {Object} facts - The radar facts
+   * @returns {string} The sentence
+   */
+  function buildConfigLegendSentence(facts) {
+    return facts.legend ? "A legend names the series." : "There is no legend.";
   }
 
   /**
@@ -1034,7 +1083,9 @@
       );
     }
 
-    const disclosure = facts.legend ? "" : " (named in the code, not in the picture)";
+    // A config-form series with no label has no name in the code either, so only the describer's own phrase is given.
+    const unnamedInCode = !!facts.configForm && isUnlabelled(curve.label);
+    const disclosure = facts.legend || unnamedInCode ? "" : " (named in the code, not in the picture)";
     const averaging = facts.noRange ? "" : `, averaging ${averagePhrase(curve.values)}`;
     return item(
       [
@@ -1221,9 +1272,10 @@
       paragraph(buildOpeningSentence(facts)),
       paragraph(buildAxesSentence(facts)),
     ];
-    const scale = buildScaleSentence(facts);
+    // The config form (facts from a chart config alone) has no scale end or ring count it was not given; every other form takes the present path.
+    const scale = facts.configForm ? buildConfigScaleSentence(facts) : buildScaleSentence(facts);
     if (scale !== null) overview.push(paragraph([text(scale)]));
-    overview.push(paragraph([text(buildGridSentence(facts))]));
+    overview.push(paragraph([text(facts.configForm ? buildConfigLegendSentence(facts) : buildGridSentence(facts))]));
 
     const sections = [
       section(overview, { heading: [text("Overview")] }),
@@ -1257,6 +1309,8 @@
 
   const api = {
     buildRadarModel,
+    // The Chart.js radar adapter uses this to refuse a legend entry with no visible name, by the same characters the words use.
+    isUnlabelled,
   };
 
   root.ChartDescribeRadar = api;

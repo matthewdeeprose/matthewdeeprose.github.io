@@ -1,7 +1,7 @@
 /**
  * Mermaid Parse Adapter
  *
- * A thin, shared adapter over mermaid.mermaidAPI.getDiagramFromText, giving
+ * A thin, shared adapter over Mermaid's parser (read by getParsedDiagram), giving
  * the description modules one normalised flowchart graph shape instead of
  * eleven regex scanners. Stage 1 of the flowchart rewrite (item 2 in
  * docs/mermaid-outstanding.md): landed dark — nothing consumes it yet.
@@ -1103,6 +1103,222 @@ window.MermaidParseAdapter = (function () {
   let adapterParseQueue = Promise.resolve();
 
   // ---------------------------------------------------------------------
+  // THE ONE READER. Every diagram read in this file goes through
+  // getParsedDiagram, so a Mermaid build with a different read route needs
+  // changes here and nowhere else.
+  //
+  // Where mermaidAPI.getDiagramFromText exists (Mermaid 11 and 12) its own
+  // promise is returned untouched. THE FUNCTION IS DELIBERATELY NOT `async`:
+  // Mermaid keeps one shared db per type, the slots depend on nothing running
+  // between the parse and the db read, and an extra tick is a place for
+  // another parse.
+  //
+  // Where only mermaid.prepare exists (Mermaid 13) the plain model is wrapped
+  // in an object with the same db accessors, for the types in MODEL_READERS.
+  // Any other type rejects, so the page says no description could be
+  // generated rather than giving a wrong one.
+
+  const MISSING_READ_API_MESSAGE =
+    "mermaid.mermaidAPI.getDiagramFromText is not available - is Mermaid loaded?";
+
+  // Mermaid 11 hands label text over already sanitised; the newer model hands
+  // it over as typed. The steps below are those of common.sanitizeText
+  // (src/diagrams/common/common.ts in Mermaid 11.17.2), run with the page's
+  // own DOMPurify so a reader hears the same words on either route.
+  let labelPurifier = null;
+
+  function getLabelPurifier() {
+    if (labelPurifier) return labelPurifier;
+    if (typeof window.DOMPurify !== "function") {
+      throw new Error(
+        "Diagram descriptions need the DOMPurify sanitiser, which is not loaded"
+      );
+    }
+    // A private instance, so these hooks cannot affect other users of the
+    // page's sanitiser. Mermaid keeps a link's target in the same way.
+    const purifier = window.DOMPurify(window);
+    const KEPT_TARGET = "data-temp-href-target";
+    purifier.addHook("beforeSanitizeAttributes", (node) => {
+      if (node.tagName === "A" && node.hasAttribute("target")) {
+        node.setAttribute(KEPT_TARGET, node.getAttribute("target") || "");
+      }
+    });
+    purifier.addHook("afterSanitizeAttributes", (node) => {
+      if (node.tagName === "A" && node.hasAttribute(KEPT_TARGET)) {
+        node.setAttribute("target", node.getAttribute(KEPT_TARGET) || "");
+        node.removeAttribute(KEPT_TARGET);
+        if (node.getAttribute("target") === "_blank") {
+          node.setAttribute("rel", "noopener");
+        }
+      }
+    });
+    labelPurifier = purifier;
+    return labelPurifier;
+  }
+
+  function cleanModelText(text, config) {
+    if (!text) return text;
+    const purifier = getLabelPurifier();
+    const htmlLabels =
+      config.htmlLabels ?? (config.flowchart && config.flowchart.htmlLabels) ?? true;
+    const htmlLabelsOn = !["false", "null", "0"].includes(
+      String(htmlLabels).trim().toLowerCase()
+    );
+    let cleaned = text;
+    if (htmlLabelsOn && config.securityLevel !== "loose") {
+      cleaned = purifier.sanitize(cleaned);
+    }
+    return purifier
+      .sanitize(cleaned, config.dompurifyConfig || { FORBID_TAGS: ["style"] })
+      .toString();
+  }
+
+  // The three title strings, cleaned and trimmed as Mermaid 11's common db
+  // stores them. The diagram title is the caller's, never the model's: the
+  // model carries a frontmatter title, which getDiagramFromText does not
+  // deliver unless it is passed in.
+  function modelTitleReaders(model, config, options) {
+    const accTitle = cleanModelText(model.accTitle || "", config).replace(/^\s+/g, "");
+    const accDescription = cleanModelText(model.accDescr || "", config).replace(
+      /\n\s+/g,
+      "\n"
+    );
+    const diagramTitle = cleanModelText((options && options.title) || "", config);
+    return {
+      getAccTitle: () => accTitle,
+      getAccDescription: () => accDescription,
+      getDiagramTitle: () => diagramTitle,
+    };
+  }
+
+  function flowchartModelDb(model, config, options) {
+    const clean = (text) => cleanModelText(text, config);
+    // A node with no label of its own carries its id, which Mermaid 11 does
+    // not sanitise.
+    const vertices = new Map(
+      model.vertices.map((vertex) => [
+        vertex.id,
+        {
+          ...vertex,
+          text: vertex.text === vertex.id ? vertex.text : clean(vertex.text),
+        },
+      ])
+    );
+    const edges = model.edges.map((edge) => ({ ...edge, text: clean(edge.text) }));
+    const subgraphs = model.subgraphs.map((subgraph) => ({
+      ...subgraph,
+      title: (clean(subgraph.title) || "").trim(),
+    }));
+    return {
+      ...modelTitleReaders(model, config, options),
+      getDirection: () => model.direction,
+      getVertices: () => vertices,
+      getEdges: () => edges,
+      getSubGraphs: () => subgraphs,
+    };
+  }
+
+  function sankeyModelDb(model, config, options) {
+    const clean = (text) => cleanModelText(text, config);
+    // Mermaid 11 keys its nodes on the cleaned id, so two ids that clean to
+    // the same text are one node.
+    const ids = new Set(model.nodes.map((node) => clean(node.id)));
+    const graph = {
+      nodes: [...ids].map((id) => ({ id })),
+      links: model.links.map((link) => ({
+        source: clean(link.source),
+        target: clean(link.target),
+        value: link.value,
+      })),
+    };
+    return {
+      ...modelTitleReaders(model, config, options),
+      getGraph: () => graph,
+    };
+  }
+
+  const MODEL_READERS = Object.freeze({
+    flowchart: flowchartModelDb,
+    "flowchart-v2": flowchartModelDb,
+    sankey: sankeyModelDb,
+  });
+
+  // prepare's config leaves out what the diagram's own frontmatter or
+  // directive sets; parse reports it. Only the label setting is taken from
+  // there, so a diagram cannot change how strictly its text is cleaned.
+  function labelConfig(resolved, declared) {
+    const own = declared || {};
+    return {
+      ...resolved,
+      htmlLabels: own.htmlLabels ?? resolved.htmlLabels,
+      flowchart: { ...resolved.flowchart, ...own.flowchart },
+    };
+  }
+
+  // The prepared object is shared with later renders: read it, never change it.
+  function diagramFromModel(code, prepared, declared, options) {
+    const type = prepared.diagramType;
+    if (!Object.prototype.hasOwnProperty.call(MODEL_READERS, type)) {
+      throw new Error(
+        `Diagram descriptions cannot yet be generated for the "${type}" diagram type on this version of Mermaid`
+      );
+    }
+    return {
+      type: type,
+      text: code,
+      fromModel: true,
+      db: MODEL_READERS[type](
+        prepared.parse.model,
+        labelConfig(prepared.config, declared),
+        options
+      ),
+    };
+  }
+
+  /**
+   * Can the loaded Mermaid hand a diagram's data over by either route? Asked
+   * when called, never when the file loads.
+   * @returns {boolean}
+   */
+  function canReadDiagrams() {
+    const mermaid = window.mermaid;
+    if (!mermaid) return false;
+    if (
+      mermaid.mermaidAPI &&
+      typeof mermaid.mermaidAPI.getDiagramFromText === "function"
+    ) {
+      return true;
+    }
+    return typeof mermaid.prepare === "function";
+  }
+
+  /**
+   * Read one diagram. The caller holds the queue slot and reads the db in the
+   * same tick the returned promise delivers it.
+   * @param {string} code - The Mermaid source
+   * @param {Object} [options] - Passed to getDiagramFromText ({ title })
+   * @returns {Promise<Object>} Resolves to a diagram with a db
+   */
+  function getParsedDiagram(code, options) {
+    const api = window.mermaid && window.mermaid.mermaidAPI;
+    if (api && typeof api.getDiagramFromText === "function") {
+      return options === undefined
+        ? api.getDiagramFromText(code)
+        : api.getDiagramFromText(code, options);
+    }
+    if (!canReadDiagrams()) {
+      return Promise.reject(new Error(MISSING_READ_API_MESSAGE));
+    }
+    return window.mermaid.prepare(code).then((prepared) =>
+      window.mermaid
+        .parse(code)
+        .then((parsed) =>
+          diagramFromModel(code, prepared, parsed && parsed.config, options)
+        )
+    );
+  }
+
+  // ---------------------------------------------------------------------
 
   // Direction spellings: Mermaid preserves "TD" rather than normalising it
   // (stage 0 M3a), so the adapter collapses the synonym itself.
@@ -1409,8 +1625,7 @@ window.MermaidParseAdapter = (function () {
    */
   function runFlowchartLinkRows() {
     const run = () =>
-      window.mermaid.mermaidAPI
-        .getDiagramFromText(FLOWCHART_LINK_SELF_CHECK_FIXTURE)
+      getParsedDiagram(FLOWCHART_LINK_SELF_CHECK_FIXTURE)
         .then((diagram) => flowchartLinkAssertions(normaliseFlowchart(diagram)));
     const queued = adapterParseQueue.then(run, run);
     adapterParseQueue = queued.then(
@@ -1589,11 +1804,7 @@ window.MermaidParseAdapter = (function () {
       return memoPromise;
     }
 
-    if (
-      !window.mermaid ||
-      !window.mermaid.mermaidAPI ||
-      typeof window.mermaid.mermaidAPI.getDiagramFromText !== "function"
-    ) {
+    if (!canReadDiagrams()) {
       return Promise.reject(
         new Error(
           "mermaid.mermaidAPI.getDiagramFromText is not available - is Mermaid loaded?"
@@ -1613,8 +1824,7 @@ window.MermaidParseAdapter = (function () {
       // store, so nothing may come between getDiagramFromText and the db read).
       return readFlowchartHtmlLabelsOff(code)
         .then((htmlLabelsOff) =>
-          window.mermaid.mermaidAPI
-            .getDiagramFromText(code)
+          getParsedDiagram(code)
             .then((diagram) => ({ diagram, htmlLabelsOff }))
         )
         .then(({ diagram, htmlLabelsOff }) => {
@@ -2095,11 +2305,7 @@ window.MermaidParseAdapter = (function () {
       return erMemoPromise;
     }
 
-    if (
-      !window.mermaid ||
-      !window.mermaid.mermaidAPI ||
-      typeof window.mermaid.mermaidAPI.getDiagramFromText !== "function"
-    ) {
+    if (!canReadDiagrams()) {
       return Promise.reject(
         new Error(
           "mermaid.mermaidAPI.getDiagramFromText is not available - is Mermaid loaded?"
@@ -2112,8 +2318,7 @@ window.MermaidParseAdapter = (function () {
     const run = () => {
       const startedAt = performance.now();
       logDebug(`ER parse entering its queue slot, ${code.length} characters`);
-      return window.mermaid.mermaidAPI
-        .getDiagramFromText(code)
+      return getParsedDiagram(code)
         .then((diagram) => {
           logDebug(
             `ER parse resolved after ${Math.round(performance.now() - startedAt)}ms, normalising`
@@ -2181,16 +2386,12 @@ window.MermaidParseAdapter = (function () {
     const run = () =>
       Promise.resolve()
         .then(() => {
-          if (
-            !window.mermaid ||
-            !window.mermaid.mermaidAPI ||
-            typeof window.mermaid.mermaidAPI.getDiagramFromText !== "function"
-          ) {
+          if (!canReadDiagrams()) {
             throw new Error(
               "mermaid.mermaidAPI.getDiagramFromText is not available - is Mermaid loaded?"
             );
           }
-          return window.mermaid.mermaidAPI.getDiagramFromText(
+          return getParsedDiagram(
             ER_SELF_CHECK_FIXTURE
           );
         })
@@ -2264,8 +2465,7 @@ window.MermaidParseAdapter = (function () {
           // has been evaluated, because the db is a singleton and this parse
           // replaces its payload. Delivered through normaliseEr itself, so
           // the rows test the transform on the path a consumer reads.
-          return window.mermaid.mermaidAPI
-            .getDiagramFromText(ER_BREAK_SELF_CHECK_FIXTURE)
+          return getParsedDiagram(ER_BREAK_SELF_CHECK_FIXTURE)
             .then((breakDiagram) => {
               const breakGraph = normaliseEr(breakDiagram);
               const byName = (name) =>
@@ -2514,8 +2714,7 @@ window.MermaidParseAdapter = (function () {
    */
   function runErLinkRows() {
     const run = () =>
-      window.mermaid.mermaidAPI
-        .getDiagramFromText(ER_LINK_SELF_CHECK_FIXTURE)
+      getParsedDiagram(ER_LINK_SELF_CHECK_FIXTURE)
         .then((diagram) => erLinkAssertions(normaliseEr(diagram)));
     const queued = adapterParseQueue.then(run, run);
     adapterParseQueue = queued.then(
@@ -2761,13 +2960,12 @@ window.MermaidParseAdapter = (function () {
     // is accepted, so a rejection here is proved to be about the address and
     // not about the source.
     const rejects = (source) =>
-      window.mermaid.mermaidAPI.getDiagramFromText(source).then(
+      getParsedDiagram(source).then(
         () => false,
         () => true
       );
     const run = () =>
-      window.mermaid.mermaidAPI
-        .getDiagramFromText(CLASS_LINK_SELF_CHECK_FIXTURE)
+      getParsedDiagram(CLASS_LINK_SELF_CHECK_FIXTURE)
         .then((diagram) => classLinkAssertions(normaliseClass(diagram)))
         .then((rows) =>
           Promise.all([
@@ -3088,11 +3286,7 @@ window.MermaidParseAdapter = (function () {
       return classMemoPromise;
     }
 
-    if (
-      !window.mermaid ||
-      !window.mermaid.mermaidAPI ||
-      typeof window.mermaid.mermaidAPI.getDiagramFromText !== "function"
-    ) {
+    if (!canReadDiagrams()) {
       return Promise.reject(
         new Error(
           "mermaid.mermaidAPI.getDiagramFromText is not available - is Mermaid loaded?"
@@ -3105,8 +3299,7 @@ window.MermaidParseAdapter = (function () {
     const run = () => {
       const startedAt = performance.now();
       logDebug(`Class parse entering its queue slot, ${code.length} characters`);
-      return window.mermaid.mermaidAPI
-        .getDiagramFromText(code)
+      return getParsedDiagram(code)
         .then((diagram) => {
           logDebug(
             `Class parse resolved after ${Math.round(performance.now() - startedAt)}ms, normalising`
@@ -3171,16 +3364,12 @@ window.MermaidParseAdapter = (function () {
     const run = () =>
       Promise.resolve()
         .then(() => {
-          if (
-            !window.mermaid ||
-            !window.mermaid.mermaidAPI ||
-            typeof window.mermaid.mermaidAPI.getDiagramFromText !== "function"
-          ) {
+          if (!canReadDiagrams()) {
             throw new Error(
               "mermaid.mermaidAPI.getDiagramFromText is not available - is Mermaid loaded?"
             );
           }
-          return window.mermaid.mermaidAPI.getDiagramFromText(
+          return getParsedDiagram(
             CLASS_SELF_CHECK_FIXTURE
           );
         })
@@ -3274,8 +3463,7 @@ window.MermaidParseAdapter = (function () {
           // has been evaluated, because the db is a singleton and this parse
           // replaces its payload. Delivered through normaliseClass itself, so
           // the rows test the transform on the path a consumer reads.
-          return window.mermaid.mermaidAPI
-            .getDiagramFromText(CLASS_BREAK_SELF_CHECK_FIXTURE)
+          return getParsedDiagram(CLASS_BREAK_SELF_CHECK_FIXTURE)
             .then((breakDiagram) => {
               const breakGraph = normaliseClass(breakDiagram);
               const byName = (name) =>
@@ -3693,11 +3881,7 @@ window.MermaidParseAdapter = (function () {
       return gitMemoPromise;
     }
 
-    if (
-      !window.mermaid ||
-      !window.mermaid.mermaidAPI ||
-      typeof window.mermaid.mermaidAPI.getDiagramFromText !== "function"
-    ) {
+    if (!canReadDiagrams()) {
       return Promise.reject(
         new Error(
           "mermaid.mermaidAPI.getDiagramFromText is not available - is Mermaid loaded?"
@@ -3710,8 +3894,7 @@ window.MermaidParseAdapter = (function () {
     const run = () => {
       const startedAt = performance.now();
       logDebug(`Git parse entering its queue slot, ${code.length} characters`);
-      return window.mermaid.mermaidAPI
-        .getDiagramFromText(code)
+      return getParsedDiagram(code)
         .then((diagram) => {
           logDebug(
             `Git parse resolved after ${Math.round(performance.now() - startedAt)}ms, normalising`
@@ -3783,16 +3966,12 @@ window.MermaidParseAdapter = (function () {
     const run = () =>
       Promise.resolve()
         .then(() => {
-          if (
-            !window.mermaid ||
-            !window.mermaid.mermaidAPI ||
-            typeof window.mermaid.mermaidAPI.getDiagramFromText !== "function"
-          ) {
+          if (!canReadDiagrams()) {
             throw new Error(
               "mermaid.mermaidAPI.getDiagramFromText is not available - is Mermaid loaded?"
             );
           }
-          return window.mermaid.mermaidAPI.getDiagramFromText(
+          return getParsedDiagram(
             GIT_SELF_CHECK_FIXTURE
           );
         })
@@ -4139,11 +4318,7 @@ window.MermaidParseAdapter = (function () {
       return sankeyMemoPromise;
     }
 
-    if (
-      !window.mermaid ||
-      !window.mermaid.mermaidAPI ||
-      typeof window.mermaid.mermaidAPI.getDiagramFromText !== "function"
-    ) {
+    if (!canReadDiagrams()) {
       return Promise.reject(
         new Error(
           "mermaid.mermaidAPI.getDiagramFromText is not available - is Mermaid loaded?"
@@ -4156,8 +4331,7 @@ window.MermaidParseAdapter = (function () {
     const run = () => {
       const startedAt = performance.now();
       logDebug(`Sankey parse entering its queue slot, ${code.length} characters`);
-      return window.mermaid.mermaidAPI
-        .getDiagramFromText(code)
+      return getParsedDiagram(code)
         .then((diagram) => {
           logDebug(
             `Sankey parse resolved after ${Math.round(performance.now() - startedAt)}ms, normalising`
@@ -4229,16 +4403,12 @@ window.MermaidParseAdapter = (function () {
     const run = () =>
       Promise.resolve()
         .then(() => {
-          if (
-            !window.mermaid ||
-            !window.mermaid.mermaidAPI ||
-            typeof window.mermaid.mermaidAPI.getDiagramFromText !== "function"
-          ) {
+          if (!canReadDiagrams()) {
             throw new Error(
               "mermaid.mermaidAPI.getDiagramFromText is not available - is Mermaid loaded?"
             );
           }
-          return window.mermaid.mermaidAPI.getDiagramFromText(
+          return getParsedDiagram(
             SANKEY_SELF_CHECK_FIXTURE
           );
         })
@@ -4255,7 +4425,7 @@ window.MermaidParseAdapter = (function () {
 
           // The live objects, read ONLY to pin the two-shapes trap below.
           // Nothing else on this surface ever calls getNodes() (S2c).
-          const liveNodes = db.getNodes();
+          const liveNodes = diagram.fromModel ? undefined : db.getNodes();
           const liveFirst = Array.isArray(liveNodes) ? liveNodes[0] : undefined;
 
           // Each entry: [assertion name, predicate]. The first false predicate
@@ -4293,11 +4463,14 @@ window.MermaidParseAdapter = (function () {
             ],
             [
               "THE TWO-SHAPES PIN: the live getNodes() objects are keyed " +
-                'uppercase ID ("A") and have NO lowercase id property',
-              liveFirst !== undefined &&
-                liveFirst !== null &&
-                liveFirst.ID === "A" &&
-                liveFirst.id === undefined,
+                'uppercase ID ("A") and have NO lowercase id property (a ' +
+                "read from the plain model has no live objects)",
+              diagram.fromModel
+                ? liveNodes === undefined
+                : liveFirst !== undefined &&
+                  liveFirst !== null &&
+                  liveFirst.ID === "A" &&
+                  liveFirst.id === undefined,
             ],
             [
               "getAccTitle, getAccDescription and getDiagramTitle all return " +
@@ -5099,11 +5272,7 @@ window.MermaidParseAdapter = (function () {
       return xychartMemoPromise;
     }
 
-    if (
-      !window.mermaid ||
-      !window.mermaid.mermaidAPI ||
-      typeof window.mermaid.mermaidAPI.getDiagramFromText !== "function"
-    ) {
+    if (!canReadDiagrams()) {
       return Promise.reject(
         new Error(
           "mermaid.mermaidAPI.getDiagramFromText is not available - is Mermaid loaded?"
@@ -5118,8 +5287,7 @@ window.MermaidParseAdapter = (function () {
       logDebug(
         `XY chart parse entering its queue slot, ${code.length} characters`
       );
-      return window.mermaid.mermaidAPI
-        .getDiagramFromText(code)
+      return getParsedDiagram(code)
         .then((diagram) => {
           logDebug(
             `XY chart parse resolved after ${Math.round(performance.now() - startedAt)}ms, normalising`
@@ -5181,16 +5349,12 @@ window.MermaidParseAdapter = (function () {
     const run = () =>
       Promise.resolve()
         .then(() => {
-          if (
-            !window.mermaid ||
-            !window.mermaid.mermaidAPI ||
-            typeof window.mermaid.mermaidAPI.getDiagramFromText !== "function"
-          ) {
+          if (!canReadDiagrams()) {
             throw new Error(
               "mermaid.mermaidAPI.getDiagramFromText is not available - is Mermaid loaded?"
             );
           }
-          return window.mermaid.mermaidAPI.getDiagramFromText(
+          return getParsedDiagram(
             XYCHART_SELF_CHECK_FIXTURE_BAND
           );
         })
@@ -5206,8 +5370,7 @@ window.MermaidParseAdapter = (function () {
           // before the second parse is allowed to begin.
           const band = normaliseXychart(bandDiagram, XYCHART_SELF_CHECK_FIXTURE_BAND);
 
-          return window.mermaid.mermaidAPI
-            .getDiagramFromText(XYCHART_SELF_CHECK_FIXTURE_RANGE)
+          return getParsedDiagram(XYCHART_SELF_CHECK_FIXTURE_RANGE)
             .then((rangeDiagram) => {
               const range = normaliseXychart(
                 rangeDiagram,
@@ -5747,11 +5910,7 @@ window.MermaidParseAdapter = (function () {
       return ganttMemoPromise;
     }
 
-    if (
-      !window.mermaid ||
-      !window.mermaid.mermaidAPI ||
-      typeof window.mermaid.mermaidAPI.getDiagramFromText !== "function"
-    ) {
+    if (!canReadDiagrams()) {
       return Promise.reject(
         new Error(
           "mermaid.mermaidAPI.getDiagramFromText is not available - is Mermaid loaded?"
@@ -5764,8 +5923,7 @@ window.MermaidParseAdapter = (function () {
     const run = () => {
       const startedAt = performance.now();
       logDebug(`Gantt parse entering its queue slot, ${code.length} characters`);
-      return window.mermaid.mermaidAPI
-        .getDiagramFromText(code)
+      return getParsedDiagram(code)
         .then((diagram) => {
           logDebug(
             `Gantt parse resolved after ${Math.round(performance.now() - startedAt)}ms, normalising`
@@ -5851,16 +6009,12 @@ window.MermaidParseAdapter = (function () {
     const run = () =>
       Promise.resolve()
         .then(() => {
-          if (
-            !window.mermaid ||
-            !window.mermaid.mermaidAPI ||
-            typeof window.mermaid.mermaidAPI.getDiagramFromText !== "function"
-          ) {
+          if (!canReadDiagrams()) {
             throw new Error(
               "mermaid.mermaidAPI.getDiagramFromText is not available - is Mermaid loaded?"
             );
           }
-          return window.mermaid.mermaidAPI.getDiagramFromText(
+          return getParsedDiagram(
             GANTT_SELF_CHECK_FIXTURE
           );
         })
@@ -6758,11 +6912,7 @@ window.MermaidParseAdapter = (function () {
       return quadrantMemoPromise;
     }
 
-    if (
-      !window.mermaid ||
-      !window.mermaid.mermaidAPI ||
-      typeof window.mermaid.mermaidAPI.getDiagramFromText !== "function"
-    ) {
+    if (!canReadDiagrams()) {
       return Promise.reject(
         new Error(
           "mermaid.mermaidAPI.getDiagramFromText is not available - is Mermaid loaded?"
@@ -6777,8 +6927,7 @@ window.MermaidParseAdapter = (function () {
       logDebug(
         `Quadrant parse entering its queue slot, ${code.length} characters`
       );
-      return window.mermaid.mermaidAPI
-        .getDiagramFromText(code)
+      return getParsedDiagram(code)
         .then((diagram) => {
           logDebug(
             `Quadrant parse resolved after ${Math.round(performance.now() - startedAt)}ms, normalising`
@@ -6842,16 +6991,12 @@ window.MermaidParseAdapter = (function () {
     const run = () =>
       Promise.resolve()
         .then(() => {
-          if (
-            !window.mermaid ||
-            !window.mermaid.mermaidAPI ||
-            typeof window.mermaid.mermaidAPI.getDiagramFromText !== "function"
-          ) {
+          if (!canReadDiagrams()) {
             throw new Error(
               "mermaid.mermaidAPI.getDiagramFromText is not available - is Mermaid loaded?"
             );
           }
-          return window.mermaid.mermaidAPI.getDiagramFromText(
+          return getParsedDiagram(
             QUADRANT_SELF_CHECK_FIXTURE_FULL
           );
         })
@@ -6871,8 +7016,7 @@ window.MermaidParseAdapter = (function () {
             QUADRANT_SELF_CHECK_FIXTURE_FULL
           );
 
-          return window.mermaid.mermaidAPI
-            .getDiagramFromText(QUADRANT_SELF_CHECK_FIXTURE_SMALL)
+          return getParsedDiagram(QUADRANT_SELF_CHECK_FIXTURE_SMALL)
             .then((smallDiagram) => {
               const small = normaliseQuadrant(
                 smallDiagram,
@@ -6883,8 +7027,7 @@ window.MermaidParseAdapter = (function () {
               // fully normalised before the next is issued, because the
               // quadrant db is a singleton whose next parse replaces the
               // previous chart's whole payload.
-              return window.mermaid.mermaidAPI
-                .getDiagramFromText(QUADRANT_SELF_CHECK_FIXTURE_SINGLE_LABEL)
+              return getParsedDiagram(QUADRANT_SELF_CHECK_FIXTURE_SINGLE_LABEL)
                 .then((singleLabelDiagram) => {
                   const singleLabel = normaliseQuadrant(
                     singleLabelDiagram,
@@ -7543,11 +7686,7 @@ window.MermaidParseAdapter = (function () {
       return sequenceMemoPromise;
     }
 
-    if (
-      !window.mermaid ||
-      !window.mermaid.mermaidAPI ||
-      typeof window.mermaid.mermaidAPI.getDiagramFromText !== "function"
-    ) {
+    if (!canReadDiagrams()) {
       return Promise.reject(
         new Error(
           "mermaid.mermaidAPI.getDiagramFromText is not available - is Mermaid loaded?"
@@ -7560,8 +7699,7 @@ window.MermaidParseAdapter = (function () {
       logDebug(
         `Sequence parse entering its queue slot, ${code.length} characters`
       );
-      return window.mermaid.mermaidAPI
-        .getDiagramFromText(code)
+      return getParsedDiagram(code)
         .then((diagram) => {
           logDebug(
             `Sequence parse resolved after ${Math.round(performance.now() - startedAt)}ms, normalising`
@@ -7707,16 +7845,12 @@ window.MermaidParseAdapter = (function () {
     const run = () =>
       Promise.resolve()
         .then(() => {
-          if (
-            !window.mermaid ||
-            !window.mermaid.mermaidAPI ||
-            typeof window.mermaid.mermaidAPI.getDiagramFromText !== "function"
-          ) {
+          if (!canReadDiagrams()) {
             throw new Error(
               "mermaid.mermaidAPI.getDiagramFromText is not available - is Mermaid loaded?"
             );
           }
-          return window.mermaid.mermaidAPI.getDiagramFromText(
+          return getParsedDiagram(
             SEQUENCE_SELF_CHECK_FIXTURE
           );
         })
@@ -7905,8 +8039,7 @@ window.MermaidParseAdapter = (function () {
           // has been evaluated, because the title store is shared and a second
           // parse overwrites it. Delivered through normaliseSequence itself,
           // so the rows test the transform on the path a consumer reads.
-          return window.mermaid.mermaidAPI
-            .getDiagramFromText(SEQUENCE_BREAK_SELF_CHECK_FIXTURE)
+          return getParsedDiagram(SEQUENCE_BREAK_SELF_CHECK_FIXTURE)
             .then((breakDiagram) => {
               const breakDelivery = normaliseSequence(breakDiagram);
               const breakMessages = breakDelivery.events.filter(
@@ -8423,11 +8556,7 @@ window.MermaidParseAdapter = (function () {
       return blockMemoPromise;
     }
 
-    if (
-      !window.mermaid ||
-      !window.mermaid.mermaidAPI ||
-      typeof window.mermaid.mermaidAPI.getDiagramFromText !== "function"
-    ) {
+    if (!canReadDiagrams()) {
       return Promise.reject(
         new Error(
           "mermaid.mermaidAPI.getDiagramFromText is not available - is Mermaid loaded?"
@@ -8438,8 +8567,7 @@ window.MermaidParseAdapter = (function () {
     const run = () => {
       const startedAt = performance.now();
       logDebug(`Block parse entering its queue slot, ${code.length} characters`);
-      return window.mermaid.mermaidAPI
-        .getDiagramFromText(code)
+      return getParsedDiagram(code)
         .then((diagram) => {
           logDebug(
             `Block parse resolved after ${Math.round(performance.now() - startedAt)}ms, normalising`
@@ -8662,8 +8790,7 @@ window.MermaidParseAdapter = (function () {
    */
   function runBlockLinkRows() {
     const run = () =>
-      window.mermaid.mermaidAPI
-        .getDiagramFromText(BLOCK_LINK_SELF_CHECK_FIXTURE)
+      getParsedDiagram(BLOCK_LINK_SELF_CHECK_FIXTURE)
         .then((diagram) => blockLinkAssertions(normaliseBlock(diagram)));
     const queued = adapterParseQueue.then(run, run);
     adapterParseQueue = queued.then(
@@ -8692,16 +8819,12 @@ window.MermaidParseAdapter = (function () {
     const run = () =>
       Promise.resolve()
         .then(() => {
-          if (
-            !window.mermaid ||
-            !window.mermaid.mermaidAPI ||
-            typeof window.mermaid.mermaidAPI.getDiagramFromText !== "function"
-          ) {
+          if (!canReadDiagrams()) {
             throw new Error(
               "mermaid.mermaidAPI.getDiagramFromText is not available - is Mermaid loaded?"
             );
           }
-          return window.mermaid.mermaidAPI.getDiagramFromText(
+          return getParsedDiagram(
             BLOCK_SELF_CHECK_FIXTURE
           );
         })
@@ -8888,8 +9011,7 @@ window.MermaidParseAdapter = (function () {
           // has been evaluated, because on this type a second parse replaces
           // the WHOLE db payload. Delivered through normaliseBlock itself, so
           // the rows test the transform on the path a consumer reads.
-          return window.mermaid.mermaidAPI
-            .getDiagramFromText(BLOCK_BREAK_SELF_CHECK_FIXTURE)
+          return getParsedDiagram(BLOCK_BREAK_SELF_CHECK_FIXTURE)
             .then((breakDiagram) => {
               const breakDelivery = normaliseBlock(breakDiagram);
               const byId = (id) => breakDelivery.blocks.find((b) => b.id === id);
@@ -9573,11 +9695,7 @@ window.MermaidParseAdapter = (function () {
       return c4MemoPromise;
     }
 
-    if (
-      !window.mermaid ||
-      !window.mermaid.mermaidAPI ||
-      typeof window.mermaid.mermaidAPI.getDiagramFromText !== "function"
-    ) {
+    if (!canReadDiagrams()) {
       return Promise.reject(
         new Error(
           "mermaid.mermaidAPI.getDiagramFromText is not available - is Mermaid loaded?"
@@ -9588,8 +9706,7 @@ window.MermaidParseAdapter = (function () {
     const run = () => {
       const startedAt = performance.now();
       logDebug(`C4 parse entering its queue slot, ${code.length} characters`);
-      return window.mermaid.mermaidAPI
-        .getDiagramFromText(code)
+      return getParsedDiagram(code)
         .then((diagram) => {
           logDebug(
             `C4 parse resolved after ${Math.round(performance.now() - startedAt)}ms, normalising`
@@ -9744,16 +9861,12 @@ window.MermaidParseAdapter = (function () {
     const run = () =>
       Promise.resolve()
         .then(() => {
-          if (
-            !window.mermaid ||
-            !window.mermaid.mermaidAPI ||
-            typeof window.mermaid.mermaidAPI.getDiagramFromText !== "function"
-          ) {
+          if (!canReadDiagrams()) {
             throw new Error(
               "mermaid.mermaidAPI.getDiagramFromText is not available - is Mermaid loaded?"
             );
           }
-          return window.mermaid.mermaidAPI.getDiagramFromText(
+          return getParsedDiagram(
             C4_SELF_CHECK_FIXTURE
           );
         })
@@ -9947,8 +10060,7 @@ window.MermaidParseAdapter = (function () {
           // has been evaluated, because on this type a second parse replaces
           // the WHOLE db payload. Delivered through normaliseC4 itself, so
           // the rows test the transform on the path a consumer reads.
-          return window.mermaid.mermaidAPI
-            .getDiagramFromText(C4_BREAK_SELF_CHECK_FIXTURE)
+          return getParsedDiagram(C4_BREAK_SELF_CHECK_FIXTURE)
             .then((breakDiagram) => {
               const breakDelivery = normaliseC4(
                 breakDiagram,
@@ -9999,8 +10111,7 @@ window.MermaidParseAdapter = (function () {
               // Item 82, entity slice: a third source, parsed after the
               // break source for the same reason that one is parsed after the
               // base predicates.
-              return window.mermaid.mermaidAPI
-                .getDiagramFromText(C4_ENTITY_SELF_CHECK_FIXTURE)
+              return getParsedDiagram(C4_ENTITY_SELF_CHECK_FIXTURE)
                 .then((entityDiagram) => {
                   const entityDelivery = normaliseC4(
                     entityDiagram,
@@ -10054,7 +10165,7 @@ window.MermaidParseAdapter = (function () {
                     (chain, source) =>
                       chain
                         .then(() =>
-                          window.mermaid.mermaidAPI.getDiagramFromText(source)
+                          getParsedDiagram(source)
                         )
                         .then((titleDiagram) => {
                           titles.push(normaliseC4(titleDiagram, source).title);
@@ -10870,11 +10981,7 @@ window.MermaidParseAdapter = (function () {
       return kanbanMemoPromise;
     }
 
-    if (
-      !window.mermaid ||
-      !window.mermaid.mermaidAPI ||
-      typeof window.mermaid.mermaidAPI.getDiagramFromText !== "function"
-    ) {
+    if (!canReadDiagrams()) {
       return Promise.reject(
         new Error(
           "mermaid.mermaidAPI.getDiagramFromText is not available - is Mermaid loaded?"
@@ -10896,8 +11003,7 @@ window.MermaidParseAdapter = (function () {
           logDebug(
             `Kanban ticket base for this source: ${JSON.stringify(ticketBase)}`
           );
-          return window.mermaid.mermaidAPI
-            .getDiagramFromText(code)
+          return getParsedDiagram(code)
             .then((diagram) => ({ diagram, ticketBase }));
         })
         .then(({ diagram, ticketBase }) => {
@@ -11198,8 +11304,7 @@ window.MermaidParseAdapter = (function () {
   function runKanbanLinkRows() {
     const run = () =>
       readKanbanTicketBase(KANBAN_LINK_SELF_CHECK_FIXTURE).then((base) =>
-        window.mermaid.mermaidAPI
-          .getDiagramFromText(KANBAN_LINK_SELF_CHECK_FIXTURE)
+        getParsedDiagram(KANBAN_LINK_SELF_CHECK_FIXTURE)
           .then((diagram) => kanbanLinkAssertions(normaliseKanban(diagram, base)))
       );
     const queued = adapterParseQueue.then(run, run);
@@ -11300,11 +11405,7 @@ window.MermaidParseAdapter = (function () {
     const run = () =>
       Promise.resolve()
         .then(() => {
-          if (
-            !window.mermaid ||
-            !window.mermaid.mermaidAPI ||
-            typeof window.mermaid.mermaidAPI.getDiagramFromText !== "function"
-          ) {
+          if (!canReadDiagrams()) {
             throw new Error(
               "mermaid.mermaidAPI.getDiagramFromText is not available - is Mermaid loaded?"
             );
@@ -11315,8 +11416,7 @@ window.MermaidParseAdapter = (function () {
           // this adapter's own objects by normaliseKanban, so it survives.
           return readKanbanTicketBase(KANBAN_SELF_CHECK_URL_FIXTURE).then(
             (urlBase) =>
-              window.mermaid.mermaidAPI
-                .getDiagramFromText(KANBAN_SELF_CHECK_URL_FIXTURE)
+              getParsedDiagram(KANBAN_SELF_CHECK_URL_FIXTURE)
                 .then((urlDiagram) => ({
                   urlBase: urlBase,
                   urlDelivery: normaliseKanban(urlDiagram, urlBase),
@@ -11331,8 +11431,7 @@ window.MermaidParseAdapter = (function () {
           // below are two-sided — they assert what Mermaid handed over AND
           // what this surface did with it, so a build where Mermaid had
           // started coercing could not satisfy them by accident.
-          window.mermaid.mermaidAPI
-            .getDiagramFromText(KANBAN_SELF_CHECK_PRIORITY_FIXTURE)
+          getParsedDiagram(KANBAN_SELF_CHECK_PRIORITY_FIXTURE)
             .then((priDiagram) => {
               const rawPriorities = {};
               for (const node of priDiagram.db.getData().nodes || []) {
@@ -11353,8 +11452,7 @@ window.MermaidParseAdapter = (function () {
             })
         )
         .then(({ urlResult, priResult }) =>
-          window.mermaid.mermaidAPI
-            .getDiagramFromText(KANBAN_SELF_CHECK_FIXTURE)
+          getParsedDiagram(KANBAN_SELF_CHECK_FIXTURE)
             .then((diagram) => ({
               diagram: diagram,
               urlResult: urlResult,
@@ -11763,12 +11861,10 @@ window.MermaidParseAdapter = (function () {
           // priority route is deliberately absent from these rows: it takes
           // neither the break nor the markup transform. The markup source is
           // parsed after this one, and this delivery is copied out first.
-          return window.mermaid.mermaidAPI
-            .getDiagramFromText(KANBAN_BREAK_SELF_CHECK_FIXTURE)
+          return getParsedDiagram(KANBAN_BREAK_SELF_CHECK_FIXTURE)
             .then((breakDiagram) => {
               const breakDelivery = normaliseKanban(breakDiagram);
-              return window.mermaid.mermaidAPI
-                .getDiagramFromText(KANBAN_MARKUP_SELF_CHECK_FIXTURE)
+              return getParsedDiagram(KANBAN_MARKUP_SELF_CHECK_FIXTURE)
                 .then((markupDiagram) => ({
                   breakDelivery: breakDelivery,
                   markupDelivery: normaliseKanban(
@@ -12506,11 +12602,7 @@ window.MermaidParseAdapter = (function () {
       return radarMemoPromise;
     }
 
-    if (
-      !window.mermaid ||
-      !window.mermaid.mermaidAPI ||
-      typeof window.mermaid.mermaidAPI.getDiagramFromText !== "function"
-    ) {
+    if (!canReadDiagrams()) {
       return Promise.reject(
         new Error(
           "mermaid.mermaidAPI.getDiagramFromText is not available - is Mermaid loaded?"
@@ -12521,8 +12613,7 @@ window.MermaidParseAdapter = (function () {
     const run = () => {
       const startedAt = performance.now();
       logDebug(`Radar parse entering its queue slot, ${code.length} characters`);
-      return window.mermaid.mermaidAPI
-        .getDiagramFromText(code)
+      return getParsedDiagram(code)
         .then((diagram) => {
           logDebug(
             `Radar parse resolved after ${Math.round(performance.now() - startedAt)}ms, normalising`
@@ -12757,11 +12848,7 @@ window.MermaidParseAdapter = (function () {
     const run = () =>
       Promise.resolve()
         .then(() => {
-          if (
-            !window.mermaid ||
-            !window.mermaid.mermaidAPI ||
-            typeof window.mermaid.mermaidAPI.getDiagramFromText !== "function"
-          ) {
+          if (!canReadDiagrams()) {
             throw new Error(
               "mermaid.mermaidAPI.getDiagramFromText is not available - is Mermaid loaded?"
             );
@@ -12771,13 +12858,11 @@ window.MermaidParseAdapter = (function () {
           // replaces the first's axes, curves, options AND trio entirely; the
           // delivery is copied into this adapter's own objects by
           // normaliseRadar, so it survives.
-          return window.mermaid.mermaidAPI
-            .getDiagramFromText(RADAR_SELF_CHECK_NO_MAX_FIXTURE)
+          return getParsedDiagram(RADAR_SELF_CHECK_NO_MAX_FIXTURE)
             .then((noMaxDiagram) => normaliseRadar(noMaxDiagram));
         })
         .then((noMax) =>
-          window.mermaid.mermaidAPI
-            .getDiagramFromText(RADAR_SELF_CHECK_FIXTURE)
+          getParsedDiagram(RADAR_SELF_CHECK_FIXTURE)
             .then((diagram) => ({ diagram: diagram, noMax: noMax }))
         )
         .then(({ diagram, noMax }) => {
@@ -13822,12 +13907,11 @@ window.MermaidParseAdapter = (function () {
    * @returns {Promise<{diagram: Object, delivery: Object, extra: *}>}
    */
   function readRequirementInSlot(code, inspect) {
-    const api = window.mermaid.mermaidAPI;
     const title = readFrontmatterTitle(code);
     const parsed =
       title === null
-        ? api.getDiagramFromText(code)
-        : api.getDiagramFromText(code, { title: title });
+        ? getParsedDiagram(code)
+        : getParsedDiagram(code, { title: title });
     return parsed.then((diagram) => ({
       diagram: diagram,
       delivery: normaliseRequirement(diagram),
@@ -13855,11 +13939,7 @@ window.MermaidParseAdapter = (function () {
       return requirementMemoPromise;
     }
 
-    if (
-      !window.mermaid ||
-      !window.mermaid.mermaidAPI ||
-      typeof window.mermaid.mermaidAPI.getDiagramFromText !== "function"
-    ) {
+    if (!canReadDiagrams()) {
       return Promise.reject(
         new Error(
           "mermaid.mermaidAPI.getDiagramFromText is not available - is Mermaid loaded?"
@@ -14162,11 +14242,7 @@ window.MermaidParseAdapter = (function () {
     const run = () =>
       Promise.resolve()
         .then(() => {
-          if (
-            !window.mermaid ||
-            !window.mermaid.mermaidAPI ||
-            typeof window.mermaid.mermaidAPI.getDiagramFromText !== "function"
-          ) {
+          if (!canReadDiagrams()) {
             throw new Error(
               "mermaid.mermaidAPI.getDiagramFromText is not available - is Mermaid loaded?"
             );
@@ -14208,8 +14284,7 @@ window.MermaidParseAdapter = (function () {
           // THE PLAIN PARSE of the main source, with NO title option: the
           // measured fact that makes the title route necessary. It reads ""
           // from the db although the canvas draws the title.
-          window.mermaid.mermaidAPI
-            .getDiagramFromText(REQUIREMENT_SELF_CHECK_FIXTURE)
+          getParsedDiagram(REQUIREMENT_SELF_CHECK_FIXTURE)
             .then((plain) => ({ main, plainTitle: plain.db.getDiagramTitle() }))
         )
         .then((state) =>
@@ -15636,12 +15711,11 @@ window.MermaidParseAdapter = (function () {
    * @returns {Promise<{diagram: Object, delivery: Object}>}
    */
   function readPacketInSlot(code) {
-    const api = window.mermaid.mermaidAPI;
     const title = readFrontmatterTitle(code);
     const parsed =
       title === null
-        ? api.getDiagramFromText(code)
-        : api.getDiagramFromText(code, { title: title });
+        ? getParsedDiagram(code)
+        : getParsedDiagram(code, { title: title });
     return parsed.then((diagram) => ({
       diagram: diagram,
       delivery: normalisePacket(diagram, code),
@@ -15671,11 +15745,7 @@ window.MermaidParseAdapter = (function () {
       return packetMemoPromise;
     }
 
-    if (
-      !window.mermaid ||
-      !window.mermaid.mermaidAPI ||
-      typeof window.mermaid.mermaidAPI.getDiagramFromText !== "function"
-    ) {
+    if (!canReadDiagrams()) {
       return Promise.reject(
         new Error(
           "mermaid.mermaidAPI.getDiagramFromText is not available - is Mermaid loaded?"
@@ -15883,11 +15953,7 @@ window.MermaidParseAdapter = (function () {
       !!outcome.error && pattern.test(String(outcome.error.message));
 
     const run = () => {
-      if (
-        !window.mermaid ||
-        !window.mermaid.mermaidAPI ||
-        typeof window.mermaid.mermaidAPI.getDiagramFromText !== "function"
-      ) {
+      if (!canReadDiagrams()) {
         return Promise.reject(
           new Error(
             "mermaid.mermaidAPI.getDiagramFromText is not available - is Mermaid loaded?"
@@ -15904,7 +15970,7 @@ window.MermaidParseAdapter = (function () {
       // unhealthy for the life of the page: every packet diagram then fell to
       // the generation-failed fallback. mermaidAPI.reset() returns the config
       // to the site's own, which is what each render's start does anyway.
-      if (typeof window.mermaid.mermaidAPI.reset === "function") {
+      if (window.mermaid.mermaidAPI && typeof window.mermaid.mermaidAPI.reset === "function") {
         window.mermaid.mermaidAPI.reset();
       }
       const outcomes = {};
@@ -16999,12 +17065,11 @@ window.MermaidParseAdapter = (function () {
    * @returns {Promise<{diagram: Object, delivery: Object}>}
    */
   function readTreemapInSlot(code) {
-    const api = window.mermaid.mermaidAPI;
     const title = readFrontmatterTitle(code);
     const parsed =
       title === null
-        ? api.getDiagramFromText(code)
-        : api.getDiagramFromText(code, { title: title });
+        ? getParsedDiagram(code)
+        : getParsedDiagram(code, { title: title });
     return parsed.then((diagram) => ({
       diagram: diagram,
       delivery: normaliseTreemap(diagram, code),
@@ -17034,11 +17099,7 @@ window.MermaidParseAdapter = (function () {
       return treemapMemoPromise;
     }
 
-    if (
-      !window.mermaid ||
-      !window.mermaid.mermaidAPI ||
-      typeof window.mermaid.mermaidAPI.getDiagramFromText !== "function"
-    ) {
+    if (!canReadDiagrams()) {
       return Promise.reject(
         new Error(
           "mermaid.mermaidAPI.getDiagramFromText is not available - is Mermaid loaded?"
@@ -17212,11 +17273,7 @@ window.MermaidParseAdapter = (function () {
       );
 
     const run = () => {
-      if (
-        !window.mermaid ||
-        !window.mermaid.mermaidAPI ||
-        typeof window.mermaid.mermaidAPI.getDiagramFromText !== "function"
-      ) {
+      if (!canReadDiagrams()) {
         return Promise.reject(
           new Error(
             "mermaid.mermaidAPI.getDiagramFromText is not available - is Mermaid loaded?"
@@ -17226,7 +17283,7 @@ window.MermaidParseAdapter = (function () {
       // A rendered directive leaves its settings in the GLOBAL config (packet
       // R2, the same here): reset to the site's own before the defaults are
       // read, as the packet check does.
-      if (typeof window.mermaid.mermaidAPI.reset === "function") {
+      if (window.mermaid.mermaidAPI && typeof window.mermaid.mermaidAPI.reset === "function") {
         window.mermaid.mermaidAPI.reset();
       }
       const outcomes = {};
@@ -18207,13 +18264,12 @@ window.MermaidParseAdapter = (function () {
    * @returns {Promise<{diagram: Object, delivery: Object}>}
    */
   function readVennInSlot(code) {
-    const api = window.mermaid.mermaidAPI;
     const title = readFrontmatterTitle(code);
     return readVennCanvasBlank(code).then((canvasBlank) => {
       const parsed =
         title === null
-          ? api.getDiagramFromText(code)
-          : api.getDiagramFromText(code, { title: title });
+          ? getParsedDiagram(code)
+          : getParsedDiagram(code, { title: title });
       return parsed.then((diagram) => ({
         diagram: diagram,
         delivery: normaliseVenn(diagram, code, canvasBlank),
@@ -18243,11 +18299,7 @@ window.MermaidParseAdapter = (function () {
       return vennMemoPromise;
     }
 
-    if (
-      !window.mermaid ||
-      !window.mermaid.mermaidAPI ||
-      typeof window.mermaid.mermaidAPI.getDiagramFromText !== "function"
-    ) {
+    if (!canReadDiagrams()) {
       return Promise.reject(
         new Error(
           "mermaid.mermaidAPI.getDiagramFromText is not available - is Mermaid loaded?"
@@ -18527,11 +18579,7 @@ window.MermaidParseAdapter = (function () {
       );
 
     const run = () => {
-      if (
-        !window.mermaid ||
-        !window.mermaid.mermaidAPI ||
-        typeof window.mermaid.mermaidAPI.getDiagramFromText !== "function"
-      ) {
+      if (!canReadDiagrams()) {
         return Promise.reject(
           new Error(
             "mermaid.mermaidAPI.getDiagramFromText is not available - is Mermaid loaded?"
@@ -19622,13 +19670,12 @@ window.MermaidParseAdapter = (function () {
    * @returns {Promise<{diagram: Object, delivery: Object}>}
    */
   function readTreeViewInSlot(code) {
-    const api = window.mermaid.mermaidAPI;
     const title = readFrontmatterTitle(code);
     return readTreeViewOwnConfig(code).then((ownConfig) => {
       const parsed =
         title === null
-          ? api.getDiagramFromText(code)
-          : api.getDiagramFromText(code, { title: title });
+          ? getParsedDiagram(code)
+          : getParsedDiagram(code, { title: title });
       return parsed.then((diagram) => ({
         diagram: diagram,
         delivery: normaliseTreeView(diagram, ownConfig, code),
@@ -19657,11 +19704,7 @@ window.MermaidParseAdapter = (function () {
       return treeViewMemoPromise;
     }
 
-    if (
-      !window.mermaid ||
-      !window.mermaid.mermaidAPI ||
-      typeof window.mermaid.mermaidAPI.getDiagramFromText !== "function"
-    ) {
+    if (!canReadDiagrams()) {
       return Promise.reject(
         new Error(
           "mermaid.mermaidAPI.getDiagramFromText is not available - is Mermaid loaded?"
@@ -19904,11 +19947,7 @@ window.MermaidParseAdapter = (function () {
       );
 
     const run = () => {
-      if (
-        !window.mermaid ||
-        !window.mermaid.mermaidAPI ||
-        typeof window.mermaid.mermaidAPI.getDiagramFromText !== "function"
-      ) {
+      if (!canReadDiagrams()) {
         return Promise.reject(
           new Error(
             "mermaid.mermaidAPI.getDiagramFromText is not available - is Mermaid loaded?"
@@ -19917,7 +19956,7 @@ window.MermaidParseAdapter = (function () {
       }
       // A rendered directive leaves its settings in the GLOBAL config (packet
       // R2): reset to the site's own before the defaults are read.
-      if (typeof window.mermaid.mermaidAPI.reset === "function") {
+      if (window.mermaid.mermaidAPI && typeof window.mermaid.mermaidAPI.reset === "function") {
         window.mermaid.mermaidAPI.reset();
       }
       const outcomes = {};
@@ -20939,9 +20978,8 @@ window.MermaidParseAdapter = (function () {
    * @returns {Promise<{diagram: Object, delivery: Object}>}
    */
   function readIshikawaInSlot(code) {
-    const api = window.mermaid.mermaidAPI;
     return readIshikawaOwnConfig(code).then((ownConfig) =>
-      api.getDiagramFromText(code).then((diagram) => ({
+      getParsedDiagram(code).then((diagram) => ({
         diagram: diagram,
         delivery: normaliseIshikawa(diagram, ownConfig, code),
       }))
@@ -20969,11 +21007,7 @@ window.MermaidParseAdapter = (function () {
       return ishikawaMemoPromise;
     }
 
-    if (
-      !window.mermaid ||
-      !window.mermaid.mermaidAPI ||
-      typeof window.mermaid.mermaidAPI.getDiagramFromText !== "function"
-    ) {
+    if (!canReadDiagrams()) {
       return Promise.reject(
         new Error(
           "mermaid.mermaidAPI.getDiagramFromText is not available - is Mermaid loaded?"
@@ -21242,11 +21276,7 @@ window.MermaidParseAdapter = (function () {
       );
 
     const run = () => {
-      if (
-        !window.mermaid ||
-        !window.mermaid.mermaidAPI ||
-        typeof window.mermaid.mermaidAPI.getDiagramFromText !== "function"
-      ) {
+      if (!canReadDiagrams()) {
         return Promise.reject(
           new Error(
             "mermaid.mermaidAPI.getDiagramFromText is not available - is Mermaid loaded?"
@@ -21255,7 +21285,7 @@ window.MermaidParseAdapter = (function () {
       }
       // A rendered directive leaves its settings in the GLOBAL config (packet
       // R2): reset to the site's own before the defaults are read.
-      if (typeof window.mermaid.mermaidAPI.reset === "function") {
+      if (window.mermaid.mermaidAPI && typeof window.mermaid.mermaidAPI.reset === "function") {
         window.mermaid.mermaidAPI.reset();
       }
       const outcomes = {};
@@ -22295,10 +22325,9 @@ window.MermaidParseAdapter = (function () {
    * @returns {Promise<{diagram: Object, delivery: Object}>}
    */
   function readWardleyInSlot(code) {
-    const api = window.mermaid.mermaidAPI;
     const title = readFrontmatterTitle(code);
     const parsed =
-      title === null ? api.getDiagramFromText(code) : api.getDiagramFromText(code, { title: title });
+      title === null ? getParsedDiagram(code) : getParsedDiagram(code, { title: title });
     return parsed.then((diagram) => {
       const snapshot = snapshotWardleyDb(diagram.db);
       return { diagram: diagram, delivery: normaliseWardley(snapshot, code) };
@@ -22327,11 +22356,7 @@ window.MermaidParseAdapter = (function () {
       return wardleyMemoPromise;
     }
 
-    if (
-      !window.mermaid ||
-      !window.mermaid.mermaidAPI ||
-      typeof window.mermaid.mermaidAPI.getDiagramFromText !== "function"
-    ) {
+    if (!canReadDiagrams()) {
       return Promise.reject(
         new Error(
           "mermaid.mermaidAPI.getDiagramFromText is not available - is Mermaid loaded?"
@@ -22575,11 +22600,7 @@ window.MermaidParseAdapter = (function () {
       );
 
     const run = () => {
-      if (
-        !window.mermaid ||
-        !window.mermaid.mermaidAPI ||
-        typeof window.mermaid.mermaidAPI.getDiagramFromText !== "function"
-      ) {
+      if (!canReadDiagrams()) {
         return Promise.reject(
           new Error(
             "mermaid.mermaidAPI.getDiagramFromText is not available - is Mermaid loaded?"
@@ -23413,11 +23434,10 @@ window.MermaidParseAdapter = (function () {
    * @returns {Promise<{diagram: Object, delivery: Object}>}
    */
   function readCynefinInSlot(code, options = {}) {
-    const api = window.mermaid.mermaidAPI;
     const title = readFrontmatterTitle(code);
     return readCynefinOwnConfig(code).then((ownConfig) => {
       const parsed =
-        title === null ? api.getDiagramFromText(code) : api.getDiagramFromText(code, { title: title });
+        title === null ? getParsedDiagram(code) : getParsedDiagram(code, { title: title });
       return parsed.then((diagram) => {
         const snapshot = snapshotCynefinDb(diagram.db);
         const defaults = options.builtInDefaults ? readCynefinBuiltInDefaults() : readCynefinSiteDefaults();
@@ -23449,11 +23469,7 @@ window.MermaidParseAdapter = (function () {
       return cynefinMemoPromise;
     }
 
-    if (
-      !window.mermaid ||
-      !window.mermaid.mermaidAPI ||
-      typeof window.mermaid.mermaidAPI.getDiagramFromText !== "function"
-    ) {
+    if (!canReadDiagrams()) {
       return Promise.reject(
         new Error(
           "mermaid.mermaidAPI.getDiagramFromText is not available - is Mermaid loaded?"
@@ -23723,11 +23739,7 @@ window.MermaidParseAdapter = (function () {
       );
 
     const run = () => {
-      if (
-        !window.mermaid ||
-        !window.mermaid.mermaidAPI ||
-        typeof window.mermaid.mermaidAPI.getDiagramFromText !== "function"
-      ) {
+      if (!canReadDiagrams()) {
         return Promise.reject(
           new Error(
             "mermaid.mermaidAPI.getDiagramFromText is not available - is Mermaid loaded?"
@@ -24097,6 +24109,7 @@ window.MermaidParseAdapter = (function () {
   }
 
   return {
+    getParsedDiagram: getParsedDiagram,
     parse: parse,
     runSelfCheck: runSelfCheck,
     isHealthy: isHealthy,

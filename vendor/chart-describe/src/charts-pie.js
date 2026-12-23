@@ -770,6 +770,23 @@
     ];
   }
 
+  /** The words a caller may name the chart with. "pie" when none is given, so a caller that passes two arguments is unchanged. */
+  const CHART_WORDS = Object.freeze({ PIE: "pie", DOUGHNUT: "doughnut" });
+
+  /**
+   * The chart word from buildPieModel's options. Only a word in CHART_WORDS is accepted, so the builder's own text
+   * never carries a caller's free text.
+   * @param {Object} [options] - `{ chartWord }`
+   * @returns {string} A CHART_WORDS value
+   * @throws {TypeError} For a word that is not in CHART_WORDS
+   */
+  function chartWordFrom(options) {
+    const word = options === undefined || options === null ? undefined : options.chartWord;
+    if (word === undefined) return CHART_WORDS.PIE;
+    if (Object.values(CHART_WORDS).includes(word)) return word;
+    throw new TypeError("buildPieModel: chartWord must be one of " + Object.values(CHART_WORDS).join(", "));
+  }
+
   /**
    * The pie chart's description as a model: the short sentence as runs and
    * four sections (construction, insights, data, patterns). Author text
@@ -777,11 +794,13 @@
    * renderer escapes it once. Sorts `segments` in place, highest value first.
    * @param {string} title - The chart title, or an empty string
    * @param {Array<{name: string, value: number}>} segments - The segments
+   * @param {Object} [options] - `{ chartWord: "doughnut" }` names a ring ("A doughnut chart", "This doughnut chart"). Left out, the chart is a pie
    * @returns {Object} A DescriptionModel (see model.js)
    */
-  function buildPieModel(title, segments) {
+  function buildPieModel(title, segments, options) {
     const { text, author, term, strong, paragraph, list, item, section } =
       modelCore();
+    const chartWord = chartWordFrom(options);
 
     registerSegmentNames(segments);
 
@@ -813,7 +832,7 @@
     const countClause = segments.length
       ? ` showing the distribution of ${countWord(segments.length)} ${categoryNoun(segments.length)}.`
       : " with no categories.";
-    const short = [text("A pie chart"), ...titleRuns, text(countClause)];
+    const short = [text(`A ${chartWord} chart`), ...titleRuns, text(countClause)];
     if (segments.length > 0) {
       short.push(text(" "), ...largestSentence(segments, total));
     }
@@ -821,7 +840,7 @@
     // 2. Chart Construction
     const constructionBlocks = [
       paragraph([
-        text("This pie chart"),
+        text(`This ${chartWord} chart`),
         ...titleRuns,
         text(segments.length ? " shows the distribution of categories." : " has no categories."),
       ]),
@@ -996,6 +1015,7 @@
   const api = {
     buildPieModel,
     PIE_TOTAL_OVERFLOW,
+    CHART_WORDS,
   };
 
   root.ChartDescribePie = api;

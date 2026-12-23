@@ -410,7 +410,7 @@ const ClassDiagramModule = (function () {
     const names = new Map();
 
     try {
-      const diagram = await window.mermaid.mermaidAPI.getDiagramFromText(code);
+      const diagram = await window.MermaidParseAdapter.getParsedDiagram(code);
       const data = diagram.db.getData();
       for (const node of (data && data.nodes) || []) {
         if (node && typeof node.id === "string" && typeof node.label === "string") {

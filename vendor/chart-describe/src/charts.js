@@ -6,8 +6,9 @@
  * The builders live in one file for each chart family (charts-xychart.js,
  * charts-pie.js and charts-radar.js), on top of the helpers in
  * charts-shared.js. This file keeps the one name that callers use,
- * window.ChartDescribeCharts. It offers three builders: buildXychartModel,
- * buildPieModel and buildRadarModel.
+ * window.ChartDescribeCharts. It offers four builders: buildXychartModel,
+ * buildPieModel, buildRadarModel and buildPointsModel (charts-points.js, which
+ * a page that describes no scatter chart need not load).
  *
  * Do not change a sentence in a family file unless you can compare the new
  * descriptions with the old ones, chart by chart. A wording change reaches
@@ -129,6 +130,25 @@
     throw new Error("ChartDescribeRadar is not loaded");
   }
 
+  // ---------------------------------------------------------------------
+  // The points builder, resolved AT CALL TIME and never cached
+  // ---------------------------------------------------------------------
+  //
+  // A page that never describes a scatter chart need not load charts-points.js:
+  // nothing here reads it until buildPointsModel runs.
+
+  /**
+   * ChartDescribePoints: from the global when present, otherwise (Node only) from
+   * ./charts-points.js. Throws if neither exists, so a missing file fails loudly rather
+   * than returning wrong text.
+   * @returns {Object} ChartDescribePoints
+   */
+  function pointsCore() {
+    if (root.ChartDescribePoints) return root.ChartDescribePoints;
+    if (typeof require === "function") return require("./charts-points.js");
+    throw new Error("ChartDescribePoints is not loaded");
+  }
+
   /**
    * Describe a bar or line chart as a model (the work is in charts-xychart.js).
    * @param {Object} chart - The chart in the normalised shape
@@ -143,10 +163,11 @@
    * Describe a pie chart as a model (the work is in charts-pie.js).
    * @param {string} title - The chart's title
    * @param {Array<Object>} segments - The pie segments
+   * @param {Object} [options] - `{ chartWord: "doughnut" }` for a ring; left out for a pie
    * @returns {Object} A DescriptionModel
    */
-  function buildPieModel(title, segments) {
-    return pieCore().buildPieModel(title, segments);
+  function buildPieModel(title, segments, options) {
+    return pieCore().buildPieModel(title, segments, options);
   }
 
   /**
@@ -158,9 +179,18 @@
     return radarCore().buildRadarModel(facts);
   }
 
+  /**
+   * Describe a scatter chart as a model (the work is in charts-points.js).
+   * @param {Object} chart - The chart in the points shape
+   * @returns {Object} A DescriptionModel
+   */
+  function buildPointsModel(chart) {
+    return pointsCore().buildPointsModel(chart);
+  }
+
   logInfo("Chart builders initialised successfully");
 
-  // What the describers call: the three model builders. Each returns a
+  // What the describers call: the four model builders. Each returns a
   // DescriptionModel (see model.js), which the caller renders with its own
   // profile (render.js). The other builders are reached only through these
   // and stay private until another describer needs them.
@@ -168,6 +198,7 @@
     buildXychartModel,
     buildPieModel,
     buildRadarModel,
+    buildPointsModel,
   };
 
   root.ChartDescribeCharts = api;
