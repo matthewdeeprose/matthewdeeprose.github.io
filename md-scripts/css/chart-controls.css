@@ -355,6 +355,28 @@ h4.chart-details-heading::before {
     align-items: stretch;
   }
 
+  /* Two buttons to a row where two fit, one where they do not. 10rem holds the
+     longest label ("Show Description") on one line and grows with the reader's
+     text size; 40% stops a third column. Not the Ally course report charts:
+     ally-main.css hides three of their buttons, which would leave a hole. */
+  .chart-controls:not(.ally-cr-chart-container > .chart-controls) {
+    display: grid;
+    grid-template-columns: repeat(
+      auto-fit,
+      minmax(min(100%, max(10rem, 40%)), 1fr)
+    );
+  }
+
+  /* Everything that is not a chart button, and an odd last chart button, takes
+     the whole row. */
+  .chart-controls > :not(.chart-control-button),
+  .chart-controls
+    > .chart-control-button:nth-child(odd of .chart-control-button):nth-last-child(
+      1 of .chart-control-button
+    ) {
+    grid-column: 1 / -1;
+  }
+
   .chart-container {
     padding-bottom: 12rem; /* Much more padding for mobile with multiple rows of controls */
   }
@@ -371,6 +393,8 @@ h4.chart-details-heading::before {
 
   .chart-control-button {
     width: 100%;
+    /* the grid's gap spaces them; a right margin would push each past its cell */
+    margin-right: 0;
     justify-content: flex-start;
   }
 }

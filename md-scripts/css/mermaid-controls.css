@@ -245,9 +245,23 @@
     width: 100%;
   }
 
+  /* Two buttons to a row where two fit, one where they do not. 11.45rem holds
+     the longest label ("Show Description") on one line and grows with the
+     reader's text size; 40% stops a third column. */
   .mermaid-controls {
-    flex-direction: column;
+    display: grid;
+    grid-template-columns: repeat(
+      auto-fit,
+      minmax(min(100%, max(11.45rem, 40%)), 1fr)
+    );
+    column-gap: 0.5rem;
     align-items: stretch;
+  }
+
+  /* Everything else, and an odd last button, takes the whole row. */
+  .mermaid-controls > :not(button),
+  .mermaid-controls > button:last-of-type:nth-of-type(odd) {
+    grid-column: 1 / -1;
   }
 }
 
