@@ -2496,6 +2496,9 @@
       if (!enhancer || typeof enhancer.handleModelChange !== "function") return false;
       // handleModelChange needs no dialog (AV-1 step 1b); it stores the choice
       // in selectedModel and in the saved preferences.
+      // CM-5: it saves the engine, thinking and multi-pass too, and an enhancer
+      // that has not loaded them would save the constructor's. So load first.
+      enhancer.loadEnhancerPreferences?.();
       enhancer.handleModelChange(modelId);
       return true;
     },

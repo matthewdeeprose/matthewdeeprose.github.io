@@ -1184,7 +1184,7 @@
   const COMPANION_IMAGE_TYPES = Object.freeze(["image/png", "image/jpeg", "image/gif", "image/bmp", "image/tiff", "image/x-emf", "image/x-wmf"]);
   const CROP_SIDES = Object.freeze(["l", "t", "r", "b"]);
   const CROP_VALUE = /^-?\d+(\.\d+)?%?$/;
-  const PICTURE_LEFT_OUT = Object.freeze({ LINKED: "linked", NOT_STORED: "no-stored-picture", TYPE: "unknown-type" });
+  const PICTURE_LEFT_OUT = Object.freeze({ LINKED: "linked", NOT_STORED: "no-stored-picture", TYPE: "unknown-type", NO_SIZE: "no-size" });
   const COMPANION_TEXT = Object.freeze({
     TITLE_LEAD: "Long descriptions for",
     UNNAMED: "this presentation",
@@ -1222,7 +1222,7 @@
     pictures.forEach((picture, index) => {
       const entry = given.get(picture.key) || {};
       if (picture.decorative || entry.decorative) return;
-      const alt = deck.stripPointer(entry.alt !== undefined ? entry.alt : picture.alt, deck.PLACE.DOCUMENT);
+      const alt = deck.stripPointer(entry.alt !== undefined ? entry.alt : picture.alt);
       const long = typeof entry.longDescription === "string" ? stripAiNotice(entry.longDescription) : { text: "", had: false };
       if (!alt.trim() && !long.text.trim()) return;
       list.push({ key: picture.key, entry, alt, long, number: index + 1, title: entry.title !== undefined ? entry.title : picture.title });
@@ -1288,16 +1288,32 @@
     return facts;
   }
 
-  /** The size a picture is drawn in the document: its size on the slide, scaled down to fit; a square of the largest size that fits when the slide gives none. */
-  function pictureSize(drawn, scale) {
-    const w = drawn ? drawn.w * EMU_PER_PIXEL * scale.w : 0;
-    const h = drawn ? drawn.h * EMU_PER_PIXEL * scale.h : 0;
-    if (!(w > 0 && h > 0)) {
-      const side = Math.min(PICTURE_MAX.W, PICTURE_MAX.H);
-      return { cx: side, cy: side, guessed: true };
-    }
+  /** A size in EMU scaled down to fit the page, or null when either side is missing: a shape is never guessed. */
+  function fitToPage(w, h) {
+    if (!(w > 0 && h > 0)) return null;
     const fit = Math.min(1, PICTURE_MAX.W / w, PICTURE_MAX.H / h);
-    return { cx: Math.round(w * fit), cy: Math.round(h * fit), guessed: false };
+    return { cx: Math.round(w * fit), cy: Math.round(h * fit) };
+  }
+
+  /** The size a picture is drawn in the document from its own size on the slide, times its groups; null when it gives none. */
+  function pictureSize(drawn, scale) {
+    return drawn ? fitToPage(drawn.w * EMU_PER_PIXEL * scale.w, drawn.h * EMU_PER_PIXEL * scale.h) : null;
+  }
+
+  /**
+   * OA-25a2: the size of a picture that takes it from its layout or master: OfficeFiles.pictureContext gives its box as shares of the slide, with
+   * its groups already gone through, so no group scale is applied again.
+   */
+  function sizeOnSlide(position, slide) {
+    return position && slide ? fitToPage(position.w * slide.cx, position.h * slide.cy) : null;
+  }
+
+  /** The slide's size in EMU (p:sldSz), or null. */
+  async function slideSize(reader) {
+    const size = descendants(await reader.xml("ppt/presentation.xml"), NS.P, "sldSz")[0];
+    const cx = size ? Number(size.getAttribute("cx")) : 0;
+    const cy = size ? Number(size.getAttribute("cy")) : 0;
+    return cx > 0 && cy > 0 ? { cx, cy } : null;
   }
 
   function drawingXml({ rid, id, cx, cy, crop, descr }) {
@@ -1310,16 +1326,19 @@
     );
   }
 
-  /** A title's line in a slide title, or "" when the context module is missing or cannot read the deck. */
-  async function slideTitles(pkg) {
-    const titles = new Map();
-    if (typeof OF.pictureContext !== "function") return titles;
+  /**
+   * What the context module says about each picture, by key: its slide's title as one line ("" for none) and its box on the slide (or null).
+   * Empty when the module is missing or cannot read the deck.
+   */
+  async function contextFacts(pkg) {
+    const known = new Map();
+    if (typeof OF.pictureContext !== "function") return known;
     try {
-      for (const e of (await OF.pictureContext(pkg)).entries) if (e.slideTitle) titles.set(e.key, flat(e.slideTitle));
+      for (const e of (await OF.pictureContext(pkg)).entries) known.set(e.key, { title: e.slideTitle ? flat(e.slideTitle) : "", position: e.position });
     } catch (e) {
-      logWarn("the slide titles could not be read, so each picture is placed by its slide number alone:", e && e.message);
+      logWarn("the slides could not be read, so each picture is placed by its slide number alone and takes no size from its layout:", e && e.message);
     }
-    return titles;
+    return known;
   }
 
   /**
@@ -1341,7 +1360,7 @@
     const listing = await OF.pictures(pkg);
     const byKey = new Map(listing.pictures.map((p) => [p.key, p]));
     const wanted = (opts.list || companionList(listing.pictures, entries)).filter((x) => byKey.has(x.key));
-    const counts = { entries: wanted.length, longDescriptions: wanted.filter((x) => x.long.text.trim()).length, pictures: 0, mediaFiles: 0, sizeGuessed: 0, equations: 0, mathSpans: 0, mathKept: NO_MATHS_COUNTS() };
+    const counts = { entries: wanted.length, longDescriptions: wanted.filter((x) => x.long.text.trim()).length, pictures: 0, mediaFiles: 0, equations: 0, mathSpans: 0, mathKept: NO_MATHS_COUNTS() };
     const skipped = [];
     if (!counts.longDescriptions) return { ok: true, bytes: null, counts, skipped };
     if (typeof state.deps.JSZip !== "function") throw fail(REFUSAL.DEPENDENCY_MISSING, "A new Word document needs JSZip, and it cannot make one here.");
@@ -1376,7 +1395,8 @@
     const plainPara = (content, keepNext) => W.el("p", {}, (keepNext ? W.el("pPr", {}, W.el("keepNext")) : "") + content);
 
     const facts = await slideFacts(state, reader, new Set(wanted.map((x) => byKey.get(x.key).part)));
-    const titles = await slideTitles(pkg);
+    const known = await contextFacts(pkg);
+    const slide = await slideSize(reader);
     const media = new Map(); // one stored file per different picture: key (content hash, else part) to { name, rid, mime, bytes }
     const title = `${COMPANION_TEXT.TITLE_LEAD} ${deckName}`;
     const pieces = [R.headingXml(TOP_LEVEL, title, { literal: true })];
@@ -1386,13 +1406,21 @@
     for (const item of wanted) {
       const picture = byKey.get(item.key);
       pieces.push(R.headingXml(ENTRY_LEVEL, `${TEXT.ENTRY_PREFIX}${item.name}`, { literal: true }));
-      const slideTitle = titles.get(item.key);
+      const placed = known.get(item.key);
+      const slideTitle = placed && placed.title;
       pieces.push(plainPara(textRun(`${COMPANION_TEXT.WHERE}${COMPANION_TEXT.SLIDE} ${picture.place.slideNumber}${slideTitle ? `, "${slideTitle}"` : ""}`), true));
 
       let leftOut = null;
       if (picture.linked) leftOut = PICTURE_LEFT_OUT.LINKED;
       else if (!picture.media) leftOut = PICTURE_LEFT_OUT.NOT_STORED;
       else if (!COMPANION_IMAGE_TYPES.includes(picture.media.mime)) leftOut = PICTURE_LEFT_OUT.TYPE;
+      const fact = facts.get(item.key) || { crop: "", scale: { w: 1, h: 1 } };
+      let shown = null;
+      if (!leftOut) {
+        const size = pictureSize(picture.drawn, fact.scale);
+        shown = size || sizeOnSlide(placed && placed.position, slide);
+        if (!shown) leftOut = PICTURE_LEFT_OUT.NO_SIZE;
+      }
       if (!leftOut) {
         const id = picture.media.hash || picture.media.part;
         let file = media.get(id);
@@ -1408,12 +1436,9 @@
           }
         }
         if (file) {
-          const fact = facts.get(item.key) || { crop: "", scale: { w: 1, h: 1 } };
-          const size = pictureSize(picture.drawn, fact.scale);
-          if (size.guessed) counts.sizeGuessed++;
           // A picture with a long description and no alt text is named after its entry, so it is not left without a description.
           const descr = item.alt.trim() ? item.alt : `${TEXT.ENTRY_PREFIX}${item.name}`;
-          pieces.push(plainPara(W.el("r", {}, drawingXml({ rid: file.rid, id: drawingId++, cx: size.cx, cy: size.cy, crop: fact.crop, descr })), true));
+          pieces.push(plainPara(W.el("r", {}, drawingXml({ rid: file.rid, id: drawingId++, cx: shown.cx, cy: shown.cy, crop: fact.crop, descr })), true));
           counts.pictures++;
         }
       }

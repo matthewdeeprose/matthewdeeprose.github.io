@@ -211,17 +211,17 @@
   const REPLACEMENT_CHAR = String.fromCharCode(0xfffd);
   const hexChar = (n) => String.fromCharCode(n);
   const INVALID_XML_CHARS = new RegExp(`[^\\t\\n\\r\\u0020-${hexChar(0xd7ff)}${hexChar(0xe000)}-${hexChar(0xfffd)}\\u{10000}-\\u{10FFFF}]`, "gu");
-  const POINTER_TAIL = /\sA long description is on the slide titled "Description of [^"]*", at the end of this presentation\.$/;
-  const POINTER_ONLY = /^A long description is on the slide titled "Description of [^"]*", at the end of this presentation\.$/;
+  /**
+   * OA-25a2: the slide sentence. A name may hold a quotation mark, so anything on the line is allowed between the quotes, except the whole opening
+   * of a second slide sentence: a match can never run from a person's own words, or an earlier sentence, into a later one. Group 1 is the name.
+   * Saves before OA-25a2 stacked sentences whose names were cut from alt text still holding the earlier one; a name is cut at 60 characters, so it
+   * can hold the earlier sentence's first words but never its whole opening.
+   */
+  const POINTER_TAIL = /\sA long description is on the slide titled "Description of ((?:(?!A long description is on the slide titled "Description of )[^\n])*)", at the end of this presentation\.$/;
+  const POINTER_ONLY = /^A long description is on the slide titled "Description of ((?:(?!A long description is on the slide titled "Description of )[^\n])*)", at the end of this presentation\.$/;
   /** OA-25a: the document sentence. A name may hold a quotation mark, so anything on the line is allowed between the quotes. */
   const DOCUMENT_POINTER_TAIL = /\sA long description is in the Word document that goes with this presentation, under "Description of [^\n]*"\.$/;
   const DOCUMENT_POINTER_ONLY = /^A long description is in the Word document that goes with this presentation, under "Description of [^\n]*"\.$/;
-  /**
-   * OA-25a: the slide sentence with a quotation mark in its name, which the two patterns above miss. Used only when saving for the document, so that
-   * a deck moving from slides to the document keeps no slide pointer; a slides save behaves as it did.
-   */
-  const QUOTED_POINTER_TAIL = /\sA long description is on the slide titled "Description of [^\n]*", at the end of this presentation\.$/;
-  const QUOTED_POINTER_ONLY = /^A long description is on the slide titled "Description of [^\n]*", at the end of this presentation\.$/;
   /** OA-5d: alt text that already ends a sentence (a closing quote or bracket may follow the mark) gets no full stop added before the pointer. */
   const SENTENCE_END = /[.!?][)\]}"'”’»]*$/;
   const SENTENCE_STOP = ".";
@@ -258,12 +258,23 @@
    * OA-5d: the alt text with our pointer sentence taken off its end, or the text unchanged when it has none. A full stop that
    * pointerSentence added stays, because it cannot be told from one the person wrote: stripPointer(pointerSentence(a, t)) is `a` when
    * `a` already ended a sentence, and `a` plus ".", trimmed, when it did not. Saving again therefore gives the same text.
-   * OA-25a: either sentence comes off. With `place` "document", so does a slide sentence whose name holds a quotation mark.
+   * OA-25a: either sentence comes off. OA-25a2: whatever is in the name; and, under it, every earlier slide sentence with a quotation mark in its
+   * name, which saves before OA-25a2 could not take off and so added to. An earlier sentence without one was typed by a person and stays.
    */
-  function stripPointer(text, place) {
+  function stripPointer(text) {
     if (typeof text !== "string") return "";
+    let out = takeOffOne(text);
+    if (out === text) return text;
+    for (;;) {
+      const earlier = POINTER_TAIL.exec(out) || POINTER_ONLY.exec(out.trim());
+      if (!earlier || !earlier[1].includes('"')) return out;
+      out = takeOffOne(out);
+    }
+  }
+
+  /** The text without the one pointer sentence that ends it, or unchanged. */
+  function takeOffOne(text) {
     const patterns = [[DOCUMENT_POINTER_ONLY, DOCUMENT_POINTER_TAIL]];
-    if (place === PLACE.DOCUMENT) patterns.push([QUOTED_POINTER_ONLY, QUOTED_POINTER_TAIL]);
     for (const [only, tail] of patterns) {
       if (only.test(text.trim())) return "";
       if (tail.test(text)) return text.replace(tail, "");
