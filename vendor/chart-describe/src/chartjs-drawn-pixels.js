@@ -1339,6 +1339,9 @@
           }
           continue;
         }
+        // A gradient or a pattern has no opacity to read, so how faint it is is asked of the picture: where the series drawn alone moves too
+        // few pixels to register, its faint pixels are counted. Where it registers it is held to the ordinary step, covered or not.
+        if (pale.paints && pale.paints.has(meta.index) && movedPixels(clear, W, drawnAlone({ meta }, drawArea), drawArea, drawArea) < floor) movedStep = PALE_STEP;
         const was = meta.visible;
         let other;
         meta.visible = false;

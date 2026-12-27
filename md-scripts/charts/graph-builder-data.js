@@ -67,6 +67,17 @@ const GraphBuilderData = (function () {
     supportedMimeTypes: ["text/csv", "text/plain", "application/csv"],
   };
 
+  // Currency signs and spaces ignored in a value cell (the manual form's set)
+  const VALUE_SYMBOLS = /[£$€¥₹\s]/g;
+  // A percentage sign at the end of a value
+  const TRAILING_PERCENT = /%$/;
+  // Commas in groups of exactly three digits, as in 1,234,567.5
+  const THOUSANDS_GROUPED = /^[+-]?[1-9]\d{0,2}(,\d{3})+(\.\d*)?$/;
+  // One comma used as the decimal mark, as in 3,5
+  const DECIMAL_COMMA = /^([+-]?\d*),(\d*)$/;
+  // The whole cell must be a number, not merely start with one
+  const WHOLE_NUMBER_TEXT = /^[+-]?(\d+(\.\d*)?|\.\d+)(e[+-]?\d+)?$/i;
+
   /**
    * CSV Parser
    * Handles parsing of CSV data with proper quote and delimiter handling
@@ -326,15 +337,19 @@ const GraphBuilderData = (function () {
           } else {
             // Other columns: try to convert to numbers
             const trimmed = String(cellValue).trim();
-            // Handle European decimal format (comma as decimal separator)
-            const normalised = trimmed.replace(",", ".");
-            const num = parseFloat(normalised);
+            const cleaned = trimmed
+              .replace(VALUE_SYMBOLS, "")
+              .replace(TRAILING_PERCENT, "");
+            // Known limit: a continental "1,200" meaning 1.2 reads as 1200
+            const normalised = THOUSANDS_GROUPED.test(cleaned)
+              ? cleaned.replace(/,/g, "")
+              : cleaned.replace(DECIMAL_COMMA, "$1.$2");
+            const num = WHOLE_NUMBER_TEXT.test(normalised)
+              ? Number(normalised)
+              : NaN;
 
-            if (!isNaN(num) && isFinite(num)) {
-              processedRow.push(num);
-            } else {
-              processedRow.push(trimmed);
-            }
+            // Anything that is not wholly a number stays as the original text
+            processedRow.push(Number.isFinite(num) ? num : trimmed);
           }
         }
       }

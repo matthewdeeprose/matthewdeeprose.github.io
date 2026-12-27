@@ -1917,25 +1917,93 @@ const UniversalModal = (function () {
       logInfo(`Modal ${modalId} closed with enhanced cleanup`);
     }
 
-    trapFocus(e, modal) {
-      const focusableElements = modal.querySelectorAll(
-        'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])',
-      );
+    /**
+     * The places Tab can really stop inside a dialog, in order. A selector alone
+     * also finds things the key skips (hidden, disabled, inside a closed
+     * <details>), and wrapping on one of those lets focus leave the dialog.
+     * `backwards` matters only for a radio group with nothing chosen.
+     */
+    tabStopsIn(modal, backwards) {
+      const CONTROLS =
+        'button, [href], input, select, textarea, summary, iframe, audio[controls], video[controls], [contenteditable]:not([contenteditable="false"]), [tabindex]';
+      // Firefox differs twice: it stops on a scrolling box even when the box holds
+      // controls, and Shift+Tab enters an unchosen radio group at its first button.
+      const IS_FIREFOX = CSS.supports("-moz-orient", "inline");
 
-      const firstElement = focusableElements[0];
-      const lastElement = focusableElements[focusableElements.length - 1];
+      const isDrawn = (el) =>
+        !el.closest("[inert]") && el.checkVisibility({ visibilityProperty: true });
+      const canTab = (el) =>
+        isDrawn(el) &&
+        !el.matches(":disabled") &&
+        // An editing host reports tabIndex -1 although the key stops on it.
+        (el.tabIndex >= 0 || (el.isContentEditable && !el.hasAttribute("tabindex")));
+      const controls = Array.from(modal.querySelectorAll(CONTROLS)).filter(canTab);
 
-      if (e.shiftKey) {
-        if (document.activeElement === firstElement) {
-          e.preventDefault();
-          lastElement.focus();
-        }
-      } else {
-        if (document.activeElement === lastElement) {
-          e.preventDefault();
-          firstElement.focus();
-        }
+      // A radio group is one stop: the chosen button, else the end Tab arrives at.
+      const stops = controls.filter((el) => {
+        if (el.type !== "radio" || !el.name) return true;
+        const group = controls.filter(
+          (r) => r.type === "radio" && r.name === el.name && r.form === el.form,
+        );
+        const chosen = group.find((r) => r.checked);
+        const entered = backwards && !IS_FIREFOX ? group.length - 1 : 0;
+        return el === (chosen || group[entered]);
+      });
+
+      // A scrolling box is a stop of its own that no selector finds. Only those
+      // before the first control or after the last can change where to wrap.
+      const follows = (a, b) =>
+        !!(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
+      const scrolls = (el) => {
+        const tall = el.scrollHeight > el.clientHeight;
+        const wide = el.scrollWidth > el.clientWidth;
+        if (!tall && !wide) return false;
+        const { overflowX, overflowY } = getComputedStyle(el);
+        return (
+          (tall && /auto|scroll/.test(overflowY)) ||
+          (wide && /auto|scroll/.test(overflowX))
+        );
+      };
+      const [first, last] = [stops[0], stops[stops.length - 1]];
+      const leading = [];
+      const trailing = [];
+      for (const box of modal.querySelectorAll("*")) {
+        const isLeading = !!first && follows(box, first);
+        const isTrailing = !last || follows(last, box);
+        if (!isLeading && !isTrailing) continue;
+        if (box.hasAttribute("tabindex") || !scrolls(box) || !isDrawn(box)) continue;
+        if (!IS_FIREFOX && controls.some((c) => box.contains(c))) continue;
+        (isLeading ? leading : trailing).push(box);
       }
+
+      return [...leading, ...stops, ...trailing];
+    }
+
+    trapFocus(e, modal) {
+      const stops = this.tabStopsIn(modal, e.shiftKey);
+      // Nothing to reach: leave the key alone.
+      if (!stops.length) return;
+
+      const edge = e.shiftKey ? stops[0] : stops[stops.length - 1];
+      const target = e.shiftKey ? stops[stops.length - 1] : stops[0];
+      const active = document.activeElement;
+      // A player has stops inside it that script cannot see, and not all of their
+      // key presses reach the dialog, so its keys are left to the browser. It is
+      // still in the list above, so wrapping never skips over it.
+      if (active.matches("audio, video")) return;
+      // A radio group is one stop, whichever of its buttons has focus.
+      const onEdge =
+        active === edge ||
+        (active.type === "radio" &&
+          edge.type === "radio" &&
+          !!active.name &&
+          active.name === edge.name &&
+          active.form === edge.form);
+      // Shift+Tab straight after opening starts on the dialog itself.
+      if (!onEdge && !(e.shiftKey && active === modal)) return;
+
+      e.preventDefault();
+      target.focus();
     }
 
     /**

@@ -242,7 +242,8 @@
 
     const built = await downloader.buildArchive(
       { sourceState, response, request, debugData, linesData },
-      { interactive: false },
+      // LT-11: the Upload result is not the held session's, so its stores stay out.
+      { interactive: false, sessionStores: false },
     );
 
     if (!built) throw new Error("The session archive could not be built");

@@ -3846,12 +3846,15 @@ ${fileList}
    * S6-1d: {interactive: false} skips the Health Check dialog, proceeds as
    * "continue", and returns the dialog's findings as `health` (null when the
    * check would not have fired). Default unchanged.
+   * LT-11: {sessionStores: false} leaves out the notes, practice quiz,
+   * page-check answers and line ties. They belong to the open Resume session,
+   * so the Convert callers pass it: their document is another one.
    * @param {Object} data - Real data from controller
-   * @param {{interactive?: boolean}} [options]
+   * @param {{interactive?: boolean, sessionStores?: boolean}} [options]
    * @returns {Promise<{blob: Blob, filename: string, report: Object, health: ?Object, entries: string[], imageCount: number}|null>}
    *   null when the person cancels at the Document Health Check
    */
-  async buildArchive(data, { interactive = true } = {}) {
+  async buildArchive(data, { interactive = true, sessionStores = true } = {}) {
     logInfo("Creating archive with real data...");
     let health = null;
 
@@ -3877,17 +3880,20 @@ ${fileList}
       // conditional step, so a document-boundary reset cannot race the save.
       this.addContextToArchive(zip);
 
-      // QZ-11: the practice quiz, when one is held for the open session.
-      this.addQuizToArchive(zip);
+      // LT-11: these four are the open Resume session's; a Convert mode archive leaves them out.
+      if (sessionStores) {
+        // QZ-11: the practice quiz, when one is held for the open session.
+        this.addQuizToArchive(zip);
 
-      // NS-1: the notes saved beside the text, when the open session holds any.
-      this.addNotesToArchive(zip);
+        // NS-1: the notes saved beside the text, when the open session holds any.
+        this.addNotesToArchive(zip);
 
-      // TB-4: the page-check answers, when there are any (or when the ZIP carried a file to keep).
-      this.addPageChecksToArchive(zip);
+        // TB-4: the page-check answers, when there are any (or when the ZIP carried a file to keep).
+        this.addPageChecksToArchive(zip);
 
-      // LT-2c-2: the stored line ties, when there are any (or when the ZIP carried a file to keep).
-      this.addLineTiesToArchive(zip);
+        // LT-2c-2: the stored line ties, when there are any (or when the ZIP carried a file to keep).
+        this.addLineTiesToArchive(zip);
+      }
 
       // Collect source files (Phase 2)
       const sourceResult = await this.collectSourceFiles(
@@ -5115,10 +5121,11 @@ ${fileList}
    * S6-1b: now the thin wrapper — buildArchive, then the download and the one
    * tail line, exactly as before the split.
    * @param {Object} data - Real data from controller
+   * @param {{sessionStores?: boolean}} [options] passed to buildArchive
    * @returns {Promise<{filename: string, imageCount: number, pictureReport: Object}|null>}
    */
-  async createArchive(data) {
-    const built = await this.buildArchive(data);
+  async createArchive(data, options) {
+    const built = await this.buildArchive(data, options);
 
     if (!built) {
       if (typeof window.notifyInfo === "function") {

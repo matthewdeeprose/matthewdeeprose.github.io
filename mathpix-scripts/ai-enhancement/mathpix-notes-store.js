@@ -1113,6 +1113,7 @@
     notesForSession,
     renderInto,
     findQuoteLine,
+    rowBoxIn, // LT-7: where a textarea's row is, for "Back to your text" (mathpix-show-line.js)
     showInText,
     kindLabel,
     restoreSaved,

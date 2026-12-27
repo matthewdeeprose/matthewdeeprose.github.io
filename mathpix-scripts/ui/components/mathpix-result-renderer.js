@@ -32,6 +32,14 @@ function logDebug(message, ...args) {
 // wired, no DOM queries run). Useful when demoing other features.
 const ENABLE_RENDERED_OUTPUT_TTS = true;
 
+// Save as MP3/WAV beside that button. The format key is this button's own:
+// sharing Convert's would leave Convert's label out of date after a change here.
+const RENDERED_SAVE_AUDIO_ID = "mathpix-rendered-output-save-audio";
+const AUDIO_FORMAT_KEY = "mathpix-rendered-output-tts-export-format";
+const AUDIO_FORMATS = Object.freeze({ mp3: "mp3", wav: "wav" });
+const AUDIO_SAVED_MESSAGE = "Audio file saved.";
+const AUDIO_SAVE_FAILED_PREFIX = "Audio export failed: ";
+
 // SRE (Speech Rule Engine) is loaded via the shared `tts/tts-sre-loader.js`
 // module — see `window.TTSSreLoader.loadSRE()`. The call site lives in
 // `_prepareRenderedOutputForTts`.
@@ -2914,7 +2922,14 @@ class MathPixResultRenderer extends MathPixBaseModule {
         );
       }
 
-      const html = window.markdownToHTML(content, renderOptions);
+      // PV-1, PV-2: the preview's own two repairs, so this panel draws the text as the preview does
+      const linePrepared = MathPixMMDPreview.mendPartWidthLines(
+        MathPixMMDPreview.repairFiguresInLists(content),
+      );
+      const html = MathPixMMDPreview.restoreSIUnitTex(
+        window.markdownToHTML(linePrepared.text, renderOptions),
+        linePrepared,
+      );
 
       if (!html || !html.trim()) {
         logWarn("Phase 6J: CDN produced empty output");
@@ -4156,8 +4171,138 @@ class MathPixResultRenderer extends MathPixBaseModule {
       );
     }
 
+    this._initRenderedOutputSaveAudio();
+
     this._renderedOutputTtsWired = true;
     logInfo("Rendered-output TTS initialised");
+  }
+
+  _initRenderedOutputSaveAudio() {
+    const byId = (suffix) =>
+      document.getElementById(RENDERED_SAVE_AUDIO_ID + suffix);
+    const save = {
+      group: byId("-group"),
+      button: byId(""),
+      label: byId("-label"),
+      formatButton: byId("-format"),
+      formatLabel: byId("-format-label"),
+    };
+    if (!save.group || !save.button) return;
+    this._renderedOutputTtsEls.save = save;
+
+    // Same static-markup guard as the Speak button: one listener per element.
+    if (save.group.dataset.ttsListenerAttached === "true") return;
+    save.button.addEventListener("click", () =>
+      this._handleRenderedOutputSaveAudioClick(),
+    );
+    save.formatButton?.addEventListener("click", () =>
+      this._toggleRenderedOutputAudioFormat(),
+    );
+    // The progress event is page-wide: write only while the export is ours.
+    window.EmbedEventEmitter?.on?.("tts:exportProgress", (data) => {
+      if (!this._renderedOutputSavingAudio || !data) return;
+      window.AudioExportProgress?.setExportProgress(
+        data.chunk,
+        data.totalChunks,
+      );
+    });
+    save.group.dataset.ttsListenerAttached = "true";
+  }
+
+  _setRenderedOutputTtsHidden(hidden) {
+    const { button, save } = this._renderedOutputTtsEls;
+    button.hidden = hidden;
+    if (save) save.group.hidden = hidden;
+  }
+
+  _renderedOutputAudioFormat() {
+    try {
+      const stored = localStorage.getItem(AUDIO_FORMAT_KEY);
+      if (stored === AUDIO_FORMATS.mp3 || stored === AUDIO_FORMATS.wav)
+        return stored;
+    } catch (err) {
+      logDebug("Audio format not readable, using the default", err);
+    }
+    return AUDIO_FORMATS.mp3;
+  }
+
+  _showRenderedOutputAudioFormat() {
+    const save = this._renderedOutputTtsEls?.save;
+    if (!save) return;
+    const upper = this._renderedOutputAudioFormat().toUpperCase();
+    if (save.label) save.label.textContent = "Save as " + upper;
+    if (save.formatLabel) save.formatLabel.textContent = upper;
+    save.formatButton?.setAttribute(
+      "aria-label",
+      "Change audio format. Currently " + upper + ".",
+    );
+  }
+
+  _toggleRenderedOutputAudioFormat() {
+    if (this._renderedOutputSavingAudio) return;
+    const next =
+      this._renderedOutputAudioFormat() === AUDIO_FORMATS.mp3
+        ? AUDIO_FORMATS.wav
+        : AUDIO_FORMATS.mp3;
+    try {
+      localStorage.setItem(AUDIO_FORMAT_KEY, next);
+    } catch (err) {
+      logWarn("The audio format could not be stored", err);
+      return;
+    }
+    this._showRenderedOutputAudioFormat();
+    window.accessibilityHelpers?.announce(
+      "Audio format set to " + next.toUpperCase(),
+    );
+  }
+
+  async _handleRenderedOutputSaveAudioClick() {
+    if (this._renderedOutputSavingAudio) return;
+    const { button, formatButton } = this._renderedOutputTtsEls.save;
+
+    const format = this._renderedOutputAudioFormat();
+    const exporter =
+      format === AUDIO_FORMATS.mp3
+        ? window.TTSController?.exportMp3
+        : window.TTSController?.exportWav;
+    if (typeof exporter !== "function") {
+      window.notifyError?.(
+        AUDIO_SAVE_FAILED_PREFIX +
+          format.toUpperCase() +
+          " export is not available.",
+      );
+      return;
+    }
+
+    const output = document.getElementById("mathpix-rendered-output");
+    if (!(output?.innerText || output?.textContent || "").trim()) return;
+
+    // aria-busy, never disabled: disabling a focused button drops focus.
+    this._renderedOutputSavingAudio = true;
+    button.setAttribute("aria-busy", "true");
+    formatButton?.setAttribute("aria-busy", "true");
+
+    try {
+      window.AudioExportProgress?.showExportProgress();
+      window.accessibilityHelpers?.announce(
+        "Generating " + format.toUpperCase() + " audio file…",
+      );
+
+      const payload = await this._buildRenderedOutputTtsPayload(output);
+      if (!payload) throw new Error("No text to export");
+      await exporter.call(window.TTSController, payload);
+      window.notifySuccess?.(AUDIO_SAVED_MESSAGE);
+    } catch (err) {
+      logError("Rendered-output audio export failed", err);
+      window.notifyError?.(
+        AUDIO_SAVE_FAILED_PREFIX + (err?.message || "unknown error"),
+      );
+    } finally {
+      this._renderedOutputSavingAudio = false;
+      button.removeAttribute("aria-busy");
+      formatButton?.removeAttribute("aria-busy");
+      window.AudioExportProgress?.hideExportProgress();
+    }
   }
 
   _refreshRenderedOutputTts() {
@@ -4167,8 +4312,10 @@ class MathPixResultRenderer extends MathPixBaseModule {
       if (!this._renderedOutputTtsWired) return;
     }
 
-    const { button } = this._renderedOutputTtsEls;
     const output = document.getElementById("mathpix-rendered-output");
+
+    // Show the stored format on the save button.
+    this._showRenderedOutputAudioFormat();
 
     // Always cancel any previous readiness watcher first — render state has
     // changed, the old watcher is no longer relevant.
@@ -4193,7 +4340,7 @@ class MathPixResultRenderer extends MathPixBaseModule {
     );
     const ttsAvailable = !!window.TTSController?.isAvailable?.();
     if (!hasOutput || !ttsAvailable) {
-      button.hidden = true;
+      this._setRenderedOutputTtsHidden(true);
       return;
     }
 
@@ -4203,9 +4350,9 @@ class MathPixResultRenderer extends MathPixBaseModule {
     // the post-render enhancement has marked the formula. Plain-text output
     // (no math at all) is shown immediately.
     if (this._isRenderedOutputReady(output)) {
-      button.hidden = false;
+      this._setRenderedOutputTtsHidden(false);
     } else {
-      button.hidden = true;
+      this._setRenderedOutputTtsHidden(true);
       this._watchForRenderedOutputReady(output);
     }
   }
@@ -4369,22 +4516,35 @@ class MathPixResultRenderer extends MathPixBaseModule {
     // re-entrancy guard above blocks duplicate clicks during prepare.
     this._setRenderedOutputTtsState("loading");
 
+    const payload = await this._buildRenderedOutputTtsPayload(output);
+    if (!payload) {
+      this._setRenderedOutputTtsState("idle");
+      return;
+    }
+
+    this._renderedOutputTtsActive = true;
+    // Optimistically flip to speaking state — tts:start will confirm.
+    this._setRenderedOutputTtsState("speaking");
+    controller.speak(payload);
+  }
+
+  /**
+   * Build what Speak reads and Save exports. Returns null when preparing fails,
+   * the output has left the document, or there is no text.
+   */
+  async _buildRenderedOutputTtsPayload(output) {
     let target;
     try {
       target = await this._prepareRenderedOutputForTts(output);
     } catch (err) {
       logError("Failed to prepare rendered output for TTS", err);
-      this._setRenderedOutputTtsState("idle");
-      return;
+      return null;
     }
 
     // After the await, the user may have already moved on (uploaded a new
     // image, switched modes). Bail if the rendered output has changed under
     // us — refresh will fire from the new render.
-    if (!document.contains(output)) {
-      this._setRenderedOutputTtsState("idle");
-      return;
-    }
+    if (!document.contains(output)) return null;
 
     const semantic = window.TTSSemantic;
     let payload = null;
@@ -4411,8 +4571,7 @@ class MathPixResultRenderer extends MathPixBaseModule {
       const plain = (target.innerText || target.textContent || "").trim();
       if (!plain) {
         logWarn("No text to speak from rendered output");
-        this._setRenderedOutputTtsState("idle");
-        return;
+        return null;
       }
       payload = plain;
     }
@@ -4443,10 +4602,7 @@ class MathPixResultRenderer extends MathPixBaseModule {
       });
     }
 
-    this._renderedOutputTtsActive = true;
-    // Optimistically flip to speaking state — tts:start will confirm.
-    this._setRenderedOutputTtsState("speaking");
-    controller.speak(payload);
+    return payload;
   }
 
   /**

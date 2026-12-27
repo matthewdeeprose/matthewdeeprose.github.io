@@ -169,6 +169,7 @@
     HOW: "How to fix: ",
     // OA-15: nearby words instead of paragraph numbers, and the line when the fix would leave no headings.
     NEAR_NONE: "No words nearby",
+    NEAR_TABLE_EMPTY: "Table starting with an empty cell",
     ROLE_BEFORE: "Before: ",
     ROLE_MEANT: "This one: ",
     ROLE_AFTER: "After: ",
@@ -183,6 +184,16 @@
     after: WORDS.ROLE_AFTER,
   });
   const PLACE_RULE_IDS = Object.freeze(["W05", "W06", "W09", "W16"]);
+
+  /** The line over a place, by the module's `nearRole`; `words` is the document's own. A role not listed here gets NEAR_NONE. */
+  const NEAR_LINES = Object.freeze({
+    after: (words) => `After "${words}"`,
+    before: (words) => `Before "${words}"`,
+    table: (words) => `Table starting "${words}"`,
+    "table-empty": () => WORDS.NEAR_TABLE_EMPTY,
+    own: (words) => `Near "${words}"`,
+    none: () => WORDS.NEAR_NONE,
+  });
 
   /**
    * OA-14b: why the fix keeps an empty heading, in the order of OfficeFiles.FIX_KEPT (typed here so the panel's pure
@@ -233,7 +244,7 @@
     CANNOT_FIX_DECK: "This page cannot fix this one. No text colour passes against this background with room to spare. Change the background in PowerPoint.",
     LINK_NOTE: "This page does not change the colour of links. Change the link colour in PowerPoint.",
     LINKS_LEAD: "Left as they are, because they are links: ",
-    LINKS_ONLY_LEAD: "All of this text is made of links, so this page leaves it as it is. ",
+    LINKS_ONLY: "All of this text is made of links, and this page does not change the colour of links. Change the link colour in PowerPoint.",
     SIZE_UNKNOWN: "The file does not say how big this text is, so the colours offered pass for small text too.",
   });
   /** The neutral options by colour, so the label says what they are. */
@@ -430,7 +441,7 @@
     const clauses = [];
     if (c.pairs > 0) clauses.push(`${plural(c.pairs, "colour pair now uses", "colour pairs now use")} the nearest passing colour`);
     if (c.kept > 0) clauses.push(`${plural(c.kept, "colour you chose is", "colours you chose are")} kept`);
-    if (c.headings > 0) clauses.push(`${plural(c.headings, "empty heading", "empty headings")} will be removed when you save`);
+    if (c.headings > 0) clauses.push(`${plural(c.headings, "empty heading will lose its", "empty headings will lose their")} heading style when you save`);
     if (!clauses.length) return `${FIX_ALL_WORDS.LEAD}${FIX_ALL_WORDS.NOTHING}.`;
     const last = clauses.pop();
     const body = clauses.length ? `${clauses.join(", ")}, and ${last}` : last;
@@ -524,7 +535,7 @@
 
     // OA-21: a pair made only of links has no radio buttons, and the shortcut skips it.
     if (isDeck && pair.linksOnly) {
-      choices.appendChild(make("div", `${COLOUR_WORDS.LINKS_ONLY_LEAD}${COLOUR_WORDS.LINK_NOTE}`, COLOUR_CLASS.LINE));
+      choices.appendChild(make("div", COLOUR_WORDS.LINKS_ONLY, COLOUR_CLASS.LINE));
       group.after.box.hidden = true;
       colour.groups.push(group);
       return set;
@@ -820,7 +831,8 @@
     const list = make("ul", null, CLASS.PLACES);
     for (const place of places) {
       const item = make("li", null, CLASS.PLACE);
-      item.appendChild(make("p", place.near ? `Near "${place.near}"` : WORDS.NEAR_NONE));
+      const nearLine = NEAR_LINES[place.nearRole] || NEAR_LINES.none;
+      item.appendChild(make("p", nearLine(place.near)));
       const preview = Array.isArray(place.preview) ? place.preview : [];
       if (preview.length) {
         const box = make("div", null, CLASS.PREVIEW);

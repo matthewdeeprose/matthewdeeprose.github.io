@@ -223,6 +223,11 @@ class MathPixConvertMode {
       // teardown here could not be re-attached. See attachConvertSpeak().
       this._convertSpeakHandle = attachConvertSpeak(this, {
         speakBtn: this.elements.speakBtn,
+        saveAudioGroup: this.elements.saveAudioGroup,
+        saveAudioBtn: this.elements.saveAudioBtn,
+        saveAudioLabel: this.elements.saveAudioLabel,
+        saveAudioFormatBtn: this.elements.saveAudioFormatBtn,
+        saveAudioFormatLabel: this.elements.saveAudioFormatLabel,
         statusEl: this.elements.editorStatusText,
         panelEl: document.getElementById("convert-preview-rendered-content"),
         flushPendingRender: () => {
@@ -562,6 +567,15 @@ class MathPixConvertMode {
 
       // Y.4-early: Speak (Read Aloud) button
       speakBtn: document.getElementById("convert-speak-btn"),
+
+      // Save as MP3/WAV split button, beside Read Aloud
+      saveAudioGroup: document.getElementById("convert-save-audio-group"),
+      saveAudioBtn: document.getElementById("convert-save-audio"),
+      saveAudioLabel: document.getElementById("convert-save-audio-label"),
+      saveAudioFormatBtn: document.getElementById("convert-save-audio-format"),
+      saveAudioFormatLabel: document.getElementById(
+        "convert-save-audio-format-label",
+      ),
 
       // Phase 6.4: Edit overlay elements
       editTextarea: document.getElementById("convert-edit-textarea"),

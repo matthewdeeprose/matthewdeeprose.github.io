@@ -651,6 +651,8 @@
       if (entry) entry.hidden = true;
 
       if (reload.found) this._docRestoreContext(record.data);
+      // OA-25b: every open resets the choice of where a deck's long descriptions go, from this file's record alone.
+      if (typeof this._docResetPlace === "function") this._docResetPlace(reload.found ? record.data : null);
       this._docRenderAll();
       this._docRenderGone();
       this._docShowReload();
@@ -2108,7 +2110,7 @@
         root.classList.remove(ROOT_CLASS);
         root.removeAttribute(VIEW_ATTRIBUTE);
       }
-      for (const id of ["imgdesc-doc-bar", "imgdesc-doc-list", "imgdesc-doc-part3", "imgdesc-doc-result-actions", "imgdesc-doc-others", "imgdesc-doc-gone", "imgdesc-doc-reload", "imgdesc-doc-save", "imgdesc-doc-save-area"]) {
+      for (const id of ["imgdesc-doc-bar", "imgdesc-doc-list", "imgdesc-doc-part3", "imgdesc-doc-result-actions", "imgdesc-doc-others", "imgdesc-doc-gone", "imgdesc-doc-reload", "imgdesc-doc-save", "imgdesc-doc-save-area", "imgdesc-doc-again"]) {
         const node = byId(id);
         if (node) node.hidden = true;
       }

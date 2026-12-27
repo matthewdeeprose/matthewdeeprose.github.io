@@ -488,6 +488,23 @@
   }
 
   /**
+   * PV-1, PV-2: the render copy with any figure the renderer would print as \begin{figure} mended, and
+   * any \cline in maths made a full-width \hline, by the preview's own functions. The exported page
+   * typesets the TeX given here, so it holds no hidden copy to put \cline back into. Absent is not
+   * fatal: the export then draws the copy as it is and says so.
+   * @param {string} mmd
+   * @returns {string}
+   */
+  function repairedRenderCopy(mmd) {
+    const Preview = window.MathPixMMDPreview;
+    if (typeof Preview?.repairFiguresInLists !== "function" || typeof Preview.mendPartWidthLines !== "function") {
+      logWarn("scorm export: render repairs unavailable, a figure or a table line may show its commands");
+      return mmd;
+    }
+    return Preview.mendPartWidthLines(Preview.repairFiguresInLists(mmd)).text;
+  }
+
+  /**
    * Render one long description (markdown) to an HTML fragment.
    * @param {string} markdown
    * @returns {string} HTML, or "" when the renderer is unavailable
@@ -495,7 +512,7 @@
   function renderDescriptionFragment(markdown) {
     if (typeof window.markdownToHTML !== "function") return "";
     try {
-      return window.markdownToHTML(markdown, EXPORT_RENDER_OPTIONS);
+      return window.markdownToHTML(repairedRenderCopy(markdown), EXPORT_RENDER_OPTIONS);
     } catch (err) {
       logError("renderDescriptionFragment: markdownToHTML threw", err);
       return "";
@@ -914,7 +931,7 @@
         logWarn("scorm export: answer runs could not be planned; none wrapped", answerErr);
       }
     }
-    let renderedHTML = window.markdownToHTML(renderMMD, EXPORT_RENDER_OPTIONS);
+    let renderedHTML = window.markdownToHTML(repairedRenderCopy(renderMMD), EXPORT_RENDER_OPTIONS);
 
     // --- 5. post-pass ------------------------------------------------------
     setStatus("Applying image descriptions…");
@@ -940,7 +957,7 @@
         furniture = baseRender.furniture;
         marksPlan = baseRender.marksPlan;
         renderMMD = baseRender.renderMMD;
-        renderedHTML = window.markdownToHTML(renderMMD, EXPORT_RENDER_OPTIONS);
+        renderedHTML = window.markdownToHTML(repairedRenderCopy(renderMMD), EXPORT_RENDER_OPTIONS);
         doc = parseRendered(renderedHTML);
         logWarn("scorm export: answer runs not wrapped; the rendered page did not hold the tokens as paragraphs");
       }

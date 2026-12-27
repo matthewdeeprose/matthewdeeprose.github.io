@@ -12,8 +12,8 @@
  *
  * NOTHING HERE IS SHOWN OR SPOKEN. No toast, no announcement, no live region, no
  * new element. The only output is the console at WARN. Keeping the ties is
- * behind the page-check trial switch (off by default): with it off, `record`
- * holds nothing and a ties file a ZIP already carries is kept as raw text, unread,
+ * behind "Show on page" (on by default since LT-10) or the page-check trial:
+ * with both off, `record` holds nothing and a ties file a ZIP already carries is kept as raw text, unread,
  * to be written back unchanged.
  *
  * THE LIST BELONGS TO THE OPEN SESSION, bound as the notes store binds its list:
@@ -100,7 +100,10 @@
   // STATE
   // ============================================================================
 
-  /** { stored, session } or null: the held stored wrapper and the session it belongs to. */
+  /**
+   * { stored, earlier, session } or null: the list in use, the lists from before each edit (LT-13a, oldest first, so Undo
+   * and Redo find their links) and the session they belong to. Only `stored` is ever saved.
+   */
   let held = null;
 
   /** { text, session } or null: a file the ZIP carried that was not read, to be written back unchanged. */
@@ -118,17 +121,44 @@
     }
   }
 
-  /** Is the page-check trial switch on? Read at call time, never cached. */
+  /** LT-7: are line ties wanted (Show on page or the trial)? Read at call time, never cached. */
   function switchOn() {
     try {
       const cfg = window.MATHPIX_CONFIG && window.MATHPIX_CONFIG.MMD_PREVIEW;
-      return !!cfg && typeof cfg.isPageCheckTrialOn === "function" && cfg.isPageCheckTrialOn() === true;
+      return !!cfg && typeof cfg.isShowOnPageOn === "function" && cfg.isShowOnPageOn() === true;
     } catch (e) {
       return false;
     }
   }
 
   const copyOf = (value) => JSON.parse(JSON.stringify(value));
+
+  /** How many lists from before an edit are kept: one for every undo level the editor holds. */
+  const MAX_EARLIER_LISTS = 50;
+
+  /** The open session's text as the editor has it, or null. */
+  function currentText() {
+    try {
+      const restorer = window.getMathPixSessionRestorer?.();
+      const text = restorer?.getCurrentMMDContent?.();
+      return typeof text === "string" && text !== "" ? text : null;
+    } catch (e) {
+      logWarn("Could not read the current text", e);
+      return null;
+    }
+  }
+
+  /** LT-13a: after an Undo or Redo, put the list that speaks for `text` in use. Nothing to do until a line has been edited. */
+  function settle(text) {
+    const pure = window.MathPixLineTies;
+    if (!held || held.earlier.length === 0 || typeof text !== "string" || typeof pure?.pickStored !== "function") return;
+    const lists = [...held.earlier, held.stored];
+    const used = lists.length - 1;
+    const pick = pure.pickStored(lists, text, used);
+    if (pick === used) return;
+    held.stored = lists[pick];
+    held.earlier = lists.filter((_, i) => i !== pick);
+  }
 
   /**
    * Tell the page the held ties changed. Sent a tick later, never while the caller is still working: a reader of the
@@ -192,7 +222,7 @@
         sent: applied.sent,
         tally: tally && typeof tally === "object" ? { hosts: tally.hosts, tied: tally.tied, untied: tally.untied } : null,
       });
-      held = { stored: copyOf(stored), session };
+      held = { stored: copyOf(stored), earlier: [], session };
       carried = null;
       logInfo(`Line ties held: ${stored.ties.length}`);
       emitChange();
@@ -210,6 +240,7 @@
   function tiesForSession() {
     try {
       dropIfStale();
+      settle(currentText());
       return held ? copyOf(held.stored) : undefined;
     } catch (e) {
       logWarn("Held line ties could not be read", e);
@@ -225,6 +256,7 @@
   function savedText() {
     try {
       dropIfStale();
+      settle(currentText());
       if (held) return JSON.stringify(held.stored, null, JSON_INDENT);
       return carried ? carried.text : null;
     } catch (e) {
@@ -251,7 +283,7 @@
       }
       const session = currentSession();
       if (!session) return refuse("no open session");
-      held = { stored: copyOf(result.stored), session };
+      held = { stored: copyOf(result.stored), earlier: [], session };
       carried = null;
       emitChange();
       if (result.dropped > 0) logWarn(`${result.dropped} saved line tie(s) were dropped (not valid)`);
@@ -292,19 +324,49 @@
 
   /**
    * Where each held tie is NOW in `currentText`: MathPixLineTies.resolveStored over the held list, or [] when nothing
-   * is held. Nothing in this build calls it but the rows; LT-3 will.
-   * @param {string} currentText
+   * is held.
+   * @param {string} text - the text as it is now
    * @returns {Array<object>}
    */
-  function resolveNow(currentText) {
+  function resolveNow(text) {
     try {
       dropIfStale();
       const pure = window.MathPixLineTies;
       if (!held || !pure || typeof pure.resolveStored !== "function") return [];
-      return pure.resolveStored(copyOf(held.stored), String(currentText || ""));
+      settle(String(text || ""));
+      return pure.resolveStored(copyOf(held.stored), String(text || ""));
     } catch (e) {
       logWarn("Held line ties could not be resolved", e);
       return [];
+    }
+  }
+
+  /**
+   * LT-13a: lines of the text were replaced. Hold a new list with the edited link on its new lines and every other link
+   * where it now is, keeping the list from before for Undo. The switch off or nothing held: nothing happens.
+   * @param {string} oldText - the text before the edit
+   * @param {string} newText - the text after it
+   * @param {{ startLine:number, endLine:number, lineCount:number }} edit - 1-based lines of oldText, and how many replace them
+   * @returns {boolean} true when a new list is now held
+   */
+  function keepThroughEdit(oldText, newText, edit) {
+    try {
+      dropIfStale();
+      const pure = window.MathPixLineTies;
+      if (!switchOn() || !held || typeof pure?.retieStored !== "function") return false;
+      if (typeof oldText !== "string" || typeof newText !== "string") return false;
+      settle(oldText);
+      const next = pure.retieStored(copyOf(held.stored), oldText, newText, edit, { savedAt: new Date().toISOString() });
+      if (!next) return false;
+      // One list per text: an older one for the same text as the list being set aside says nothing more.
+      const others = held.earlier.filter((list) => list.textMark !== held.stored.textMark);
+      held.earlier = [...others, held.stored].slice(-MAX_EARLIER_LISTS);
+      held.stored = next;
+      emitChange();
+      return true;
+    } catch (e) {
+      logError("Line ties could not be kept through the edit", e);
+      return false;
     }
   }
 
@@ -321,5 +383,6 @@
     carryRaw,
     discard,
     resolveNow,
+    keepThroughEdit,
   });
 })();

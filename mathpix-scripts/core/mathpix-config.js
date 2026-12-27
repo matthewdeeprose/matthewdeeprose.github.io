@@ -912,6 +912,11 @@ const MATHPIX_CONFIG = {
       // OFF by default. Per-browser override: localStorage["mathpix-page-check-trial"] = "on" | "off"
       // (read at call time).
       PAGE_CHECK_TRIAL: false,
+      // LT-7: "Show on page" for everyone, without the trial's picture questions: the simple "Original page" tab,
+      // the note card's button and "Show this line on page". ON by default since LT-10, after the owner's listen of
+      // 23 December 2026. Per-browser override: localStorage["mathpix-show-on-page"] = "on" | "off" (read at call
+      // time). The trial needs the same parts, so isShowOnPageOn() is also true while the trial is on.
+      SHOW_ON_PAGE: true,
       // EX-38: typing in the Resume source stops forcing a whole-page layout on every key, and the
       // PDF pane draws the pages near the view first. One switch for both. Per-browser override:
       // localStorage["mathpix-fast-resume-view"] = "off" | "on" (read at call time).
@@ -920,6 +925,31 @@ const MATHPIX_CONFIG = {
       // (the owner's ruling, 22 December 2026). It is shown only to a signed-in person. Per-browser override:
       // localStorage["mathpix-accessible-pdf"] = "on" | "off" (read at call time).
       ACCESSIBLE_PDF: true,
+      // NC-3: after a correction, code writes a unit typed as maths letters (3mm) as a unit, with one note.
+      // ON by default. Per-browser override: localStorage["mathpix-mend-units"] = "on" | "off" (read at call time).
+      MEND_UNITS: true,
+    },
+
+    /** NC-3: storage key for the unit mend override. */
+    MEND_UNITS_STORAGE: Object.freeze({
+      FLAG: "mathpix-mend-units",
+    }),
+
+    /**
+     * NC-3: are units written as units after a correction? The override in localStorage ("on" or "off") wins over
+     * the config default; any other value falls back to the config. Read at call time, never cached.
+     * @returns {boolean}
+     */
+    isMendUnitsOn() {
+      let override = null;
+      try {
+        override = window.localStorage?.getItem(this.MEND_UNITS_STORAGE.FLAG);
+      } catch (e) {
+        override = null;
+      }
+      if (override === "off") return false;
+      if (override === "on") return true;
+      return this.FEATURES.MEND_UNITS === true;
     },
 
     /** AP-B2: storage key for the Accessible tagged PDF override. */
@@ -986,6 +1016,38 @@ const MATHPIX_CONFIG = {
       if (override === "off") return false;
       if (override === "on") return true;
       return this.FEATURES.PAGE_CHECK_TRIAL === true;
+    },
+
+    /** LT-7: storage key for the Show on page override. */
+    SHOW_ON_PAGE_STORAGE: Object.freeze({
+      FLAG: "mathpix-show-on-page",
+    }),
+
+    /**
+     * LT-7: is the Show on page switch ITSELF on? The override in localStorage ("on" or "off") wins over the
+     * config default; any other value falls back to the config. Read at call time, never cached. Only "Show this
+     * line on page" asks this; everything the trial also needs asks isShowOnPageOn().
+     * @returns {boolean}
+     */
+    isShowOnPageSwitchOn() {
+      let override = null;
+      try {
+        override = window.localStorage?.getItem(this.SHOW_ON_PAGE_STORAGE.FLAG);
+      } catch (e) {
+        override = null;
+      }
+      if (override === "off") return false;
+      if (override === "on") return true;
+      return this.FEATURES.SHOW_ON_PAGE === true;
+    },
+
+    /**
+     * LT-7: are the parts "Show on page" needs switched on (line ties, the page tab, the note card's button)? True
+     * when either the Show on page switch or the page-check trial is on.
+     * @returns {boolean}
+     */
+    isShowOnPageOn() {
+      return this.isPageCheckTrialOn() || this.isShowOnPageSwitchOn();
     },
 
     /**

@@ -3037,6 +3037,24 @@
     }
 
     /**
+     * LT-12: put the enhancer back on the open session. Convert mode's button
+     * leaves an upload provider behind, and whoever asks about the document
+     * next would get the converted one. A run in progress, and an open
+     * correction dialog, keep their own document. Clearing is enough:
+     * ensureDataProvider() makes the resume provider on the next ask.
+     *
+     * @returns {boolean} true when an upload provider was cleared
+     */
+    returnToOpenSession() {
+      if (this.dataProvider?.mode !== "upload") return false;
+      if (this.isProcessing || this._quietRun || this.currentModal?.isOpen) {
+        return false;
+      }
+      this.setDataProvider(null);
+      return true;
+    }
+
+    /**
      * Get the active data provider, auto-creating a resume provider
      * if none is set (backwards compatibility).
      *
@@ -6059,6 +6077,44 @@ Native is recommended for mathematics documents. Mistral OCR suits scanned docum
     }
 
     /**
+     * NC-3: a unit the text still holds as maths letters (`3mm`) is written as a
+     * unit (MathPixUnitMend), behind MEND_UNITS. One note for the whole
+     * correction, on the first changed line. The line count does not move, so no
+     * earlier note is renumbered. The marked reply is mended the same way, so a
+     * line tie still finds its mended line. Silent. A missing or throwing module
+     * leaves the correction exactly as it was.
+     */
+    applyUnitMend() {
+      if (!this.enhancedMMD) return;
+      try {
+        const cfg = window.MATHPIX_CONFIG && window.MATHPIX_CONFIG.MMD_PREVIEW;
+        if (!cfg || typeof cfg.isMendUnitsOn !== "function" || cfg.isMendUnitsOn() !== true) return;
+        const unitMend = window.MathPixUnitMend;
+        if (!unitMend) return;
+
+        const result = unitMend.mend(this.enhancedMMD);
+        if (result.changes.length === 0) return;
+
+        const run = this._lineTieRun;
+        const markedReply = run && run.markedReply ? unitMend.mend(run.markedReply).text : null;
+        const lineNumber = result.changes[0].line;
+        const entry = {
+          lineNumber,
+          comment: unitMend.composeNote(result.changes),
+          contextLine: result.text.split("\n")[lineNumber - 1].replace(/\r$/, ""),
+        };
+
+        // Everything that can throw is done; only now is anything changed.
+        this.enhancedMMD = result.text;
+        if (markedReply !== null) run.markedReply = markedReply;
+        this.uncertaintyMetadata = [...(this.uncertaintyMetadata || []), entry];
+        logInfo(`Units: ${result.changes.length} written as units`);
+      } catch (error) {
+        logWarn("Could not write units as units; the text is left as it was:", error);
+      }
+    }
+
+    /**
      * NS-1: stage this correction's notes for the notes store, one run id per
      * correction. Reads uncertaintyMetadata and changes nothing in it or in the
      * text. Never throws: a staging failure leaves no staged run, and the
@@ -6106,7 +6162,8 @@ Native is recommended for mathematics documents. Mistral OCR suits scanned docum
     recordStagedNotes() {
       const staged = this._stagedNotes;
       this._stagedNotes = null;
-      if (!staged) return 0;
+      // LT-11: a Convert mode correction is not the open session's, so nothing goes into its notes.
+      if (!staged || this._keepOutOfSession) return 0;
       try {
         const store = window.MathPixNotesStore;
         if (!store || typeof store.addRun !== "function") return 0;
@@ -6127,7 +6184,7 @@ Native is recommended for mathematics documents. Mistral OCR suits scanned docum
     }
 
     // ==========================================================================
-    // LT-2b: LINE TIES, behind the page-check trial switch
+    // LT-2b: LINE TIES, behind "Show on page" (on by default since LT-10) or the page-check trial
     // ==========================================================================
     // With the switch on, the request carries part markers (MathPixLineTies) on a
     // COPY of the text; the reply's markers are read and stripped straight after
@@ -6136,10 +6193,19 @@ Native is recommended for mathematics documents. Mistral OCR suits scanned docum
     // the switch off none of this runs and no MathPixLineTies function is called.
     // The person never sees a marker. Every helper here never throws.
 
-    /** LT-2b: is the page-check trial on? Read at call time, never cached. */
+    /**
+     * LT-11: is the document being corrected something other than the open Resume session's (Convert mode)? The
+     * notes and line-tie stores belong to that session, which can still be held while another document is corrected.
+     */
+    correctsOutsideSession() {
+      const provider = this.ensureDataProvider();
+      return !!provider && provider.mode !== "resume";
+    }
+
+    /** LT-2b, LT-7: are line ties wanted (Show on page or the trial)? Read at call time, never cached. */
     lineTiesTrialOn() {
       const cfg = window.MATHPIX_CONFIG && window.MATHPIX_CONFIG.MMD_PREVIEW;
-      return !!cfg && typeof cfg.isPageCheckTrialOn === "function" && cfg.isPageCheckTrialOn() === true;
+      return !!cfg && typeof cfg.isShowOnPageOn === "function" && cfg.isShowOnPageOn() === true;
     }
 
     /**
@@ -6156,12 +6222,16 @@ Native is recommended for mathematics documents. Mistral OCR suits scanned docum
     buildRequestPrompt(mmd, attachedPages) {
       this._lineTieRun = null;
       this._stagedLineTies = null;
-      if (!this.lineTiesTrialOn()) return this.buildUserPrompt(mmd, attachedPages);
+      // LT-11: nobody can use ties in Convert mode, so that request goes unmarked, as with the switch off.
+      if (this._keepOutOfSession || !this.lineTiesTrialOn()) return this.buildUserPrompt(mmd, attachedPages);
 
       let placed = null;
       const ties = window.MathPixLineTies;
       try {
-        if (ties && typeof ties.placeLineMarkers === "function" && typeof ties.stripLineMarkers === "function") {
+        // LT-9: a text that already holds something the strip would take out goes unmarked, so the person's
+        // own words are never stripped.
+        if (ties && typeof ties.placeLineMarkers === "function" && typeof ties.stripLineMarkers === "function" &&
+            typeof ties.holdsLineMarker === "function" && !ties.holdsLineMarker(mmd)) {
           placed = ties.placeLineMarkers({ linesData: this.getLinesData(), originalMMD: mmd });
         }
       } catch (error) {
@@ -6432,6 +6502,10 @@ Native is recommended for mathematics documents. Mistral OCR suits scanned docum
         .join("");
 
       const countText = this.formatUncertainRegionCount(annotations.length);
+      // LT-11: a Convert mode correction keeps nothing in the Notes panel, so it does not say it will.
+      const keptHTML = this._keepOutOfSession
+        ? ""
+        : `<p class="ai-uncertainty-kept">After you apply, these are kept in the Notes panel.</p>`;
 
       return `
         <details class="ai-uncertainty-panel">
@@ -6442,7 +6516,7 @@ Native is recommended for mathematics documents. Mistral OCR suits scanned docum
           <ol class="ai-uncertainty-list" aria-label="AI uncertainty annotations">
             ${itemsHTML}
           </ol>
-          <p class="ai-uncertainty-kept">After you apply, these are kept in the Notes panel.</p>
+          ${keptHTML}
         </details>
       `;
     }
@@ -7567,6 +7641,9 @@ Native is recommended for mathematics documents. Mistral OCR suits scanned docum
         return;
       }
 
+      // LT-11: whose document this run corrects, read once here and used again at Apply.
+      this._keepOutOfSession = this.correctsOutsideSession();
+
       this.isProcessing = true;
       this.abortController = new AbortController();
       // RP-3d: a Cancel pressed before the controller existed still stops the run
@@ -8060,6 +8137,10 @@ Native is recommended for mathematics documents. Mistral OCR suits scanned docum
         // after the notes are lifted (so none are in the text) and before
         // validation. Each division adds one entry to the notes panel.
         this.applyLongDivisionRewrite();
+
+        // NC-3: units typed as maths letters are written as units, on the text
+        // as the long-division rewrite left it. Adds no line.
+        this.applyUnitMend();
 
         // NS-1: the notes of this correction are staged for the notes store,
         // beside uncertaintyMetadata (which is unchanged). They are recorded
@@ -10388,14 +10469,15 @@ Native is recommended for mathematics documents. Mistral OCR suits scanned docum
 
   /**
    * NS-1: which kind of note an entry of uncertaintyMetadata is, by its words.
-   * The two long-division sentences are `rewrite`; everything else the
-   * correction lifted is the AI's own `ai-note`. Used by the notes store's feed
-   * and by the older-record reader.
+   * The two long-division sentences and the unit-mend note (NC-3) are
+   * `rewrite`; everything else the correction lifted is the AI's own `ai-note`.
+   * Used by the notes store's feed and by the older-record reader.
    * @param {string} comment
    * @returns {"ai-note"|"rewrite"}
    */
   MathPixAIEnhancer.noteKindOf = function noteKindOf(comment) {
-    return comment === LONGDIV_REWRITTEN_NOTE || comment === LONGDIV_REFUSED_NOTE
+    return comment === LONGDIV_REWRITTEN_NOTE || comment === LONGDIV_REFUSED_NOTE ||
+      window.MathPixUnitMend?.isNote(comment) === true
       ? "rewrite"
       : "ai-note";
   };
@@ -10544,10 +10626,8 @@ Native is recommended for mathematics documents. Mistral OCR suits scanned docum
 
   // Global action functions for onclick handlers
   window.openAIEnhancementModal = () => {
-    // Clear any stale upload provider so resume mode auto-detects correctly
-    if (enhancerInstance?.dataProvider?.mode === "upload") {
-      enhancerInstance.setDataProvider(null);
-    }
+    // LT-12: clear any stale upload provider so this dialog works on the open session
+    enhancerInstance?.returnToOpenSession();
     enhancerInstance?.openModal();
   };
   window.startAIEnhancement = () => {

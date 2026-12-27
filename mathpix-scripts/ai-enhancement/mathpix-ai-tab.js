@@ -1515,8 +1515,9 @@
   /**
    * 159-D3: the checks of the document as it now stands, as { available, items: [{ line, message }] }.
    * A real run reads enhancer.mmdCheckFindings (a property read; the enhancer is not changed). A rehearsal
-   * computes them from the current text, since the checks are local and free. A missing or non-array
-   * property is "not available", never an empty list.
+   * computes them from the open session's current text, since the checks are local and free (LT-12: it
+   * first puts the enhancer back on that session). A missing or non-array property is "not available",
+   * never an empty list.
    */
   function readChecks({ rehearsal }) {
     try {
@@ -1524,6 +1525,7 @@
       if (!enhancer) return { available: false, items: [] };
       const canCompute =
         typeof enhancer.computeMMDCheckFindings === "function" && typeof enhancer.getCurrentMMD === "function";
+      if (rehearsal && canCompute) enhancer.returnToOpenSession?.();
       const list =
         rehearsal && canCompute
           ? enhancer.computeMMDCheckFindings(enhancer.getCurrentMMD())
@@ -2144,6 +2146,8 @@
     correction: async () => {
       const enhancer = window.getMathPixAIEnhancer?.();
       if (!enhancer) return outcomeOf(false, null);
+      // LT-12: the tab always corrects the open session, whatever Convert mode left behind
+      enhancer.returnToOpenSession?.();
       // NS-3: while the slip check runs, the correction's row says so in plain, non-live text
       const result = await enhancer.runCorrection({
         apply: true,

@@ -144,6 +144,49 @@ const SI_MATH_ENVIRONMENT_PATTERN =
 // The library keeps the TeX of each equation in a hidden <latex> element; that is the copy put back.
 const SI_HIDDEN_LATEX_PATTERN = /(<latex\b[^>]*>)([\s\S]*?)(<\/latex>)/g;
 
+// PV-1: the library cuts a LaTeX list into chunks and reads \begin{figure} only in a chunk that starts
+// with \item. A chunk also starts after a nested list closes, and at any line holding the bare word
+// "item"; a figure there is printed as its own commands and loses its caption. These patterns are the
+// library's own (mathpix-markdown-it 2.0.40, md-latex-lists-env), so the scan cuts where it cuts.
+const LIST_BEGIN_PATTERN = /\\begin\s*\{(?:itemize|enumerate)\}/;
+const LIST_END_PATTERN = /\\end\s*\{(?:itemize|enumerate)\}/;
+const LIST_LINE_START_PATTERN = /^\\begin\s*\{(?:itemize|enumerate)\}/;
+const LIST_ITEM_WORD_PATTERN = /item/;
+const LIST_ITEM_HEAD_PATTERN = /^\s*\\item(?:\s*\[[^\]]*\])?/;
+const LIST_SETCOUNTER_PATTERN = /^\\setcounter\s*\{[^}]*\}\s*\{[^}]*\}/;
+const LIST_TABULAR_BEGIN_PATTERN = /\\begin\s*\{tabular\}\s*(?:\[[^\]]*\])?\s*\{[^}]*\}/;
+const LIST_TABULAR_END_PATTERN = /\\end\{tabular\}/;
+const LIST_LISTING_BEGIN_PATTERN = /\\begin\{lstlisting\}/;
+const LIST_LISTING_END_PATTERN = /\\end\{lstlisting\}/;
+const LIST_QUOTE_PATTERN = /^[ \t]{0,3}>[ \t]?/;
+const FIGURE_BEGIN_PATTERN = /\\begin\{figure\}(?:[ \t]*\[[^\]\n]*\])?/;
+const FIGURE_TAG_PATTERN = /\\begin\{figure\}(?:[ \t]*\[[^\]\n]*\])?|\\end\{figure\}/g;
+const FIGURE_CAPTION_PATTERN = /\\caption\s*\{/;
+const FIGURE_SILENT_COMMANDS_PATTERN = /\\captionsetup\s*\{[^}]*\}|\\centering(?![A-Za-z])/g;
+// A figure holding any of these is mended tag by tag: joining its lines would change what they mean.
+const FIGURE_KEEP_LINES_PATTERN = /\\begin\s*\{|\\item|`|%%/;
+const CODE_SPAN_PATTERN = /(?<!`)(`+)(?!`)[\s\S]*?[^`]\1(?!`)/g;
+
+// PV-2: the library draws \cline in a tabular, and shows a red "Undefined control sequence" in place of
+// the whole formula anywhere it reads maths. These are the environments it reads as maths with or
+// without a $ round them.
+const PART_LINE_MATHS_ENVIRONMENTS = new Set(
+  ("equation align gather multline eqnarray displaymath math subequations alignat flalign split aligned " +
+    "alignedat gathered array matrix pmatrix bmatrix Bmatrix vmatrix Vmatrix smallmatrix cases").split(" "),
+);
+const PART_LINE_TEXT_ENVIRONMENT = "tabular";
+const PART_LINE_ENVIRONMENT_PATTERN = /\\(begin|end)\{([A-Za-z]+)\*?\}/g;
+// A run: one \cline, or several on one line. No newline inside, so replacing it never changes the
+// number of lines.
+const PART_LINE_PATTERN =
+  /\\cline[ \t]*\{[ \t]*\d+[ \t]*-[ \t]*\d+[ \t]*\}(?:[ \t]*\\cline[ \t]*\{[ \t]*\d+[ \t]*-[ \t]*\d+[ \t]*\})*/g;
+// Code is shown as typed: fenced blocks, lstlisting and verbatim, then backtick spans
+const PART_LINE_CODE_PATTERN =
+  /^[ \t>]*(`{3,}|~{3,})[^\n]*$[\s\S]*?(?:^[ \t>]*\1[`~]*[ \t\r]*$|(?![\s\S]))|\\begin\{(lstlisting|verbatim)\}[\s\S]*?(?:\\end\{\2\}|(?![\s\S]))|(?<!`)(`+)(?!`)[\s\S]*?[^`]\3(?!`)/gm;
+// The full-width line that stands for a run. The space keeps a following letter apart. A run split over
+// two lines gives two, which the library draws as one.
+const PART_LINE_REPLACEMENT = "\\hline ";
+
 // M-10ca: every \captionsetup{...} line is removed before rendering EXCEPT the two forms that mean
 // "print the caption, no 'Figure N:' label" (labelformat=empty, alone or with labelsep=none). The
 // lookahead skips those two; the library prints no label for them and shows no raw text (M-10by).
@@ -421,8 +464,9 @@ class MathPixMMDPreview {
     };
 
     // Only the source's maths counts: an expansion's twin in prose or code never reaches a hidden copy
-    const mathSpans = MathPixMMDPreview.findMathSpans(prepared.text);
-    const inMaths = (at) => mathSpans.some(([from, to]) => at >= from && at < to);
+    // (PV-2: the part-width line step brings its own wider test, which knows bare arrays too)
+    const mathSpans = prepared.inMaths ? [] : MathPixMMDPreview.findMathSpans(prepared.text);
+    const inMaths = prepared.inMaths || ((at) => mathSpans.some(([from, to]) => at >= from && at < to));
 
     const byExpanded = new Map();
     prepared.expansions.forEach((e) => {
@@ -447,7 +491,7 @@ class MathPixMMDPreview {
           return match;
         });
         if (inHidden !== wanted.length) {
-          logWarn("SI unit restore skipped: hidden copies do not line up with the source", {
+          logWarn("TeX restore skipped: hidden copies do not line up with the source", {
             expanded,
           });
           return;
@@ -466,6 +510,444 @@ class MathPixMMDPreview {
         });
       });
     return html;
+  }
+
+  /**
+   * @method mendPartWidthLines
+   * @static
+   * @description
+   * PV-2: in maths, each run of \cline{a-b} at one place becomes one \hline, because the library cannot
+   * draw a part-width line there. A \cline in a tabular or in code is left alone, as is every one when
+   * the document defines the name itself. For the copy given to the library only. The number of lines
+   * never changes, and a text without the fault comes back as the same string.
+   *
+   * The result is what restoreSIUnitTex takes, so it can put the typed \cline back in the hidden TeX.
+   *
+   * @param {string} src - The render copy
+   * @returns {{text: string, expansions: Array<{expanded: string, original: string, start: number}>, inMaths?: Function}}
+   * @since PV-2
+   */
+  static mendPartWidthLines(src) {
+    const asItIs = { text: src, expansions: [] };
+    if (typeof src !== "string" || !src.includes("\\cline")) return asItIs;
+
+    try {
+      for (const match of src.matchAll(SI_AUTHOR_DEFINITION_PATTERN)) {
+        if (match[1] === "cline") return asItIs;
+      }
+
+      // Code is blanked, length and line ends kept, so nothing in it reads as maths
+      const masked = src.replace(PART_LINE_CODE_PATTERN, (code) => code.replace(/[^\n]/g, "_"));
+      const inMaths = MathPixMMDPreview.partLineMathsTest(masked);
+
+      let text = "";
+      const expansions = [];
+      let copied = 0;
+      for (const found of masked.matchAll(PART_LINE_PATTERN)) {
+        const at = found.index;
+        let slashes = 0;
+        while (masked[at - 1 - slashes] === "\\") slashes++;
+        // "\\cline" is a line break followed by the word
+        if (slashes % 2 === 1 || !inMaths(at)) continue;
+
+        text += src.slice(copied, at);
+        expansions.push({ expanded: PART_LINE_REPLACEMENT, original: found[0], start: text.length });
+        text += PART_LINE_REPLACEMENT;
+        copied = at + found[0].length;
+      }
+      if (!expansions.length) return asItIs;
+
+      text += src.slice(copied);
+      const mendedMask = text.replace(PART_LINE_CODE_PATTERN, (code) => code.replace(/[^\n]/g, "_"));
+      return { text, expansions, inMaths: MathPixMMDPreview.partLineMathsTest(mendedMask) };
+    } catch (error) {
+      logWarn("Part-width table lines could not be checked; the text is drawn as it is", error);
+      return asItIs;
+    }
+  }
+
+  /**
+   * @method partLineMathsTest
+   * @static
+   * @description PV-2: whether a position is maths, decided by the innermost thing round it: a $ or
+   * \[ span and a maths environment are, a tabular is not.
+   * @param {string} masked - The source with its code blanked out
+   * @returns {function(number): boolean}
+   * @since PV-2
+   */
+  static partLineMathsTest(masked) {
+    const regions = MathPixMMDPreview.findMathSpans(masked).map(([from, to]) => ({ from, to, maths: true }));
+    const open = [];
+    for (const tag of masked.matchAll(PART_LINE_ENVIRONMENT_PATTERN)) {
+      const [whole, edge, name] = tag;
+      const maths = PART_LINE_MATHS_ENVIRONMENTS.has(name);
+      if (!maths && name !== PART_LINE_TEXT_ENVIRONMENT) continue;
+      if (edge === "begin") {
+        open.push({ name, maths, from: tag.index });
+        continue;
+      }
+      const last = open.map((o) => o.name).lastIndexOf(name);
+      if (last < 0) continue;
+      const [started] = open.splice(last);
+      regions.push({ from: started.from, to: tag.index + whole.length, maths: started.maths });
+    }
+    return (at) => {
+      let inner = null;
+      for (const region of regions) {
+        if (at >= region.from && at < region.to && (!inner || region.from > inner.from)) inner = region;
+      }
+      return !!inner?.maths;
+    };
+  }
+
+  /**
+   * @method repairFiguresInLists
+   * @static
+   * @description
+   * PV-1: rewrites each figure the library would print as the words \begin{figure} and \end{figure}
+   * into <figure> and <figcaption>, which it does draw there. For the copy given to the library only,
+   * as the last step before window.markdownToHTML: never for text a person edits, saves or sends.
+   *
+   * The number of lines never changes. A text without the fault comes back as the same string.
+   *
+   * @param {string} src - The render copy
+   * @returns {string}
+   * @since PV-1
+   */
+  static repairFiguresInLists(src) {
+    if (typeof src !== "string" || !FIGURE_BEGIN_PATTERN.test(src) || !LIST_BEGIN_PATTERN.test(src)) {
+      return src;
+    }
+
+    try {
+      const lines = src.split("\n");
+      let changed = false;
+      let fence = null;
+      let inListing = false;
+
+      for (let i = 0; i < lines.length; i++) {
+        const { text } = MathPixMMDPreview.splitListLine(lines[i], Infinity);
+
+        // Code is shown as typed, so a list inside it is not a list
+        if (inListing) {
+          inListing = !LIST_LISTING_END_PATTERN.test(text);
+          continue;
+        }
+        const fenceRun = /^(`{3,}|~{3,})(.*)$/.exec(text.trimEnd());
+        if (fence) {
+          const closes = fenceRun && fenceRun[1].startsWith(fence) && !fenceRun[2].trim();
+          if (closes) fence = null;
+          continue;
+        }
+        if (fenceRun) {
+          fence = fenceRun[1];
+          continue;
+        }
+        if (LIST_LISTING_BEGIN_PATTERN.test(text)) {
+          inListing = !LIST_LISTING_END_PATTERN.test(text);
+          continue;
+        }
+
+        if (!LIST_LINE_START_PATTERN.test(text)) continue;
+
+        const list = MathPixMMDPreview.findFiguresShownAsWords(lines, i);
+        if (!list) continue; // never closed: the library does not read it as a list either
+
+        // Last first, so an earlier figure's columns stay true
+        list.figures.reverse().forEach((figure) => {
+          MathPixMMDPreview.rewriteFigureLines(lines, figure, list.quotes);
+          changed = true;
+        });
+        i = list.endLine;
+      }
+      return changed ? lines.join("\n") : src;
+    } catch (error) {
+      logWarn("Figures in lists could not be checked; the text is drawn as it is", error);
+      return src;
+    }
+  }
+
+  /**
+   * @method splitListLine
+   * @static
+   * @description PV-1: a line as the library's list code sees it, without its quote marks and indent.
+   * @param {string} line
+   * @param {number} maxQuotes - How many levels of ">" belong to the block the list is in
+   * @returns {{text: string, at: number, quotes: number, quoteEnd: number}} `at` is where text starts
+   * @since PV-1
+   */
+  static splitListLine(line, maxQuotes) {
+    let quoteEnd = 0;
+    let quotes = 0;
+    while (quotes < maxQuotes) {
+      const mark = LIST_QUOTE_PATTERN.exec(line.slice(quoteEnd));
+      if (!mark) break;
+      quoteEnd += mark[0].length;
+      quotes++;
+    }
+    const text = line.slice(quoteEnd).trimStart();
+    return { text, at: line.length - text.length, quotes, quoteEnd };
+  }
+
+  /**
+   * @method findFiguresShownAsWords
+   * @static
+   * @description
+   * PV-1: reads the list opening at lines[start] the way the library does and returns the figures it
+   * would print as words: those not wholly inside one chunk that starts with \item.
+   *
+   * @param {string[]} lines
+   * @param {number} start
+   * @returns {?{endLine: number, quotes: number, figures: Array<Object>}} null when the list never closes
+   * @since PV-1
+   */
+  static findFiguresShownAsWords(lines, start) {
+    const chunks = [];
+    let chunk = null;
+    let line = start;
+    let base = 0; // column of the current line's text in the raw line
+
+    const append = (text, at) => {
+      if (chunk.text) chunk.text += "\n";
+      chunk.pieces.push({ line, at: base + at, from: chunk.text.length });
+      chunk.text += text;
+    };
+    const startChunk = (text, at) => {
+      chunk = { headed: text.trimStart().startsWith("\\item"), text: "", pieces: [] };
+      chunks.push(chunk);
+      append(text, at);
+    };
+    // The library's ItemsListPush: a new chunk, with anything before an \item left on the one before
+    const push = (text, at) => {
+      const index = text.indexOf("\\item");
+      if (index <= 0) return startChunk(text, at);
+      const before = text.slice(0, index);
+      const after = text.slice(index);
+      if (before.includes("`") && after.includes("`")) return chunk ? append(text, at) : startChunk(text, at);
+      if (chunk) append(before, at);
+      else if (before.trim()) startChunk(before, at);
+      return push(after, at + index);
+    };
+    // The library's ItemsAddToPrev
+    const add = (text, at) => {
+      if (chunk) append(text, at);
+      else if (!LIST_END_PATTERN.test(text)) push(text, at);
+    };
+
+    // Tables and listings are taken whole. Returns what is left of the line to read, or null.
+    const opaque = [];
+    const readOpaque = (text) => {
+      let rest = text;
+      let at = 0;
+      for (;;) {
+        const top = opaque[opaque.length - 1];
+        const listing = LIST_LISTING_BEGIN_PATTERN.exec(rest);
+        const table = LIST_TABULAR_BEGIN_PATTERN.exec(rest);
+        if (top) {
+          const end = (top === "tabular" ? LIST_TABULAR_END_PATTERN : LIST_LISTING_END_PATTERN).exec(rest);
+          const closesFirst = end && !(top === "tabular" && table && table.index < end.index);
+          if (!closesFirst) {
+            if (top === "tabular" && table) opaque.push("tabular");
+            add(rest, at);
+            return null;
+          }
+          const stop = end.index + end[0].length;
+          add(rest.slice(0, stop), at);
+          opaque.pop();
+          if (!rest.slice(stop).trim()) return null;
+          rest = rest.slice(stop);
+          at += stop;
+          continue;
+        }
+        const first = listing && table ? (listing.index <= table.index ? listing : table) : listing || table;
+        if (!first) return { text: rest, at };
+        const before = rest.slice(0, first.index);
+        if (before && LIST_ITEM_WORD_PATTERN.test(before)) push(before, at);
+        else if (before) add(before, at);
+        opaque.push(first === listing ? "lstlisting" : "tabular");
+        add(rest.slice(first.index), at + first.index);
+        return null;
+      }
+    };
+
+    const opener = MathPixMMDPreview.splitListLine(lines[start], Infinity);
+    base = opener.at;
+    const openerLength = LIST_LINE_START_PATTERN.exec(opener.text)[0].length;
+    if (opener.text.slice(openerLength).trim()) startChunk(opener.text.slice(openerLength), openerLength);
+    chunk = null;
+
+    let depth = 1;
+    let endLine = -1;
+    for (line = start + 1; line < lines.length && endLine < 0; line++) {
+      const split = MathPixMMDPreview.splitListLine(lines[line], opener.quotes);
+      base = split.at;
+      const left = readOpaque(split.text);
+      if (!left) continue;
+
+      let { text, at } = left;
+      const counter = LIST_SETCOUNTER_PATTERN.exec(text);
+      if (counter) {
+        if (text.slice(counter[0].length).trim()) add(text.slice(counter[0].length), at + counter[0].length);
+        continue;
+      }
+
+      const close = LIST_END_PATTERN.exec(text);
+      const edge = close || LIST_BEGIN_PATTERN.exec(text);
+      if (!edge) {
+        if (LIST_ITEM_WORD_PATTERN.test(text)) push(text, at);
+        else add(text, at);
+        continue;
+      }
+      const before = text.slice(0, edge.index);
+      const after = text.slice(edge.index + edge[0].length);
+      if (before.includes("`") && after.includes("`")) {
+        push(text, at);
+        continue;
+      }
+      if (before.trim()) add(before, at);
+      chunk = null;
+      depth += close ? -1 : 1;
+      if (depth === 0) endLine = line;
+      else if (after.trim()) add(after, at + edge.index + edge[0].length);
+    }
+    if (endLine < 0) return null;
+
+    // Every figure tag, in reading order, with the chunk it is in
+    const tags = [];
+    chunks.forEach((c) => {
+      const codeSpans = [...c.text.matchAll(CODE_SPAN_PATTERN)].map((m) => [m.index, m.index + m[0].length]);
+      for (const tag of c.text.matchAll(FIGURE_TAG_PATTERN)) {
+        if (codeSpans.some(([from, to]) => tag.index >= from && tag.index < to)) continue;
+        const piece = c.pieces.filter((p) => p.from <= tag.index).pop();
+        const at = piece.at + tag.index - piece.from;
+        const lead = c.text.slice(c.text.lastIndexOf("\n", tag.index) + 1, tag.index);
+        const startsLine = !lead.replace(LIST_ITEM_HEAD_PATTERN, "").trim();
+        tags.push({ chunk: c, opens: tag[0].startsWith("\\begin"), line: piece.line, at, end: at + tag[0].length, startsLine });
+      }
+    });
+
+    const figures = [];
+    tags.forEach((open, i) => {
+      const end = tags[i + 1];
+      if (!open.opens || !end || end.opens) return;
+      const whole = open.chunk === end.chunk;
+      if (whole && open.chunk.headed && open.startsLine) return; // the library draws this one
+      figures.push({ open, end, headed: open.chunk.headed, whole });
+    });
+    return { endLine, quotes: opener.quotes, figures };
+  }
+
+  /**
+   * @method rewriteFigureLines
+   * @static
+   * @description
+   * PV-1: rewrites one figure in place in `lines`, keeping their number. The figure goes on its first
+   * line; the lines it no longer needs become one HTML comment, which the library drops, so no blank
+   * lines are drawn.
+   *
+   * @param {string[]} lines - Changed in place
+   * @param {{open: Object, end: Object, headed: boolean, whole: boolean}} figure - From
+   *   findFiguresShownAsWords: `headed`, its chunk starts with \item; `whole`, it is all in that chunk
+   * @param {number} quotes - Levels of ">" the list is inside
+   * @returns {void}
+   * @since PV-1
+   */
+  static rewriteFigureLines(lines, { open, end, headed, whole }, quotes) {
+    const { line: first } = open;
+    const { line: last } = end;
+    const lead = lines[first].slice(0, open.at);
+    const tail = lines[last].slice(end.end).trimEnd();
+    const quoteMarks = (i) => lines[i].slice(0, MathPixMMDPreview.splitListLine(lines[i], quotes).quoteEnd);
+
+    const body = [];
+    for (let i = first; i <= last; i++) {
+      const from = i === first ? open.end : quoteMarks(i).length;
+      body.push(lines[i].slice(from, i === last ? end.at : undefined).trim());
+    }
+    const inside = body.filter(Boolean).join(" ");
+
+    // Only the words sharing its first or last line stop the library drawing this one. Give them a
+    // line to themselves, taken from the figure's own, and it is drawn as any other figure is.
+    const keepsLines = FIGURE_KEEP_LINES_PATTERN.test(inside);
+    if (headed && !keepsLines && !LIST_ITEM_WORD_PATTERN.test(inside)) {
+      const top = open.startsLine ? first : first + 1;
+      const bottom = whole ? last : last - 1;
+      if (top <= bottom) {
+        const begin = lines[first].slice(open.at, open.end);
+        const ending = whole ? tail : "";
+        if (top > first) lines[first] = lead.trimEnd();
+        const start = top > first ? quoteMarks(top) : lead;
+        for (let i = top + 1; i <= last; i++) lines[i] = quoteMarks(i) + (i === last && !whole ? tail.trimStart() : "");
+        lines[top] = `${start}${begin} ${inside}\\end{figure}${ending}`;
+        return;
+      }
+    }
+
+    const parts = MathPixMMDPreview.takeFigureCaption(inside);
+    if (!parts || keepsLines) {
+      lines[last] = lines[last].slice(0, end.at) + "</figure>" + lines[last].slice(end.end);
+      lines[first] = lead + "<figure>" + lines[first].slice(open.end);
+      for (let i = first; i <= last; i++) {
+        const one = MathPixMMDPreview.takeFigureCaption(lines[i]);
+        if (one?.caption) lines[i] = one.before + one.caption + one.after;
+      }
+      return;
+    }
+
+    const rest = (parts.before + parts.after).trim();
+    const captionFirst = !parts.before.includes("\\includegraphics");
+    const drawn = captionFirst ? parts.caption + rest : rest + parts.caption;
+    // Words after the figure keep their own line, so the comment closes on the line before. So do words
+    // in front of it: an "item" in the figure starts a chunk, and they would run into the line above.
+    const commentEnd = tail.trim() ? last - 1 : last;
+    const hasLeadWords = !lead.includes("\\item") && !open.startsLine;
+    const top = hasLeadWords && first < commentEnd ? first + 1 : first;
+    const start = top > first ? quoteMarks(top) : lead;
+    for (let i = top + 1; i <= last; i++) {
+      lines[i] = quoteMarks(i) + (i === commentEnd ? "-->" : i > commentEnd ? tail.trimStart() : "");
+    }
+    if (top > first) lines[first] = lead.trimEnd();
+    lines[top] = `${start}<figure>${drawn}</figure>` + (commentEnd > top ? "<!--" : first === last ? tail : "");
+  }
+
+  /**
+   * @method takeFigureCaption
+   * @static
+   * @description
+   * PV-1: splits a figure's text round its caption, as a <figcaption>. The commands the library reads
+   * without printing are dropped, and so is any second caption, as the library does.
+   *
+   * @param {string} text
+   * @returns {?{before: string, caption: string, after: string}} null when a caption's braces never close
+   * @since PV-1
+   */
+  static takeFigureCaption(text) {
+    let after = text.replace(FIGURE_SILENT_COMMANDS_PATTERN, "");
+    let before = "";
+    let caption = "";
+    for (;;) {
+      const found = FIGURE_CAPTION_PATTERN.exec(after);
+      if (!found) return { before, caption, after };
+
+      const bodyStart = found.index + found[0].length;
+      let depth = 1;
+      let i = bodyStart;
+      for (; i < after.length && depth > 0; i++) {
+        if (after[i] === "\\") i++;
+        else if (after[i] === "{") depth++;
+        else if (after[i] === "}") depth--;
+      }
+      if (depth > 0) return null;
+
+      const words = after.slice(bodyStart, i - 1).trim();
+      if (caption) {
+        after = after.slice(0, found.index) + after.slice(i);
+      } else {
+        before = after.slice(0, found.index);
+        caption = words ? `<figcaption>${words}</figcaption>` : "";
+        after = after.slice(i);
+      }
+    }
   }
 
   /**
@@ -2057,8 +2539,15 @@ class MathPixMMDPreview {
         ? MathPixMMDPreview.expandSIUnitCommands(chemRewritten, siTable)
         : { text: chemRewritten, expansions: [] };
 
+      // PV-1: last, so a figure inside a list never shows its own commands
+      const renderCopy = MathPixMMDPreview.repairFiguresInLists(siPrepared.text);
+
+      // PV-2: \cline in maths, drawn as a full-width line; the hidden TeX gets the typed command back
+      const linePrepared = MathPixMMDPreview.mendPartWidthLines(renderCopy);
+
+      const drawn = window.markdownToHTML(linePrepared.text, this.config.RENDER_OPTIONS);
       const html = MathPixMMDPreview.restoreSIUnitTex(
-        window.markdownToHTML(siPrepared.text, this.config.RENDER_OPTIONS),
+        MathPixMMDPreview.restoreSIUnitTex(drawn, linePrepared),
         siPrepared,
       );
       logDebug("Content rendered to string", {

@@ -276,7 +276,374 @@ window.LatexPdfTexZip = (function () {
       const close = matchBrace(options, open);
       altText = close === -1 ? null : options.slice(open + 1, close).trim();
     }
-    return { count: count, name: nameMatch[1].trim(), altEmpty: altText === null || altText === "" };
+    return { count: count, name: nameMatch[1].trim(), altEmpty: altText === null || altText === "", options: options };
+  }
+
+  // ── The layout and build mends (8.16) ─────────────────────────────────────
+
+  /** Runs a global pattern over the code (comments blanked) and edits the text at the same places. replace returns a string, or null to leave that match. */
+  function editCode(text, pattern, replace) {
+    const code = blankComments(text);
+    let out = "";
+    let from = 0;
+    let count = 0;
+    for (const match of code.matchAll(pattern)) {
+      const next = match.index < from ? null : replace(match, code);
+      if (next === null) continue;
+      out += text.slice(from, match.index) + next;
+      from = match.index + match[0].length;
+      count += 1;
+    }
+    return { text: out + text.slice(from), count: count };
+  }
+
+  function hasPackage(code, name) {
+    const loads = Array.from(code.matchAll(/\\(?:usepackage|RequirePackage)\s*(?:\[[^\]]*\])?\s*\{([^}]*)\}/g));
+    return loads.some((match) => match[1].split(",").some((entry) => entry.trim() === name));
+  }
+
+  /** The text with the line put before \begin{document}; unchanged when there is none. */
+  function beforeDocument(text, line) {
+    const begin = /\\begin\s*\{document\}/.exec(blankComments(text));
+    return begin ? text.slice(0, begin.index) + line + "\n" + text.slice(begin.index) : text;
+  }
+
+  function loadPackage(text, name) {
+    return hasPackage(blankComments(text), name) ? text : beforeDocument(text, "\\usepackage{" + name + "}");
+  }
+
+  /** A [h] figure floats away from the text around it; [H] (the float package) keeps it where it is written. */
+  function pinPictures(text) {
+    const done = editCode(text, /\\begin\s*\{figure\}\[h\]/g, () => "\\begin{figure}[H]");
+    if (done.count === 0) return { text: text, note: null };
+    return { text: loadPackage(done.text, "float"), note: "Kept " + plural(done.count, "picture where it was written, instead of letting it move.", "pictures where they were written, instead of letting them move.") };
+  }
+
+  /** The tagging layer prints ": " before a caption whose label is emptied; emptying the label's sockets stops it. */
+  const NO_LABEL_SOCKETS = "\\AssignSocketPlug{caption/label}{noop}\\AssignTaggingSocketPlug{caption/label/begin}{noop}\\AssignTaggingSocketPlug{caption/label/end}{noop}";
+  /** Straight after each empty label format, so the change lasts as long as it does: inside a figure, that figure only. */
+  function dropCaptionColon(text) {
+    const begin = /\\begin\s*\{document\}/.exec(blankComments(text));
+    const done = editCode(text, /\\captionsetup\s*\{\s*labelformat\s*=\s*empty\s*\}/g, function (match, code) {
+      if (/^\s*(\}\s*)?\\AssignSocketPlug\{caption\/label\}\{noop\}/.test(code.slice(match.index + match[0].length))) return null;
+      // In the preamble the sockets do not exist yet.
+      return match[0] + (begin && match.index < begin.index ? "\\AtBeginDocument{" + NO_LABEL_SOCKETS + "}" : NO_LABEL_SOCKETS);
+    });
+    if (done.count === 0) return { text: text, note: null };
+    return { text: done.text, note: "Removed the stray colon that would have printed in front of captions with no number." };
+  }
+
+  /**
+   * Lines that keep a crossed-out term readable (8.18; MathPix EX-52, widened D-350; \cancelto 8.18b). The term is saved
+   * under a label inside cancel's own box and put back inside menclose; pict2e draws a line, not font characters. It runs
+   * at begin document, when luamml's names exist, and only if they all do. \cancelto's value size is asked of the package.
+   */
+  const CROSSING_LINES = String.raw`% Crossed-out terms a screen reader can read (roadmap 8.18; MathPix EX-52).
+\usepackage{pict2e}
+\makeatletter\ExplSyntaxOn
+\int_new:N \g__crossing_int \int_new:N \l__crossing_flag_int \tl_new:N \l__crossing_style_tl
+\tl_new:N \l__crossing_value_tl \tl_new:N \g__crossing_value_tl
+% The current math style: 0 display to 3 scriptscript, and as a command.
+\cs_new:Npn \__crossing_level: { \int_div_truncate:nn { \tex_mathstyle:D } { 2 } }
+\cs_new:Npn \__crossing_style:
+  {
+    \if_case:w \int_eval:n { \__crossing_level: } \exp_stop_f:
+      \exp_after:wN \displaystyle
+    \or: \exp_after:wN \textstyle
+    \or: \exp_after:wN \scriptstyle
+    \else: \exp_after:wN \scriptscriptstyle
+    \fi:
+  }
+\cs_new_protected:Npn \__crossing_save:n #1 { \int_set_eq:NN \l__luamml_flag_int \l__crossing_flag_int \luamml_save:n {#1} }
+% #1 the MathML, #2 what draws it
+\cs_new_protected:Npn \__crossing_annotate:nn #1#2
+  {
+    \int_set_eq:NN \l__crossing_flag_int \l__luamml_flag_int
+    \tl_set:Ne \l__crossing_style_tl { \__crossing_style: }
+    \luamml_annotate:nen { 1 } { nucleus = true, mathml = {#1} } { \luamml_ignore: #2 }
+  }
+% #1 label, #2 notation, #3 cancel's own drawing commands, #4 term
+\cs_new_protected:Npn \__crossing_math:nnnn #1#2#3#4
+  {
+    \__crossing_annotate:nn { [0] = 'menclose', notation = '#2', consume_label '#1' }
+      { \@cancel {#3} { \l__crossing_style_tl \__crossing_save:n {#1} } {#4} }
+  }
+% #1 label, #2 value, #3 term. The package picks the value's size (its samesize and Smaller options), so ask it.
+\cs_new_protected:Npn \__crossing_to:nnn #1#2#3
+  {
+    \group_begin:
+      \cs_set:Npn \mathchoice ##1##2##3##4 { \int_case:nn { \__crossing_level: } { {0} {##1} {1} {##2} {2} {##3} {3} {##4} } }
+      \cs_set:Npn \@cancelto ##1##2##3##4 { \tl_gset:Nn \g__crossing_value_tl {##1} }
+      \__crossing_plain_to:nn { } { }
+    \group_end:
+    \tl_set_eq:NN \l__crossing_value_tl \g__crossing_value_tl
+    \__crossing_annotate:nn { [0] = 'msup', { [0] = 'menclose', notation = 'updiagonalarrow', consume_label '#1t' }, consume_label '#1v' }
+      { \@cancelto { \l__crossing_value_tl \__crossing_save:n {#1v} } {#2} { \l__crossing_style_tl \__crossing_save:n {#1t} } {#3} }
+  }
+\cs_new_protected:Npn \__crossing_to_install:
+  {
+    \NewCommandCopy \__crossing_plain_to:nn \cancelto
+    \RenewDocumentCommand \cancelto { m m }
+      {
+        \mode_if_math:TF
+          { \int_gincr:N \g__crossing_int \exp_args:Ne \__crossing_to:nnn { crossing \int_use:N \g__crossing_int } {##1} {##2} }
+          { \__crossing_plain_to:nn {##1} {##2} }
+      }
+  }
+\cs_new_protected:Npn \__crossing_new:Nnn #1#2#3
+  {
+    \exp_args:Nc \NewCommandCopy { __crossing_plain_ \cs_to_str:N #1 :n } #1
+    \RenewDocumentCommand #1 { m }
+      {
+        \mode_if_math:TF
+          { \int_gincr:N \g__crossing_int \exp_args:Ne \__crossing_math:nnnn { crossing \int_use:N \g__crossing_int } {#2} {#3} {##1} }
+          { \use:c { __crossing_plain_ \cs_to_str:N #1 :n } {##1} }
+      }
+  }
+\AtBeginDocument { \bool_lazy_all:nT
+  { { \cs_if_exist_p:N \@cancel } { \cs_if_exist_p:N \@cancelto } { \cs_if_exist_p:N \@can@slash } { \cs_if_exist_p:N \l__luamml_flag_int }
+    { \cs_if_exist_p:N \luamml_annotate:nen } { \cs_if_exist_p:N \luamml_save:n } { \cs_if_exist_p:N \luamml_ignore: } }
+  {
+    \__crossing_new:Nnn \cancel { updiagonalstrike } { \@can@slash { } }
+    \__crossing_new:Nnn \bcancel { downdiagonalstrike } { \@can@slash { - } }
+    \__crossing_new:Nnn \xcancel { updiagonalstrike \c_space_tl downdiagonalstrike } { \@can@slash { + } \@can@slash { - } }
+    \__crossing_to_install:
+  } }
+\ExplSyntaxOff\makeatother`;
+  /** A definition of the file's own: it is left alone. */
+  const OWN_CROSSING = /\\(?:(?:re)?newcommand|providecommand|[egx]?def|let|DeclareRobustCommand|(?:New|Renew|Provide|Declare)DocumentCommand)\s*\*?\s*\{?\s*\\(?:[bx]?cancel|cancelto)(?![A-Za-z])/;
+
+  /** \cancel, \bcancel, \xcancel and \cancelto: the packages, and lines so that a screen reader can read the term. */
+  function loadCancel(text) {
+    const code = blankComments(text);
+    const count = (code.match(/\\(?:[bx]?cancel|cancelto)\s*[{[]/g) || []).length;
+    if (count === 0 || OWN_CROSSING.test(code) || code.includes("\\__crossing_new:Nnn")) return { text: text, note: null };
+    const out = beforeDocument(loadPackage(text, "cancel"), CROSSING_LINES);
+    if (out.indexOf("\\__crossing_new:Nnn") === -1) return { text: text, note: null };
+    return { text: out, note: "Marked " + plural(count, "crossed-out term", "crossed-out terms") + " so that a screen reader can read " + (count === 1 ? "it." : "them.") };
+  }
+
+  /** The converter writes a line break typed in the title as \textbackslash, which prints. */
+  function cleanTitle(text) {
+    const code = blankComments(text);
+    const match = /\\title\s*(?:\[[^\]]*\])?\s*\{/.exec(code);
+    const open = match ? match.index + match[0].length - 1 : -1;
+    const close = match ? matchBrace(code, open) : -1;
+    if (close === -1) return { text: text, note: null };
+    let count = 0;
+    const inner = text.slice(open + 1, close).replace(/\\textbackslash(?![A-Za-z])(\{\})?[ \t]*/g, () => ((count += 1), ""));
+    if (count === 0 || inner.trim() === "") return { text: text, note: null };
+    return { text: text.slice(0, open + 1) + inner + text.slice(close), note: "Removed " + plural(count, "printed backslash", "printed backslashes") + " from the title, left by a line break typed into it." };
+  }
+
+  /** Environments in which a line holding only \\ is part of the layout. */
+  const ROW_ENVIRONMENT = /\\(begin|end)\s*\{(?:tabular\*?|tabularx|longtable|array|aligned|align\*?|gathered|gather\*?|split|cases|[pbvBV]?matrix|multline\*?|eqnarray\*?|center|flushleft|flushright|verbatim)\}/g;
+
+  /** A line holding only \\ straight after a closing $$ stops the build ("There's no line here to end"): the converter's blank line. */
+  function dropBreakAfterDisplay(text) {
+    const lines = text.split("\n");
+    let dollars = 0;
+    let depth = 0;
+    let previous = "";
+    const kept = blankComments(text)
+      .split("\n")
+      .reduce((out, line, i) => {
+        if (line.trim() === "\\\\" && depth === 0 && dollars % 2 === 0 && /\$\$\s*$/.test(previous)) return out;
+        previous = line;
+        dollars += (line.replace(/\\./g, "").match(/\$\$/g) || []).length;
+        for (const match of line.matchAll(ROW_ENVIRONMENT)) depth += match[1] === "begin" ? 1 : -1;
+        return out.concat([lines[i]]);
+      }, []);
+    const count = lines.length - kept.length;
+    if (count === 0) return { text: text, note: null };
+    return { text: kept.join("\n"), note: "Removed " + plural(count, "stray line break", "stray line breaks") + " after displayed maths, which would have stopped the build." };
+  }
+
+  /** A numbered item that starts with a picture prints its number at the picture's foot, so it gets a first line of its own. */
+  function raiseItemNumber(text) {
+    const done = editCode(text, /(\\item\[[^\]\n]+\])[ \t]*(?=\n?[ \t]*\\begin\s*\{figure\})/g, (match, code) => match[1] + " \\mbox{}\\par\\nobreak" + (code[match.index + match[0].length] === "\n" ? "" : "\n"));
+    if (done.count === 0) return { text: text, note: null };
+    return { text: done.text, note: "Put " + plural(done.count, "question number above its picture", "question numbers above their pictures") + " instead of at the bottom." };
+  }
+
+  /** Width, height (pixels) and dots per inch (72 if unsaid; JFIF units 1 per inch, 2 per cm) of a PNG or JPEG, or null. */
+  function imageSize(bytes) {
+    if (!bytes || typeof bytes === "string" || bytes.length < 24) return null;
+    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    const size = view.getUint32(0) === 0x89504e47 ? pngSize(view) : view.getUint16(0) === 0xffd8 ? jpegSize(view) : null;
+    return size && size.width > 0 && size.height > 0 ? size : null;
+  }
+
+  function pngSize(view) {
+    const size = { width: view.getUint32(16), height: view.getUint32(20), dpi: 72 };
+    for (let at = 8; at + 17 <= view.byteLength; at += view.getUint32(at) + 12) {
+      const type = view.getUint32(at + 4);
+      if (type === 0x49444154) break;
+      if (type === 0x70485973 && view.getUint8(at + 16) === 1 && view.getUint32(at + 8) > 0) size.dpi = view.getUint32(at + 8) * 0.0254;
+    }
+    return size;
+  }
+
+  function jpegSize(view) {
+    let dpi = 72;
+    for (let at = 2; at + 9 < view.byteLength; ) {
+      if (view.getUint8(at) !== 0xff) break;
+      const marker = view.getUint8(at + 1);
+      if (marker >= 0xc0 && marker <= 0xcf && [0xc4, 0xc8, 0xcc].indexOf(marker) === -1) return { width: view.getUint16(at + 7), height: view.getUint16(at + 5), dpi: dpi };
+      const length = marker === 0xff ? -1 : view.getUint16(at + 2); // a fill byte is skipped alone
+      const jfif = marker === 0xe0 && length >= 14 && view.getUint32(at + 4) === 0x4a464946 && view.getUint16(at + 12) > 0 ? view.getUint8(at + 11) : 0;
+      if (jfif === 1 || jfif === 2) dpi = view.getUint16(at + 12) * (jfif === 2 ? 2.54 : 1);
+      at += 2 + length;
+    }
+    return null;
+  }
+
+  /** Asks \Needspace* (which measures the page) for the picture's height at the smaller of its max and own width, plus 80pt for label, caption and spacing; nothing if that is over a page. */
+  const KEEP_PICTURE = [
+    "\\providecommand{\\LatexPdfKeepPicture}[4]{\\begingroup\\dimen0=\\dimexpr#1\\textwidth\\relax\\ifdim\\dimen0>#2bp \\dimen0=#2bp \\fi",
+    "  \\dimen0=\\dimexpr\\dimen0*#4/#3+80pt\\relax\\ifdim\\dimen0>\\textheight \\dimen0=0pt \\fi",
+    "  \\edef\\next{\\endgroup\\noexpand\\Needspace*{\\the\\dimen0}}\\next}",
+  ].join("\n");
+  const HEADING =/^\s*\\(?:sub)*section\*?\s*[[{]/;
+
+  /** A short plain line that only introduces what follows it, such as "GRAPH:". */
+  function isLabel(line) {
+    const rest = line.replace(/^\s*(?:\\item(?:\[[^\]]*\])?)?\s*/, "").trim();
+    return rest.length <= 40 && /[A-Za-z]{3}/.test(rest) && !/[$\\&{}]/.test(rest);
+  }
+
+  /** The line above, past blank lines, \end{...} and empty \item[]. */
+  function contentAbove(code, index) {
+    let at = index - 1;
+    while (at >= 0 && /^\s*(\\end\{[a-z]+\*?\}|\\item\[\])?\s*$/.test(code[at])) at -= 1;
+    return at;
+  }
+
+  /** Where the label or heading of the figure on line index starts, or -1. */
+  function labelAbove(code, index) {
+    let at = contentAbove(code, index);
+    if (at < 0) return -1;
+    if (HEADING.test(code[at])) {
+      while (contentAbove(code, at) >= 0 && HEADING.test(code[contentAbove(code, at)])) at = contentAbove(code, at);
+      return at;
+    }
+    if (!isLabel(code[at])) return -1;
+    // A line that starts its own paragraph, or follows $$ and reads as a new start (not a sentence carrying on); never a paragraph's last line.
+    const above = at > 0 ? code[at - 1] : "";
+    return /^\s*\\item/.test(code[at]) || above.trim() === "" || HEADING.test(above) || /^\s*\\(begin|end)\{[^}]*\}\s*$/.test(above) || (/\$\$\s*$/.test(above) && /^\s*[A-Z0-9(].*[^.,;\s]\s*$/.test(code[at])) ? at : -1;
+  }
+
+  /** A label or heading just before a pinned picture moves to the next page with it. Run after pinPictures. */
+  function keepLabelWithPicture(text, files) {
+    const lines = text.split("\n");
+    const code = blankComments(text).split("\n");
+    const inserts = [];
+    code.forEach(function (line, i) {
+      if (!/\\begin\s*\{figure\}\[H\]/.test(line)) return;
+      const at = labelAbove(code, i);
+      if (at < 0 || (at > 0 && code[at - 1].indexOf("\\LatexPdfKeepPicture{") !== -1)) return;
+      let picture = null;
+      for (let j = i; j < lines.length && !picture && !/\\end\{figure\}/.test(code[j]); j += 1) picture = readPicture(lines[j]);
+      if (!picture || /(^|,)\s*(width|height|scale|max height)\s*=/.test(picture.options)) return;
+      const max = /(^|,)\s*max width\s*=\s*([\d.]*)\s*\\textwidth/.exec(picture.options);
+      const file = Object.keys(files).find((path) => /\.(png|jpe?g)$/i.test(path) && fileBase(path) === fileBase(picture.name));
+      const size = max && file ? imageSize(files[file]) : null;
+      if (!size) return;
+      inserts.push({ at: at, line: "\\LatexPdfKeepPicture{" + (max[2] || "1") + "}{" + ((size.width * 72) / size.dpi).toFixed(2) + "}{" + size.width + "}{" + size.height + "}" });
+    });
+    if (inserts.length === 0) return { text: text, note: null };
+    for (let k = inserts.length - 1; k >= 0; k -= 1) lines.splice(inserts[k].at, 0, inserts[k].line);
+    let out = loadPackage(lines.join("\n"), "needspace");
+    if (out.indexOf("\\providecommand{\\LatexPdfKeepPicture}") === -1) out = beforeDocument(out, KEEP_PICTURE);
+    return { text: out, note: "Kept " + plural(inserts.length, "label or heading", "labels or headings") + " on the same page as the picture underneath." };
+  }
+
+  /** The LaTeX message of a tagged build that two roots with degrees in one display CAN stop. */
+  const STACKED_ROOTS_ERROR = /delete an attribute reference/;
+  const DISPLAY_MATHS = /(?<!\\)\$\$[\s\S]*?\$\$|(?<!\\)\\\[[\s\S]*?\\\]|\\begin\{(equation|align|gather|multline|displaymath)(\*?)\}[\s\S]*?\\end\{\1\2\}/g;
+
+  /** Puts each root with a degree into \text{$...$} where one display holds two or more. Used only to retry a failed build. */
+  function boxStackedRoots(text) {
+    let boxed = 0;
+    const done = editCode(text, DISPLAY_MATHS, function (match) {
+      const display = text.slice(match.index, match.index + match[0].length);
+      const roots = Array.from(blankComments(display).matchAll(/\\sqrt\s*\[[^\]]*\]\s*\{/g));
+      if (roots.length < 2) return null;
+      let out = "";
+      let from = 0;
+      for (const root of roots) {
+        const close = matchBrace(display, root.index + root[0].length - 1);
+        if (root.index < from || close === -1 || /\\text\{\$$/.test(display.slice(0, root.index))) continue;
+        out += display.slice(from, root.index) + "\\text{$" + display.slice(root.index, close + 1) + "$}";
+        from = close + 1;
+        boxed += 1;
+      }
+      return from === 0 ? null : out + display.slice(from);
+    });
+    if (done.count === 0) return { text: text, note: null };
+    return { text: loadPackage(done.text, "amsmath"), note: "Wrote " + plural(boxed, "root", "roots") + " in a slightly different way, because LaTeX could not tag two of them in one formula." };
+  }
+
+  // ── The maths font (8.17) ─────────────────────────────────────────────────
+
+  const MATHS = /\$|\\\(|\\\[|\\ce\s*\{|\\begin\s*\{(?:math|displaymath|equation|align|alignat|flalign|gather|multline|eqnarray)\*?\}/;
+  /** The package's default font has no shape for many symbols, so the font is named. */
+  const MATHS_FONT = "\\usepackage{unicode-math}\n\\AtBeginDocument{\\setmathfont{NewCMMath-Regular.otf}}";
+  /** Marks the package draws from the maths font, so in ordinary text they are lost unless put into maths (D-352). */
+  const TEXT_MARKS = ["checkmark", "maltese"];
+  /** The package stores a typed colon as the ratio sign (U+2236); this keeps a colon, with the same spacing. */
+  const PLAIN_COLON = "\\AtBeginDocument{\\Umathcode\"3A=\"3 \"0 \"3A }";
+  /** amssymb names the package leaves in the old fonts, stored as other characters even with it: the character each one is, put into maths so ordinary text keeps it (8.18b). */
+  const OLD_SYMBOLS = Object.freeze(Object.fromEntries(
+    ("square:□ blacksquare:■ centerdot:⋅ lozenge:◊ blacklozenge:⧫ circlearrowright:↻ circlearrowleft:↺ doteqdot:≑ varpropto:∝ smallsmile:⌣ smallfrown:⌢ " +
+      "circledR:® circledS:Ⓢ lvertneqq:≨ gvertneqq:≩ nleqslant:≰ ngeqslant:≱ npreceq:⋠ nsucceq:⋡ nleqq:≰ ngeqq:≱ varsubsetneq:⊊ varsupsetneq:⊋ " +
+      "nsubseteqq:⊈ nsupseteqq:⊉ varsubsetneqq:⫋ varsupsetneqq:⫌ nshortmid:∤ nshortparallel:∦ ntriangleleft:⋪ ntriangleright:⋫ shortmid:∣ shortparallel:∥ " +
+      "thicksim:∼ thickapprox:≈ yen:¥ dashrightarrow:⇢ dashleftarrow:⇠ rhd:⊳ lhd:⊲ unrhd:⊵ unlhd:⊴ leadsto:⇝ Box:□ Diamond:◇ smallsetminus:∖")
+      .split(" ")
+      .map((pair) => pair.split(":")),
+  ));
+  /** A command the file defines itself. \providecommand is left out: it never replaces an existing one. */
+  const OWN_DEFINITION = /\\(?:(?:re)?newcommand|[egx]?def|DeclareRobustCommand|DeclareMathOperator)\s*\*?\s*\{?\s*\\([A-Za-z]+)/g;
+
+  /** Loads unicode-math in a file that holds maths: without it, symbols are stored as other characters and accents lose the equation. */
+  function loadMathsFont(text) {
+    const code = blankComments(text);
+    const written = code.replace(/^.*\\(?:DeclareUnicodeCharacter|newunicodechar)\b.*$/gm, "").replace(/\\[\\$]/g, "");
+    const begin = /\\begin\s*\{document\}/.exec(code);
+    if (!begin || !MATHS.test(written) || hasPackage(code, "unicode-math") || hasPackage(code, "lua-unicode-math")) return { text: text, note: null };
+    const negations = joinNegations(text);
+    if (negations.left) return { text: text, note: "Left out the maths font package, because a \\not in this file would lose its line. Some symbols and accents may be read wrongly." };
+    const uses = (name) => new RegExp("\\\\" + name + "(?![A-Za-z])").test(code);
+    const own = Array.from(new Set(Array.from(code.slice(0, begin.index).matchAll(OWN_DEFINITION), (match) => match[1])));
+    const lines = [MATHS_FONT, PLAIN_COLON];
+    Object.keys(OLD_SYMBOLS)
+      .filter(uses)
+      .forEach((name) => lines.push("\\AtBeginDocument{\\def\\" + name + "{\\ensuremath{" + OLD_SYMBOLS[name] + "}}}"));
+    TEXT_MARKS.filter((name) => uses(name) && !own.includes(name)).forEach((name) => lines.push("\\AtBeginDocument{\\let\\LatexPdfMaths" + name + "\\" + name + "\\def\\" + name + "{\\ensuremath{\\LatexPdfMaths" + name + "}}}"));
+    if (hasPackage(code, "bm")) lines.push("\\AtBeginDocument{\\renewcommand{\\bm}[1]{\\symbfit{#1}}}");
+    // The package redefines commands at \begin{document}; a copy taken before it loads puts the file's own back.
+    const keep = own.map((name) => "\\ifdefined\\" + name + "\\NewCommandCopy\\LatexPdfKept" + name + "\\" + name + "\\fi");
+    own.forEach((name) => lines.push("\\AtBeginDocument{\\ifdefined\\LatexPdfKept" + name + "\\RenewCommandCopy\\" + name + "\\LatexPdfKept" + name + "\\fi}"));
+    return { text: beforeDocument(negations.text, keep.concat(lines).join("\n")), note: "Loaded a maths font package, so that screen readers get the right symbols, roots and accents." };
+  }
+
+  // With the package, a typed \not can lose its slash in what a screen reader gets (\not\to, \not\leqslant); the single character keeps it.
+  const NEGATED = Object.freeze({
+    "=": "≠", "<": "≮", ">": "≯", "\\equiv": "≢", "\\sim": "≁", "\\simeq": "≄", "\\approx": "≉", "\\cong": "≇", "\\in": "∉", "\\ni": "∌",
+    "\\subset": "⊄", "\\supset": "⊅", "\\subseteq": "⊈", "\\supseteq": "⊉", "\\le": "≰", "\\leq": "≰", "\\leqslant": "≰", "\\ge": "≱", "\\geq": "≱", "\\geqslant": "≱",
+    "\\to": "↛", "\\rightarrow": "↛", "\\leftarrow": "↚", "\\leftrightarrow": "↮", "\\Rightarrow": "⇏", "\\Leftarrow": "⇍", "\\Leftrightarrow": "⇎",
+    "\\prec": "⊀", "\\succ": "⊁", "\\exists": "∄", "\\mid": "∤", "\\parallel": "∦", "\\vdash": "⊬", "\\models": "⊭",
+  });
+  const TYPED_NOT = /\\not(?![A-Za-z])\s*(?:\{\s*(\\[A-Za-z]+|[=<>])\s*\}|(\\[A-Za-z]+|[^\s\\{}]))?/g;
+
+  function joinNegations(text) {
+    let left = false; // one with no single character
+    const done = editCode(text, TYPED_NOT, (match) => {
+      const joined = NEGATED[match[1] || match[2]];
+      if (!joined) left = true;
+      return joined || null;
+    });
+    return { text: done.text, left: left };
   }
 
   // ── prepare ───────────────────────────────────────────────────────────────
@@ -319,6 +686,14 @@ window.LatexPdfTexZip = (function () {
     if (described.failed) return Object.assign(result, { reason: REASON.NO_DRAFTS });
     text = described.text;
     result.undescribed = described.undescribed;
+
+    // The label mend runs after the pin: it looks for [H].
+    // loadCancel runs last, so its lines come after the maths font and are not read as the file's own maths.
+    for (const mend of [cleanTitle, pinPictures, dropCaptionColon, dropBreakAfterDisplay, raiseItemNumber, (source) => keepLabelWithPicture(source, result.files), loadMathsFont, loadCancel]) {
+      const step = mend(text);
+      text = step.text;
+      steps.push(step);
+    }
 
     result.notes = steps
       .map(function (step) {
@@ -458,8 +833,17 @@ window.LatexPdfTexZip = (function () {
 
     const tagged = addTaggingBlock(prepared.source, checked.body && checked.body.findings);
     const notes = prepared.notes.concat(tagged.note ? [tagged.note] : []);
-    const outcome = await api.buildWithRetry(tagged.source, send.all, opts.hooks || {});
-    const built = outcome.result;
+    const hooks = opts.hooks || {};
+    let outcome = await api.buildWithRetry(tagged.source, send.all, hooks);
+    let built = outcome.result;
+    // One retry, only for the root fault: boxing is not applied otherwise, since not every such display stops.
+    const cancelled = outcome.stopped || built.failure === "cancelled" || Boolean(hooks.shouldStop && hooks.shouldStop());
+    const boxed = !built.ok && !cancelled && STACKED_ROOTS_ERROR.test(JSON.stringify((built.body && built.body.error) || "")) ? boxStackedRoots(tagged.source) : null;
+    if (boxed && boxed.note) {
+      notes.push(boxed.note);
+      outcome = await api.buildWithRetry(boxed.text, send.all, hooks);
+      built = outcome.result;
+    }
     if (!built.ok || !built.body) {
       return fail(REASON.BUILD_FAILED, { notes: notes, undescribed: prepared.undescribed, failure: built.failure, status: built.status, error: built.body && built.body.error, outcome: outcome });
     }
@@ -474,6 +858,7 @@ window.LatexPdfTexZip = (function () {
     TAGGING_BLOCK: TAGGING_BLOCK,
     prepare: prepare,
     addTaggingBlock: addTaggingBlock,
+    boxStackedRoots: boxStackedRoots,
     buildFromTexZip: buildFromTexZip,
   };
 })();

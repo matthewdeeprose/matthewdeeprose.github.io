@@ -2072,6 +2072,101 @@
     return true;
   };
 
+  /** LT-13a: why replaceLines wrote nothing. */
+  const REPLACE_REFUSALS = Object.freeze({
+    NO_SESSION: "no session",
+    EMPTY: "the new text is empty",
+    NOT_EXPECTED: "the text there is not what was expected",
+    UNCHANGED: "nothing would change",
+    NUMBERING: "the folded document numbers its lines differently",
+  });
+
+  /**
+   * LT-13a: the working text as the editor holds it NOW. restoredSession's copies are written 300 ms after a keystroke,
+   * so they can lack what has just been typed.
+   * @returns {string|null}
+   * @private
+   */
+  proto._editorTextNow = function () {
+    const area = this.elements?.mmdEditorTextarea;
+    if (!area) return null;
+    if (this.isDisplayCollapsed && this.displayLayer?.hasActiveMappings()) {
+      return this.displayLayer.expand(area.value);
+    }
+    return area.value;
+  };
+
+  /**
+   * LT-13a: replace lines firstLine to lastLine of the working text (1-based) with newText, as one undo step, and keep
+   * any line's link to the page. A refusal writes nothing: no undo step, no save, no event. Says and shows nothing.
+   *
+   * @param {number} firstLine
+   * @param {number} lastLine
+   * @param {string} expectedText - what those lines are expected to hold now, joined by "\n"
+   * @param {string} newText - the lines to put there
+   * @returns {{ written: boolean, reason: (string|null) }} reason is one of REPLACE_REFUSALS when written is false
+   */
+  proto.replaceLines = function (firstLine, lastLine, expectedText, newText) {
+    const refuse = (reason) => {
+      logInfo(`replaceLines wrote nothing: ${reason}`);
+      return { written: false, reason };
+    };
+    const current = this.restoredSession ? this._editorTextNow() : null;
+    if (typeof current !== "string") return refuse(REPLACE_REFUSALS.NO_SESSION);
+    if (typeof newText !== "string" || newText.trim() === "") return refuse(REPLACE_REFUSALS.EMPTY);
+
+    const lines = current.split(MMD_LINE_BREAK);
+    const inRange =
+      Number.isInteger(firstLine) && Number.isInteger(lastLine) &&
+      firstLine >= 1 && lastLine >= firstLine && lastLine <= lines.length;
+    const toLines = (text) => String(text).replace(/\r\n/g, MMD_LINE_BREAK);
+    if (!inRange || typeof expectedText !== "string" ||
+        lines.slice(firstLine - 1, lastLine).join(MMD_LINE_BREAK) !== toLines(expectedText)) {
+      return refuse(REPLACE_REFUSALS.NOT_EXPECTED);
+    }
+    const replacement = toLines(newText);
+    if (replacement === toLines(expectedText)) return refuse(REPLACE_REFUSALS.UNCHANGED);
+
+    // Folded pictures: folding can drop a line break inside a picture command, and then a line number read from the
+    // working text is not the same line here. With no typing waiting, the two must count the same.
+    const working = this.restoredSession.workingMMD;
+    if (this.isDisplayCollapsed && this._typingBaseMMD === undefined && typeof working === "string" &&
+        working.split(MMD_LINE_BREAK).length !== lines.length) {
+      return refuse(REPLACE_REFUSALS.NUMBERING);
+    }
+
+    const newLines = replacement.split(MMD_LINE_BREAK);
+    const next = [...lines.slice(0, firstLine - 1), ...newLines, ...lines.slice(lastLine)].join(MMD_LINE_BREAK);
+
+    // The typing timers hold the text from before this edit; neither may land on top of it.
+    clearTimeout(this.previewDebounce);
+    clearTimeout(this.autoSaveTimer);
+    this._pendingAutoSave = null;
+    // Typing still waiting for its save keeps an undo level of its own.
+    const typedFrom = this._typingBaseMMD;
+    this._typingBaseMMD = undefined;
+    if (typedFrom !== undefined && typedFrom !== current) this.pushToUndoStack(typedFrom);
+    this.pushToUndoStack(current);
+
+    this.restoredSession.currentMMD = next;
+    this.loadMMDContent(next, this.restoredSession.originalMMD);
+    try {
+      window.MathPixLineTieStore?.keepThroughEdit?.(current, next, {
+        startLine: firstLine,
+        endLine: lastLine,
+        lineCount: newLines.length,
+      });
+    } catch (tiesError) {
+      logWarn("replaceLines: the line links could not be kept:", tiesError);
+    }
+    this.hasUnsavedChanges = true;
+    this.updateSessionStatus("modified");
+    this.markConfidenceAsStale?.();
+    this.scheduleAutoSave(next);
+    logInfo(`Lines ${firstLine} to ${lastLine} replaced`);
+    return { written: true, reason: null };
+  };
+
   /**
    * Replace an existing image with a new file.
    *

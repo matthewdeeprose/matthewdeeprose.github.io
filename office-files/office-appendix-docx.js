@@ -116,8 +116,15 @@
   /** OA-5d: alt text that already ends a sentence (a closing quote or bracket may follow the mark) gets no full stop added before the pointer. */
   const SENTENCE_END = /[.!?][)\]}"'”’»]*$/;
   const SENTENCE_STOP = ".";
-  const POINTER_TAIL =/\sA long description is at the end of this document, under "Description of [^"]*"\.$/;
-  const POINTER_ONLY = /^A long description is at the end of this document, under "Description of [^"]*"\.$/;
+  /**
+   * OA-25a3: our pointer sentence. A name may hold a quotation mark, so anything on the line is allowed between the quotes, except the whole
+   * opening of a second Word pointer sentence: a match can never run from a person's own words, or an earlier sentence, into a later one. The
+   * first branch is the pattern from before OA-25a3, kept so that a text with no quotation mark in the name reads as it always has (a typed new
+   * line inside the name included). Group 1 is the name. Saves before OA-25a3 stacked sentences whose names were cut from alt text still holding
+   * the earlier one; a name is cut at 60 characters, so it can hold the earlier sentence's first words but never its whole opening.
+   */
+  const POINTER_TAIL = /\sA long description is at the end of this document, under "Description of ((?:[^"]*|(?:(?!A long description is at the end of this document, under "Description of )[^\n])*))"\.$/;
+  const POINTER_ONLY = /^A long description is at the end of this document, under "Description of ((?:[^"]*|(?:(?!A long description is at the end of this document, under "Description of )[^\n])*))"\.$/;
   /** OA-4e: the w:name of the two list definitions this module writes, which is how a later save finds them again. */
   const LIST_NAME = Object.freeze({ BULLET: "ImgDescBullets", ORDERED: "ImgDescOrdered" });
 
@@ -212,9 +219,22 @@
    * OA-4e: the alt text with our pointer sentence taken off its end (the plain alt text), or the text unchanged when it has none.
    * OA-5d: a full stop that pointerSentence added stays, because it cannot be told from one the person wrote, so
    * stripPointer(pointerSentence(a, t)) is `a` when `a` already ended a sentence and `a` plus "." (trimmed) when it did not.
+   * OA-25a3: it comes off whatever is in the name; and, under it, every earlier sentence with a quotation mark in its name, which saves before
+   * OA-25a3 could not take off and so added to. An earlier sentence without one was typed by a person and stays.
    */
   function stripPointer(text) {
     if (typeof text !== "string") return "";
+    let out = takeOffOne(text);
+    if (out === text) return text;
+    for (;;) {
+      const earlier = POINTER_TAIL.exec(out) || POINTER_ONLY.exec(out.trim());
+      if (!earlier || !earlier[1].includes('"')) return out;
+      out = takeOffOne(out);
+    }
+  }
+
+  /** The text without the one pointer sentence that ends it, or unchanged. */
+  function takeOffOne(text) {
     if (POINTER_ONLY.test(text.trim())) return "";
     return POINTER_TAIL.test(text) ? text.replace(POINTER_TAIL, "") : text;
   }

@@ -80,6 +80,27 @@
     REPLACE_TITLE: "Replace your alt text?",
     ALL_DELETED: "All images deleted.",
     CLEAR_TITLE: "Clear all images",
+    DESCRIBER_HAS_DOCUMENT:
+      "The Image Describer has a document open. Close the document there, then try again.",
+    DESCRIBER_HAS_RESULT:
+      "The Image Describer is showing a description. Choose Describe New Image there, then try again.",
+    DESCRIBER_NOT_READY:
+      "The image could not be opened in the Image Describer. Download it and choose it there.",
+  });
+
+  // The hand-off to the Image Describer (the shape of chat-attach.js openMathPix).
+  const DESCRIBER = Object.freeze({
+    RADIO_ID: "ImageDescTool",
+    ARTICLE_ID: "image-describe-app",
+    INPUT_ID: "imgdesc-file-input",
+    DOCUMENT_ATTRIBUTE: "data-doc-view",
+    RESULT_SELECTOR: ".imgdesc-layout.imgdesc-output-mode",
+    POLL_MS: 100,
+    READY_TIMEOUT_MS: 8000,
+    // The tool switch focuses its radio 200 ms + 250 ms after the click; wait past that.
+    SWITCH_FOCUS_MS: 700,
+    // A line written within milliseconds of a focus move is dropped by screen readers.
+    AFTER_FOCUS_MS: 300,
   });
 
   // FI-8: an alt edit is saved this long after the person stops typing.
@@ -426,6 +447,78 @@
     elements.referenceRemove.focus();
   }
 
+  function wait(ms) {
+    return new Promise((resolve) => window.setTimeout(resolve, ms));
+  }
+
+  /** Why the Image Describer cannot take a picture now, or "" when it can. Read from the page. */
+  function describerRefusal() {
+    const article = byId(DESCRIBER.ARTICLE_ID);
+    if (!article) return TEXT.DESCRIBER_NOT_READY;
+    if (article.hasAttribute(DESCRIBER.DOCUMENT_ATTRIBUTE)) return TEXT.DESCRIBER_HAS_DOCUMENT;
+    // A finished or running description: a normal upload is not on offer there either.
+    if (article.querySelector(DESCRIBER.RESULT_SELECTOR)) return TEXT.DESCRIBER_HAS_RESULT;
+    return "";
+  }
+
+  async function waitForDescriber() {
+    const until = Date.now() + DESCRIBER.READY_TIMEOUT_MS;
+    while (Date.now() < until) {
+      const controller = window.ImageDescriberController;
+      if (controller && controller._initialized) return true;
+      await wait(DESCRIBER.POLL_MS);
+    }
+    return false;
+  }
+
+  let openingDescriber = false; // a second press while the hand-off is under way does nothing
+
+  /**
+   * Switch to the Image Describer and give it this picture through its own file input, so
+   * everything after that is what a normal upload does. Nothing is sent to a model.
+   */
+  async function openInDescriber(item) {
+    if (openingDescriber) return;
+    const card = pictureFor(item);
+    const radio = byId(DESCRIBER.RADIO_ID);
+    if (!card || !radio) return;
+    const refusal = describerRefusal();
+    if (refusal) {
+      say("notifyWarning", refusal, { duration: 0 });
+      return;
+    }
+    const file = maker().fileFor(card);
+    if (!file) {
+      say("notifyError", TEXT.DESCRIBER_NOT_READY);
+      return;
+    }
+
+    openingDescriber = true;
+    try {
+      radio.click(); // the existing mode switcher
+      radio.focus(); // straight away, so focus does not rest on <body>
+      const ready = await waitForDescriber();
+      if (ready) await wait(DESCRIBER.SWITCH_FOCUS_MS);
+      if (!radio.checked) return; // the person has moved to another tool
+      const input = byId(DESCRIBER.INPUT_ID);
+      const heading = document.querySelector(`#${DESCRIBER.ARTICLE_ID} h1`);
+      if (!ready || !input || !heading) {
+        say("notifyError", TEXT.DESCRIBER_NOT_READY);
+        return;
+      }
+      heading.setAttribute("tabindex", "-1");
+      heading.focus();
+      await wait(DESCRIBER.AFTER_FOCUS_MS);
+      if (!radio.checked) return;
+      const transfer = new DataTransfer();
+      transfer.items.add(file);
+      input.files = transfer.files;
+      input.dispatchEvent(new Event("change", { bubbles: true }));
+    } finally {
+      openingDescriber = false;
+    }
+  }
+
   function deleteCard(item) {
     const api = maker();
     const next = item.nextElementSibling;
@@ -573,6 +666,7 @@
     const item = cardOf(button);
     if (!item) return;
     if (button.classList.contains("image-maker-describe")) describeCard(item, button);
+    else if (button.classList.contains("image-maker-open-describer")) openInDescriber(item);
     else if (button.classList.contains("image-maker-copy")) copyAlt(item);
     else if (button.classList.contains("image-maker-download")) download(item);
     else if (button.classList.contains("image-maker-imitate")) useAsReference(item);

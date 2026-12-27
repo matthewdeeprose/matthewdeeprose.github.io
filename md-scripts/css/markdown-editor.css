@@ -141,6 +141,16 @@ h6:hover .header-anchor,
   flex-wrap: wrap;
 }
 
+/* Read Aloud and Save audio, above the preview. :not([hidden]) so that the
+   display rule cannot show the group before text-to-speech is found. */
+.markdown-tts-controls:not([hidden]) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 1rem;
+  margin-bottom: 1rem;
+}
+
 /* Status messages */
 .status-message {
   padding: 0.5rem;

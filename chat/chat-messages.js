@@ -566,7 +566,7 @@
       // Get rendered HTML from the bubble (excluding action buttons, timestamp, badge)
       var clone = bubble.cloneNode(true);
       var toRemove = clone.querySelectorAll(
-        ".local-chat-bubble-actions, .local-chat-timestamp, .chat-model-provider-badge, .chat-response-clamp-controls",
+        ".local-chat-bubble-actions, .local-chat-timestamp, .chat-model-provider-badge, .chat-response-clamp-controls, .table-to-chart",
       );
       toRemove.forEach(function (el) { el.remove(); });
       // Strip mathpix/local-chat internal attrs from cloned math elements
@@ -693,6 +693,29 @@
     }
   }
 
+  // ── Make a chart from a reply's table ───────────────────────────────────────
+  // A button under each markdown data table hands the table to the Graph Builder
+  // through that tool's own "Paste CSV" tab and textarea, so its own parser and
+  // toasts do the rest. Nothing is sent to a model. The button sits inside the
+  // reply, so the copy-formatted and read-aloud paths skip ".table-to-chart".
+  // The code is shared: js/table-to-chart.js (window.TableToChart).
+  const CHART_NOT_READY_MESSAGE =
+    "The Graph Builder did not open. The table is still in the chat reply.";
+
+  /**
+   * Add one "Make a chart" button directly after each chartable table. Runs right
+   * after the reply's HTML goes in, before the sortable enhancement replaces the
+   * table (which leaves the button after the new table).
+   * @param {HTMLElement} bubble the assistant bubble
+   */
+  function addChartButtons(bubble) {
+    if (!window.TableToChart) {
+      logWarn("addChartButtons: TableToChart is not loaded");
+      return;
+    }
+    window.TableToChart.addButtons(bubble, { notReadyMessage: CHART_NOT_READY_MESSAGE });
+  }
+
   // ── Rich content rendering (markdown-it bridge) ─────────────────────────────
 
   async function renderRichContent(bubble, rawMarkdown) {
@@ -768,6 +791,7 @@
         return;
       }
       bubble.innerHTML = window.SafeHTML.sanitise(html);
+      addChartButtons(bubble);
       if (typeof bridge.processPendingCharts === "function") {
         bridge.processPendingCharts(bubble);
       }
@@ -904,7 +928,7 @@
       const result = window.TTSSemantic.linearise(bubble, {
         verbosity: window.TTSSemantic.getVerbosity(),
         skipSelectors:
-          ".local-chat-bubble-actions, .chat-model-provider-badge, .local-chat-timestamp, .imgdesc-save-audio-note, .chat-response-clamp-controls",
+          ".local-chat-bubble-actions, .chat-model-provider-badge, .local-chat-timestamp, .imgdesc-save-audio-note, .chat-response-clamp-controls, .table-to-chart",
       });
       if (result && result.text) return result;
     }
@@ -912,7 +936,7 @@
     // Fallback: clone-and-strip approach (no sections — controller uses legacy chunking)
     const clone = bubble.cloneNode(true);
     const remove = clone.querySelectorAll(
-      ".local-chat-bubble-actions, .chat-model-provider-badge, .local-chat-timestamp, .imgdesc-save-audio-note, .chat-response-clamp-controls",
+      ".local-chat-bubble-actions, .chat-model-provider-badge, .local-chat-timestamp, .imgdesc-save-audio-note, .chat-response-clamp-controls, .table-to-chart",
     );
     for (let i = 0; i < remove.length; i++) remove[i].remove();
     const plainText = (clone.innerText || clone.textContent || "").trim();
@@ -972,7 +996,7 @@
           // reassurance note aloud. Plus belt-and-braces math source-format
           // guards in case any leaked past the math pass.
           skipSelectors:
-            ".local-chat-bubble-actions, .chat-model-provider-badge, .local-chat-timestamp, .imgdesc-save-audio-note, .chat-response-clamp-controls, mathml, asciimath, latex",
+            ".local-chat-bubble-actions, .chat-model-provider-badge, .local-chat-timestamp, .imgdesc-save-audio-note, .chat-response-clamp-controls, .table-to-chart, mathml, asciimath, latex",
         });
         if (result && result.text) return result;
       }

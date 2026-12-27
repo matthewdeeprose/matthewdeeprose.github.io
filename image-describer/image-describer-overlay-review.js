@@ -156,6 +156,7 @@
       }
 
       // Phase 6B-1: render review list
+      this._reviewListStopPos = 0; // H-218: a fresh visit starts at the first row
       this._renderReviewList();
 
       // Bind click handler (event delegation on layer)
@@ -375,6 +376,12 @@
         if (listEl2) listEl2.removeEventListener("keydown", this._reviewListKeyHandler);
         this._reviewListKeyHandler = null;
       }
+      // H-218: remove the focus handler from the list
+      if (this._reviewListFocusHandler) {
+        const listEl3 = document.getElementById("imgdesc-review-list");
+        if (listEl3) listEl3.removeEventListener("focusin", this._reviewListFocusHandler);
+        this._reviewListFocusHandler = null;
+      }
       // Phase 6B-2: remove Escape handler from review panel
       if (this._reviewPanelKeyHandler) {
         const rp = document.getElementById("imgdesc-overlay-review-panel");
@@ -434,6 +441,19 @@
       this._persistUserEdits();
 
       logInfo("Exited review mode");
+    },
+
+    /**
+     * H-217: for the Escape routes only. When leaving review mode took the focused element off the screen, move focus
+     * to "Review OCR". A box on the picture stays on screen and keeps focus. Never call this from exitReviewMode: a new
+     * picture and a redraw call that too, and neither may move focus.
+     * @private
+     */
+    _focusReviewButtonIfFocusLost() {
+      const active = document.activeElement;
+      if (active && active !== document.body && active.getClientRects().length > 0) return;
+      const reviewBtn = document.getElementById("imgdesc-overlay-review-btn");
+      if (reviewBtn) reviewBtn.focus();
     },
 
     /**
@@ -669,6 +689,7 @@
      * @private
      */
     _doDeselect() {
+      if (this._closeBulkChooser) this._closeBulkChooser(); // H-216: moves no focus
       if (this._layers.ocr) {
         const prev = this._layers.ocr.querySelector(".imgdesc-selected");
         if (prev) prev.classList.remove("imgdesc-selected");
@@ -752,8 +773,18 @@
       };
       listEl.addEventListener("keydown", this._reviewListKeyHandler);
 
+      // H-218: whichever row takes focus, by any route, becomes the list's one Tab stop
+      this._reviewListFocusHandler = function (e) {
+        const rows = Array.from(listEl.querySelectorAll(".imgdesc-review-list-item"));
+        const pos = rows.indexOf(e.target);
+        if (pos >= 0) self._setReviewListStop(listEl, pos);
+      };
+      listEl.addEventListener("focusin", this._reviewListFocusHandler);
+      this._setReviewListStop(listEl, this._reviewListStopPos);
+
       // Update header counts
       this._updateReviewListHeader();
+      if (this._syncBulkRemove) this._syncBulkRemove(); // H-216
 
       // Show the panel
       listPanel.hidden = false;
@@ -774,7 +805,7 @@
       row.className = "imgdesc-review-list-item";
       row.setAttribute("role", "option");
       row.setAttribute("aria-selected", "false");
-      row.setAttribute("tabindex", "0");
+      row.setAttribute("tabindex", "-1"); // H-218: _setReviewListStop gives one row the Tab stop
 
       if (type === "sorted") {
         row.setAttribute("data-index", String(index));
@@ -869,6 +900,20 @@
     },
 
     /**
+     * H-218: the list is one Tab stop. The row at `pos`, or the last row if the list is shorter, has tabindex 0 and
+     * every other row -1. The arrow keys move between rows.
+     * @param {HTMLElement} listEl - The review list
+     * @param {number} pos - Position of the row that takes the stop
+     * @private
+     */
+    _setReviewListStop(listEl, pos) {
+      const rows = listEl.querySelectorAll(".imgdesc-review-list-item");
+      if (rows.length === 0) return;
+      this._reviewListStopPos = Math.max(0, Math.min(pos || 0, rows.length - 1));
+      rows.forEach((row, i) => row.setAttribute("tabindex", i === this._reviewListStopPos ? "0" : "-1"));
+    },
+
+    /**
      * Update the review list header with item counts.
      * @private
      */
@@ -932,6 +977,10 @@
       if (this._reviewListKeyHandler && listEl) {
         listEl.removeEventListener("keydown", this._reviewListKeyHandler);
         this._reviewListKeyHandler = null;
+      }
+      if (this._reviewListFocusHandler && listEl) {
+        listEl.removeEventListener("focusin", this._reviewListFocusHandler);
+        this._reviewListFocusHandler = null;
       }
 
       this._renderReviewList();
@@ -1034,6 +1083,7 @@
           this.deselectOCRItem();
         } else {
           this.exitReviewMode();
+          this._focusReviewButtonIfFocusLost();
         }
       }
     },
@@ -1466,6 +1516,7 @@
           this.deselectOCRItem();
         } else {
           this.exitReviewMode();
+          this._focusReviewButtonIfFocusLost();
         }
       }
     },

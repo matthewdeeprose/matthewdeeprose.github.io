@@ -122,7 +122,21 @@
     generateNoSummary: "The model gave no description of the drawing.",
     compareYourPicture: "Your picture",
     compareYourDiagram: "Your diagram now",
+    contrastText: "Low contrast text",
+    contrastLine: "Low contrast lines",
+    contrastFill: "Low contrast fill",
+    contrastTouching: "Low contrast between fills",
+    contrastNoSuggestion: "No suggested colour.",
+    contrastNoneSpoken: "No contrast problems found.",
   });
+  /** "1 contrast problem", "2 contrast problems": the list's summary, and the start of the spoken clause. */
+  const contrastCount = (count) => count + " contrast problem" + (count === 1 ? "" : "s");
+  /** The drawing sits on a white sheet in both themes (light.css and dark.css), so it is checked against white. */
+  const CONTRAST_BACKGROUND = "#FFFFFF";
+  /** A suggested colour is asked for this far past the bar, so it never lands at 4.51 against 4.5 (as Recreate does). */
+  const CONTRAST_SUGGESTION_MARGIN = 0.1;
+  /** A fill this close to the page colour IS the page (a backdrop, the inside of an open circle), as Recreate treats it. */
+  const CONTRAST_PAGE_FILL_RATIO = 1.1;
   /** The one announcement a successful Fix with AI press makes. */
   const fixReadySentence = (changed) => "A fix is ready: " + changed + (changed === 1 ? " line" : " lines") + " changed. It is below the problems.";
   /** FI-28b: how Recreate frames a change press (mathpix-image-recreate.js), copied exactly: the model's own code, then the one change. */
@@ -172,6 +186,7 @@
     "generate-prompt", "generate-picture", "generate-picture-zone", "generate-picture-name", "generate-picture-remove", "generate-picture-status", "generate", "generate-status", "generate-result", "generate-stale",
     "compare-left-img", "compare-left-none", "compare-left-caption", "compare-right-img", "compare-right-caption",
     "generate-summary", "generate-code", "generate-use", "generate-discard", "generate-change-words", "generate-change", "generate-result-heading", "generate-attempts",
+    "contrast", "contrast-none", "contrast-details", "contrast-summary", "contrast-list",
   ];
   const el = {};
   let bound = false;
@@ -479,7 +494,9 @@
       goodDrawing = el.figure.innerHTML && !showingStale ? { html: el.figure.innerHTML } : null;
       setStatus("Rendered in " + Math.round(result.ms) + " ms" + (result.ranIn === "main-thread" ? " (on this page, not in a background Worker)." : "."));
       if (silent) return; // the draw on open: nothing spoken, and lastOutcome stays "none" so the first change a person makes still announces once
-      if (explicit || lastOutcome !== "rendered") announce(MESSAGES.rendered);
+      // One line per render: the render sentence, then the contrast count only when it has news.
+      const spoken = [explicit || lastOutcome !== "rendered" ? MESSAGES.rendered : "", takeContrastNews()].filter(Boolean).join(" ");
+      if (spoken) announce(spoken);
       lastOutcome = "rendered";
       lastSignature = "";
       return;
@@ -649,6 +666,7 @@
       showingStale = false;
       el["out-of-date"].hidden = true;
       el.figure.innerHTML = "";
+      clearContrast();
       if (hadContent) el["describe-status"].hidden = true; /* DE1F-HIDE */
       el.placeholder.hidden = false;
       refreshDescriptionActions();
@@ -667,6 +685,7 @@
       }
       /* OD1-MARK */ el["out-of-date"].hidden = false;
       el.placeholder.hidden = true;
+      clearContrast();
       refreshDescriptionActions();
       refreshPngSizes();
       return;
@@ -681,6 +700,119 @@
     refreshDescriptionActions();
     refreshPngSizes();
     if (!html) el.placeholder.textContent = currentSignature ? MESSAGES.noPreview : MESSAGES.noPreviewYet;
+    if (html) showContrast();
+    else clearContrast();
+  }
+
+  // ------------------------------------------------------------------ contrast
+  /** The last drawing checked and its problems (null when it could not be checked), so a key in a field does not check it again. */
+  let contrastSvg = null;
+  let contrastItems = null;
+  /** The problem count last spoken. The draw on open speaks nothing, so it never moves this. */
+  let contrastSpoken = 0;
+
+  /**
+   * The drawing's contrast problems, one item per failing colour: { colours, label, ratio, bar, suggestion }. Fills that touch and
+   * are too alike add one item, only when neither colour is listed already. Null when the drawing could not be checked.
+   * @param {string} svg
+   */
+  function findContrastProblems(svg) {
+    const check = window.TikzContrastCheck;
+    if (!check || typeof check.checkSvg !== "function" || typeof check.suggestColour !== "function") {
+      logWarn("TikzContrastCheck is not loaded, so the drawing's contrast was not checked.");
+      return null;
+    }
+    const result = check.checkSvg(svg, CONTRAST_BACKGROUND);
+    if (!result || result.readable === false) {
+      logWarn("The drawing's contrast could not be checked:", result && result.error);
+      return null;
+    }
+    const suggest = (hex, against, bar) => check.suggestColour(hex, against, bar + CONTRAST_SUGGESTION_MARGIN);
+    // suggestColour returns a passing colour unchanged, so asking with a bar of 1 reads any colour's ratio.
+    const ratioOn = (hex, against) => check.suggestColour(hex, against, 1).ratio;
+    const isPage = (hex) => ratioOn(hex, CONTRAST_BACKGROUND) < CONTRAST_PAGE_FILL_RATIO;
+
+    const singles = new Map();
+    const note = (row, label, bar) => {
+      const known = singles.get(row.hex);
+      if (known && known.bar >= bar) return;
+      singles.set(row.hex, { colours: [row.hex], label, ratio: row.ratio, bar });
+    };
+    for (const row of result.text) if (!row.pass45) note(row, MESSAGES.contrastText, check.BAR.TEXT);
+    for (const row of result.strokes) if (!row.pass3) note(row, MESSAGES.contrastLine, check.BAR.GRAPHIC);
+    for (const row of result.fills) if (!row.pass3 && !isPage(row.hex)) note(row, MESSAGES.contrastFill, check.BAR.GRAPHIC);
+    const items = Array.from(singles.values(), (item) => ({ ...item, suggestion: suggest(item.colours[0], CONTRAST_BACKGROUND, item.bar) }));
+
+    const listed = new Set(singles.keys());
+    for (const pair of result.fillPairs) {
+      if (pair.pass3 || !pair.touchesApprox || listed.has(pair.a) || listed.has(pair.b) || isPage(pair.a) || isPage(pair.b)) continue;
+      // A suggested colour must pass against the other fill and still pass against the page.
+      let suggestion = null;
+      for (const [from, other] of [[pair.a, pair.b], [pair.b, pair.a]]) {
+        const tried = suggest(from, other, check.BAR.GRAPHIC);
+        if (tried && ratioOn(tried.hex, CONTRAST_BACKGROUND) >= check.BAR.GRAPHIC) {
+          suggestion = { ...tried, from };
+          break;
+        }
+      }
+      listed.add(pair.a).add(pair.b);
+      items.push({ colours: [pair.a, pair.b], label: MESSAGES.contrastTouching, ratio: pair.ratio, bar: check.BAR.GRAPHIC, suggestion });
+    }
+    return items;
+  }
+
+  /** A decorative square beside a hex value; the value itself is always in text. */
+  function colourSwatch(hex) {
+    const swatch = document.createElement("span");
+    swatch.className = "tikz-studio-swatch";
+    swatch.setAttribute("aria-hidden", "true");
+    swatch.style.backgroundColor = hex;
+    return swatch;
+  }
+
+  function contrastRow(item) {
+    const li = document.createElement("li");
+    li.append(item.label + ": ");
+    item.colours.forEach((hex, i) => li.append(i ? " and " : "", colourSwatch(hex), hex));
+    li.append(", " + item.ratio + " to 1, needs " + item.bar + " to 1. ");
+    const s = item.suggestion;
+    if (!s) li.append(MESSAGES.contrastNoSuggestion);
+    else li.append("Suggested colour" + (s.from ? " for " + s.from : "") + ": ", colourSwatch(s.hex), s.hex + " (" + s.ratio + " to 1).");
+    return li;
+  }
+
+  function clearContrast() {
+    el.contrast.hidden = true;
+  }
+
+  /** Check the drawing on screen and show the result. Says nothing. */
+  function showContrast() {
+    const svg = C.state.svg;
+    if (!svg) return clearContrast();
+    if (svg !== contrastSvg) {
+      contrastSvg = svg;
+      try {
+        contrastItems = findContrastProblems(svg);
+      } catch (e) {
+        logWarn("The drawing's contrast could not be checked:", e);
+        contrastItems = null;
+      }
+      el["contrast-list"].replaceChildren(...(contrastItems || []).map(contrastRow));
+    }
+    if (!contrastItems) return clearContrast();
+    el["contrast-none"].hidden = contrastItems.length > 0;
+    el["contrast-details"].hidden = contrastItems.length === 0;
+    el["contrast-summary"].textContent = contrastCount(contrastItems.length);
+    el.contrast.hidden = false;
+  }
+
+  /** The sentence to speak when the problem count is news (a new count, or none after some were spoken), otherwise "". */
+  function takeContrastNews() {
+    if (el.contrast.hidden || !contrastItems) return "";
+    const count = contrastItems.length;
+    if (count === contrastSpoken) return "";
+    contrastSpoken = count;
+    return count === 0 ? MESSAGES.contrastNoneSpoken : contrastCount(count) + " found.";
   }
 
   // ------------------------------------------------------------------ download and export

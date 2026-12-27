@@ -9,8 +9,11 @@
  * page" tab on them (MathPixPageCheck.showLines, LT-3a). "Back to the note" returns to the tab and the text view the
  * person came from and puts focus on the button they pressed.
  *
- * BEHIND THE PAGE-CHECK TRIAL SWITCH (off by default). With the switch off, tieForNote answers null, so the note card
- * draws no button, and nothing here is ever called.
+ * BEHIND THE SHOW ON PAGE SWITCH (LT-7; on by default since LT-10, and on while the page-check trial is on). With both off,
+ * tieForNote answers null, so the note card draws no button, and nothing here is ever called.
+ *
+ * LT-7 shares two parts with "Show this line on page" (mathpix-show-line.js): tieForLine, the tie lookup, and
+ * openOnLines, the route to the page. That button's toast lives there: this module still says nothing.
  *
  * NOTHING IS SPOKEN. No toast, no announcement, no live region. Focus moves twice (to the page heading, which LT-3a
  * does, and back to the button), and each is one event (AGENTS.md § Announcements).
@@ -116,11 +119,11 @@
   const byId = (id) => document.getElementById(id);
   const isDisplayed = (el) => Boolean(el) && el.getClientRects().length > 0;
 
-  /** Is the page-check trial switch on? Read at call time, never cached. */
+  /** Is Show on page (or the trial) on? Read at call time, never cached. */
   function switchOn() {
     try {
       const cfg = window.MATHPIX_CONFIG && window.MATHPIX_CONFIG.MMD_PREVIEW;
-      return !!cfg && typeof cfg.isPageCheckTrialOn === "function" && cfg.isPageCheckTrialOn() === true;
+      return !!cfg && typeof cfg.isShowOnPageOn === "function" && cfg.isShowOnPageOn() === true;
     } catch (e) {
       return false;
     }
@@ -173,7 +176,26 @@
       if (typeof text !== "string") return null;
       const found = notes.findQuoteLine(text, note.quote, note.line);
       if (!found) return null;
-      const line = found.index + TIE_LINE_BASE;
+      return tieForLine(text, found.index + TIE_LINE_BASE);
+    } catch (e) {
+      logWarn("Could not work out a note's tie", e);
+      return null;
+    }
+  }
+
+  /**
+   * Which handwriting lines is this line of the text tied to? Null with the switch off, no store, nothing held, or a
+   * line that is not inside a tied tie. Never a neighbouring line's tie.
+   * @param {string} text - the editor's text now
+   * @param {number} line - 1-based
+   * @returns {{ lineIds: string[], startLine: number, endLine: number }|null}
+   */
+  function tieForLine(text, line) {
+    try {
+      if (!switchOn()) return null;
+      const ties = window.MathPixLineTieStore;
+      if (!ties || typeof ties.resolveNow !== "function" || typeof ties.tiesForSession !== "function") return null;
+      if (typeof text !== "string" || !Number.isInteger(line)) return null;
 
       const held = ties.tiesForSession();
       if (!held || !Array.isArray(held.ties) || held.ties.length === 0) return null;
@@ -187,7 +209,37 @@
       if (lineIds.length === 0) return null;
       return { lineIds, startLine: resolved[at].startLine, endLine: resolved[at].endLine };
     } catch (e) {
-      logWarn("Could not work out a note's tie", e);
+      logWarn("Could not work out a line's tie", e);
+      return null;
+    }
+  }
+
+  /** Does the open session hold at least one line tie? Never throws. */
+  function hasTies() {
+    try {
+      const held = window.MathPixLineTieStore?.tiesForSession?.();
+      return !!held && Array.isArray(held.ties) && held.ties.some((t) => t && t.tied !== false);
+    } catch (e) {
+      logWarn("Line ties could not be counted", e);
+      return false;
+    }
+  }
+
+  /**
+   * LT-13b: the 1-based line of an open note that is still in the text but has no link to the page, for the simple
+   * "Original page" tab only; else null. The trial's own tab has nothing to fix a line with.
+   */
+  function lineWithNoTie(note) {
+    try {
+      const notes = window.MathPixNotesStore;
+      if (!switchOn() || !note || note.stale || typeof note.quote !== "string" || note.quote.trim() === "") return null;
+      const panel = byId(window.MathPixPageCheck?.IDS?.PANEL || "");
+      if (panel?.dataset.pageCheckMode !== "simple") return null;
+      const text = editorText();
+      const found = typeof text === "string" ? notes.findQuoteLine(text, note.quote, note.line) : null;
+      return found ? found.index + TIE_LINE_BASE : null;
+    } catch (e) {
+      logWarn("Could not find a note's line", e);
       return null;
     }
   }
@@ -235,7 +287,9 @@
       const pageCheck = window.MathPixPageCheck;
       const note = notes && typeof notes.list === "function" ? notes.list().find((n) => n.id === noteId) : null;
       const tie = tieForNote(note);
-      if (!tie) return { shown: false, reason: REASONS.noTie };
+      // LT-13b: a button drawn before the line lost its link still opens the line, with no handwriting to show.
+      const unlinkedLine = tie ? null : lineWithNoTie(note);
+      if (!tie && !unlinkedLine) return { shown: false, reason: REASONS.noTie };
 
       const pageTab = byId(IDS.pageTab);
       if (!pageTab || typeof buttonId !== "string") return { shown: false, reason: REASONS.noTab };
@@ -257,9 +311,27 @@
         focusBack(buttonId, noteId).catch((e) => logWarn("Back to the note: focus failed", e));
       };
 
+      return await openOnLines(tie ? tie.lineIds : [], { onBack, noteId, unlinkedLine });
+    } catch (e) {
+      logError("Show on page failed", e);
+      return { shown: false, reason: REASONS.failed };
+    }
+  }
+
+  /**
+   * Open the page tab and outline these lines there: the one route, for the note card and the cursor's line.
+   * @param {string[]} lineIds
+   * @param {{ onBack?: function, backLabel?: string }} [options] passed to MathPixPageCheck.showLines
+   * @returns {Promise<{ shown: boolean, reason?: string }>}
+   */
+  async function openOnLines(lineIds, options) {
+    try {
+      const pageCheck = window.MathPixPageCheck;
+      const pageTab = byId(IDS.pageTab);
+      if (!pageCheck || typeof pageCheck.showLines !== "function" || !pageTab) return { shown: false, reason: REASONS.noTab };
       pageTab.click();
       await pageDrawn(pageCheck);
-      return pageCheck.showLines(tie.lineIds, { onBack });
+      return pageCheck.showLines(lineIds, options);
     } catch (e) {
       logError("Show on page failed", e);
       return { shown: false, reason: REASONS.failed };
@@ -275,6 +347,9 @@
         ? window.MathPixLineTieStore.CHANGE_EVENT
         : null,
     tieForNote,
+    tieForLine,
+    hasTies,
     show,
+    openOnLines,
   });
 })();

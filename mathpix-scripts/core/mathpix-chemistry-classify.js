@@ -177,6 +177,17 @@
   // sulphonic/sulphonamide is placed before sulphoxide per § 3 / findings Q4
   // (2 =O vs 1 =O; mutually exclusive per S atom, so emission order only).
   const FUNCTIONAL_GROUPS = [
+    // Phase 17-F50 (KD-50): a carbamate whose carbonyl carbon is not in a ring. Above the acid row (carbamic acid would read
+    // "a carboxylic acid and an amine") and the ester row (a carbamate ester would read "an ester and an amine").
+    { id: "chain-carbamate", smarts: "[NX3][CX3;!R](=[OX1])[OX2]", name: null, shortName: null, shorthand: null,
+      refine: function (matchAtoms, ctx) {
+        for (const id of matchAtoms) {
+          const rec = _chainCarbamateGroup(ctx.vertices.find((x) => x.id === id), ctx.adjacency, ctx.claimed);
+          if (rec) return rec;
+        }
+        return null;
+      },
+    },
     { id: "acid",     smarts: "C(=O)[OH]",      name: "carboxylic acid", shortName: "acid",     shorthand: "–COOH" },
     // --- batch 7 (Phase 17-4b): the two senior principals, class (a) —
     //     pure-SMARTS, atoms-exact. Inserted immediately after `acid` at
@@ -417,10 +428,26 @@
             atoms, attachmentVertexId: result.ringCId, flanking: result.flanking,
           };
         }
+        if (result.kind === "carbamate" || result.kind === "thiocarbamate") {
+          // Phase 17-F108 (KD-108): "cyclic carbamate" or "cyclic thiocarbamate", with no shorthand, as the cyclic carbonate.
+          const word = "cyclic " + result.kind;
+          return { name: word, shortName: word, shorthand: null, atoms, attachmentVertexId: result.ringCId, flanking: result.flanking };
+        }
         return {
           name: "lactam", shortName: "lactam", shorthand: "cyclic amide",
           atoms, attachmentVertexId: result.ringCId, flanking: result.flanking,
         };
+      },
+    },
+    // Phase 17-F159 (KD-159): a urea whose carbonyl carbon is not in a ring. Above the hydrazide and amide rows, which would
+    // otherwise say "a secondary amide" of one nitrogen and leave the other to the amine row.
+    { id: "chain-urea", smarts: "[NX3][CX3;!R](=[OX1])[NX3]", name: null, shortName: null, shorthand: null,
+      refine: function (matchAtoms, ctx) {
+        for (const id of matchAtoms) {
+          const rec = _chainUreaGroup(ctx.vertices.find((x) => x.id === id), ctx.adjacency, ctx.claimed);
+          if (rec) return rec;
+        }
+        return null;
       },
     },
     { id: "hydrazide", smarts: "[CX3](=[OX1])[NX3][NX3]", name: null, shortName: null, shorthand: null,
@@ -724,6 +751,10 @@
     { id: "nitro", smarts: "[NX3+;$([N]~[#6,#7])](=O)[O-]", name: "nitro", shortName: "nitro", shorthand: "–NO₂" },
     { id: "diazo", smarts: "[NX2+;$(*=[#6])]=[NX1-]",  name: "diazo", shortName: "diazo", shorthand: "=N₂" },
     { id: "azide", smarts: "[NX2]=[NX2+]=[NX1-]",      name: "azide", shortName: "azide", shorthand: "–N₃" },
+    // Phase 17-F122 (KD-122): a nitroso group and a diazonium group ON CARBON. An N-nitroso (KD-50) and a nitrite ester
+    // (O–N=O) are not matched: the environment asks for a carbon neighbour. Each row claims its two atoms and not the carbon.
+    { id: "nitroso", smarts: "[NX2;$([N]-[#6])]=[OX1]", name: "nitroso", shortName: "nitroso", shorthand: "–N=O" },
+    { id: "diazonium", smarts: "[NX2+;$([N]-[#6])]#[NX1]", name: "diazonium", shortName: "diazonium", shorthand: "–N₂⁺" },
     // --- end batch 8 ---
     {
       id: "imine",
@@ -1270,6 +1301,46 @@
     return { name, shortName: name, shorthand };
   }
 
+  // Phase 17-F50 (KD-50): N–C(=O)–O with the carbon outside a ring is one group: "a carbamate group" when the single-bonded
+  // oxygen carries a carbon, "a carbamic acid group" when it carries a hydrogen. A nitrogen that another group needs (it is bonded
+  // to a second carbonyl carbon or to a sulfur that carries a double-bonded oxygen), a claimed nitrogen and a ring nitrogen are not claimed.
+  function _chainCarbamateGroup(cVertex, adjacency, claimed) {
+    if (!cVertex || claimed.has(cVertex.id) || _nnElement(cVertex) !== "C" || _nnInRing(cVertex) || _nnCharge(cVertex) !== 0) return null;
+    const nbs = adjacency.get(cVertex.id) || [];
+    if (nbs.length !== 3) return null;
+    const dbl = nbs.filter((n) => _nnElement(n.vertex) === "O" && n.edge.bondType === "=" && !claimed.has(n.vertex.id));
+    const sgl = nbs.filter((n) => _nnElement(n.vertex) === "O" && n.edge.bondType === "-" && !claimed.has(n.vertex.id) && _nnCharge(n.vertex) === 0);
+    const ns = nbs.filter((n) => _nnElement(n.vertex) === "N" && n.edge.bondType === "-");
+    if (dbl.length !== 1 || sgl.length !== 1 || ns.length !== 1) return null;
+    const nV = ns[0].vertex, oV = sgl[0].vertex;
+    if (_nnCharge(nV) !== 0 || !_nnAllSingle(nV, adjacency)) return null;
+    const oOthers = (adjacency.get(oV.id) || []).filter((m) => m.vertex.id !== cVertex.id);
+    if (oOthers.length > 1 || (oOthers.length === 1 && _nnElement(oOthers[0].vertex) !== "C")) return null;
+    const sulfonylS = (v) => _nnElement(v) === "S" && (adjacency.get(v.id) || []).some((m) => _nnElement(m.vertex) === "O" && m.edge.bondType === "=");
+    const neededElsewhere = (adjacency.get(nV.id) || []).some((m) => m.vertex.id !== cVertex.id && !claimed.has(m.vertex.id) && (_nnIsCarbonylC(m.vertex, adjacency) || sulfonylS(m.vertex)));
+    const mine = claimed.has(nV.id) || _nnInRing(nV) || neededElsewhere ? [] : [nV.id];
+    const word = oOthers.length === 0 ? "carbamic acid" : "carbamate";
+    return { name: word, shortName: word, shorthand: null, atoms: [cVertex.id, dbl[0].vertex.id, oV.id, ...mine] };
+  }
+
+  // Phase 17-F159 (KD-159): N–C(=O)–N with the carbon outside a ring is one group, "a urea linkage" (the ring word, already the engine's).
+  // Urea itself (nothing on either nitrogen) is declined: the prose file has its own sentence for it. A nitrogen that another group
+  // needs (it is bonded to a second carbonyl carbon that is not a urea carbon), a claimed nitrogen and a ring nitrogen are not claimed.
+  function _chainUreaGroup(cVertex, adjacency, claimed) {
+    if (!cVertex || claimed.has(cVertex.id) || _nnElement(cVertex) !== "C" || _nnInRing(cVertex) || _nnCharge(cVertex) !== 0) return null;
+    const nbs = adjacency.get(cVertex.id) || [];
+    if (nbs.length !== 3) return null;
+    const os = nbs.filter((n) => _nnElement(n.vertex) === "O" && n.edge.bondType === "=" && !claimed.has(n.vertex.id));
+    const ns = nbs.filter((n) => _nnElement(n.vertex) === "N" && n.edge.bondType === "-");
+    if (os.length !== 1 || ns.length !== 2) return null;
+    if (!ns.every((n) => _nnCharge(n.vertex) === 0 && _nnAllSingle(n.vertex, adjacency))) return null;
+    if (ns.every((n) => (adjacency.get(n.vertex.id) || []).length === 1)) return null;
+    const ureaCarbon = (v) => !_nnInRing(v) && _nnIsCarbonylC(v, adjacency) && (adjacency.get(v.id) || []).filter((m) => _nnElement(m.vertex) === "N" && m.edge.bondType === "-").length === 2;
+    const neededElsewhere = (nV) => (adjacency.get(nV.id) || []).some((m) => m.vertex.id !== cVertex.id && !claimed.has(m.vertex.id) && _nnIsCarbonylC(m.vertex, adjacency) && !ureaCarbon(m.vertex));
+    const mine = ns.map((n) => n.vertex).filter((v) => !claimed.has(v.id) && !_nnInRing(v) && !neededElsewhere(v));
+    return { name: "urea linkage", shortName: "urea", shorthand: null, atoms: [cVertex.id, os[0].vertex.id, ...mine.map((v) => v.id)] };
+  }
+
   // Phase 17-F142 (KD-142): one hydrazide group and one hydrazine group.
   const _nnElement = (v) => (v && v.value && v.value.element) || "";
   const _nnInRing = (v) => !!(v && v.value && v.value.rings && v.value.rings.length > 0);
@@ -1344,7 +1415,9 @@
    * Classification by flanking ring neighbours (the ring atoms adjacent to v
    * within any ring v belongs to):
    *   - Two N flankers (any classification)        → "urea"
-   *   - One amide-type N + one non-N ring atom     → "lactam"
+   *   - One amide-type N + one ring carbon         → "lactam"
+   *   - One amide-type N + one ring oxygen         → "carbamate" (Phase 17-F108, KD-108)
+   *   - One amide-type N + one ring sulfur         → "thiocarbamate" (Phase 17-F108)
    *   - Otherwise                                  → kind: null
    *     (caller falls through to the existing amide/ketone code paths)
    *
@@ -1370,7 +1443,7 @@
    * @returns {Object|null}
    *   null  — v is not a ring-internal C=O
    *   { kind, ringCId, oId, flanking }  — ring-internal C=O with classification
-   *     kind: "urea" | "lactam" | null
+   *     kind: "urea" | "lactam" | "carbamate" | "thiocarbamate" | null
    *     ringCId: vertex id of the ring carbon (v.id)
    *     oId: vertex id of the exocyclic =O
    *     flanking: [{ vertexId, element, classification }, ...] (length 2)
@@ -1464,7 +1537,11 @@
     if (totalNCount === 2) {
       kind = "urea";
     } else if (amideNCount === 1 && nonNCount === 1) {
-      kind = "lactam";
+      // Phase 17-F108 (KD-108): the other ring atom decides the word. A ring oxygen beside the carbonyl makes a cyclic
+      // carbamate (2-oxazolidinone was called "a lactam"), a ring sulfur a cyclic thiocarbamate; a ring carbon makes a
+      // lactam, and so does any other element, as before.
+      const otherElement = (flanking.find(f => f.classification === "non-N") || {}).element;
+      kind = otherElement === "O" ? "carbamate" : otherElement === "S" ? "thiocarbamate" : "lactam";
     }
 
     return { kind, ringCId: v.id, oId: oVertex.id, flanking };
@@ -1610,6 +1687,16 @@
         groups.push({
           name: "urea linkage",
           shortName: "urea",
+          shorthand: null,
+          atoms,
+          attachmentVertexId: result.ringCId,
+          flanking: result.flanking,
+        });
+      } else if (result.kind === "carbamate" || result.kind === "thiocarbamate") {
+        // Phase 17-F108 (KD-108), mirrored for the legacy pass.
+        groups.push({
+          name: "cyclic " + result.kind,
+          shortName: "cyclic " + result.kind,
           shorthand: null,
           atoms,
           attachmentVertexId: result.ringCId,

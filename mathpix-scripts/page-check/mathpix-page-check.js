@@ -1,13 +1,13 @@
 /**
  * @fileoverview MathPix Page Check trial (TB-1, 8 December 2026; TB-2, 9 December 2026): stamps a "Check this
- *   page" tab and panel into the Resume tab strip, only while the trial switch is on, and (TB-2) draws one page
- *   of the handwritten original in the panel with every MathPix box outlined, with Previous page and Next page.
+ *   page" tab and panel into the Resume tab strip, while the trial or "Show on page" is on, and (TB-2) draws one
+ *   page of the handwritten original in the panel with every MathPix box outlined, with Previous page and Next page.
  * @module MathPixPageCheck
  *
- * The trial lives in this folder so it can be removed whole. With the switch off
- * (MATHPIX_CONFIG.MMD_PREVIEW.isPageCheckTrialOn() is false, the default) stamp() adds nothing to the
- * document. The tab and the panel are held in <template> elements in tools.html, so with the switch off no
- * query in the page can find them.
+ * The trial lives in this folder. With both switches off (MATHPIX_CONFIG.MMD_PREVIEW.isShowOnPageOn() is false)
+ * stamp() adds nothing to the document. The trial is off by default; "Show on page" is on by default since LT-10,
+ * so the simple tab (LT-7, below) is what a person gets. The tab and the panel are held in <template> elements in
+ * tools.html, so with both switches off no query in the page can find them.
  *
  * Who calls stamp(): the session restorer's registerPageCheckTab() (session-restorer-init.js), which
  * switchTab calls first, so the restorer finds the tab and wires it like every other Resume tab. stamp() is
@@ -18,6 +18,12 @@
  * confidenceData ({ linesData, pdfBlob }), drawn with pdf.js into this panel's own canvas. This never reuses
  * PDFConfidenceVisualiser (fixed ids, its own live region). A box is a positioned outline in percentages of
  * the page, so it follows the picture at any width.
+ *
+ * LT-7 (23 December 2026): with "Show on page" on and the trial off, the SAME tab and panel are stamped as the
+ *   simple "Original page" tab: the picture questions, the picture list and the type box are taken out before
+ *   insertion (not hidden), only the lines a caller asked to see are outlined, and the introduction says how to
+ *   get a line shown. The panel's data-page-check-mode ("trial" or "simple") makes a switch changed in the same
+ *   page restamp. With the trial on, everything is as it was, whatever the other switch says.
  *
  * TB-3 (9 December 2026): under the page, a list of the pictures MathPix cut out on that page (PP-4's
  * definition of a picture). Choosing one outlines its box with a thicker outline and the word "Selected", cuts
@@ -139,6 +145,23 @@
     // LT-3a: showing a tie's lines
     SHOW_HEADING: "resume-page-check-show-heading",
     SHOW_BACK: "resume-page-check-show-back",
+    // LT-7: what the simple tab renames or takes out
+    HEADING: "resume-page-check-heading",
+    INTRO: "resume-page-check-intro",
+    MAIN: "resume-page-check-main",
+    PICTURES_HEADING: "resume-page-check-pictures-heading",
+  });
+
+  // LT-7: which tab was stamped, kept on the panel.
+  const MODES = Object.freeze({ TRIAL: "trial", SIMPLE: "simple" });
+  const SIMPLE_MAIN_CLASS = "page-check-main--simple";
+  const SIMPLE_REMOVED = Object.freeze([IDS.DETAIL, IDS.PICTURES_HEADING, IDS.NO_PICTURES, IDS.PICTURES_HOLDER]);
+  // LT-7: the simple tab's own words.
+  const SIMPLE_TEXT = Object.freeze({
+    NAME: "Original page",
+    INTRO_START: "See the page your text came from.",
+    INTRO_HOW: "Choose Show on page on a note, or Show this line on page in the editor, and the matching lines are outlined here.",
+    INTRO_NO_TIES: "This text has no links to the page yet. They are made when you correct it with AI.",
   });
 
   // TB-4: the four answers, the words each adds to a picture button's name, and where they are saved.
@@ -174,6 +197,12 @@
   const BOX_LABEL_CLASS = "page-check-box-label";
   const BOX_SHOWN_CLASS = "page-check-box-shown"; // LT-3a: a box that is one of the shown tie's lines
   const SHOWN_LABEL_CLASS = "page-check-shown-label";
+  const LABEL_GAP_REM = 0.25; // LT-14: between the label and the outline round the shown lines
+  // LT-13b: the outline is drawn OUTSIDE the shown lines, so it never covers them: 0.3rem of ring and a 0.2rem halo.
+  const RING_CLASS = "page-check-ring";
+  const RING_ID = "resume-page-check-ring";
+  const RING_REACH_REM = 0.5;
+  const FIX_CANVAS_PX = 2400; // LT-13b: the page is drawn this wide while a line is fixed, so its cut-out is sharp
   const PICTURE_BUTTON_CLASS = "page-check-picture-button";
   const PICTURE_NOTE_CLASS = "page-check-picture-note";
   const ADDED_ITEM_CLASS = "page-check-added-item";
@@ -212,24 +241,65 @@
 
   let loggedEffectiveValue = false;
 
-  function isOn() {
+  function configSays(name) {
     const cfg = window.MATHPIX_CONFIG && window.MATHPIX_CONFIG.MMD_PREVIEW;
-    return !!cfg && typeof cfg.isPageCheckTrialOn === "function" && cfg.isPageCheckTrialOn() === true;
+    return !!cfg && typeof cfg[name] === "function" && cfg[name]() === true;
+  }
+
+  /** LT-7: is the tab wanted at all (Show on page or the trial)? */
+  const isOn = () => configSays("isShowOnPageOn");
+  /** Are the trial's picture questions wanted? */
+  const isTrialOn = () => configSays("isPageCheckTrialOn");
+
+  /** LT-7: is the tab now in the page the simple one? */
+  const isSimple = () => document.getElementById(IDS.PANEL)?.dataset.pageCheckMode === MODES.SIMPLE;
+
+  /** LT-7: the simple tab's introduction, true to the open session. Plain text, not a live region. */
+  function updateSimpleIntro() {
+    if (!isSimple()) return;
+    const intro = document.getElementById(IDS.INTRO);
+    if (!intro) return;
+    const linked = window.MathPixShowOnPage?.hasTies?.() === true;
+    const text = `${SIMPLE_TEXT.INTRO_START} ${linked ? SIMPLE_TEXT.INTRO_HOW : SIMPLE_TEXT.INTRO_NO_TIES}`;
+    if (intro.textContent !== text) intro.textContent = text;
+  }
+
+  /** LT-10: with no page picture the simple tab leaves its introduction out: it tells how to see a page there is none of. */
+  function setSimpleIntroHidden(noPage) {
+    if (!isSimple()) return;
+    const intro = document.getElementById(IDS.INTRO);
+    if (intro) intro.hidden = noPage;
+  }
+
+  /** LT-7: make the cloned trial templates into the simple tab: rename it and take the picture questions out. */
+  function simplify(tabFragment, panelFragment) {
+    const tab = tabFragment.querySelector(`#${IDS.TAB}`);
+    if (tab) tab.textContent = SIMPLE_TEXT.NAME;
+    const panel = panelFragment.querySelector(`#${IDS.PANEL}`);
+    const heading = panelFragment.querySelector(`#${IDS.HEADING}`);
+    if (heading) heading.textContent = SIMPLE_TEXT.NAME;
+    for (const id of SIMPLE_REMOVED) panelFragment.querySelector(`#${id}`)?.remove();
+    panelFragment.querySelector(`#${IDS.MAIN}`)?.classList.add(SIMPLE_MAIN_CLASS);
+    if (panel) panel.dataset.pageCheckMode = MODES.SIMPLE;
   }
 
   /**
-   * Put the tab after the AI tab and the panel after the AI panel, once. Does nothing when the switch
-   * is off, when either template or either anchor is missing, or when they are already stamped.
+   * Put the tab after the AI tab and the panel after the AI panel, once. Does nothing when both switches
+   * are off, when either template or either anchor is missing, or when the wanted tab is already stamped.
+   * A tab stamped for the other mode (trial or simple) is taken out first, so there are never two.
    * @returns {boolean} true when the tab and the panel are in the page after the call
    */
   function stamp() {
     const on = isOn();
     if (!loggedEffectiveValue) {
       loggedEffectiveValue = true;
-      logInfo("Page check trial switch is", on ? "on" : "off");
+      logInfo("Page check tab is", on ? "on" : "off");
     }
     if (!on) return false;
 
+    const mode = isTrialOn() ? MODES.TRIAL : MODES.SIMPLE;
+    const panelNow = document.getElementById(IDS.PANEL);
+    if (panelNow && (panelNow.dataset.pageCheckMode || MODES.TRIAL) !== mode) unstamp();
     if (document.getElementById(IDS.TAB) && document.getElementById(IDS.PANEL)) return true;
 
     const tabTemplate = document.getElementById(IDS.TAB_TEMPLATE);
@@ -241,12 +311,16 @@
       return false;
     }
 
+    const tabFragment = tabTemplate.content.cloneNode(true);
+    const panelFragment = panelTemplate.content.cloneNode(true);
+    if (mode === MODES.SIMPLE) simplify(tabFragment, panelFragment);
     if (!document.getElementById(IDS.TAB)) {
-      afterTab.after(tabTemplate.content.cloneNode(true));
+      afterTab.after(tabFragment);
     }
     if (!document.getElementById(IDS.PANEL)) {
-      afterPanel.after(panelTemplate.content.cloneNode(true));
+      afterPanel.after(panelFragment);
     }
+    updateSimpleIntro();
     wirePanel();
     logDebug("Page check tab and panel stamped");
     return true;
@@ -280,6 +354,7 @@
     choice: null, // { number, page } while a picture is chosen
     // LT-3a: a tie's lines being shown: { ids: Set, count, pages: number[], onBack, scrollPending }. Survives page turns.
     shown: null,
+    labelObserver: null, // LT-14: puts the shown label right again when the page or the label changes size
   };
 
   // TB-4: the answers. Held here, never in browser storage; saved only in the session ZIP.
@@ -418,9 +493,11 @@
     const frag = document.createDocumentFragment();
     let count = 0;
     let labelled = false; // LT-3a: one label, on the first shown box of this page
+    const shownOnly = isSimple(); // LT-7: MathPix's own boxes belong to the trial's questions
     for (const line of lines) {
       const b = lineToBox(line);
       if (!b) continue;
+      if (shownOnly && !(state.shown && line && state.shown.ids.has(line.id))) continue;
       const el = document.createElement("div");
       el.className = BOX_CLASS;
       if (state.shown && line && state.shown.ids.has(line.id)) {
@@ -445,12 +522,61 @@
     return count;
   }
 
+  /** LT-13b: the bounds, in page units, of the shown lines on this page; null when it holds none. */
+  function shownBoxes(pageData) {
+    if (!state.shown || !pageData) return [];
+    return (Array.isArray(pageData.lines) ? pageData.lines : [])
+      .filter((line) => line && state.shown.ids.has(line.id))
+      .map(lineToBox)
+      .filter(Boolean);
+  }
+
+  const removeRing = () => byId(RING_ID)?.remove();
+
+  /** LT-13b: one ring round the shown lines of the drawn page, outside them all. */
+  function drawRing(pageData) {
+    removeRing();
+    const stage = byId(IDS.STAGE);
+    const boxes = shownBoxes(pageData);
+    if (!stage || !boxes.length || !pageData.page_width || !pageData.page_height) return;
+    const x = Math.min(...boxes.map((b) => b.x));
+    const y = Math.min(...boxes.map((b) => b.y));
+    const ring = document.createElement("div");
+    ring.id = RING_ID;
+    ring.className = RING_CLASS;
+    ring.style.left = `${(x / pageData.page_width) * 100}%`;
+    ring.style.top = `${(y / pageData.page_height) * 100}%`;
+    ring.style.width = `${((Math.max(...boxes.map((b) => b.x + b.w)) - x) / pageData.page_width) * 100}%`;
+    ring.style.height = `${((Math.max(...boxes.map((b) => b.y + b.h)) - y) / pageData.page_height) * 100}%`;
+    stage.appendChild(ring);
+  }
+
+  /** LT-13b: hand the drawn page to the fix view, for its cut-out. Does nothing when that view is not open. */
+  function drawFixCut(canvas, pageData) {
+    const fix = window.MathPixLineFix;
+    if (!fix?.isOpen?.() || !pageData) return;
+    fix.drawCut({
+      canvas,
+      pageWidth: pageData.page_width,
+      pageHeight: pageData.page_height,
+      boxes: shownBoxes(pageData),
+      lineHeights: (Array.isArray(pageData.lines) ? pageData.lines : []).map(lineToBox).filter(Boolean).map((b) => b.h),
+      page: state.page,
+      pages: state.numPages,
+    });
+  }
+
   function figureName(count) {
+    if (isSimple()) {
+      const outlined = count ? `, with ${count} matching ${count === 1 ? "line" : "lines"} outlined` : "";
+      return `Page ${state.page} of ${state.numPages} of the original${outlined}`;
+    }
     return `Page ${state.page} of ${state.numPages} of the handwritten original, with ${count} MathPix ${count === 1 ? "box" : "boxes"} outlined`;
   }
 
   async function renderCurrent(token) {
     const data = state.source;
+    setSimpleIntroHidden(!data || !data.pdfBlob);
     if (!data || !data.pdfBlob) {
       showMessage(TEXT.NO_PAGE);
       return;
@@ -478,7 +604,9 @@
       const unit = pdfPage.getViewport({ scale: 1 });
       const cssWidth = stage.clientWidth || FALLBACK_CSS_WIDTH;
       const dpr = window.devicePixelRatio || 1;
-      const scale = Math.min(cssWidth * dpr, MAX_CANVAS_PX) / unit.width;
+      // LT-13b: while a line is fixed the page is drawn larger than it is shown, and is behind a closed disclosure.
+      const fixing = window.MathPixLineFix?.isOpen?.() === true;
+      const scale = (fixing ? FIX_CANVAS_PX : Math.min(cssWidth * dpr, MAX_CANVAS_PX)) / unit.width;
       const viewport = pdfPage.getViewport({ scale });
       canvas.width = Math.floor(viewport.width);
       canvas.height = Math.floor(viewport.height);
@@ -486,6 +614,9 @@
       if (token !== state.seq) return;
       const pageData = pageDataFor(data, pageNumber);
       const count = drawBoxes(pageData);
+      drawRing(pageData);
+      drawFixCut(canvas, pageData);
+      watchShownLabel();
       stage.setAttribute("aria-label", figureName(count));
       buildPictureList(pageData, pageNumber);
       updateShownHeading();
@@ -511,8 +642,10 @@
   function onShown() {
     const panel = byId(IDS.PANEL);
     if (!panel || panel.hidden) return;
+    updateSimpleIntro();
     const data = getConfidenceData();
     if (data !== state.source) resetFor(data);
+    window.MathPixLineFix?.refresh?.(); // LT-13b: an Undo on the Text tab shows in the box
     // TB-6: the redraw clears the chosen picture, so remember it and put it back (same session, same page only).
     const keep = state.choice && state.choice.page === state.page ? { ...state.choice } : null;
     const drawn = render();
@@ -531,9 +664,11 @@
     // The label changes at once, so the picture must not keep naming (or outlining) the old page while the
     // new one is drawn.
     byId(IDS.BOXES)?.replaceChildren();
+    removeRing();
     state.boxFor = new Map();
     clearPictures();
-    byId(IDS.STAGE)?.setAttribute("aria-label", `Page ${state.page} of ${state.numPages} of the handwritten original, being drawn`);
+    const original = isSimple() ? "original" : "handwritten original";
+    byId(IDS.STAGE)?.setAttribute("aria-label", `Page ${state.page} of ${state.numPages} of the ${original}, being drawn`);
     render();
   }
 
@@ -1036,7 +1171,7 @@
    */
   function savedText() {
     ownPicks();
-    if (isOn()) {
+    if (isTrialOn()) {
       const list = picksForSession();
       if (list.length > 0) {
         return JSON.stringify({ format: SAVED_FORMAT, savedAt: new Date().toISOString(), picks: list }, null, 2);
@@ -1207,6 +1342,7 @@
   function shownHeadingText() {
     const shown = state.shown;
     if (!shown) return "";
+    if (shown.line) return `Line ${shown.line} of your text`; // LT-13b: a line with no link to the page
     const total = state.numPages || (state.source?.linesData?.pages?.length ?? 0);
     const lines = `${shown.count} matching ${shown.count === 1 ? "line" : "lines"}`;
     if (shown.pages.length === 1) return `Showing ${lines} on page ${shown.pages[0]} of ${total}`;
@@ -1221,11 +1357,107 @@
     if (heading.textContent !== text) heading.textContent = text;
   }
 
-  /** Once, after the first draw of a show: bring the shown boxes into view (top-aligned when taller than the view). */
+  /** How much of a and b lie on each other, in square pixels. Both are { x, y, w, h }. */
+  function overlapArea(a, b) {
+    const w = Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x);
+    const h = Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y);
+    return w > 0 && h > 0 ? w * h : 0;
+  }
+
+  /**
+   * LT-14: put the shown label beside an outlined line, never over one. Every place that touches an outlined line
+   * (above, below, right, left) is tried; one that would leave the page or meet ANY outlined line is refused, and of
+   * the rest the one covering least of the page's other lines is used. When no place is left, the label goes under
+   * the page picture, with room made for it.
+   */
+  function placeShownLabel() {
+    const holder = byId(IDS.BOXES);
+    const stage = byId(IDS.STAGE);
+    if (!holder || !stage) return;
+    if (stage.style.marginBottom) stage.style.marginBottom = "";
+    const label = holder.querySelector(`.${SHOWN_LABEL_CLASS}`);
+    const page = holder.getBoundingClientRect();
+    if (!label || !page.width || !page.height) return; // no layout yet: the observer calls again
+
+    label.style.maxWidth = `${page.width}px`;
+    const { width: w, height: h } = label.getBoundingClientRect();
+    const gap = LABEL_GAP_REM * parseFloat(getComputedStyle(document.documentElement).fontSize);
+    const host = label.parentElement;
+    const ring = byId(RING_ID);
+    if (!ring) return;
+    const reach = RING_REACH_REM * parseFloat(getComputedStyle(document.documentElement).fontSize);
+    const around = ring.getBoundingClientRect();
+    // The shown lines and their outline, as one thing the label keeps off.
+    const lines = [{
+      x: around.left - page.left - reach,
+      y: around.top - page.top - reach,
+      w: around.width + 2 * reach,
+      h: around.height + 2 * reach,
+    }];
+
+    // The page's other lines, from the same data the boxes are drawn from.
+    const pageData = pageDataFor(state.source, state.page);
+    const toX = page.width / (pageData?.page_width || 1);
+    const toY = page.height / (pageData?.page_height || 1);
+    const others = (Array.isArray(pageData?.lines) ? pageData.lines : [])
+      .filter((line) => line && !state.shown?.ids.has(line.id))
+      .map(lineToBox)
+      .filter(Boolean)
+      .map((b) => ({ x: b.x * toX, y: b.y * toY, w: b.w * toX, h: b.h * toY }));
+
+    const insideX = (x) => Math.max(0, Math.min(x, page.width - w));
+    let best = null;
+    for (const line of lines) {
+      const starts = insideX(line.x);
+      const ends = insideX(line.x + line.w - w);
+      const above = line.y - gap - h;
+      const below = line.y + line.h + gap;
+      const places = [
+        [starts, above],
+        [ends, above],
+        [starts, below],
+        [ends, below],
+        [line.x + line.w + gap, line.y],
+        [line.x - gap - w, line.y],
+      ];
+      for (const [x, y] of places) {
+        if (x < 0 || y < 0 || x + w > page.width || y + h > page.height) continue;
+        const spot = { x, y, w, h };
+        if (lines.some((l) => overlapArea(l, spot) > 0)) continue;
+        const cost = others.reduce((sum, o) => sum + overlapArea(o, spot), 0);
+        if (!best || cost < best.cost) best = { x, y, cost };
+      }
+    }
+    if (!best) {
+      best = { x: insideX(lines[0].x), y: page.height + gap };
+      stage.style.marginBottom = `${h + gap}px`;
+    }
+
+    // The label is inside the first outlined box, so its place is measured from inside that box.
+    const at = host.getBoundingClientRect();
+    label.style.left = `${best.x - (at.left - page.left) - host.clientLeft}px`;
+    label.style.top = `${best.y - (at.top - page.top) - host.clientTop}px`;
+  }
+
+  /** Place the label now, and again whenever the page picture or the label itself changes size (width, zoom, text). */
+  function watchShownLabel() {
+    state.labelObserver?.disconnect();
+    state.labelObserver = null;
+    placeShownLabel();
+    const stage = byId(IDS.STAGE);
+    const label = byId(IDS.BOXES)?.querySelector(`.${SHOWN_LABEL_CLASS}`);
+    if (!stage || !label || typeof ResizeObserver !== "function") return;
+    state.labelObserver = new ResizeObserver(placeShownLabel);
+    state.labelObserver.observe(stage);
+    state.labelObserver.observe(label);
+  }
+
+  /** Once, after the first draw of a show: bring the shown boxes and their label into view (top-aligned when taller than the view). */
   function scrollShownIntoView() {
     const shown = state.shown;
     if (!shown || !shown.scrollPending || byId(IDS.PANEL)?.hidden) return; // a hidden panel has no layout to scroll to
-    const boxes = [...(byId(IDS.BOXES)?.querySelectorAll(`.${BOX_SHOWN_CLASS}`) || [])];
+    if (window.MathPixLineFix?.isOpen?.()) return; // LT-13b: the page is behind "Whole page"; nothing moves by itself
+    const boxes = [...(byId(IDS.BOXES)?.querySelectorAll(`.${BOX_SHOWN_CLASS}, .${SHOWN_LABEL_CLASS}`) || [])];
     if (!boxes.length) return;
     shown.scrollPending = false;
     const rects = boxes.map((b) => b.getBoundingClientRect());
@@ -1247,7 +1479,10 @@
    * page data, or none of the ids is on a page. Otherwise it goes to the first page holding one, draws, shows the
    * heading and the back button, and moves focus once to the heading.
    * @param {string[]} lineIds MathPix line ids (a tie's lineIds)
-   * @param {{onBack?: function}} [options] onBack runs after the back button has cleared this module's own state
+   * @param {{onBack?: function, backLabel?: string, noteId?: string, unlinkedLine?: number}} [options] onBack runs
+   *   after the back button has cleared this module's own state; backLabel (LT-7) replaces the back button's words for
+   *   this show only; noteId (LT-13b) is the note the person came from; unlinkedLine (LT-13b, simple tab only) opens
+   *   the fix view for a note's line that has no link, with no ids and nothing outlined
    * @returns {{shown: boolean, reason?: string, pages?: number[], count?: number}}
    */
   function showLines(lineIds, options) {
@@ -1257,7 +1492,8 @@
       const dataPages = data && data.linesData && data.linesData.pages;
       if (!data || !Array.isArray(dataPages)) return { shown: false, reason: TEXT.SHOW_NO_DATA };
       const ids = new Set((Array.isArray(lineIds) ? lineIds : []).filter((id) => typeof id === "string" && id));
-      if (!ids.size) return { shown: false, reason: TEXT.SHOW_NO_IDS };
+      const unlinked = isSimple() && Number.isInteger(options?.unlinkedLine) && options.noteId ? options.unlinkedLine : null;
+      if (!ids.size && !unlinked) return { shown: false, reason: TEXT.SHOW_NO_IDS };
 
       const found = new Set();
       const pages = [];
@@ -1271,8 +1507,9 @@
         }
         if (here) pages.push(Number.isFinite(p.page) ? p.page : index + 1);
       });
-      if (!found.size) return { shown: false, reason: TEXT.SHOW_NOT_FOUND };
+      if (!found.size && !unlinked) return { shown: false, reason: TEXT.SHOW_NOT_FOUND };
       pages.sort((a, b) => a - b);
+      if (!pages.length) pages.push(1);
 
       if (data !== state.source) resetFor(data);
       clearShown();
@@ -1281,7 +1518,8 @@
         count: found.size,
         pages,
         onBack: options && typeof options.onBack === "function" ? options.onBack : null,
-        scrollPending: true,
+        scrollPending: !unlinked,
+        line: unlinked,
       };
       state.page = pages[0];
       const boxes = byId(IDS.BOXES);
@@ -1295,7 +1533,14 @@
         heading.textContent = shownHeadingText();
         heading.hidden = false;
       }
-      if (back) back.hidden = false;
+      if (back) {
+        if (options && typeof options.backLabel === "string" && options.backLabel) {
+          back.dataset.defaultText = back.textContent;
+          back.textContent = options.backLabel;
+        }
+        back.hidden = false;
+      }
+      if (isSimple()) window.MathPixLineFix?.open?.({ lineIds: [...found], noteId: options?.noteId || null });
       render();
       heading?.focus();
       return { shown: true, pages: pages.slice(), count: found.size };
@@ -1309,17 +1554,35 @@
   function clearShown() {
     try {
       state.shown = null;
+      removeRing();
+      window.MathPixLineFix?.close?.();
+      const simple = isSimple();
+      let removed = 0;
       for (const el of byId(IDS.BOXES)?.querySelectorAll(`.${BOX_SHOWN_CLASS}`) || []) {
+        // LT-7: the simple tab has no box of its own to leave behind.
+        if (simple) {
+          el.remove();
+          removed += 1;
+          continue;
+        }
         el.classList.remove(BOX_SHOWN_CLASS);
         el.querySelector(`.${SHOWN_LABEL_CLASS}`)?.remove();
       }
+      watchShownLabel(); // no label is left: stop watching, and give back any room made for it
+      if (removed) byId(IDS.STAGE)?.setAttribute("aria-label", figureName(0));
       const heading = byId(IDS.SHOW_HEADING);
       if (heading) {
         heading.hidden = true;
         heading.textContent = "";
       }
       const back = byId(IDS.SHOW_BACK);
-      if (back) back.hidden = true;
+      if (back) {
+        back.hidden = true;
+        if (back.dataset.defaultText !== undefined) {
+          back.textContent = back.dataset.defaultText;
+          delete back.dataset.defaultText;
+        }
+      }
     } catch (e) {
       logWarn("clearShown failed", e);
     }
@@ -1341,6 +1604,9 @@
     const panel = byId(IDS.PANEL);
     if (!panel || panel.dataset.pageCheckWired === "true") return;
     panel.dataset.pageCheckWired = "true";
+    // LT-7: the simple tab's introduction follows the ties. Adding the same listener twice adds it once.
+    const tiesChanged = window.MathPixShowOnPage?.CHANGE_EVENT;
+    if (tiesChanged) document.addEventListener(tiesChanged, updateSimpleIntro);
     byId(IDS.PREV)?.addEventListener("click", () => goTo(-1));
     byId(IDS.NEXT)?.addEventListener("click", () => goTo(1));
     byId(IDS.PICTURES_HOLDER)?.addEventListener("click", onListClick);
@@ -1357,6 +1623,8 @@
   function unwirePanel() {
     state.observer?.disconnect();
     state.observer = null;
+    state.labelObserver?.disconnect();
+    state.labelObserver = null;
     state.seq += 1;
     resetFor(null);
     state.renderPromise = Promise.resolve();
@@ -1371,6 +1639,7 @@
     stamp,
     unstamp,
     isOn,
+    isTrialOn,
     whenRendered,
     showLines,
     clearShown,

@@ -1316,6 +1316,11 @@
         this.elements.redescribeBtn.disabled = !hasFile || busyNatively;
       }
 
+      // Export control (controller-ui): shown only with a finished description.
+      if (typeof this._syncExportControl === "function") {
+        this._syncExportControl();
+      }
+
       // Nudge the Read Aloud module — it normally refreshes via a
       // MutationObserver on #imgdesc-output, but the isGenerating → false
       // transition after streaming completes is not a DOM mutation, so it

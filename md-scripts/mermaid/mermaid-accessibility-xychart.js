@@ -168,8 +168,9 @@ const XychartModule = (function () {
    *
    * A parse rejection is deliberately NOT caught — the core's catch turns it
    * into the honest generation-failed fallback. That covers the adapter's own
-   * reader errors, including the pre-scan that refuses an `accDescr { … }`
-   * block before it can hang Mermaid's parser. A failed adapter self-check
+   * reader errors. An `accDescr { … }` block is no longer refused before the
+   * parse: that guard was removed at 76cc144, because Mermaid 11.17.2 no
+   * longer hangs on it. A failed adapter self-check
    * throws for the same reason: never narrate an unverified chart.
    *
    * `isXychartHealthy()` reads `null` until the lazy self-check settles, which

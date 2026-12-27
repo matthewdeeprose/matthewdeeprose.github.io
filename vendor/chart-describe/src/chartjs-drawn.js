@@ -318,6 +318,15 @@
   /** A colour's opacity through the shared reader, or null when it cannot be read (a gradient, a pattern, a spelling it does not read). */
   const alphaOf = (colour) => readCore().readColourAlpha(colour);
 
+  /** A gradient or a pattern: a canvas paints it, and no opacity can be read from it. */
+  const isPaint = (colour) => colour !== null && typeof colour === "object" && (typeof colour.addColorStop === "function" || typeof colour.setTransform === "function");
+
+  /**
+   * The opacity to ask "is this drawn?" with. A gradient or a pattern counts as drawn, so no series is called hidden for having one: the
+   * pixel check looks at what it paints. A string that cannot be read stays null.
+   */
+  const drawnAlphaOf = (colour) => (isPaint(colour) ? 1 : alphaOf(colour));
+
   // A 2D context used only to read a colour string as a canvas reads it, so one colour in two spellings ("red", "#f00", "rgb(255,0,0)") is
   // one colour. Never drawn on.
   let colourProbe = null;
@@ -402,7 +411,7 @@
     const { markIsBelowFloor } = readCore();
     const width = borderWidthOf(options.borderWidth);
     if (width === null || lineBelowFloor(width)) return false;
-    const alpha = alphaOf(options.borderColor);
+    const alpha = drawnAlphaOf(options.borderColor);
     if (alpha === null || markIsBelowFloor(alpha)) return false;
     return dashSeen(dashPattern(options.borderDash, options.borderCapStyle, width));
   }
@@ -448,7 +457,7 @@
       const alpha = alphaOf(colour);
       return alpha !== null && opacityIsBelowFloor(alpha);
     });
-    const pale = { series: new Set(), items: new Set() };
+    const pale = { series: new Set(), items: new Set(), paints: new Set() };
     for (const { index, meta } of visibleMetas(chart)) {
       if (meta.type === "pie" || meta.type === "doughnut" || meta.type === "polarArea") {
         meta.data.forEach((element, item) => {
@@ -475,6 +484,7 @@
         if (line.fill !== false && line.fill !== undefined && line.fill !== null) colours.push(line.backgroundColor);
       }
       if (faint(colours)) pale.series.add(index);
+      else if (colours.some(isPaint)) pale.paints.add(index);
     }
     return pale;
   }
@@ -585,6 +595,78 @@
     return { type: held.type, data: dataWithoutHidden(held.data), options, plugins: held.plugins };
   }
 
+  /** True where the config names its legend entries with a function of its own (a page-wide default is not in the config). */
+  function hasLegendLabelFunction(options) {
+    const legend = isPlainObject(options) && isPlainObject(options.plugins) ? options.plugins.legend : undefined;
+    return isPlainObject(legend) && isPlainObject(legend.labels) && typeof legend.labels.generateLabels === "function";
+  }
+
+  /** The id of the category axis every visible series is plotted along: the one axis whose drawn names checkCategoryNames compares. Else null. */
+  function comparedCategoryAxis(chart) {
+    const metas = visibleMetas(chart);
+    const scale = metas.length > 0 ? metas[0].meta.iScale : undefined;
+    return scale && scale.type === "category" && metas.every(({ meta }) => meta.iScale === scale) ? scale.id : null;
+  }
+
+  /** Two legend entry values that draw alike: the very same value, or two lists of the very same items (a line's dashes). */
+  const sameEntryValue = (a, b) => Object.is(a, b) || (Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((v, i) => Object.is(v, b[i])));
+
+  /**
+   * True where the legend is not drawn, or each drawn entry is, in everything but its text, the entry Chart.js's own function gives now for
+   * the same series or segment, with no series listed twice. The checks read an entry's colours, key and state as that function sets them: an entry with no text colour,
+   * say, is drawn in whatever colour was set last and read as not shown. The text is left to checkLegendEntries, as is an entry that stands
+   * for nothing Chart.js's own function lists.
+   */
+  function legendEntriesAsChartsOwn(chart) {
+    if (!hasLegendLabelFunction(chart.config.options)) return true;
+    const legend = chart.legend;
+    if (!legend || !legend.options || !legend.options.display) return true;
+    try {
+      const Chart = chart.constructor;
+      const byType = Chart.overrides && Chart.overrides[chart.config.type];
+      const generate = (byType && byType.plugins && byType.plugins.legend && byType.plugins.legend.labels && byType.plugins.legend.labels.generateLabels) || Chart.defaults.plugins.legend.labels.generateLabels;
+      const own = generate(chart);
+      const id = own.some((entry) => Number.isInteger(entry.index)) ? "index" : "datasetIndex";
+      const items = legend.legendItems || [];
+      const entered = new Set(items.map((item) => item[id]));
+      // A series listed twice shows two keys that look alike. The function stays, unless a named series is left out as well, which
+      // checkLegendEntries tells.
+      if (entered.size < items.length && !own.some((entry) => !entered.has(entry[id]) && !entry.hidden && entry.text)) return false;
+      return items.every((item) => {
+        const twin = own.find((entry) => entry[id] === item[id]);
+        if (!twin) return true;
+        const keys = new Set([...Object.keys(twin), ...Object.keys(item)]);
+        keys.delete("text");
+        return [...keys].every((key) => sameEntryValue(item[key], twin[key]));
+      });
+    } catch (err) {
+      logDebug("Chart.js's own legend entries could not be read", err);
+      return false;
+    }
+  }
+
+  /**
+   * A copy of configOf's answer for the words describeChart reads, without the two label functions whose work the drawn chart shows: the
+   * legend's (checkLegendEntries compares the entries drawn) and the tick function on the compared category axis (checkCategoryNames compares
+   * the names drawn). describe(config) has no drawing to compare, and still refuses both. A tick function on any other index axis stays, and
+   * so does a legend function whose entries are not drawn as Chart.js's own are.
+   */
+  function withoutLabelFunctions(config, axisId, liftLegend) {
+    if (!isPlainObject(config.options)) return config;
+    const options = { ...config.options };
+    if (liftLegend && hasLegendLabelFunction(options)) {
+      const { legend } = options.plugins;
+      const { generateLabels, ...labels } = legend.labels;
+      options.plugins = { ...options.plugins, legend: { ...legend, labels } };
+    }
+    const scale = axisId !== null && isPlainObject(options.scales) ? options.scales[axisId] : undefined;
+    if (isPlainObject(scale) && isPlainObject(scale.ticks) && typeof scale.ticks.callback === "function") {
+      const { callback, ...ticks } = scale.ticks;
+      options.scales = { ...options.scales, [axisId]: { ...scale, ticks } };
+    }
+    return { ...config, options };
+  }
+
   // ---------------------------------------------------------------------
   // What the words would say, read from the same config by the same files
   // ---------------------------------------------------------------------
@@ -641,9 +723,9 @@
     if (options.pointStyle !== null && typeof options.pointStyle === "object") return true;
     const stroked = STROKED_STYLES.includes(options.pointStyle);
     const border = borderShows(options);
-    const fill = stroked ? null : alphaOf(options.backgroundColor);
+    const fill = stroked ? null : drawnAlphaOf(options.backgroundColor);
     if (!((fill !== null && !markIsBelowFloor(fill)) || border)) return false;
-    return !smallAndFaint(options.radius, fill, border ? alphaOf(options.borderColor) : null);
+    return !smallAndFaint(options.radius, fill, border ? drawnAlphaOf(options.borderColor) : null);
   }
 
   /**
@@ -678,7 +760,7 @@
       const own = segment.style || {};
       const style = (name) => (own[name] !== undefined ? own[name] : base[name]);
       const width = borderWidthOf(style("borderWidth"));
-      const alpha = alphaOf(style("borderColor"));
+      const alpha = drawnAlphaOf(style("borderColor"));
       const pattern = dashPattern(style("borderDash"), style("borderCapStyle"), width);
       const visible = !(width === null || lineBelowFloor(width) || alpha === null || markIsBelowFloor(alpha)) && dashSeen(pattern);
       const offset = isFiniteNumber(style("borderDashOffset")) ? style("borderDashOffset") : 0;
@@ -739,7 +821,7 @@
     const thickness = paintedThickness(meta, item, horizontal, active);
     if (!isFiniteNumber(thickness) || lineBelowFloor(thickness)) return false;
     const options = optionsOf(meta, item, active);
-    const fill = alphaOf(options.backgroundColor);
+    const fill = drawnAlphaOf(options.backgroundColor);
     if (fill !== null && !markIsBelowFloor(fill)) return true;
     // borderSkipped true leaves out every side (Chart.js 4.5.1), so a clear bar with it draws no outline at all.
     return options.borderSkipped !== true && borderShows(options);
@@ -880,7 +962,8 @@
   /**
    * The legend's entries say what the words say (catching a generateLabels that renames them, a label
    * changed with no update, and a label that is a list, drawn on two lines). Read only when Chart.js draws the legend. Each entry is
-   * matched by the dataset (or, for a pie, the segment) it stands for.
+   * matched by the dataset (or, for a pie, the segment) it stands for. Where the config has a legend label function of its own, each named
+   * series (segment) that is switched on must have an entry too: the function can leave one out.
    */
   function checkLegendEntries(chart, claims) {
     const legend = chart.legend;
@@ -888,7 +971,18 @@
     const found = [];
     const pie = claims.family === "proportion";
     const names = pie ? claims.segmentNames : claims.seriesNames;
-    for (const item of legend.legendItems || []) {
+    const items = legend.legendItems || [];
+    // A missing entry is read as one with no text, so it is told as a renamed entry is.
+    const missing = [];
+    if (hasLegendLabelFunction(chart.config.options)) {
+      const entered = new Set(items.map((item) => (pie ? item.index : item.datasetIndex)));
+      names.forEach((name, at) => {
+        if (name === null || name === undefined || name === "" || entered.has(at)) return;
+        if (pie ? itemSwitchedOff(chart, at) : !chart.isDatasetVisible(at)) return;
+        missing.push(pie ? { index: at, text: "" } : { datasetIndex: at, text: "" });
+      });
+    }
+    for (const item of [...items, ...missing]) {
       const at = pie ? item.index : item.datasetIndex;
       if (!Number.isInteger(at) || at < 0 || at >= names.length) {
         found.push(difference("a legend entry stands for no series the words name"));
@@ -1034,13 +1128,13 @@
    * resolved `fill` must be set and its fill colour (the background, or a `fill` object's `above` or `below`) at or above the opacity floor, over two
    * or more elements. A fill the page leaves unreadable shows nothing here.
    */
-  function areaShows(meta) {
+  function areaShows(meta, opacityOf = alphaOf) {
     const options = optionsOf(meta, undefined);
     if (!options.fill || !meta.data || meta.data.length < 2) return false;
     const colours = [options.backgroundColor];
     if (isPlainObject(options.fill)) for (const side of ["above", "below"]) if (options.fill[side] !== undefined) colours.push(options.fill[side]);
     return colours.some((colour) => {
-      const alpha = alphaOf(colour);
+      const alpha = opacityOf(colour);
       return alpha !== null && !readCore().markIsBelowFloor(alpha);
     });
   }
@@ -1078,7 +1172,7 @@
         const area = joined && (chart.options.plugins || {}).filler !== false && areaShows(meta);
         // A series whose joined line or filled area shows has nothing missing to tell, with some or all of its points hidden (a line of best
         // fit has no points by design).
-        if (!(joined && (line || area))) missing((item) => pointShows(meta, item), somePoints);
+        if (!(joined && (line || area || areaShows(meta, drawnAlphaOf)))) missing((item) => pointShows(meta, item), somePoints);
         // `line: false` only where no line shows, as describe(config) gives it.
         const filled = line ? { series: index } : { series: index, line: false };
         if (area) found.push(difference(`series ${index} has a filled area the words do not describe`, "line-filled", filled));
@@ -1088,7 +1182,7 @@
         continue;
       }
       // A line or a radar series is seen when its line is, or when every one of its points is, or when it paints a filled area.
-      if (!line && !areaShows(meta)) missing((item) => pointShows(meta, item), somePoints);
+      if (!line && !areaShows(meta, drawnAlphaOf)) missing((item) => pointShows(meta, item), somePoints);
     }
     return found;
   }
@@ -1400,7 +1494,7 @@
         if (options.circular === false) found.push(difference(`segment ${item} is drawn with straight edges (circular is false)`, "segments-straight", {}));
         const border = borderWidthOf(options.borderWidth) || 0;
         const inner = options.borderAlign === "inner";
-        const shows = borderShows(options);
+        const shows = borderShows(options) && !isPaint(options.borderColor);
         const ringLoss = inner ? 2 * border : border;
         const holeLoss = shows && !inner ? border / 2 : 0;
         // The ring the words name, in shown pixels: a hole and a coloured band a reader can see.
@@ -1779,7 +1873,7 @@
       shownScale = pixelScale(chart);
       const notDrawn = notDrawnBecause(chart);
       if (notDrawn !== null) return { ...none, notDrawn, verdict: refuse(DRAWN_REASONS.NOT_DRAWN) };
-      const config = configOf(chart);
+      const config = withoutLabelFunctions(configOf(chart), comparedCategoryAxis(chart), legendEntriesAsChartsOwn(chart));
       const words = frontCore().describe(config);
       if (!words.supported) return { ...none, verdict: words };
       // `found` holds each difference with its kind; `differences`, as explainChart reports it, is their sentences.
@@ -1870,6 +1964,8 @@
     difference,
     // For tests: whether a segment is one the page switched off.
     itemSwitchedOff,
+    // For tests: whether a legend label function's entries are drawn as Chart.js's own are.
+    legendEntriesAsChartsOwn,
     // For tests: which title an override key names.
     titleIdOf,
     // For tests: the config describe(config) is given for a drawn chart, with no dataset's own `hidden`.

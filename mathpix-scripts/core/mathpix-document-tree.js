@@ -193,6 +193,12 @@
     return !entry.blob && !entry.dataUri;
   }
 
+  /** PV-2: the preview's own \cline step round the library, so the tree's TeX keeps what was typed. */
+  function drawMendingLines(text, options) {
+    const lines = window.MathPixMMDPreview.mendPartWidthLines(text);
+    return window.MathPixMMDPreview.restoreSIUnitTex(window.markdownToHTML(lines.text, options), lines);
+  }
+
   /**
    * One registry text field (an MMD string) as a flat inline list, with the same maths handling as body text.
    * The string goes through the same render and walk as the body; paragraphs are joined by a line-break text inline,
@@ -203,7 +209,9 @@
     if (typeof text !== "string" || text.trim() === "") return [];
     let blocks;
     try {
-      const html = window.markdownToHTML(text.replace(CAPTIONSETUP_PATTERN, ""), JSON.parse(JSON.stringify(ctx.renderOptions)));
+      // PV-1: the preview's own repair, last, so a figure inside a list is never read as its commands
+      const prepared = window.MathPixMMDPreview.repairFiguresInLists(text.replace(CAPTIONSETUP_PATTERN, ""));
+      const html = drawMendingLines(prepared, JSON.parse(JSON.stringify(ctx.renderOptions)));
       const doc = new DOMParser().parseFromString(`<!doctype html><html><body>${html}</body></html>`, "text/html");
       window.MathPixMMDPreview.promoteParagraphs(doc.body);
       blocks = walkChildren(doc.body, ctx);
@@ -458,7 +466,8 @@
     const prepared = preview._stripFigureAltOptions(stripped).replace(CAPTIONSETUP_PATTERN, "");
     // A copy of the options, so the library can never write back into the preview's config.
     const options = JSON.parse(JSON.stringify(preview.config.RENDER_OPTIONS));
-    const html = window.markdownToHTML(prepared, options);
+    // PV-1: last, so a figure inside a list is never read as its own commands
+    const html = drawMendingLines(window.MathPixMMDPreview.repairFiguresInLists(prepared), options);
 
     // DOMParser: an inert document, so no image loads and nothing is inserted into the page.
     const doc = new DOMParser().parseFromString(`<!doctype html><html><body>${html}</body></html>`, "text/html");

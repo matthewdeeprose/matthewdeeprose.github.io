@@ -2,8 +2,11 @@
  * @fileoverview MathPix line ties: part markers that tie a MathPix line to the text an AI correction returns
  * @module MathPixLineTies
  * @version 1.2.0 (LT-1: pure functions. LT-2b: the reader sets an AI note aside, and mapLineTies carries ties onto
- *   the final text. Called only by the AI correction, and only with the page-check trial switch on.
- *   LT-2c-1: the stored form of ties as pure rules: markOfText, toStored, cleanStored, resolveStored. Called by nothing)
+ *   the final text. Called only by the AI correction, and only with "Show on page" or the page-check trial on.
+ *   LT-2c-1: the stored form of ties as pure rules: markOfText, toStored, cleanStored, resolveStored. Called by nothing.
+ *   LT-13a: retieStored and pickStored keep a link through an edit (called by the line-tie store).
+ *   LT-9: one description of a marker for reader, strip and map, however the AI writes it.
+ *   LT-10: a marker needs no space before it; repair 2 checks the words, on the marker's line or across the block)
  *
  * @description
  * Before a correction, code puts one part marker after each plain line of the original text that a MathPix
@@ -72,13 +75,22 @@
   const MARKER_PREFIX = "<!-- part: ";
   const MARKER_SUFFIX = " -->";
 
-  /** Any part marker, as the reader counts it (the AI may change the spacing inside the comment). */
-  const PART_SOURCE = "<!--\\s*part:\\s*(\\d+)\\s*-->";
-  const partGlobal = () => new RegExp(PART_SOURCE, "g");
-  /** A line, without its CR, that holds one part marker and nothing else. */
-  const OWN_LINE_PART = new RegExp(`^\\s*${PART_SOURCE}\\s*$`);
-  /** A part marker with its one leading space, or one at the very start of a line with its one trailing space. */
-  const PART_WITH_SPACE = new RegExp(` ${PART_SOURCE}|^${PART_SOURCE} ?`, "g");
+  // LT-9: ONE description of a part marker, used by the reader, the strip and mapLineTies, so the three cannot
+  // disagree. The AI may write it with any capitals, without the colon, with any spacing on its line, or with the
+  // angle brackets as entities. Spacing never crosses a line.
+  const SPACE = "[^\\S\\r\\n]*";
+  const PART_SOURCE = `(?:<!--|&lt;!--)${SPACE}part${SPACE}:?${SPACE}(\\d+)${SPACE}(?:-->|--&gt;)`;
+  const partGlobal = () => new RegExp(PART_SOURCE, "gi");
+  const partAny = new RegExp(PART_SOURCE, "i");
+  /** One marker, or several standing together. */
+  const CLUSTER = `${PART_SOURCE}(?:${SPACE}${PART_SOURCE})*`;
+  /** A marker (or several) inside a whole run of backticks: unwrapParts takes the backticks off. */
+  const WRAPPED_PART = new RegExp(`(?<!\`)(\`+)${SPACE}(${CLUSTER})${SPACE}\\1(?!\`)`, "gi");
+  /** Markers with their one leading space if there is one, or at the very start of a line with their one trailing space. */
+  const PART_WITH_SPACE = new RegExp(`^${CLUSTER} ?| ?${CLUSTER}`, "gi");
+  /** A code fence's opening and closing lines. */
+  const FENCE_OPEN = /^ {0,3}(`{3,}|~{3,})[^`]*$/;
+  const FENCE_CLOSE = /^ {0,3}(`{3,}|~{3,})[ \t]*$/;
 
   /** The appended page-marker form at the end of a line (MathPixPageMarkers MARKER_RE, minus the own-line case). */
   const PAGE_AT_END = / <!-- page: \d+ -->$/;
@@ -160,8 +172,75 @@
     return pm;
   }
 
-  /** One line with every part marker taken out (each with its one space), and trailing space trimmed. */
-  const withoutParts = (line) => line.replace(PART_WITH_SPACE, "").trimEnd();
+  /**
+   * One line with any backticks round its part markers taken off (the markers stay). A run that CLOSES an earlier
+   * code span is left alone: the opening run follows a space, starts the line, or has an even number of runs before it.
+   */
+  const unwrapParts = (line) =>
+    line.replace(WRAPPED_PART, (...args) => {
+      const [whole, , markers] = args;
+      const before = args[args.length - 1].slice(0, args[args.length - 2]);
+      const opens = /(^|\s)$/.test(before) || (before.match(/`+/g) || []).length % 2 === 0;
+      return opens ? markers : whole;
+    });
+
+  /** One line with every part marker taken out (each with its one space, and its backticks). */
+  const removeParts = (line) => unwrapParts(line).replace(PART_WITH_SPACE, "");
+
+  /** removeParts, with trailing space trimmed. */
+  const withoutParts = (line) => removeParts(line).trimEnd();
+
+  /** LT-10: a text's letters and digits, lower case, with part markers, page markers and AI notes set aside. */
+  const lettersAndDigits = (text) =>
+    pageMarkers().alnumOnly(
+      String(text).split("\n").map((l) => withoutNote(withoutParts(l)).replace(PAGE_GLOBAL, "")).join("\n"),
+    );
+
+  /** LT-10: true when the host's letters and digits stand whole on one line. A host with none stands nowhere. */
+  const standsWholeOn = (hostText, line) => {
+    const wanted = lettersAndDigits(hostText);
+    return wanted !== "" && lettersAndDigits(line).includes(wanted);
+  };
+
+  /** True when a line holds part markers and nothing else. */
+  const isPartsOnlyLine = (line) => partAny.test(line) && removeParts(line).trim() === "";
+
+  /**
+   * LT-9: the code fences that hold part markers and nothing else (blank lines allowed), as [open, close] line
+   * indices (0-based). A fence with anything else in it is left alone.
+   */
+  function markerOnlyFences(lines) {
+    const found = [];
+    for (let i = 0; i < lines.length; i++) {
+      const open = FENCE_OPEN.exec(lines[i]);
+      if (!open) continue;
+      const run = open[1];
+      let j = i + 1;
+      while (j < lines.length) {
+        const close = FENCE_CLOSE.exec(lines[j]);
+        if (close && close[1][0] === run[0] && close[1].length >= run.length) break;
+        j++;
+      }
+      // An unclosed fence runs to the end of the text, so nothing after it opens another.
+      if (j >= lines.length) break;
+      const inner = lines.slice(i + 1, j);
+      if (inner.some(isPartsOnlyLine) && inner.every((l) => l.trim() === "" || isPartsOnlyLine(l))) found.push([i, j]);
+      i = j;
+    }
+    return found;
+  }
+
+  /**
+   * LT-9: each line (without its CR) as the strip leaves it, or null when the strip takes the whole line: a line
+   * of markers only, and every line of a fence that held only markers. The strip and mapLineTies both use this.
+   */
+  function stripEachLine(lines) {
+    const inFence = new Set();
+    markerOnlyFences(lines).forEach(([a, b]) => {
+      for (let i = a; i <= b; i++) inFence.add(i);
+    });
+    return lines.map((line, i) => (inFence.has(i) || isPartsOnlyLine(line) ? null : removeParts(line)));
+  }
 
   /** True when a line holds nothing once part and page markers are taken out. */
   const holdsNoContent = (line) =>
@@ -381,7 +460,9 @@
    * Repairs, recorded as `repairedBy`:
    * - a line marker ALONE on its line is tied to the block above it, ONLY when that block holds the host's words
    *   (likeness at or above SAME_CONTENT_AT). Below the bar the row stays untied and says why. Never a guess.
-   * - a marker INSIDE maths is tied to the maths block it is in (it belongs just after that block).
+   * - a marker INSIDE maths is tied to the maths block it is in (it belongs just after that block), ONLY when the
+   *   host's letters and digits stand whole on the marker's own line, or the host and the block are alike at
+   *   SAME_CONTENT_AT or above (LT-10). Otherwise the row stays untied and says why.
    *
    * `tied` and `tie` ({ startLine, endLine }, 1-based reply lines) say what the marker's content lines are tied to.
    *
@@ -391,7 +472,13 @@
    */
   function readLineMarkers(hosts, replyMMD) {
     const pm = pageMarkers();
-    const replyLines = pm.toLf(replyMMD).split("\n");
+    // LT-9: markers are read as the strip sees them: backticks off them, and the two fence lines round a
+    // marker-only fence read as blank. No line is added or removed, so line numbers are the reply's own.
+    const replyLines = pm.toLf(replyMMD).split("\n").map(unwrapParts);
+    markerOnlyFences(replyLines).forEach(([a, b]) => {
+      replyLines[a] = "";
+      replyLines[b] = "";
+    });
     const hostList = Array.isArray(hosts) ? hosts : [];
 
     const seen = new Map();
@@ -473,12 +560,20 @@
             ? OUTCOMES.IN_PLACE_EDITED
             : OUTCOMES.OTHER_CONTENT;
 
-      // Repair 2: inside maths, the marker belongs just after its block, so it is tied to that block.
+      // Repair 2: inside maths, the marker belongs just after its block, so it is tied to that block, ONLY when the
+      // host stands whole on the marker's own line, or is alike with the block at repair 1's bar (LT-10). A short
+      // line inside a long block scores low however right it is, which is what the first test is for.
       if (insideMaths(hit)) {
         const run = mathsRun(hit.line);
-        row.repairedBy = REPAIRS.INSIDE_MATHS;
-        row.tied = true;
-        row.tie = { startLine: run.start, endLine: run.end };
+        const words = stripped.slice(run.start - 1, run.end).map(withoutNote).join("\n");
+        const near = Number(likeness(h.text, words).toFixed(3));
+        if (standsWholeOn(h.text, replyLines[hit.line - 1]) || near >= SAME_CONTENT_AT) {
+          row.repairedBy = REPAIRS.INSIDE_MATHS;
+          row.tied = true;
+          row.tie = { startLine: run.start, endLine: run.end };
+        } else {
+          row.untiedBecause = `inside maths: the host's words do not stand on the marker's line, and the block is not alike (likeness ${near})`;
+        }
         return row;
       }
 
@@ -516,23 +611,34 @@
   }
 
   /**
-   * Take every part marker out: a line holding only a part marker goes whole, any other part marker goes with its
-   * one leading space (one at the very start of a line goes with its one trailing space). Page markers are left
-   * alone. A text with no part markers comes back byte-identical, CR kept.
+   * Take every part marker out, however it is written (any capitals, no colon, any spacing, entity brackets, in
+   * backticks, several together): a line holding only markers goes whole, as does a code fence holding only
+   * markers; any other marker goes with its one leading space (one at the very start of a line goes with its one
+   * trailing space). Page markers are left alone. A text with no part markers comes back byte-identical, CR kept.
    *
    * @param {string} text
    * @returns {string}
    */
   function stripLineMarkers(text) {
     if (typeof text !== "string") return "";
-    if (!partGlobal().test(text)) return text;
-    const out = [];
-    text.split("\n").forEach((raw) => {
-      const [bare, cr] = splitCR(raw);
-      if (OWN_LINE_PART.test(bare)) return;
-      out.push(bare.replace(PART_WITH_SPACE, "") + cr);
-    });
-    return out.join("\n");
+    if (!holdsLineMarker(text)) return text;
+    const split = text.split("\n").map(splitCR);
+    const stripped = stripEachLine(split.map(([bare]) => bare));
+    return stripped
+      .map((line, i) => (line === null ? null : line + split[i][1]))
+      .filter((line) => line !== null)
+      .join("\n");
+  }
+
+  /**
+   * LT-9: true when the text holds anything the strip would take for a part marker. The correction asks this of the
+   * person's own text: if it does, the request goes unmarked and nothing is stripped.
+   *
+   * @param {string} text
+   * @returns {boolean}
+   */
+  function holdsLineMarker(text) {
+    return partAny.test(String(text ?? ""));
   }
 
   /** LT-2b: the largest middle section (lines × lines) the map will align; beyond it every tie there is untied. */
@@ -615,12 +721,12 @@
     // Each marked-reply line's number in the stripped reply (1-based), or null for a line the strip removes.
     const strippedNo = [];
     const strippedLines = [];
-    pm.toLf(String(markedReply ?? "")).split("\n").forEach((raw) => {
-      if (OWN_LINE_PART.test(raw)) {
+    stripEachLine(pm.toLf(String(markedReply ?? "")).split("\n")).forEach((line) => {
+      if (line === null) {
         strippedNo.push(null);
         return;
       }
-      strippedLines.push(raw.replace(PART_WITH_SPACE, ""));
+      strippedLines.push(line);
       strippedNo.push(strippedLines.length);
     });
 
@@ -1056,6 +1162,93 @@
   }
 
   // ============================================================================
+  // LT-13a: KEEPING A LINK THROUGH AN EDIT
+  // ============================================================================
+
+  /**
+   * LT-13a: the stored list for a text whose lines startLine to endLine were replaced by `lineCount` new lines. Each tie is
+   * placed where it is in `oldText` and carried to `newText`: before the edit it keeps its lines, after it moves with them,
+   * and a tie that holds the whole edit takes the new lines (this is knowledge: the person typed them while looking at its
+   * handwriting). A tie the edit covers only in part, or that sits strictly inside a wider edit, is stored untied. A tie
+   * already untied in `oldText` stays untied here; the list from before the edit still knows it.
+   * @param {{ ties: Array<object> }} stored - a cleanStored or toStored result
+   * @param {string} oldText
+   * @param {string} newText
+   * @param {{ startLine:number, endLine:number, lineCount:number }} edit - 1-based lines of oldText, and how many replace them
+   * @param {{ savedAt?: string }} [options]
+   * @returns {object|null} a new stored list, or null when the input cannot be used
+   */
+  function retieStored(stored, oldText, newText, edit, options = {}) {
+    if (!stored || !Array.isArray(stored.ties) || !edit) return null;
+    const { startLine, endLine, lineCount } = edit;
+    if (!isLineNumber(startLine) || !isLineNumber(endLine) || endLine < startLine || !isLineNumber(lineCount)) return null;
+
+    const before = resolveStored(stored, oldText);
+    const newLines = splitLines(newText);
+    const delta = lineCount - (endLine - startLine + 1);
+    const isBlank = (n) => normLine(newLines[n - 1] ?? "") === "";
+
+    const ties = stored.ties.map((tie, i) => {
+      const untied = (why) => ({ marker: tie.marker, kind: tie.kind, lineIds: tie.lineIds, tied: false, untiedBecause: why });
+      const at = before[i];
+      if (!at.tied) return untied(at.why);
+
+      let first = at.startLine;
+      let last = at.endLine;
+      if (first > endLine) {
+        first += delta;
+        last += delta;
+      } else if (last >= startLine) {
+        if (first > startLine || last < endLine) return untied(STORED_UNTIED.CHANGED);
+        last += delta;
+        // The new lines may begin or end blank; a tie cannot.
+        while (first <= last && isBlank(first)) first++;
+        while (last >= first && isBlank(last)) last--;
+        if (first > last) return untied(STORED_UNTIED.CHANGED);
+      }
+      return { marker: tie.marker, kind: tie.kind, lineIds: tie.lineIds, tied: true, startLine: first, endLine: last };
+    });
+
+    return toStored(ties, newText, {
+      savedAt: options.savedAt ?? stored.savedAt,
+      appliedAt: stored.appliedAt,
+      sent: stored.sent,
+      tally: stored.tally,
+    });
+  }
+
+  /**
+   * LT-13a: which of several stored lists (oldest first) speaks for `currentText`. A list made against exactly this text
+   * wins (the preferred one first, then the newest). With none, as after typing elsewhere, the preferred list stays unless
+   * another ties strictly more.
+   * @param {Array<object>} lists
+   * @param {string} currentText
+   * @param {number} preferred - index of the list in use
+   * @returns {number} index into lists
+   */
+  function pickStored(lists, currentText, preferred) {
+    if (!Array.isArray(lists) || lists.length < 2) return 0;
+    const mark = markOfText(currentText);
+    const matches = (i) => !!lists[i] && lists[i].textMark === mark;
+    if (matches(preferred)) return preferred;
+    for (let i = lists.length - 1; i >= 0; i--) if (matches(i)) return i;
+
+    const tiedIn = (i) => resolveStored(lists[i], currentText).filter((r) => r.tied).length;
+    let best = preferred;
+    let most = tiedIn(preferred);
+    if (most === lists[preferred].ties.filter((t) => t.tied).length) return best;
+    for (let i = lists.length - 1; i >= 0; i--) {
+      if (i === preferred) continue;
+      const count = tiedIn(i);
+      if (count > most) {
+        most = count;
+        best = i;
+      }
+    }
+    return best;
+  }
+
+  // ============================================================================
   // PUBLIC API
   // ============================================================================
 
@@ -1075,12 +1268,15 @@
     toStored,
     cleanStored,
     resolveStored,
+    retieStored,
+    pickStored,
     markerText,
     mathsLines,
     likeness,
     placeLineMarkers,
     readLineMarkers,
     stripLineMarkers,
+    holdsLineMarker,
     mapLineTies,
   });
 

@@ -77,8 +77,34 @@
     docx: "The long descriptions section is rebuilt each time you save; edits made to it in Word are not kept.",
     pptx: "The long description slides are rebuilt each time you save; edits made to them in PowerPoint are not kept.",
   });
-  const SAVE_LABEL =Object.freeze({ docx: "Word", pptx: "PowerPoint" });
+  // OA-25b: the whole button label, so changing it never leaves words behind.
+  const SAVE_LABEL = Object.freeze({ docx: "Save Word file", pptx: "Save PowerPoint file" });
+  const SAVE_LABEL_WITH_DOCUMENT = "Save PowerPoint file and Word document";
   const LONG_DESCRIPTIONS_PLACE = Object.freeze({ docx: "in a section at the end", pptx: "on slides at the end" });
+  /** OA-25b: where a deck's long descriptions go. The values are the writer's own `appendix.place`. */
+  const PLACE = Object.freeze({ SLIDES: "slides", DOCUMENT: "document", NOTES: "notes" });
+  const PLACE_DOCUMENT_WORDS = "in a separate Word document";
+  /** OA-25d: what the summary says for the two places that are not the slides (which use LONG_DESCRIPTIONS_PLACE). */
+  const PLACE_WORDS = Object.freeze({ document: PLACE_DOCUMENT_WORDS, notes: "in the speaker notes" });
+  const PLACE_ID = Object.freeze({
+    GROUP: "imgdesc-doc-place",
+    SLIDES: "imgdesc-doc-place-slides",
+    DOCUMENT: "imgdesc-doc-place-document",
+    NOTES: "imgdesc-doc-place-notes",
+    MATHS: "imgdesc-doc-place-maths",
+    AGAIN: "imgdesc-doc-again",
+  });
+  const PLACE_RADIO = Object.freeze({ slides: PLACE_ID.SLIDES, document: PLACE_ID.DOCUMENT, notes: PLACE_ID.NOTES });
+  const DOCUMENT_REBUILD_NOTE = "The Word document is made again each time you save here, so edits made to it are not kept.";
+  // OA-25d: the line about rebuilding on a reopened deck follows the file and the choice. These are the four lines that are new.
+  const NOTES_REBUILD_NOTE = "The descriptions in the speaker notes are written again each time you save here. Any that were edited in PowerPoint are kept as they are.";
+  /** What saving will do to the long descriptions the file has, when another place is chosen. Keyed by where the file has them. */
+  const REBUILD_MOVING = Object.freeze({
+    slides: "This file has long descriptions on slides at the end. Saving takes those slides out.",
+    document: "The alt text in this file points to a separate Word document. Saving changes it to point to the new place.",
+    notes: "This file has long descriptions in its speaker notes. Saving takes them out, except any that were edited in PowerPoint.",
+  });
+  const COMPANION_SUFFIX = "-long-descriptions.docx";
   const DOWNLOAD_REVOKE_DELAY_MS = 4000;
   /** OA-11: how long a Word save waits for the page's MathJax before it keeps maths as text. */
   const MATHJAX_READY_TIMEOUT_MS = 5000;
@@ -144,6 +170,12 @@
     const OF = window.OfficeFiles;
     const module = kind === KIND.PPTX && OF && OF.appendixPptx ? OF.appendixPptx : OF && OF.appendixDocx;
     return module ? module.stripPointer(text || "") : text || "";
+  }
+
+  /** OA-25d: "3", "3 and 5", "3, 5 and 7". */
+  function listNumbers(numbers) {
+    const last = numbers[numbers.length - 1];
+    return numbers.length === 1 ? String(last) : `${numbers.slice(0, -1).join(", ")} and ${last}`;
   }
 
   function notify(kind, message, options) {
@@ -255,8 +287,7 @@
       const r = d && d.reload;
       box.hidden = !(r && (r.found || r.unreadable));
       rebuild.hidden = !(r && r.found);
-      // Plain text, not a live region. The Word wording is what the page carries; a deck says slides and PowerPoint.
-      if (d) rebuild.textContent = REBUILD_NOTE[d.kind];
+      this._docShowRebuild();
       if (!r || !(r.found || r.unreadable)) {
         line.textContent = "";
         return;
@@ -297,6 +328,139 @@
     },
 
     // ------------------------------------------------------------------------
+    // OA-25b: where a deck's long descriptions go
+    // ------------------------------------------------------------------------
+
+    _docRecordPlace(data) {
+      const place = data && data.appendix && data.appendix.place;
+      return place === PLACE.DOCUMENT || place === PLACE.NOTES ? place : PLACE.SLIDES;
+    },
+
+    /** Whether the file's record says it holds any long description (in the notes, an edited one counts). */
+    _docRecordHasLong(data) {
+      const appendix = data && data.appendix;
+      return !!appendix && (appendix.entries > 0 || (Array.isArray(appendix.notes) && appendix.notes.length > 0));
+    },
+
+    /** OA-25d: the line about rebuilding on a reopened file. Plain text, not a live region; it follows the file and the choice. */
+    _docShowRebuild() {
+      const d = this._doc;
+      const rebuild = byId("imgdesc-doc-reload-rebuild");
+      if (!d || !rebuild) return;
+      // The Word wording is what the page carries; a deck says slides and PowerPoint.
+      if (d.kind !== KIND.PPTX) {
+        rebuild.textContent = REBUILD_NOTE[d.kind];
+        return;
+      }
+      const inFile = this._docRecordPlace(d.record);
+      const chosen = this._docPlaceChosen();
+      const usual = inFile === PLACE.DOCUMENT ? DOCUMENT_REBUILD_NOTE : REBUILD_NOTE.pptx;
+      // A file whose record has no long descriptions keeps the usual line, whatever is chosen.
+      if (!this._docRecordHasLong(d.record)) rebuild.textContent = usual;
+      else if (chosen !== inFile) rebuild.textContent = REBUILD_MOVING[inFile];
+      else rebuild.textContent = inFile === PLACE.NOTES ? NOTES_REBUILD_NOTE : usual;
+    },
+
+    /** Called on every open: a deck whose record says "document" or "notes" chooses it, and anything else chooses slides. */
+    _docResetPlace(data) {
+      const radio = byId(PLACE_RADIO[this._docRecordPlace(data)]);
+      if (radio) radio.checked = true;
+    },
+
+    /** The place the next save will use. Always slides for a Word file. */
+    _docPlaceChosen() {
+      if (!this._doc || this._doc.kind !== KIND.PPTX) return PLACE.SLIDES;
+      const chosen = [PLACE.DOCUMENT, PLACE.NOTES].find((place) => {
+        const radio = byId(PLACE_RADIO[place]);
+        return radio && radio.checked;
+      });
+      return chosen || PLACE.SLIDES;
+    },
+
+    /** Whether any of these pictures' long descriptions holds maths, found the way the Word document finds it. */
+    _docHasMaths(keys) {
+      const A = window.OfficeFiles && window.OfficeFiles.appendixDocx;
+      if (!A || !this._doc) return false;
+      return keys.some((key) => {
+        const text = A.stripAiNotice(this._doc.entries.get(key).longDescription).text;
+        return A.parseBlocks(text).some((block) => {
+          const texts = block.type === "table" ? [...block.header, ...block.rows.flat()] : block.type === "list" ? block.items.map((item) => item.text) : [block.text];
+          return texts.some((line) => {
+            const stats = { mathSpans: 0 };
+            A.inlineSegments(line, stats);
+            return stats.mathSpans > 0;
+          });
+        });
+      });
+    },
+
+    /** Shows the choice for a deck only, with its maths line when a description that will be saved holds maths. */
+    _docRefreshPlace(plan) {
+      const d = this._doc;
+      const group = byId(PLACE_ID.GROUP);
+      const maths = byId(PLACE_ID.MATHS);
+      const radio = byId(PLACE_ID.DOCUMENT);
+      const isDeck = !!d && d.kind === KIND.PPTX;
+      if (group) group.hidden = !isDeck;
+      if (!maths || !radio) return;
+      maths.hidden = !(isDeck && this._docHasMaths(plan.long));
+      if (maths.hidden) radio.removeAttribute("aria-describedby");
+      else radio.setAttribute("aria-describedby", PLACE_ID.MATHS);
+    },
+
+    /** Lets the Word document of the last save go and hides its button. Focus is never left on a hidden button. */
+    _docDropCompanion() {
+      if (this._doc) this._doc.companion = null;
+      const again = byId(PLACE_ID.AGAIN);
+      if (!again) return;
+      if (document.activeElement === again) {
+        const save = byId("imgdesc-doc-save");
+        if (save) save.focus();
+      }
+      again.hidden = true;
+    },
+
+    _docPlaceChanged() {
+      if (this._docPlaceChosen() !== PLACE.DOCUMENT) this._docDropCompanion();
+      this._docRefreshSave();
+      this._docShowRebuild();
+    },
+
+    /** OA-25d: what a save that went through could not do, about the Word document and the speaker notes. */
+    _docPlaceWarnings(result) {
+      const d = this._doc;
+      const numbers = (keys) =>
+        keys
+          .map((key) => d.byKey.get(key))
+          .filter(Boolean)
+          .map((pic) => pic.number)
+          .sort((a, b) => a - b);
+      const lines = [];
+      const left = numbers(((result.companion && result.companion.skipped) || []).map((s) => s.key));
+      if (left.length === 1) lines.push(`Picture ${left[0]} could not be shown in the Word document. Its description is there.`);
+      else if (left.length) lines.push(`Pictures ${listNumbers(left)} could not be shown in the Word document. Their descriptions are there.`);
+      const kept = numbers((result.notes && result.notes.kept) || []);
+      if (kept.length === 1) lines.push(`The description of picture ${kept[0]} in the speaker notes had been edited, so it was left as it is.`);
+      else if (kept.length) lines.push(`The descriptions of pictures ${listNumbers(kept)} in the speaker notes had been edited, so they were left as they are.`);
+      return lines;
+    },
+
+    /** "Download the Word document again": the same bytes, for a browser that stopped the second download. */
+    downloadCompanionAgain() {
+      const companion = this._doc && this._doc.companion;
+      if (!companion) return false;
+      this._docDownload(companion.bytes, companion.name, SAVED_MIME.docx);
+      notify("notifySuccess", `Downloaded ${companion.name} again.`);
+      return true;
+    },
+
+    /** The deck's name without its extension and without "-described". */
+    _docDeckName(fileName) {
+      const base = String(fileName || "document").replace(DOCUMENT_EXTENSION, "");
+      return base.replace(new RegExp(`${SAVED_SUFFIX}$`, "i"), "");
+    },
+
+    // ------------------------------------------------------------------------
     // Save (OA-4d): Word files only
     // ------------------------------------------------------------------------
 
@@ -327,7 +491,8 @@
       const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
       const parts = [];
       if (plan.alt.length) parts.push(`alt text on ${plural(plan.alt.length, "picture", "pictures")}`);
-      if (plan.long.length) parts.push(`${plural(plan.long.length, "long description", "long descriptions")} ${LONG_DESCRIPTIONS_PLACE[this._doc.kind]}`);
+      const where = PLACE_WORDS[this._docPlaceChosen()] || LONG_DESCRIPTIONS_PLACE[this._doc.kind];
+      if (plan.long.length) parts.push(`${plural(plan.long.length, "long description", "long descriptions")} ${where}`);
       if (plan.decorative) parts.push(`${plural(plan.decorative, "picture", "pictures")} marked decorative`);
       const head = parts.length ? `Saving will write: ${parts.join(", ")}.` : "Saving will write nothing new to the pictures.";
       // OA-22u: descriptions nobody has opened yet are still written; the summary only says how many.
@@ -394,12 +559,15 @@
         // The label is the button's last text node, so the markup around it is as it was.
         if (open) {
           const text = Array.from(save.childNodes).filter((n) => n.nodeType === Node.TEXT_NODE && n.textContent.trim()).pop();
-          if (text) text.textContent = text.textContent.replace(/Save (Word|PowerPoint) file/, `Save ${SAVE_LABEL[d.kind]} file`);
+          const withDocument = this._docPlaceChosen() === PLACE.DOCUMENT && this._docSavePlan().long.length > 0;
+          const label = withDocument ? SAVE_LABEL_WITH_DOCUMENT : SAVE_LABEL[d.kind];
+          if (text) text.textContent = text.textContent.replace(/\S(?:[\s\S]*\S)?/, label);
         }
       }
       if (area) area.hidden = !open;
       // No link under a deck's pictures (ruling 14), so the tick box is not offered.
       if (link && link.parentElement) link.parentElement.hidden = open && d.kind === KIND.PPTX;
+      this._docRefreshPlace(open ? this._docSavePlan() : null);
       if (summary) summary.textContent = open ? this._docSaveSummaryText() : "";
     },
 
@@ -509,9 +677,9 @@
       return (tex, { display }) => withRetries(() => visitor.visitTree(mathDocument.convert(tex, { display, end: state.COMPILED })));
     },
 
-    /** Hands the bytes to the browser as a download. A seam of its own so a test can catch it. */
-    _docDownload(bytes, name) {
-      const url = URL.createObjectURL(new Blob([bytes], { type: SAVED_MIME[this._doc && this._doc.kind ? this._doc.kind : KIND.DOCX] }));
+    /** Hands the bytes to the browser as a download. A seam of its own so a test can catch it. The type is the open file's unless given. */
+    _docDownload(bytes, name, type) {
+      const url = URL.createObjectURL(new Blob([bytes], { type: type || SAVED_MIME[this._doc && this._doc.kind ? this._doc.kind : KIND.DOCX] }));
       const a = document.createElement("a");
       a.href = url;
       a.download = name;
@@ -574,6 +742,7 @@
       d.saving = true;
       setBusy(button, true);
       this._docClearSaveWarning();
+      this._docDropCompanion();
       try {
         const OF = window.OfficeFiles;
         this._docQueueEdits();
@@ -585,6 +754,15 @@
           // OA-11: Word only. A deck keeps its maths as text (stage 3), and a page with no MathJax keeps it as text too.
           const toMathml = await this._docMathmlFunction();
           if (toMathml) appendix.toMathml = toMathml;
+        } else if (this._docPlaceChosen() === PLACE.DOCUMENT) {
+          // OA-25b: a deck with a separate Word document. With slides chosen nothing here is added, so the write is as it was.
+          appendix.place = PLACE.DOCUMENT;
+          appendix.deckName = this._docDeckName(d.fileName);
+          const toMathml = await this._docMathmlFunction();
+          if (toMathml) appendix.toMathml = toMathml;
+        } else if (this._docPlaceChosen() === PLACE.NOTES) {
+          // OA-25d: each long description goes into the speaker notes of its picture's slide, as typed text.
+          appendix.place = PLACE.NOTES;
         }
         const options = {
           date: new Date(),
@@ -644,8 +822,18 @@
 
         const name = this._docSavedName(d.fileName);
         this._docDownload(download, name);
+        // OA-25b: the Word document follows the deck, from the same press, and one toast names both.
+        const companion = result.companion || null;
+        const companionName = companion ? this._docDeckName(d.fileName) + COMPANION_SUFFIX : "";
+        if (companion) this._docDownload(companion.bytes, companionName, SAVED_MIME.docx);
         d.unsaved = false;
-        notify("notifySuccess", `Saved ${name}.${fixedLine}`);
+        notify("notifySuccess", companion ? `Saved ${name} and ${companionName}.${fixedLine}` : `Saved ${name}.${fixedLine}`);
+        // Kept for "download again", unless slides were chosen while the file was being written.
+        const again = byId(PLACE_ID.AGAIN);
+        if (companion && again && this._docPlaceChosen() === PLACE.DOCUMENT) {
+          d.companion = { bytes: companion.bytes, name: companionName };
+          again.hidden = false;
+        }
 
         if (result.skipped && result.skipped.length) {
           const named = result.skipped.map((s) => {
@@ -657,6 +845,7 @@
         if (result.appendix && result.appendix.ok === false) {
           warnings.push(d.kind === KIND.PPTX ? WORDS.SAVE_APPENDIX_UNSAFE_DECK : WORDS.SAVE_APPENDIX_UNSAFE);
         }
+        warnings.push(...this._docPlaceWarnings(result));
         this._docShowSaveWarning(warnings);
         return true;
       } finally {
@@ -672,6 +861,13 @@
 
   if (window.ImageDescriberController) {
     Object.assign(window.ImageDescriberController, methods);
+    // OA-25b: this file loads after the document controller has wired its own controls, so it wires the two it adds.
+    for (const id of Object.values(PLACE_RADIO)) {
+      const radio = byId(id);
+      if (radio) radio.addEventListener("change", () => window.ImageDescriberController._docPlaceChanged());
+    }
+    const again = byId(PLACE_ID.AGAIN);
+    if (again) again.addEventListener("click", () => window.ImageDescriberController.downloadCompanionAgain());
     logInfo("Document save and reload methods loaded");
   } else {
     logError("ImageDescriberController not found — document save methods not loaded");

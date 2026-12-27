@@ -6622,6 +6622,13 @@ input[type="checkbox"]:focus-visible {
   outline-offset: 4px;
 }
 
+/* H-217: the browser draws a half-ticked box's dash in white, which is 1.7:1 on the lime accent the body sets. This fill
+   gives the dash 4.39:1 and the box 4.18:1 against the page (H-218; #758d9a gave 3.48:1). Ticked and empty boxes keep
+   the lime. */
+input[type="checkbox"]:indeterminate {
+  accent-color: #647c89;
+}
+
 .color-reason {
   color: #9fb1bd;
 }

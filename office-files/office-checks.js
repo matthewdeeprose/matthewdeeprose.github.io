@@ -6,8 +6,9 @@
  * the twelve checks, most severe first. READ ONLY: it never writes to the package, and a file the safe opener refuses never
  * reaches it, because the only way in is a package returned by OfficeFiles.open (anything else is a BAD_INPUT refusal).
  *
- * NO PAGE LOADS THIS FILE YET. It was proved in code first (.claude/office-files/checks/prove-checks.mjs); a screen is a later
- * parcel and only if the proof holds. Requires office-package.js to be loaded first. It uses nothing else.
+ * The Image Describer's document panel loads this file (since OA-14) and image-describer/image-describer-checks-panel.js shows
+ * what it returns. It was proved in code first (.claude/office-files/checks/prove-checks.mjs). Requires office-package.js to be
+ * loaded first. It uses nothing else.
  *
  * A problem is { ruleId, severity, title, heuristic, count, where, found }, the shape word-forms/word-forms-audit.js returns:
  * - severity is the rule's place in CHECKS (1 is most severe), the order OA-8 ranked them in;
@@ -15,8 +16,9 @@
  * - where holds up to MAX_WHERE STRUCTURAL locations (a part name, a paragraph, table or slide number counted from 1), never a
  *   quotation of the document's words, UNLESS the caller passes { quote: true } (OA-15, Matthew's ruling of 16 December 2026: Word
  *   shows no paragraph numbers, so "paragraph 12" is no use to a person; the words near the fault are). With quote: true, a Word
- *   problem for W05, W06 or W09 gains `places`, one { where, near, preview } per `where`, built from the page's own reading and cut
- *   to QUOTE_WORDS words. The words go to the caller and nowhere else. Without quote the output holds no word of the document;
+ *   problem for W05, W06 or W09 gains `places`, one { where, near, nearRole, preview } per `where`, built from the page's own
+ *   reading and cut to QUOTE_WORDS words: `near` is the document's words alone (or ""), and `nearRole` says where they stand
+ *   (NEAR_ROLE). The words go to the caller and nowhere else. Without quote the output holds no word of the document;
  * - a Word result also carries `headings`, the heading total, whatever the options (OA-15);
  * - OA-16: a Word result also carries `contrast`, { runs, failed, passed, automatic, cantTell, reasons }: every visible text run of
  *   word/document.xml sorted into one bucket, so a screen can say what was NOT judged. W16 (text colour) reports only runs whose
@@ -117,11 +119,18 @@
   const PLACE_RULES = Object.freeze(["W05", "W06", "W09", "W16"]);
   const PLACE_ROLE = Object.freeze({ BEFORE: "before", MEANT: "meant", AFTER: "after" });
   const PLACE_KIND = Object.freeze({ HEADING: "heading", PARAGRAPH: "paragraph" });
-  const NEAR_WORDS = Object.freeze({
-    BEFORE: "before: ",
-    AFTER: "after: ",
-    TABLE: "the table that starts ",
-    TABLE_EMPTY: "the table that starts with an empty cell",
+  /**
+   * Where a place's `near` words stand, from the item's own side: AFTER means the item comes after those words (words found before
+   * an empty heading), BEFORE that it comes before them (words found only after it), TABLE the table's first cell's words,
+   * TABLE_EMPTY a table whose first cell has none, OWN the item's own words, NONE no words at all. The panel writes the line.
+   */
+  const NEAR_ROLE = Object.freeze({
+    AFTER: "after",
+    BEFORE: "before",
+    TABLE: "table",
+    TABLE_EMPTY: "table-empty",
+    OWN: "own",
+    NONE: "none",
   });
 
   const NS_EXTRA = Object.freeze({
@@ -169,21 +178,21 @@
    * severity order (OA-8's first five, in its ranking, then headings and language).
    */
   const CHECK_LIST = [
-    { id: "P03", format: PACKAGE_KIND.PPTX, slug: "slide-no-title", title: "A slide has no title, or an empty one", countUnit: "slide" },
-    { id: "P04", format: PACKAGE_KIND.PPTX, slug: "slide-title-repeated", title: "Two or more slides have the same title", countUnit: "slide after the first with that title" },
-    { id: "W09", format: PACKAGE_KIND.DOCX, slug: "table-no-header-row", title: "A table has no header row marked", countUnit: "table" },
-    { id: "P10", format: PACKAGE_KIND.PPTX, slug: "table-no-header-row", title: "A table has no header row marked", countUnit: "table" },
-    { id: "W01", format: PACKAGE_KIND.DOCX, slug: "title-missing-or-default", title: "The document has no title, or a default one", countUnit: "file" },
-    { id: "P01", format: PACKAGE_KIND.PPTX, slug: "title-missing-or-default", title: "The presentation has no title, or a default one", countUnit: "file" },
-    { id: "W04", format: PACKAGE_KIND.DOCX, slug: "no-headings", title: "The document has no headings", countUnit: "file" },
-    { id: "W05", format: PACKAGE_KIND.DOCX, slug: "heading-level-skipped", title: "A heading level is skipped", countUnit: "heading" },
-    { id: "W06", format: PACKAGE_KIND.DOCX, slug: "heading-empty", title: "A heading has no words", countUnit: "heading" },
-    { id: "W02", format: PACKAGE_KIND.DOCX, slug: "language-missing", title: "No default language is set", countUnit: "file" },
-    { id: "P02", format: PACKAGE_KIND.PPTX, slug: "language-missing", title: "Text on slides has no language set", countUnit: "file" },
+    { id: "P03", format: PACKAGE_KIND.PPTX, slug: "slide-no-title", title: "Missing slide title", countUnit: "slide" },
+    { id: "P04", format: PACKAGE_KIND.PPTX, slug: "slide-title-repeated", title: "Duplicate slide title", countUnit: "slide after the first with that title" },
+    { id: "W09", format: PACKAGE_KIND.DOCX, slug: "table-no-header-row", title: "Table has no header row", countUnit: "table" },
+    { id: "P10", format: PACKAGE_KIND.PPTX, slug: "table-no-header-row", title: "Table has no header row", countUnit: "table" },
+    { id: "W01", format: PACKAGE_KIND.DOCX, slug: "title-missing-or-default", title: "Missing document title", countUnit: "file" },
+    { id: "P01", format: PACKAGE_KIND.PPTX, slug: "title-missing-or-default", title: "Missing presentation title", countUnit: "file" },
+    { id: "W04", format: PACKAGE_KIND.DOCX, slug: "no-headings", title: "No headings", countUnit: "file" },
+    { id: "W05", format: PACKAGE_KIND.DOCX, slug: "heading-level-skipped", title: "Skipped heading level", countUnit: "heading" },
+    { id: "W06", format: PACKAGE_KIND.DOCX, slug: "heading-empty", title: "Empty heading", countUnit: "heading" },
+    { id: "W02", format: PACKAGE_KIND.DOCX, slug: "language-missing", title: "No language set", countUnit: "file" },
+    { id: "P02", format: PACKAGE_KIND.PPTX, slug: "language-missing", title: "No language set", countUnit: "file" },
     // OA-16: last, so no earlier check's severity moves.
-    { id: "W16", format: PACKAGE_KIND.DOCX, slug: "text-colour-contrast", title: "Some text is too faint against what is behind it", countUnit: "paragraph" },
-    // OA-19: after W16, so no severity moves. Same title as W16: one sentence for a person, whichever file it is.
-    { id: "P13", format: PACKAGE_KIND.PPTX, slug: "text-colour-contrast", title: "Some text is too faint against what is behind it", countUnit: "slide" },
+    { id: "W16", format: PACKAGE_KIND.DOCX, slug: "text-colour-contrast", title: "Low contrast text", countUnit: "paragraph" },
+    // OA-19: after W16, so no severity moves. Same title as W16: one name for a person, whichever file it is.
+    { id: "P13", format: PACKAGE_KIND.PPTX, slug: "text-colour-contrast", title: "Low contrast text", countUnit: "slide" },
   ];
 
   const CHECKS = Object.freeze(CHECK_LIST.map((c, index) => Object.freeze({ ...c, heuristic: false, severity: index + 1 })));
@@ -1562,13 +1571,13 @@
       case "P10": return `${plural(count, "table has", "tables have")} no header row marked, out of ${plural(totals.tables, "table", "tables")}.`;
       case "W01":
       case "P01": return extra;
-      case "W04": return `No paragraph has a heading level, out of ${plural(totals.filledParagraphs, "paragraph with words", "paragraphs with words")}.`;
+      case "W04": return `This document has ${plural(totals.filledParagraphs, "paragraph of text and it is not a heading", "paragraphs of text and none is a heading")}.`;
       case "W05": return `${plural(count, "heading skips", "headings skip")} a level, out of ${plural(totals.headings, "heading", "headings")}.`;
-      case "W06": return `${plural(count, "heading has", "headings have")} no words, out of ${plural(totals.headings, "heading", "headings")}.`;
+      case "W06": return `${plural(count, "heading is", "headings are")} empty, out of ${plural(totals.headings, "heading", "headings")}.`;
       case "W16": return `Found in ${plural(count, "paragraph", "paragraphs")}.`;
       case "P13": return `Found on ${plural(count, "slide", "slides")}.`;
       case "W02": return "No default language is set.";
-      case "P02": return `${totals.runsNoLanguage} of ${plural(totals.runs, "run", "runs")} of slide text have no language.`;
+      case "P02": return totals.runsNoLanguage === totals.runs ? "None of the text on the slides has a language set." : "Some of the text on the slides has no language set.";
       default: return "";
     }
   }
@@ -1579,33 +1588,38 @@
   }
 
   /**
-   * OA-15: the quoted place for one reported item: the words that say where (`near`) and the paragraph before, the one meant and
-   * the one after, all read from the same `paras` the checks count with. Only called when the caller passed quote: true.
+   * OA-15: the quoted place for one reported item: the document's words that say where (`near`, with `nearRole` saying where they
+   * stand) and the paragraph before, the one meant and the one after, all read from the same `paras` the checks count with. Only
+   * called when the caller passed quote: true.
    */
   function placeOf(item, paras) {
     const ref = item.ref;
     const meant = ref && paras[ref.i];
-    if (!ref || !meant) return { where: item.where, near: ref && ref.kind === "table" ? NEAR_WORDS.TABLE_EMPTY : "", preview: [] };
+    if (!ref || !meant) return { where: item.where, near: "", nearRole: ref && ref.kind === "table" ? NEAR_ROLE.TABLE_EMPTY : NEAR_ROLE.NONE, preview: [] };
     let near;
+    let nearRole;
     if (ref.kind === "table") {
-      near = ref.text ? NEAR_WORDS.TABLE + cut(ref.text) : NEAR_WORDS.TABLE_EMPTY;
+      near = ref.text ? cut(ref.text) : "";
+      nearRole = near ? NEAR_ROLE.TABLE : NEAR_ROLE.TABLE_EMPTY;
     } else if (item.id === "W06") {
       const words = (j) => paras[j].text;
       let before = -1;
       for (let j = ref.i - 1; j >= 0 && before < 0; j--) if (words(j)) before = j;
       let after = -1;
       for (let j = ref.i + 1; j < paras.length && after < 0; j++) if (words(j)) after = j;
-      if (before >= 0) near = NEAR_WORDS.BEFORE + cut(words(before));
-      else if (after >= 0) near = NEAR_WORDS.AFTER + cut(words(after));
-      else near = "";
+      // Words BEFORE the heading: the heading is AFTER them. Words only after it: the heading is BEFORE them.
+      if (before >= 0) [near, nearRole] = [cut(words(before)), NEAR_ROLE.AFTER];
+      else if (after >= 0) [near, nearRole] = [cut(words(after)), NEAR_ROLE.BEFORE];
+      else [near, nearRole] = ["", NEAR_ROLE.NONE];
     } else {
       near = cut(meant.text);
+      nearRole = near ? NEAR_ROLE.OWN : NEAR_ROLE.NONE;
     }
     const preview = [];
     if (paras[ref.i - 1]) preview.push(previewItem(PLACE_ROLE.BEFORE, paras[ref.i - 1]));
     preview.push(previewItem(PLACE_ROLE.MEANT, meant));
     if (paras[ref.i + 1]) preview.push(previewItem(PLACE_ROLE.AFTER, paras[ref.i + 1]));
-    return { where: item.where, near, preview };
+    return { where: item.where, near, nearRole, preview };
   }
 
   /** Group the reports by rule, most severe first. W01, P01, W02, P02 and W04 describe the whole file, so they count 1. */

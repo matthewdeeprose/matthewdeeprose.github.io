@@ -867,7 +867,8 @@
       if (!file) return { branch: "absent" };
 
       const raw = await file.async("text");
-      if (!pageCheck.isOn()) {
+      // LT-7: the answers belong to the trial's picture questions, so the simple tab carries the file unread.
+      if (!pageCheck.isTrialOn()) {
         pageCheck.carryRaw(raw);
         return { branch: "carried" };
       }
@@ -895,13 +896,13 @@
   };
 
   /**
-   * LT-2c-2: is the page-check trial switch on? Read at call time, never cached.
+   * LT-2c-2, LT-7: are line ties wanted (Show on page or the trial)? Read at call time, never cached.
    * @returns {boolean}
    * @private
    */
   proto._lineTiesSwitchOn = function () {
     const cfg = window.MATHPIX_CONFIG && window.MATHPIX_CONFIG.MMD_PREVIEW;
-    return !!cfg && typeof cfg.isPageCheckTrialOn === "function" && cfg.isPageCheckTrialOn() === true;
+    return !!cfg && typeof cfg.isShowOnPageOn === "function" && cfg.isShowOnPageOn() === true;
   };
 
   /**

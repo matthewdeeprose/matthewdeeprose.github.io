@@ -73,6 +73,17 @@ const PREVIEW_NOT_READY_STATUS =
 const PREVIEW_LOADING_ARIA_LABEL = "Read Aloud, preview is loading";
 const PREVIEW_EMPTY_ARIA_LABEL = "Read Aloud, nothing to read yet";
 
+// Save as MP3/WAV. Own storage key, so a change made in another tool cannot leave
+// this button's label out of step with the format it saves.
+const AUDIO_FORMAT_KEY = "mathpix-convert-tts-export-format";
+const AUDIO_FORMATS = Object.freeze({ mp3: "mp3", wav: "wav" });
+const AUDIO_SAVED_MESSAGE = "Audio file saved.";
+const AUDIO_SAVE_FAILED_PREFIX = "Audio export failed: ";
+
+// True while this tool's export is running (also its ownership of the shared progress bar).
+let savingAudio = false;
+let saveAudioWired = false;
+
 // ============================================================================
 // State tables
 // ============================================================================
@@ -199,6 +210,7 @@ function setPreviewReady(opts, ready) {
   previewReady = ready;
   logDebug("Preview ready =", ready);
   if (engineState === "idle") applyReadyState(opts);
+  applySaveReadyState(opts);
 }
 
 function wirePreviewReadiness(opts) {
@@ -373,6 +385,144 @@ async function handleClick(opts) {
 }
 
 // ============================================================================
+// Save as MP3 / WAV
+// ============================================================================
+
+// Follows Read Aloud's preview readiness. Left alone during an export, because
+// disabling a focused button drops focus to the page.
+function applySaveReadyState(opts) {
+  if (savingAudio) return;
+  const disabled = !previewReady;
+  if (opts.saveAudioBtn) opts.saveAudioBtn.disabled = disabled;
+  if (opts.saveAudioFormatBtn) opts.saveAudioFormatBtn.disabled = disabled;
+}
+
+function audioFormat() {
+  try {
+    const stored = localStorage.getItem(AUDIO_FORMAT_KEY);
+    if (stored === AUDIO_FORMATS.mp3 || stored === AUDIO_FORMATS.wav)
+      return stored;
+  } catch (e) {
+    logDebug("Audio format not readable, using the default", e);
+  }
+  return AUDIO_FORMATS.mp3;
+}
+
+function showAudioFormat(opts, format) {
+  const upper = format.toUpperCase();
+  if (opts.saveAudioLabel) opts.saveAudioLabel.textContent = "Save as " + upper;
+  if (opts.saveAudioFormatLabel) opts.saveAudioFormatLabel.textContent = upper;
+  opts.saveAudioFormatBtn?.setAttribute(
+    "aria-label",
+    "Change audio format. Currently " + upper + ".",
+  );
+}
+
+function announceShared(message) {
+  window.accessibilityHelpers?.announce(message);
+}
+
+function handleFormatClick(opts) {
+  if (savingAudio) return;
+  const next =
+    audioFormat() === AUDIO_FORMATS.mp3
+      ? AUDIO_FORMATS.wav
+      : AUDIO_FORMATS.mp3;
+  try {
+    localStorage.setItem(AUDIO_FORMAT_KEY, next);
+  } catch (e) {
+    logWarn("The audio format could not be stored", e);
+    return;
+  }
+  showAudioFormat(opts, next);
+  announceShared("Audio format set to " + next.toUpperCase());
+}
+
+async function handleSaveAudioClick(opts) {
+  const { saveAudioBtn, saveAudioFormatBtn, panelEl, flushPendingRender } =
+    opts;
+  if (savingAudio) return;
+
+  const format = audioFormat();
+  const exporter =
+    format === AUDIO_FORMATS.mp3
+      ? window.TTSController?.exportMp3
+      : window.TTSController?.exportWav;
+  if (typeof exporter !== "function") {
+    window.notifyError?.(
+      AUDIO_SAVE_FAILED_PREFIX +
+        format.toUpperCase() +
+        " export is not available.",
+    );
+    return;
+  }
+
+  // Claimed before the flush, so a re-render cannot disable the focused button.
+  savingAudio = true;
+  saveAudioBtn.setAttribute("aria-busy", "true");
+  saveAudioFormatBtn?.setAttribute("aria-busy", "true");
+
+  try {
+    if (typeof flushPendingRender === "function") {
+      try {
+        await flushPendingRender();
+      } catch (e) {
+        logWarn("flushPendingRender failed", e);
+      }
+    }
+    if (!isPreviewReadyForTts(panelEl)) {
+      window.notifyWarning?.(PREVIEW_NOT_READY_STATUS, { duration: 0 });
+      return;
+    }
+    if (!(panelEl.innerText || panelEl.textContent || "").trim()) return;
+
+    window.AudioExportProgress?.showExportProgress();
+    announceShared("Generating " + format.toUpperCase() + " audio file…");
+
+    const result = await getPreparedConvertResult(panelEl);
+    if (!result || !result.text) {
+      throw new Error("No text to export");
+    }
+    await exporter.call(window.TTSController, result);
+    window.notifySuccess?.(AUDIO_SAVED_MESSAGE);
+  } catch (err) {
+    logError("Convert audio export failed", err);
+    window.notifyError?.(
+      AUDIO_SAVE_FAILED_PREFIX + (err?.message || "unknown error"),
+    );
+  } finally {
+    savingAudio = false;
+    saveAudioBtn.removeAttribute("aria-busy");
+    saveAudioFormatBtn?.removeAttribute("aria-busy");
+    window.AudioExportProgress?.hideExportProgress();
+    applySaveReadyState(opts);
+  }
+}
+
+function wireSaveAudio(opts) {
+  if (saveAudioWired) return;
+  const { saveAudioGroup, saveAudioBtn, saveAudioFormatBtn } = opts;
+  if (!saveAudioGroup || !saveAudioBtn) return;
+
+  saveAudioBtn.addEventListener("click", () => handleSaveAudioClick(opts));
+  saveAudioFormatBtn?.addEventListener("click", () => handleFormatClick(opts));
+
+  // The progress event is page-wide: write only while the export is ours.
+  window.EmbedEventEmitter?.on?.("tts:exportProgress", (data) => {
+    if (!savingAudio || !data) return;
+    window.AudioExportProgress?.setExportProgress(
+      data.chunk,
+      data.totalChunks,
+    );
+  });
+
+  showAudioFormat(opts, audioFormat());
+  applySaveReadyState(opts);
+  saveAudioGroup.hidden = false;
+  saveAudioWired = true;
+}
+
+// ============================================================================
 // Public surface
 // ============================================================================
 
@@ -390,6 +540,7 @@ export function attachConvertSpeak(controller, opts) {
   }
   wireTtsEvents(opts);
   wirePreviewReadiness(opts);
+  wireSaveAudio(opts);
   controller._convertSpeakClick = () => handleClick(opts);
   logInfo("Convert Speak attached");
 

@@ -60,6 +60,51 @@
   }
 
   // ============================================================================
+  // EXPORT AS WEB PAGE / SCORM
+  // ============================================================================
+
+  // This script's own URL (only readable while it first runs), so the shared ES
+  // module export control can be imported relative to it, as markdown-editor.js does.
+  const MODULE_SCRIPT_URL =
+    (document.currentScript && document.currentScript.src) || "";
+
+  const EXPORT_CONTAINER_ID = "imgdesc-export";
+  const EXPORT_ID_PREFIX = "imgdesc-export-control";
+
+  // The exported page has one H1, so the description's top heading becomes H2.
+  const EXPORT_TOP_HEADING_LEVEL = 2;
+
+  // The same Markdown options the embed renders a description with.
+  const EXPORT_RENDER_OPTIONS = Object.freeze({
+    anchorStyle: "none",
+    highlight: false,
+    supSub: false,
+    taskListStyle: "plain",
+    tables: "plain",
+    diagrams: false,
+    images: "plain",
+    plugins: false,
+    attrs: false,
+  });
+
+  /** Moves every heading so the highest one sits at EXPORT_TOP_HEADING_LEVEL. */
+  function levelExportHeadings(root) {
+    const headings = Array.from(root.querySelectorAll("h1, h2, h3, h4, h5, h6"));
+    if (headings.length === 0) return;
+    const levelOf = (heading) => Number(heading.tagName.charAt(1));
+    const shift =
+      EXPORT_TOP_HEADING_LEVEL - Math.min(...headings.map(levelOf));
+    if (shift === 0) return;
+
+    for (const heading of headings) {
+      const level = Math.min(6, levelOf(heading) + shift);
+      const replacement = document.createElement(`h${level}`);
+      replacement.append(...heading.childNodes);
+      heading.replaceWith(replacement);
+    }
+  }
+
+  // ============================================================================
   // FULLSCREEN FOCUS RETURN
   // ============================================================================
 
@@ -657,6 +702,14 @@
             return;
           }
 
+          // ── 1b. H-216: the "remove several" chooser open → close it ─
+          if (overlay && overlay._isBulkChooserOpen && overlay._isBulkChooserOpen()) {
+            console.log("  → CASE 1b: closing the remove-several chooser");
+            console.groupEnd();
+            overlay.cancelBulkRemove();
+            return;
+          }
+
           // ── 2. Review mode → deselect or exit ─────────────────────
           if (inReview) {
             if (hasSelection) {
@@ -691,6 +744,7 @@
               console.log("  → CASE 2b: exiting review mode");
               console.groupEnd();
               overlay.exitReviewMode();
+              overlay._focusReviewButtonIfFocusLost();
             }
             return;
           }
@@ -1663,6 +1717,115 @@
       }
 
       logDebug("Copy feedback shown:", message);
+    },
+
+    // ========================================================================
+    // EXPORT AS WEB PAGE / SCORM
+    // ========================================================================
+
+    /**
+     * Shows the shared export control only while there is a description of the
+     * current picture on screen. Called from updateButtonStates(). The control is
+     * imported and mounted the first time it is needed.
+     */
+    _syncExportControl() {
+      const container = document.getElementById(EXPORT_CONTAINER_ID);
+      if (!container) return;
+
+      // Remember which picture a run describes, so a picture swapped in
+      // afterwards is never exported with the earlier picture's description.
+      if (this.isGenerating) this._exportSourceBase64 = this.currentBase64;
+
+      const hasDescription =
+        !this.isGenerating &&
+        !!this.currentFile &&
+        !!this.lastRawOutput &&
+        this.currentBase64 === this._exportSourceBase64 &&
+        (this.elements.output?.textContent || "").trim() !== "";
+
+      container.hidden = !hasDescription;
+
+      if (!hasDescription) {
+        // Drop the last export's message so it does not sit under a new result.
+        const status = container.querySelector(".scorm-export-status");
+        if (status && status.textContent) status.textContent = "";
+        return;
+      }
+
+      this._mountExportControl(container);
+    },
+
+    /** Mounts the shared control once. A failed import is retried next time. */
+    _mountExportControl(container) {
+      if (this._exportControlPromise || !MODULE_SCRIPT_URL) return;
+      const controlUrl = new URL(
+        "../js/scorm-export/export-control.js",
+        MODULE_SCRIPT_URL,
+      ).href;
+
+      this._exportControlPromise = import(controlUrl)
+        .then(({ mountExportControl }) =>
+          mountExportControl({
+            container,
+            getContent: () => this._buildExportHtml(),
+            getTitle: () => this._getExportTitle(),
+            format: "html",
+            idPrefix: EXPORT_ID_PREFIX,
+          }),
+        )
+        .catch((error) => {
+          this._exportControlPromise = null;
+          logError("Export control failed to load:", error);
+        });
+    },
+
+    /** "Generated Description: photo" — the section heading and the file's name. */
+    _getExportTitle() {
+      const heading =
+        this.elements.outputSection?.querySelector("h2")?.textContent.trim() ||
+        "Generated Description";
+      const name = (this.currentFile?.name || "").replace(/\.[^.]+$/, "");
+      return name ? `${heading}: ${name}` : heading;
+    },
+
+    /**
+     * The page to export: title, the picture with its alt text, and the
+     * description. Built from the Markdown rather than the typeset output, so
+     * the export typesets the maths itself. Sends nothing.
+     * @returns {string} HTML, or "" when there is no description
+     */
+    _buildExportHtml() {
+      if (!this.lastRawOutput || !this.currentFile || !this.currentBase64) {
+        return "";
+      }
+
+      const description = document.createElement("div");
+      description.innerHTML = window.SafeHTML.sanitise(
+        window.MarkdownRenderCore.render(
+          this.lastRawOutput,
+          EXPORT_RENDER_OPTIONS,
+        ),
+      );
+      levelExportHeadings(description);
+
+      const page = document.createElement("div");
+      const title = document.createElement("h1");
+      title.textContent = this._getExportTitle();
+
+      // The preview's alt is the generated alt text when the description has
+      // one, otherwise "Preview of <file name>".
+      const image = document.createElement("img");
+      image.src = `data:${this.currentFile.type};base64,${this.currentBase64}`;
+      image.alt =
+        this.elements.preview?.querySelector("img")?.alt ||
+        this.currentFile.name;
+      image.style.maxWidth = "100%";
+      image.style.height = "auto";
+      const picture = document.createElement("p");
+      picture.append(image);
+
+      page.append(title, picture, ...description.childNodes);
+      return page.innerHTML;
     },
 
     // ========================================================================

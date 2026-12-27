@@ -537,13 +537,17 @@ class MathPixDownloadManager extends MathPixBaseModule {
       //   - { filename, imageCount } on success
       //   - null when the user cancels at the Document Health Check modal
       //     (incomplete-archive confirmation)
-      const archiveResult = await this.downloader.createArchive({
-        sourceState,
-        response,
-        request,
-        debugData,
-        linesData, // Include lines data for confidence visualisation
-      });
+      const archiveResult = await this.downloader.createArchive(
+        {
+          sourceState,
+          response,
+          request,
+          debugData,
+          linesData, // Include lines data for confidence visualisation
+        },
+        // LT-11: a Convert mode archive takes nothing from a Resume session still held.
+        { sessionStores: false },
+      );
 
       this.hideProgress(apiType);
 

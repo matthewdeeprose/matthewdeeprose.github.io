@@ -3667,6 +3667,7 @@ const MathPixChemistryUtils = (function () {
     _descriptionInternals: {
       graphCache: _graphCache,
       getCachedGraph: _getCachedGraph, // Phase 12-5c-2 (D2 = C): single read-side chokepoint
+      populateGraphCache: _populateGraphCache, // Phase 17-F126 (KD-126): the prose file caches each piece of a drawing in separate pieces
       namedAromaticRings: NAMED_AROMATIC_RINGS, // Phase 12-5c-3 (D3 = A): mirror for diagnostic probes; consumers prefer top-level helpers
       featureFlags: FEATURE_FLAGS,
       formatFormulaUnicode: _formatFormulaUnicode,

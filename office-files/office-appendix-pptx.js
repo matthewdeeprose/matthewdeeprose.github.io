@@ -80,6 +80,7 @@
     SLIDE: `${REL_BASE}/slide`,
     LAYOUT: `${REL_BASE}/slideLayout`,
     NOTES: `${REL_BASE}/notesSlide`,
+    NOTES_MASTER: `${REL_BASE}/notesMaster`,
     THEME: `${REL_BASE}/theme`,
   });
   const XML_HEAD = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n';
@@ -194,10 +195,12 @@
     POINTER_LEAD: "A long description is on the slide titled",
     POINTER_TAIL: "at the end of this presentation.",
     DOCUMENT_POINTER_LEAD: "A long description is in the Word document that goes with this presentation, under",
+    NOTES_POINTER: "A long description is in the notes for this slide",
   });
 
-  /** OA-25a: where a deck's long descriptions go. "slides" is the default; "document" is a separate Word document (the docx module's companion). */
-  const PLACE = Object.freeze({ SLIDES: "slides", DOCUMENT: "document" });
+  /** OA-25a: where a deck's long descriptions go. "slides" is the default; "document" is a separate Word document (the docx module's companion);
+   *  OA-25c: "notes" is the speaker notes of each picture's own slide. */
+  const PLACE = Object.freeze({ SLIDES: "slides", DOCUMENT: "document", NOTES: "notes" });
   const { AI_NOTICE, NO_TEXT_SENTINEL, entryName, entryNames, stripAiNotice } = DOCX;
 
   const LANGUAGE = "en-GB";
@@ -222,6 +225,12 @@
   /** OA-25a: the document sentence. A name may hold a quotation mark, so anything on the line is allowed between the quotes. */
   const DOCUMENT_POINTER_TAIL = /\sA long description is in the Word document that goes with this presentation, under "Description of [^\n]*"\.$/;
   const DOCUMENT_POINTER_ONLY = /^A long description is in the Word document that goes with this presentation, under "Description of [^\n]*"\.$/;
+  /**
+   * OA-25c: the notes sentences. With one described picture on a slide there is no name to say; with more, the name picks the entry. The name
+   * pattern is the slide sentence's (OA-25a2): anything on the line, never the whole opening of a second sentence.
+   */
+  const NOTES_POINTER_TAIL = /\sA long description is in the notes for this slide(?:, under "Description of ((?:(?!A long description is in the notes for this slide, under "Description of )[^\n])*)")?\.$/;
+  const NOTES_POINTER_ONLY = /^A long description is in the notes for this slide(?:, under "Description of ((?:(?!A long description is in the notes for this slide, under "Description of )[^\n])*)")?\.$/;
   /** OA-5d: alt text that already ends a sentence (a closing quote or bracket may follow the mark) gets no full stop added before the pointer. */
   const SENTENCE_END = /[.!?][)\]}"'”’»]*$/;
   const SENTENCE_STOP = ".";
@@ -242,14 +251,19 @@
    * The `descr` text for a picture that has a long description: the alt text, then one pointer sentence naming the entry's slide.
    * With no title (no long description) it is the alt text alone, and a text that already ends with a pointer is returned unchanged.
    * OA-25a: with `place` "document" the sentence names the Word document instead of a slide.
+   * OA-25c: with `place` "notes" it names the notes of the slide, and names the entry unless `options.alone` (it is the slide's only one).
    */
-  function pointerSentence(alt, title, place) {
+  function pointerSentence(alt, title, place, options) {
     const text = typeof alt === "string" ? alt : "";
     if (typeof title !== "string" || title.trim() === "") return text;
     if (POINTER_TAIL.test(text) || POINTER_ONLY.test(text.trim())) return text;
     if (DOCUMENT_POINTER_TAIL.test(text) || DOCUMENT_POINTER_ONLY.test(text.trim())) return text;
+    if (NOTES_POINTER_TAIL.test(text) || NOTES_POINTER_ONLY.test(text.trim())) return text;
     const named = `"${TEXT.ENTRY_PREFIX}${flat(title)}"`;
-    const sentence = place === PLACE.DOCUMENT ? `${TEXT.DOCUMENT_POINTER_LEAD} ${named}.` : `${TEXT.POINTER_LEAD} ${named}, ${TEXT.POINTER_TAIL}`;
+    let sentence;
+    if (place === PLACE.DOCUMENT) sentence = `${TEXT.DOCUMENT_POINTER_LEAD} ${named}.`;
+    else if (place === PLACE.NOTES) sentence = options && options.alone ? `${TEXT.NOTES_POINTER}.` : `${TEXT.NOTES_POINTER}, under ${named}.`;
+    else sentence = `${TEXT.POINTER_LEAD} ${named}, ${TEXT.POINTER_TAIL}`;
     const lead = text.trim();
     return lead === "" ? sentence : `${lead}${SENTENCE_END.test(lead) ? "" : SENTENCE_STOP} ${sentence}`;
   }
@@ -274,7 +288,7 @@
 
   /** The text without the one pointer sentence that ends it, or unchanged. */
   function takeOffOne(text) {
-    const patterns = [[DOCUMENT_POINTER_ONLY, DOCUMENT_POINTER_TAIL]];
+    const patterns = [[DOCUMENT_POINTER_ONLY, DOCUMENT_POINTER_TAIL], [NOTES_POINTER_ONLY, NOTES_POINTER_TAIL]];
     for (const [only, tail] of patterns) {
       if (only.test(text.trim())) return "";
       if (tail.test(text)) return text.replace(tail, "");
@@ -846,6 +860,424 @@
   }
 
   // ============================================================================
+  // SPEAKER NOTES (OA-25c): each picture's long description in the notes of its own slide, and the runs of lines an earlier save wrote
+  // ============================================================================
+
+  const NOTES = Object.freeze({
+    /** The p:cSld name of a notes page this tool made, so it can be removed again when nothing else is on it. */
+    MARKER: "ImgDescNotes",
+    /** The name of a body placeholder this tool added to a notes page that had none. */
+    BODY_NAME: "ImgDescNotesBody",
+    PAGE_DIRECTORY: "ppt/notesSlides/",
+    PAGE_PATTERN: /^ppt\/notesSlides\/notesSlide(\d+)\.xml$/,
+    MASTER_DIRECTORY: "ppt/notesMasters/",
+    MASTER_PATTERN: /^ppt\/notesMasters\/notesMaster(\d+)\.xml$/,
+    THEME_PATTERN: /^ppt\/theme\/theme(\d+)\.xml$/,
+    BULLET: "- ",
+    CT_PAGE: "application/vnd.openxmlformats-officedocument.presentationml.notesSlide+xml",
+    CT_MASTER: "application/vnd.openxmlformats-officedocument.presentationml.notesMaster+xml",
+    CT_THEME: "application/vnd.openxmlformats-officedocument.theme+xml",
+    /** The notes page PowerPoint uses when presentation.xml names no size (portrait A4-like, its own default). */
+    DEFAULT_SIZE: Object.freeze({ cx: 6858000, cy: 9144000 }),
+    /** Slide picture and text areas as shares of the notes page, PowerPoint's own default master. */
+    IMAGE_BOX: Object.freeze({ x: 0.1, y: 0.125, w: 0.8, h: 0.3375 }),
+    BODY_BOX: Object.freeze({ x: 0.1, y: 0.4813, w: 0.8, h: 0.3937 }),
+  });
+
+  /** One line per paragraph of an entry: the heading, the description as the module reads it, then any text found in the image. */
+  function notesLines(name, markdown, textInImage) {
+    const lines = [`${TEXT.ENTRY_PREFIX}${name}`];
+    for (const u of unitsOf(markdown, { mathSpans: 0 }, { tables: 0 })) {
+      const lead = u.kind === "bullet" ? NOTES.BULLET : u.kind === "number" ? `${u.ordinal}. ` : "";
+      const text = u.segs.map((s) => s.text).join("").replace(/\n+/g, " ");
+      if (text.trim() !== "") lines.push(`${lead}${text}`);
+    }
+    const inImage = typeof textInImage === "string" ? textInImage.trim() : "";
+    if (inImage && inImage !== NO_TEXT_SENTINEL) lines.push(TEXT.TEXT_IN_IMAGE, ...inImage.split(/\r\n?|\n/).map((t) => t.trim()).filter(Boolean));
+    return lines.map(cleanXmlText);
+  }
+
+  /** The runs the record holds, well-formed ones only: [{ key, lines }]. */
+  function recordedRuns(data) {
+    const list = data && data.appendix && Array.isArray(data.appendix.notes) ? data.appendix.notes : [];
+    return list.filter((r) => r && typeof r.key === "string" && Array.isArray(r.lines) && r.lines.length && r.lines.every((l) => typeof l === "string"));
+  }
+
+  const childElements = (node) => {
+    const out = [];
+    for (let n = node.firstChild; n; n = n.nextSibling) if (n.nodeType === 1) out.push(n);
+    return out;
+  };
+  const childNS = (node, ns, local) => (node ? childElements(node).find((c) => c.namespaceURI === ns && c.localName === local) || null : null);
+  const descendantsNS = (node, ns, local) => Array.from(node.getElementsByTagNameNS(ns, local));
+
+  /** A paragraph's text: its runs and fields in order, a line break as a new line. */
+  function paragraphText(node) {
+    let out = "";
+    for (const c of childElements(node)) {
+      if (c.namespaceURI === NS.A && c.localName === "t") out += c.textContent;
+      else if (c.namespaceURI === NS.A && c.localName === "br") out += "\n";
+      else out += paragraphText(c);
+    }
+    return out;
+  }
+
+  const placeholderTypeOf = (shape) => {
+    const ph = descendantsNS(shape, NS.P, "ph")[0];
+    return ph ? ph.getAttribute("type") : null;
+  };
+
+  /** The body placeholders of a notes page, each { shape, txBody, paragraphs }. */
+  function bodyParagraphs(dom) {
+    return descendantsNS(dom, NS.P, "sp")
+      .filter((shape) => placeholderTypeOf(shape) === "body")
+      .map((shape) => {
+        const txBody = childNS(shape, NS.P, "txBody");
+        return { shape, txBody, paragraphs: txBody ? childElements(txBody).filter((c) => c.namespaceURI === NS.A && c.localName === "p") : [] };
+      });
+  }
+
+  /** The starts where `lines` stand in `texts`, every line the same, in order, nothing between. */
+  function runStarts(texts, lines) {
+    const out = [];
+    for (let i = 0; i + lines.length <= texts.length; i++) if (lines.every((l, k) => texts[i + k] === l)) out.push(i);
+    return out;
+  }
+
+  /** The indexes of the paragraph texts that belong to any recorded run. */
+  function indexesInRuns(texts, runs) {
+    const out = new Set();
+    for (const run of runs) for (const start of runStarts(texts, run.lines)) for (let k = 0; k < run.lines.length; k++) out.add(start + k);
+    return out;
+  }
+
+  const paragraphXmlNotes = (prefix, text) =>
+    text === ""
+      ? `<${prefix}p><${prefix}endParaRPr lang="${LANGUAGE}"/></${prefix}p>`
+      : `<${prefix}p><${prefix}r><${prefix}rPr lang="${LANGUAGE}"/><${prefix}t>${escText(text)}</${prefix}t></${prefix}r></${prefix}p>`;
+
+  /** A body placeholder, in a notes page's own prefixes (`pp` for PresentationML, `a` for DrawingML, `declare` when `a` is not bound). */
+  function bodyShapeXml(pp, a, declare, id, name, paragraphs) {
+    return `<${pp}sp${declare}><${pp}nvSpPr><${pp}cNvPr id="${id}" name="${name}"/><${pp}cNvSpPr><${a}spLocks noGrp="1"/></${pp}cNvSpPr><${pp}nvPr><${pp}ph type="body" idx="1"/></${pp}nvPr></${pp}nvSpPr><${pp}spPr/><${pp}txBody><${a}bodyPr/><${a}lstStyle/>${paragraphs}</${pp}txBody></${pp}sp>`;
+  }
+
+  /** A notes page made by this tool: the slide picture and the body. */
+  function notesPageXml(paragraphs) {
+    const group = '<p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/>';
+    const image = '<p:sp><p:nvSpPr><p:cNvPr id="2" name="Slide Image Placeholder 1"/><p:cNvSpPr><a:spLocks noGrp="1" noRot="1" noChangeAspect="1"/></p:cNvSpPr><p:nvPr><p:ph type="sldImg"/></p:nvPr></p:nvSpPr><p:spPr/></p:sp>';
+    const body = bodyShapeXml("p:", "a:", "", 3, "Notes Placeholder 2", paragraphs);
+    return `${XML_HEAD}<p:notes xmlns:a="${NS.A}" xmlns:r="${NS.R}" xmlns:p="${NS.P}"><p:cSld name="${NOTES.MARKER}"><p:spTree>${group}${image}${body}</p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:notes>`;
+  }
+
+  const boxXml = (box, size) =>
+    `<a:xfrm><a:off x="${Math.round(box.x * size.cx)}" y="${Math.round(box.y * size.cy)}"/><a:ext cx="${Math.round(box.w * size.cx)}" cy="${Math.round(box.h * size.cy)}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom>`;
+
+  /** A notes master: the slide picture and the text area, the colour map and the notes text style. */
+  function notesMasterXml(size) {
+    const group = '<p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/>';
+    const image = `<p:sp><p:nvSpPr><p:cNvPr id="2" name="Slide Image Placeholder 1"/><p:cNvSpPr><a:spLocks noGrp="1" noRot="1" noChangeAspect="1"/></p:cNvSpPr><p:nvPr><p:ph type="sldImg" idx="2"/></p:nvPr></p:nvSpPr><p:spPr>${boxXml(NOTES.IMAGE_BOX, size)}<a:noFill/><a:ln w="12700"><a:solidFill><a:prstClr val="black"/></a:solidFill></a:ln></p:spPr></p:sp>`;
+    const body = `<p:sp><p:nvSpPr><p:cNvPr id="3" name="Notes Placeholder 2"/><p:cNvSpPr><a:spLocks noGrp="1"/></p:cNvSpPr><p:nvPr><p:ph type="body" sz="quarter" idx="3"/></p:nvPr></p:nvSpPr><p:spPr>${boxXml(NOTES.BODY_BOX, size)}</p:spPr><p:txBody><a:bodyPr vert="horz" lIns="91440" tIns="45720" rIns="91440" bIns="45720" rtlCol="0"/><a:lstStyle/><a:p><a:pPr lvl="0"/><a:r><a:rPr lang="${LANGUAGE}"/><a:t>Click to edit Master text styles</a:t></a:r></a:p></p:txBody></p:sp>`;
+    const level = (n) => `<a:lvl${n}pPr marL="${(n - 1) * 457200}" algn="l" defTabSz="914400" rtl="0" eaLnBrk="1" latinLnBrk="0" hangingPunct="1"><a:defRPr sz="1200" kern="1200"><a:solidFill><a:schemeClr val="tx1"/></a:solidFill><a:latin typeface="+mn-lt"/><a:ea typeface="+mn-ea"/><a:cs typeface="+mn-cs"/></a:defRPr></a:lvl${n}pPr>`;
+    const style = `<p:notesStyle>${[1, 2, 3, 4, 5, 6, 7, 8, 9].map(level).join("")}</p:notesStyle>`;
+    const clrMap = '<p:clrMap bg1="lt1" tx1="dk1" bg2="lt2" tx2="dk2" accent1="accent1" accent2="accent2" accent3="accent3" accent4="accent4" accent5="accent5" accent6="accent6" hlink="hlink" folHlink="folHlink"/>';
+    return `${XML_HEAD}<p:notesMaster xmlns:a="${NS.A}" xmlns:r="${NS.R}" xmlns:p="${NS.P}"><p:cSld><p:bg><p:bgRef idx="1001"><a:schemeClr val="bg1"/></p:bgRef></p:bg><p:spTree>${group}${image}${body}</p:spTree></p:cSld>${clrMap}${style}</p:notesMaster>`;
+  }
+
+  /** The theme a notes master needs: the standard Office colours and Calibri. */
+  function notesThemeXml() {
+    const srgb = (name, val) => `<a:${name}><a:srgbClr val="${val}"/></a:${name}>`;
+    const colours = `<a:dk1><a:sysClr val="windowText" lastClr="000000"/></a:dk1><a:lt1><a:sysClr val="window" lastClr="FFFFFF"/></a:lt1>${srgb("dk2", "1F497D")}${srgb("lt2", "EEECE1")}${srgb("accent1", "4F81BD")}${srgb("accent2", "C0504D")}${srgb("accent3", "9BBB59")}${srgb("accent4", "8064A2")}${srgb("accent5", "4BACC6")}${srgb("accent6", "F79646")}${srgb("hlink", "0000FF")}${srgb("folHlink", "800080")}`;
+    const font = '<a:latin typeface="Calibri"/><a:ea typeface=""/><a:cs typeface=""/>';
+    const fill = '<a:solidFill><a:schemeClr val="phClr"/></a:solidFill>';
+    const line = `<a:ln w="9525">${fill}<a:prstDash val="solid"/></a:ln>`;
+    const effect = "<a:effectStyle><a:effectLst/></a:effectStyle>";
+    const format = `<a:fillStyleLst>${fill.repeat(3)}</a:fillStyleLst><a:lnStyleLst>${line.repeat(3)}</a:lnStyleLst><a:effectStyleLst>${effect.repeat(3)}</a:effectStyleLst><a:bgFillStyleLst>${fill.repeat(3)}</a:bgFillStyleLst>`;
+    return `${XML_HEAD}<a:theme xmlns:a="${NS.A}" name="Office Theme"><a:themeElements><a:clrScheme name="Office">${colours}</a:clrScheme><a:fontScheme name="Office"><a:majorFont>${font}</a:majorFont><a:minorFont>${font}</a:minorFont></a:fontScheme><a:fmtScheme name="Office">${format}</a:fmtScheme></a:themeElements></a:theme>`;
+  }
+
+  /** The number after the highest one among the part names matching `pattern`, over zip entries and content types. */
+  function nextPartNumber(state, ctText, pattern) {
+    const named = Object.keys(state.zip.files);
+    if (ctText !== null) for (const m of ctText.matchAll(/PartName="([^"]+)"/g)) named.push(m[1].replace(/^\//, ""));
+    return Math.max(0, ...named.map((n) => Number((pattern.exec(n) || [])[1]) || 0)) + 1;
+  }
+
+  const relsXml = (items) => `${XML_HEAD}<Relationships xmlns="${NS.PKG_REL}">${items.map((r) => `<Relationship Id="${r.id}" Type="${r.type}" Target="${escAttr(r.target)}"/>`).join("")}</Relationships>`;
+
+  /** One notes page read from the file. `removeAll` and `insert` are filled in by the plan. */
+  async function readPage(state, reader, slidePart, part) {
+    const text = await readText(state, reader, part);
+    if (text === null) return null;
+    OF.writeKit.refuseOtherEncoding(part, text);
+    const dom = parseXml(state.deps.DOMParser, withoutBom(text), part);
+    // The writer's check that the text and the parse agree; the spans are the scanner's, which knows each element's parent.
+    const scanned = { indexOf: OF.writeKit.scanAgainstDom(part, text, dom).indexOf, spans: scan(text) };
+    const bodies = bodyParagraphs(dom).map((b) => ({ ...b, texts: b.paragraphs.map(paragraphText) }));
+    return { slidePart, part, text, dom, scanned, bodies };
+  }
+
+  /** Every slide in presentation order, with the notes page it has, if any. */
+  async function readNotesDeck(state, reader) {
+    const presText = await readText(state, reader, PRESENTATION_PART);
+    const presEls = scan(presText);
+    const root = presEls[0];
+    const pp = prefixOf(root.qname);
+    const presRels = readRels(await readText(state, reader, PRESENTATION_RELS_PART));
+    const list = presEls.find((e) => e.parent === root.index && e.qname === `${pp}sldIdLst`) || null;
+    const slides = [];
+    for (const el of list ? childrenOf(presEls, list).filter((e) => e.qname === `${pp}sldId`) : []) {
+      const rId = rIdOf(presText, presEls, el);
+      const rel = presRels.find((r) => r.id === rId);
+      const part = rel && !rel.external ? resolvePartPath(directoryOf(PRESENTATION_PART), rel.target) : null;
+      if (!part) continue;
+      const rels = readRels(await readText(state, reader, relsPathFor(part)));
+      const note = rels.find((r) => r.type === REL_TYPE.NOTES && !r.external);
+      const notePart = note ? resolvePartPath(directoryOf(part), note.target) : null;
+      slides.push({ part, page: notePart ? await readPage(state, reader, part, notePart) : null, noteRelEl: note || null });
+    }
+    return { presText, presEls, root, pp, presRels, slides };
+  }
+
+  const spanOf = (page, node) => {
+    const index = page.scanned.indexOf.get(node);
+    return page.scanned.spans[index];
+  };
+
+  /** Whether a page this tool made holds nothing else: no text in any shape but the slide number, and no picture or table. */
+  function holdsNothingElse(page, goingOut) {
+    const cSld = descendantsNS(page.dom, NS.P, "cSld")[0];
+    if (!cSld || cSld.getAttribute("name") !== NOTES.MARKER) return false;
+    if (descendantsNS(page.dom, NS.P, "pic").length || descendantsNS(page.dom, NS.P, "graphicFrame").length) return false;
+    for (const shape of descendantsNS(page.dom, NS.P, "sp")) {
+      if (placeholderTypeOf(shape) === "sldNum") continue;
+      for (const p of descendantsNS(shape, NS.A, "p")) if (!goingOut.has(p) && paragraphText(p).trim() !== "") return false;
+    }
+    return true;
+  }
+
+  /**
+   * The edits that take `goingOut` paragraphs off a page and put `lines` at the end of its body (or give it a body). Returns the new text.
+   * A body left with no paragraph keeps one empty one; a body we added that is left empty is taken off.
+   */
+  function editedPage(page, goingOut, lines) {
+    const edits = [];
+    for (const p of goingOut) {
+      const span = spanOf(page, p);
+      edits.push({ from: span.openStart, to: span.end });
+    }
+    const target = page.bodies[0] || null;
+    if (target && target.txBody) {
+      const span = spanOf(page, target.txBody);
+      const prefix = prefixOf(target.paragraphs.length ? spanOf(page, target.paragraphs[0]).qname : spanOf(page, childElements(target.txBody)[0] || target.txBody).qname);
+      const left = target.paragraphs.filter((p) => !goingOut.has(p));
+      if (lines.length) {
+        const markup = lines.map((l) => paragraphXmlNotes(prefix, l)).join("");
+        // With no words of the author's, the description goes above the empty paragraph, so the notes do not open on a blank line.
+        const blank = left.length && left.every((p) => paragraphText(p).trim() === "");
+        if (span.selfClosing) edits.push(appendChildEdit(page.text, span, markup));
+        else edits.push({ pos: blank ? spanOf(page, left[0]).openStart : span.closeStart, text: markup });
+      } else if (!left.length && goingOut.size) {
+        const shapeSpan = spanOf(page, target.shape);
+        const name = descendantsNS(target.shape, NS.P, "cNvPr")[0];
+        if (name && name.getAttribute("name") === NOTES.BODY_NAME) return splice(page.text, [{ from: shapeSpan.openStart, to: shapeSpan.end }]);
+        edits.push({ pos: span.closeStart, text: paragraphXmlNotes(prefix, "") });
+      }
+    } else if (lines.length) {
+      const spans = page.scanned.spans;
+      const rootSpan = spans[0];
+      const pp = prefixOf(rootSpan.qname);
+      const bound = bindingOf(page.text, spans, spanOf(page, descendantsNS(page.dom, NS.P, "spTree")[0]), NS.A);
+      const a = bound === null ? "a:" : `${bound}:`;
+      const paragraphs = lines.map((l) => paragraphXmlNotes(a, l)).join("");
+      if (target) {
+        // The placeholder is there but has no text body.
+        const shapeSpan = spanOf(page, target.shape);
+        edits.push({ pos: shapeSpan.closeStart, text: `<${pp}txBody${bound === null ? ` xmlns:a="${NS.A}"` : ""}><${a}bodyPr/><${a}lstStyle/>${paragraphs}</${pp}txBody>` });
+      } else {
+        const ids = descendantsNS(page.dom, NS.P, "cNvPr").map((e) => Number(e.getAttribute("id")) || 0);
+        const shape = bodyShapeXml(pp, a, bound === null ? ` xmlns:a="${NS.A}"` : "", Math.max(0, ...ids) + 1, NOTES.BODY_NAME, paragraphs);
+        const tree = spanOf(page, descendantsNS(page.dom, NS.P, "spTree")[0]);
+        edits.push(appendChildEdit(page.text, tree, shape));
+      }
+    }
+    return splice(page.text, edits);
+  }
+
+  /** The notes master this presentation already has, or a new one with its theme, listed in presentation.xml in the schema's order. */
+  async function ensureMaster(state, deck, ctText, out) {
+    const found = deck.presRels.find((r) => r.type === REL_TYPE.NOTES_MASTER && !r.external);
+    const existing = found ? resolvePartPath(directoryOf(PRESENTATION_PART), found.target) : null;
+    if (existing && state.zip.file(existing)) return { part: existing, ct: ctText };
+    const masterPart = `${NOTES.MASTER_DIRECTORY}notesMaster${nextPartNumber(state, ctText, NOTES.MASTER_PATTERN)}.xml`;
+    const themePart = `ppt/theme/theme${nextPartNumber(state, ctText, NOTES.THEME_PATTERN)}.xml`;
+    const sizeEl = deck.presEls.find((e) => e.local === "notesSz");
+    const cx = sizeEl ? Number(attrOf(deck.presText, sizeEl, "cx")) : 0;
+    const cy = sizeEl ? Number(attrOf(deck.presText, sizeEl, "cy")) : 0;
+    out.parts[masterPart] = notesMasterXml(cx > 0 && cy > 0 ? { cx, cy } : NOTES.DEFAULT_SIZE);
+    out.parts[relsPathFor(masterPart)] = relsXml([{ id: `${SLIDE_ID_PREFIX_RID}1`, type: REL_TYPE.THEME, target: relativeTarget(masterPart, themePart) }]);
+    out.parts[themePart] = notesThemeXml();
+    out.added.push(masterPart, relsPathFor(masterPart), themePart);
+
+    const rels = out.parts[PRESENTATION_RELS_PART] || deck.presRelsText;
+    const added = OF.parts.addRelationship(rels, { type: REL_TYPE.NOTES_MASTER, target: relativeTarget(PRESENTATION_PART, masterPart) });
+    out.parts[PRESENTATION_RELS_PART] = added.xml;
+
+    const { presText, presEls, root, pp } = deck;
+    const rPrefix = bindingOf(presText, presEls, root, NS.R);
+    const declare = rPrefix === null ? ` xmlns:r="${NS.R}"` : "";
+    const entry = `<${pp}notesMasterId${declare} ${rPrefix === null ? "r" : rPrefix}:id="${added.id}"/>`;
+    const list = presEls.find((e) => e.parent === root.index && e.qname === `${pp}notesMasterIdLst`);
+    const masters = presEls.find((e) => e.parent === root.index && e.qname === `${pp}sldMasterIdLst`);
+    let edit;
+    if (list) edit = appendChildEdit(presText, list, entry);
+    else edit = { pos: masters ? masters.end : root.openEnd, text: `<${pp}notesMasterIdLst>${entry}</${pp}notesMasterIdLst>` };
+    out.parts[PRESENTATION_PART] = splice(presText, [edit]);
+
+    let ct = OF.parts.addContentTypeOverride(ctText, `/${masterPart}`, NOTES.CT_MASTER);
+    ct = OF.parts.addContentTypeOverride(ct, `/${themePart}`, NOTES.CT_THEME);
+    return { part: masterPart, ct };
+  }
+
+  /**
+   * Take the recorded runs out of every slide's notes and, when `add` is given, write each entry's lines into the notes of its own slide.
+   * A recorded run that stands nowhere it can be matched has been edited by a person (it stays as it is, and its picture is not written
+   * again) or deleted whole (OA-25d: nothing of it is left on the picture's own slide, so it is written again).
+   * Reads the package as it now stands (after any slides have come out). Returns { ok: true, parts, added, removed, notes } where `notes` is
+   * { entries, slides, pagesMade, kept, record, expected }.
+   * @param {object} pkg
+   * @param {{ recorded: {key: string, lines: string[]}[], partOfKey: Map<string,string>, add: ?{key, part, name, longDescription, textInImage}[] }} options
+   */
+  async function buildNotes(pkg, { recorded, partOfKey, add }) {
+    const state = stateOf(pkg);
+    const reader = createReader(state);
+    const deck = await readNotesDeck(state, reader);
+    deck.presRelsText = await readText(state, reader, PRESENTATION_RELS_PART);
+
+    // Which recorded runs still stand. The picture's own slide is asked first, so an edited copy is not hidden by an intact one elsewhere.
+    const pages = deck.slides.map((s) => s.page).filter(Boolean);
+    const matches = (page, run) => page.bodies.some((b) => runStarts(b.texts, run.lines).length > 0);
+    const standing = [];
+    const unmatched = [];
+    for (const run of recorded) {
+      const ownPart = partOfKey.get(run.key);
+      const own = pages.find((p) => p.slidePart === ownPart);
+      const heading = run.lines.find((l) => l !== "");
+      const headingOnOwn = !!own && own.bodies.some((b) => b.texts.includes(heading));
+      const stands = (own && matches(own, run)) || (!headingOnOwn && pages.some((p) => matches(p, run)));
+      if (stands) standing.push(run);
+      else unmatched.push({ run, own });
+    }
+    // OA-25d: a run that does not stand was either edited or deleted whole. It is deleted when none of its lines (the empty ones and the
+    // AI notice aside) is left on the picture's own slide, not counting paragraphs of another run that still stands. A deleted run is
+    // forgotten, so a notes save writes the description again; an edited one is kept.
+    const kept = [];
+    for (const { run, own } of unmatched) {
+      const left = own
+        ? own.bodies.flatMap((b) => {
+            const others = indexesInRuns(b.texts, standing);
+            return b.texts.filter((_, i) => !others.has(i));
+          })
+        : [];
+      if (run.lines.some((l) => l !== "" && l !== AI_NOTICE && left.includes(l))) kept.push(run);
+    }
+    const keptKeys = new Set(kept.map((r) => r.key));
+
+    const wanted = (add || []).filter((e) => !keptKeys.has(e.key));
+    const bySlide = new Map();
+    for (const e of wanted) {
+      if (!bySlide.has(e.part)) bySlide.set(e.part, []);
+      bySlide.get(e.part).push(e);
+    }
+
+    const out = { parts: {}, added: [], removed: [] };
+    const record = [];
+    let ctText = await readText(state, reader, CONTENT_TYPES_PART);
+    const dropTypes = new Set();
+    let pagesMade = 0;
+    let master = null;
+    let pageNumber = nextPartNumber(state, ctText, NOTES.PAGE_PATTERN);
+    let entriesWritten = 0;
+    let slidesWritten = 0;
+
+    for (const slide of deck.slides) {
+      const entries = bySlide.get(slide.part) || [];
+      const page = slide.page;
+      // The paragraphs of the recorded runs go from every page.
+      const goingOut = new Set();
+      if (page) for (const b of page.bodies) for (const i of indexesInRuns(b.texts, recorded)) goingOut.add(b.paragraphs[i]);
+      if (!goingOut.size && !entries.length) continue;
+
+      const target = page && page.bodies[0];
+      let hasContent = !!target && target.paragraphs.some((p) => !goingOut.has(p) && paragraphText(p).trim() !== "");
+      const notice = entries.some((e) => stripAiNotice(e.longDescription).had);
+      const lines = [];
+      entries.forEach((e, k) => {
+        const own = notesLines(e.name, stripAiNotice(e.longDescription).text, e.textInImage);
+        if (hasContent) own.unshift("");
+        if (notice && k === entries.length - 1) own.push(AI_NOTICE);
+        lines.push(...own);
+        record.push({ key: e.key, lines: own });
+        hasContent = true;
+      });
+      if (entries.length) {
+        entriesWritten += entries.length;
+        slidesWritten++;
+      }
+
+      if (page) {
+        if (!lines.length && holdsNothingElse(page, goingOut)) {
+          out.removed.push(page.part);
+          if (state.zip.file(relsPathFor(page.part))) out.removed.push(relsPathFor(page.part));
+          dropTypes.add(`/${page.part}`.toLowerCase());
+          const slideRels = await readText(state, reader, relsPathFor(slide.part));
+          out.parts[relsPathFor(slide.part)] = splice(slideRels, [{ from: slide.noteRelEl.el.openStart, to: slide.noteRelEl.el.end }]);
+          continue;
+        }
+        const next = editedPage(page, goingOut, lines);
+        if (next !== page.text) out.parts[page.part] = next;
+      } else {
+        if (!master) {
+          master = await ensureMaster(state, deck, ctText, out);
+          ctText = master.ct;
+        }
+        const part = `${NOTES.PAGE_DIRECTORY}notesSlide${pageNumber++}.xml`;
+        out.parts[part] = notesPageXml(lines.map((l) => paragraphXmlNotes("a:", l)).join(""));
+        out.parts[relsPathFor(part)] = relsXml([
+          { id: `${SLIDE_ID_PREFIX_RID}1`, type: REL_TYPE.NOTES_MASTER, target: relativeTarget(part, master.part) },
+          { id: `${SLIDE_ID_PREFIX_RID}2`, type: REL_TYPE.SLIDE, target: relativeTarget(part, slide.part) },
+        ]);
+        out.added.push(part, relsPathFor(part));
+        const slideRels = await readText(state, reader, relsPathFor(slide.part));
+        // A dead notes relationship (its page is missing) comes out, so the slide never names two.
+        const cleared = slide.noteRelEl ? splice(slideRels, [{ from: slide.noteRelEl.el.openStart, to: slide.noteRelEl.el.end }]) : slideRels;
+        out.parts[relsPathFor(slide.part)] = OF.parts.addRelationship(cleared, { type: REL_TYPE.NOTES, target: relativeTarget(slide.part, part) }).xml;
+        ctText = OF.parts.addContentTypeOverride(ctText, `/${part}`, NOTES.CT_PAGE);
+        pagesMade++;
+      }
+    }
+
+    if (dropTypes.size) {
+      const drop = scan(ctText).filter((e) => e.local === "Override" && dropTypes.has((attrOf(ctText, e, "PartName") || "").toLowerCase()));
+      ctText = splice(ctText, drop.map((e) => ({ from: e.openStart, to: e.end })));
+    }
+    if (ctText !== (await readText(state, reader, CONTENT_TYPES_PART))) out.parts[CONTENT_TYPES_PART] = ctText;
+    for (const [name, text] of Object.entries(out.parts)) checkWellFormed(state, text, name);
+
+    // A kept run stays recorded only while notes are being written, so the next save for notes keeps off it too. It is not a line we wrote now.
+    const written = record.slice();
+    if (add) record.push(...kept.map((r) => ({ key: r.key, lines: r.lines })));
+    logInfo(`notes: ${entriesWritten} entries on ${slidesWritten} slides, ${pagesMade} pages made, ${kept.length} kept`);
+    return {
+      ok: true,
+      parts: out.parts,
+      added: out.added,
+      removed: out.removed,
+      notes: { entries: entriesWritten, slides: slidesWritten, pagesMade, kept: [...keptKeys], record, written },
+    };
+  }
+
+
+  // ============================================================================
   // BUILD
   // ============================================================================
 
@@ -1126,6 +1558,7 @@
   } else {
     OF.appendixPptx = Object.freeze({
       build, pointerSentence, stripPointer, entryName, entryNames, stripAiNotice, AI_NOTICE, NO_TEXT_SENTINEL, MARKER, PLACE, BODY_SIZE_PT, TITLE_SIZE_PT, TEXT, CODE_UNSAFE, UNSAFE_REASON, LAYOUT_RULE,
+      notes: Object.freeze({ build: buildNotes, recorded: recordedRuns, bodyParagraphs, paragraphText, indexesInRuns, MARKER: NOTES.MARKER }),
     });
   }
 })();

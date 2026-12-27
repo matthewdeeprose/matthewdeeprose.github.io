@@ -748,7 +748,33 @@
     return found;
   }
 
-  async function readSlides(state, reader, listing) {
+  /**
+   * OA-25c: the lines an earlier save wrote into speaker notes, from the reload record. Our words never go back to the model as the author's. A run
+   * a person has edited no longer matches, so it is theirs and is read. The writer and the record reader are looked up when called.
+   */
+  async function writtenNotesRuns(pkg) {
+    const notes = OF.appendixPptx && OF.appendixPptx.notes;
+    if (!notes || !OF.registry) return [];
+    const record = await OF.registry.read(pkg);
+    return notes.recorded(record.data);
+  }
+
+  /** A body placeholder's text without the recorded runs; with none, exactly shapeText. */
+  function authorText(shape, runs) {
+    if (!runs.length) return shapeText(shape);
+    const notes = OF.appendixPptx.notes;
+    const paragraphs = descendants(shape, NS.A, "p");
+    const ours = notes.indexesInRuns(paragraphs.map(notes.paragraphText), runs);
+    return clean(
+      paragraphs
+        .filter((_, i) => !ours.has(i))
+        .map((p) => clean(descendants(p, NS.A, "t").map((t) => t.textContent || "").join("")))
+        .filter(Boolean)
+        .join(JOIN.SLIDE),
+    );
+  }
+
+  async function readSlides(state, reader, listing, runs) {
     const pres = await reader.xml(PART.PRESENTATION);
     const presRels = await readRelationships(reader, PART.PRESENTATION);
     const size = descendants(pres, NS.P, "sldSz")[0];
@@ -797,7 +823,7 @@
       // Slide furniture is never slide text; it still counts as something else on the slide (busy, below).
       const others = shapes.filter((s) => s.text && !s.furniture && s !== title && !captionShapes.has(s)).map((s) => s.text);
       const notesText = notes
-        ? descendants(notes, NS.P, "sp").filter((sp) => { const ph = placeholderOf(sp); return ph && ph.type === "body"; }).map(shapeText).filter(Boolean).join(JOIN.SLIDE)
+        ? descendants(notes, NS.P, "sp").filter((sp) => { const ph = placeholderOf(sp); return ph && ph.type === "body"; }).map((sp) => authorText(sp, runs)).filter(Boolean).join(JOIN.SLIDE)
         : "";
       const busy = shapes.some((s) => (s.kind === "sp" && (s.text || !s.ph)) || s.kind === "frame" || (s.kind === "pic" && !pics.some((p) => p.el === s.el)));
       const sectionName = sectionOfId.get(idOfPart.get(partPath)) || null;
@@ -848,7 +874,7 @@
     const file = Object.freeze({ kind: pkg.kind, title });
 
     const list = listing.pictures.map((p, i) => ({ ...p, number: i + 1 }));
-    const read = pkg.kind === PACKAGE_KIND.DOCX ? await readWord(state, reader, list) : await readSlides(state, reader, list);
+    const read = pkg.kind === PACKAGE_KIND.DOCX ? await readWord(state, reader, list) : await readSlides(state, reader, list, await writtenNotesRuns(pkg));
 
     const quotableAlt = (alt) => realAlt(withoutPointer(alt, pkg.kind));
     const entries = list.map((p, i) => {

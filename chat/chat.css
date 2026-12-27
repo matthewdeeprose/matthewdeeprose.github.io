@@ -1100,6 +1100,16 @@
   cursor: pointer;
 }
 
+/* "Make a chart" under a reply's table: space only; the button takes the shared
+ * button{} rules, with the same >=44px target as the toggle above. */
+#chat-messages .table-to-chart {
+  margin: 0.5rem 0 0.75rem;
+}
+
+#chat-messages .table-to-chart button {
+  min-height: 44px;
+}
+
 /* Windows High Contrast: the fade mask is dropped under forced-colors (the
  * overflow clip still caps the height), so pin the notice text and its accent
  * border to system colours so the cue stays perceivable. */
