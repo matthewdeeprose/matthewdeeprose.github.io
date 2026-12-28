@@ -3111,7 +3111,7 @@
     const count = pointCount(chart);
     const standIn = drawnSeriesName(chart, options);
 
-    const runs = [text(`A ${chart.stacked ? "stacked " : ""}${typeWord} chart`)];
+    const runs = [text(`A ${openingKind(chart, typeWord)} chart`)];
     if (chart.title) {
       runs.push(text(' titled "'), author(chart.title), text('"'));
     }
@@ -3201,7 +3201,7 @@
     const hasYDescriptor =
       !!(chart.yAxis && chart.yAxis.title) || standIn !== null;
 
-    const opening = [text(`This ${chart.stacked ? "stacked " : ""}${typeWord} chart`)];
+    const opening = [text(`This ${openingKind(chart, typeWord)} chart`)];
     if (chart.title) {
       opening.push(text(' titled "'), author(chart.title), text('"'));
     }
@@ -3583,14 +3583,28 @@
     right: Object.freeze({ first: "on the right", last: "on the left" }),
   });
 
+  // What the sentence about a stack calls the marks, and what it says each one shows. A stack with no `marks` is one of bars.
+  const STACK_WORDS = Object.freeze({
+    bars: Object.freeze({ plural: "bars", shows: "Each whole bar shows the series added together." }),
+    lines: Object.freeze({ plural: "lines", shows: "Each line shows the total of the series up to it." }),
+    areas: Object.freeze({ plural: "areas", shows: "The top edge of each area shows the total of the series up to it." }),
+  });
+
+  /** The words for the kind of chart in an opening sentence: "bar", "stacked bar", "stacked line" or "stacked area". */
+  function openingKind(chart, typeWord) {
+    if (!chart.stacked) return typeWord;
+    return `stacked ${chart.stacked.marks === "areas" ? "area" : typeWord}`;
+  }
+
   /**
-   * The sentence that says the bars are stacked, naming the series in the order they are piled.
-   * @param {Object} chart - The adapter's chart, with `stacked` ({ order, firstAt })
+   * The sentence that says the series are stacked, naming them in the order they are piled.
+   * @param {Object} chart - The adapter's chart, with `stacked` ({ order, firstAt, marks })
    * @returns {Array<Object>} Runs
    */
   function stackSentenceRuns(chart) {
     const { text, author } = modelCore();
-    const { order, firstAt } = chart.stacked;
+    const { order, firstAt, marks = "bars" } = chart.stacked;
+    const words = STACK_WORDS[marks];
     const names = order.map((index) => {
       const series = chart.series[index];
       const shared = chart.series.filter((one) => seriesNameKey(one) === seriesNameKey(series));
@@ -3599,13 +3613,13 @@
     const ends = STACK_ENDS[firstAt];
     const middle = names.slice(1, -1).flatMap((name) => [text(", then "), ...name]);
     return [
-      text("The bars are stacked, with "),
+      text(`The ${words.plural} are stacked, with `),
       ...names[0],
       text(` ${ends.first}`),
       ...middle,
       text(`${middle.length > 0 ? "," : ""} and `),
       ...names[names.length - 1],
-      text(` ${ends.last}. Each whole bar shows the series added together.`),
+      text(` ${ends.last}. ${words.shows}`),
     ];
   }
 

@@ -221,18 +221,104 @@
     const places = model.domainAxis.labels.length;
     const whole = (r) => r.values.length >= places && r.values.every((v) => typeof v === "number" && Number.isFinite(v) && v >= 0);
     if (!model.series.every(whole) || !stackTotals(model).every(Number.isFinite)) return null;
-    // Chart.js piles the datasets in the order it sorts them in: by `order` (not set is 0), then by position.
-    const order = datasets
-      .map((_, i) => i)
-      .sort((a, b) => (Number(datasets[a].order) || 0) - (Number(datasets[b].order) || 0) || a - b);
+    const order = pileOrder(datasets);
     const reversed = !!value.reverse;
     const firstAt = horizontal ? (reversed ? "right" : "left") : reversed ? "top" : "bottom";
     return { order, firstAt };
   }
 
-  /** The height of each whole stacked bar, one for each named category. */
+  /** The height of each whole stacked bar, or of the top line of a stack of lines, one for each named category. */
   function stackTotals(model) {
     return model.domainAxis.labels.map((_, item) => model.series.reduce((sum, r) => sum + r.values[item], 0));
+  }
+
+  /** The series in the order Chart.js piles them: by `order` (not set is 0), then by position. */
+  const pileOrder = (datasets) =>
+    datasets.map((_, i) => i).sort((a, b) => (Number(datasets[a].order) || 0) - (Number(datasets[b].order) || 0) || a - b);
+
+  /** The height each series of a stack of lines is drawn at, one list for each series: its own value on top of those piled before it. */
+  function runningTotals(model) {
+    const { order } = model.stackedLines;
+    const sums = model.domainAxis.labels.map(() => 0);
+    const tops = [];
+    for (const index of order) tops[index] = sums.map((_, item) => (sums[item] += model.series[index].values[item]));
+    return tops;
+  }
+
+  // The `fill` values that fill from a series down to the axis, or (stack) to the series below. "-1" is read apart.
+  const STACKED_AREA_FILLS = Object.freeze([true, "origin", "start", "stack"]);
+  const FILL_PREVIOUS = "-1";
+
+  /**
+   * Whether the series of a stack of lines are all filled ("areas"), or none is ("lines"). Null for a mix, for any other fill, and for
+   * an area a reader cannot see. "-1" fills down to the dataset before this one, so it is read only where that dataset is the one below.
+   * @param {Object} config - A Chart.js config
+   * @param {Object} model - from toModel(config)
+   * @param {number[]} order - the series in pile order
+   * @returns {string|null}
+   * @throws {Object} CANNOT_READ for a value from a function or a colour that cannot be read
+   */
+  function stackedMarks(config, model, order) {
+    let filled = 0;
+    for (let index = 0; index < model.series.length; index += 1) {
+      const fill = optionOf(config, index, "fill", "line", index, false);
+      if (fill === false || fill === undefined || fill === null) continue;
+      const below = order[order.indexOf(index) - 1];
+      const known = STACKED_AREA_FILLS.includes(fill) || (fill === FILL_PREVIOUS && index > 0 && below === index - 1);
+      if (!known || !areaIsVisible(config, index, model.series[index].values.length)) return null;
+      filled += 1;
+    }
+    if (filled === 0) return "lines";
+    return filled === model.series.length ? "areas" : null;
+  }
+
+  /** Are the areas filled as Chart.js fills them by default: the filler plugin on, drawing each fill before its own dataset? */
+  function fillerIsDefault(config) {
+    const plugins = (config.options || {}).plugins;
+    const filler = plugins ? plugins.filler : undefined;
+    if (filler === false) return false;
+    return !filler || filler.drawTime === undefined || filler.drawTime === FILL_PER_DATASET;
+  }
+
+  /**
+   * How a stacked line chart or stacked area chart of several series is piled, or null where it is not one this text describes. It is one
+   * of lines only, upright, stacked on the value axis, with one value axis, no named group, and a value of 0 or more at every place. No
+   * series is stepped, spans gaps or draws without a line. The value axis is not logarithmic, and the category axis sets no start or end.
+   * Every series is filled, or none is. A stack of areas has no reversed value axis: its sentence names the top edge of each area.
+   * @param {Object} model - from toModel(config)
+   * @param {Object} config - the same Chart.js config
+   * @returns {{order: number[], firstAt: string, marks: string}|null}
+   */
+  function stackedLinesOf(model, config) {
+    if (model.family !== "cartesian" || model.series.length < 2 || !model.domainAxis || !model.domainAxis.labels) return null;
+    if (model.orientation === ORIENTATION_HORIZONTAL) return null;
+    if (!model.series.every((r) => r.kind === "line" && Array.isArray(r.values))) return null;
+    const datasets = config.data.datasets;
+    if (datasets.some((ds) => ds.stack !== undefined)) return null;
+    const scales = readCore().readScales(config.options || {});
+    const [index, value] = [scales.x, scales.y];
+    if (!(value && value.stacked) || value.type === "logarithmic") return null;
+    if ([index, config.options.scale].some((set) => set && (set.min != null || set.max != null))) return null;
+    if (hasMultipleValueAxes(config, false)) return null;
+    const places = model.domainAxis.labels.length;
+    const whole = (r) => r.values.length >= places && r.values.every((v) => typeof v === "number" && Number.isFinite(v) && v >= 0);
+    if (!model.series.every(whole) || !stackTotals(model).every(Number.isFinite)) return null;
+    const order = pileOrder(datasets);
+    try {
+      const unjoined = datasets.some(
+        (_, i) =>
+          !optionOf(config, i, "showLine", undefined, i, true) ||
+          !!optionOf(config, i, "stepped", "line", i, false) ||
+          !!optionOf(config, i, "spanGaps", undefined, i, false),
+      );
+      if (unjoined) return null;
+      const marks = stackedMarks(config, model, order);
+      if (marks === null || (marks === "areas" && (value.reverse || !fillerIsDefault(config)))) return null;
+      return { order, firstAt: value.reverse ? "top" : "bottom", marks };
+    } catch (problem) {
+      if (problem === CANNOT_READ) return null;
+      throw problem;
+    }
   }
 
   /**
@@ -261,10 +347,10 @@
       return REASONS.NON_FINITE_TOTAL;
     }
 
-    // A chart of one series has nothing to sit on, so stacking changes nothing in it. Of the charts with more, only the stacked bars
-    // stackedBarsOf reads are described. A stacked chart refused below for any reason is refused as stacked, as it was before.
+    // A chart of one series has nothing to sit on, so stacking changes nothing in it. Of the charts with more, only the stacks
+    // stackedBarsOf and stackedLinesOf read are described. A stacked chart refused below for any reason is refused as stacked, as it was before.
     const asked = stackIsAsked(model, config);
-    if (asked && model.series.length > 1 && !model.stackedBars) return REASONS.STACKED;
+    if (asked && model.series.length > 1 && !model.stackedBars && !model.stackedLines) return REASONS.STACKED;
     const reason = classifyDrawing(model, config, REASONS, notes);
     return asked && reason !== null ? REASONS.STACKED : reason;
   }
@@ -323,7 +409,8 @@
       throw problem;
     }
     notes.push(...barsOverlapNotes(config, model));
-    if (!model.stackedBars) notes.push(...seriesUnderOthers(config, model));
+    // A stack of lines is drawn at its running totals, so what lies under what is read there.
+    if (!model.stackedBars) notes.push(...seriesUnderOthers(config, model.stackedLines ? asDrawn(model) : model));
     dropPartsOfHidden(notes);
     // Series the config draws in exactly one colour, told last. A series the picture is not known to show, or shows none of, is
     // told as that and not by its colour.
@@ -409,9 +496,20 @@
     const axis = model.valueAxis;
     if (!axis || (axis.min === null && axis.max === null)) return false;
     // A whole stacked bar ends at its total. The allowance is for a sum of decimals a hair over the number typed.
-    if (model.stackedBars && axis.max !== null && stackTotals(model).some((total) => total - axis.max > total * Number.EPSILON * model.series.length)) return true;
+    const hair = (total) => total * Number.EPSILON * model.series.length;
+    if (model.stackedBars && axis.max !== null && stackTotals(model).some((total) => total - axis.max > hair(total))) return true;
+    // Every point of a stack of lines is drawn at its running total, not at its own value.
+    if (model.stackedLines) {
+      return runningTotals(model).some((tops) => tops.some((t) => (axis.min !== null && axis.min - t > hair(t)) || (axis.max !== null && t - axis.max > hair(t))));
+    }
     return model.series.some((series) => presentValues(series).some((v) => (axis.min !== null && v < axis.min) || (axis.max !== null && v > axis.max)));
   }
+
+  /** The model with each series of a stack of lines holding the heights its points are drawn at. */
+  const asDrawn = (model) => {
+    const tops = runningTotals(model);
+    return { ...model, series: model.series.map((series, index) => ({ ...series, values: tops[index] })) };
+  };
 
   // The fill targets Chart.js 4.5.1's filler reads (its own list), and the fill a dataset of each type has where none is set.
   const FILL_TARGETS = Object.freeze(["origin", "start", "end", "stack", "shape"]);
@@ -1140,6 +1238,7 @@
     classify,
     stackIsAsked,
     stackedBarsOf,
+    stackedLinesOf,
     legendIsDrawn,
     // A line dataset and a radar dataset are both a line with points: chartjs-radial.js asks this one question in the same way.
     seriesIsDrawn,

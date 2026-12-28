@@ -387,9 +387,11 @@
       series,
       presentation: emptyPresentation(),
     };
-    // Set only for the stacked bar charts that are described, so every other model is as it was.
+    // Set only for the stacked charts that are described, so every other model is as it was.
     const piled = family === "cartesian" ? cartesianCore().stackedBarsOf(model, config) : null;
     if (piled !== null) model.stackedBars = piled;
+    const lines = family === "cartesian" ? cartesianCore().stackedLinesOf(model, config) : null;
+    if (lines !== null) model.stackedLines = lines;
     return model;
   }
 
@@ -407,6 +409,7 @@
       accDescr: model.accessibleDescription ?? "",
       orientation: model.orientation,
       ...(model.stackedBars ? { stacked: model.stackedBars } : {}),
+      ...(model.stackedLines ? { stacked: model.stackedLines } : {}),
       xAxis: { kind: AXIS_KIND_BAND, title: d.title, categories: d.labels },
       yAxis:
         model.valueAxis === null

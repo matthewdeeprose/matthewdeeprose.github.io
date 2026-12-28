@@ -1087,9 +1087,9 @@
     return found;
   }
 
-  /** The height a stacked bar starts at, from the values the words state; 0 where the words give the chart no stack. */
+  /** The height a stacked bar starts at, or a stacked line's point sits above, from the values the words state; 0 where the words give the chart no stack. */
   function valueBelow(claims, index, item) {
-    const piled = claims.model && claims.model.stackedBars;
+    const piled = claims.model && (claims.model.stackedBars || claims.model.stackedLines);
     if (!piled) return 0;
     return piled.order.slice(0, piled.order.indexOf(index)).reduce((sum, other) => sum + claims.model.series[other].values[item], 0);
   }
@@ -1138,7 +1138,8 @@
         } else if (claims.family !== "proportion") {
           const end = endOf(meta.data[item], POINT_PROPS);
           const x = meta.xScale.getPixelForValue(parsed[meta.xScale.axis]);
-          const y = meta.yScale.getPixelForValue(parsed[meta.yScale.axis]);
+          // A point of a stacked line is drawn on top of the values piled before it.
+          const y = meta.yScale.getPixelForValue(valueBelow(claims, index, item) + parsed[meta.yScale.axis]);
           off = Math.max(Math.abs(end.x - x), Math.abs(end.y - y));
         }
         if (!(off <= SAME_PIXEL)) {
@@ -1207,6 +1208,10 @@
         // A line the words do not mention: a page-wide showLine, or one the page switched off with no update.
         if (!joined && line) found.push(difference(`series ${index} draws a line the words do not mention`));
         continue;
+      }
+      // The words name the top edge of each area, so a series of stacked areas must paint one.
+      if (claims.model.stackedLines && claims.model.stackedLines.marks === "areas" && !areaShows(meta, drawnAlphaOf)) {
+        found.push(difference(`series ${index} is said to fill an area, and none is drawn`));
       }
       // A line or a radar series is seen when its line is, or when every one of its points is, or when it paints a filled area.
       if (!line && !areaShows(meta, drawnAlphaOf)) missing((item) => pointShows(meta, item), somePoints);
