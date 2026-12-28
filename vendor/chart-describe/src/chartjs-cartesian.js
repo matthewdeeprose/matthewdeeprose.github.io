@@ -175,6 +175,66 @@
     return scaleKeys.some((k) => k !== valueKey && k !== domainKey);
   }
 
+  /** True when the config asks Chart.js to stack: the value axis (model.stacked) or any scale entry. */
+  function stackIsAsked(model, config) {
+    const scales = readCore().readScales(config.options || {});
+    return model.stacked || Object.keys(scales).some((k) => scales[k] && scales[k].stacked);
+  }
+
+  /**
+   * True where a value axis of bars can start above 0, which draws the first part of each bar shorter than its value: a `min` above 0,
+   * or `beginAtZero` turned off with no `min` or `suggestedMin` of 0 or less to hold the start down. `suggestedMin` alone never
+   * moves the start up. A `min` on options.scale is not read here: stackedBarsOf refuses any.
+   * @param {Object} value - the value axis's settings
+   * @returns {boolean}
+   */
+  function startsAboveZero(value) {
+    const zeroOrLess = (end) => end !== undefined && end !== null && Number(end) <= 0;
+    if (Number(value.min) > 0) return true;
+    return "beginAtZero" in value && !value.beginAtZero && !zeroOrLess(value.min) && !zeroOrLess(value.suggestedMin);
+  }
+
+  /**
+   * How a stacked bar chart of several series is piled, or null where it is not one this text describes. It is one of bars only,
+   * stacked on the category axis and the value axis, with one value axis, no named group, and a value of 0 or more at every place.
+   * The value axis is not logarithmic and does not start above 0, and the category axis sets no start or end.
+   * @param {Object} model - from toModel(config)
+   * @param {Object} config - the same Chart.js config
+   * @returns {{order: number[], firstAt: string}|null} The series in the order Chart.js piles them, and the end the first is drawn at
+   */
+  function stackedBarsOf(model, config) {
+    if (model.family !== "cartesian" || model.series.length < 2 || !model.domainAxis || !model.domainAxis.labels) return null;
+    if (!model.series.every((r) => r.kind === "bar" && Array.isArray(r.values))) return null;
+    const datasets = config.data.datasets;
+    if (datasets.some((ds) => ds.stack !== undefined)) return null;
+    const horizontal = model.orientation === ORIENTATION_HORIZONTAL;
+    const scales = readCore().readScales(config.options || {});
+    const [index, value] = horizontal ? [scales.y, scales.x] : [scales.x, scales.y];
+    if (!(index && index.stacked && value && value.stacked)) return null;
+    // On a logarithmic axis the parts of a bar are not in proportion to their values.
+    if (value.type === "logarithmic") return null;
+    if (startsAboveZero(value)) return null;
+    // A start or an end on the category axis can leave a total naming a bar that is not drawn.
+    // Chart.js reads a start or an end that the axis leaves unset from options.scale.
+    if ([index, config.options.scale].some((set) => set && (set.min != null || set.max != null))) return null;
+    if (hasMultipleValueAxes(config, horizontal)) return null;
+    const places = model.domainAxis.labels.length;
+    const whole = (r) => r.values.length >= places && r.values.every((v) => typeof v === "number" && Number.isFinite(v) && v >= 0);
+    if (!model.series.every(whole) || !stackTotals(model).every(Number.isFinite)) return null;
+    // Chart.js piles the datasets in the order it sorts them in: by `order` (not set is 0), then by position.
+    const order = datasets
+      .map((_, i) => i)
+      .sort((a, b) => (Number(datasets[a].order) || 0) - (Number(datasets[b].order) || 0) || a - b);
+    const reversed = !!value.reverse;
+    const firstAt = horizontal ? (reversed ? "right" : "left") : reversed ? "top" : "bottom";
+    return { order, firstAt };
+  }
+
+  /** The height of each whole stacked bar, one for each named category. */
+  function stackTotals(model) {
+    return model.domainAxis.labels.map((_, item) => model.series.reduce((sum, r) => sum + r.values[item], 0));
+  }
+
   /**
    * The rules that only a bar or line chart meets, in the order the front door has always applied them. This runs after the
    * checks every family shares (chartjs.js classify), so a config that gets here has a title, series, labels and finite values.
@@ -201,14 +261,19 @@
       return REASONS.NON_FINITE_TOTAL;
     }
 
+    // A chart of one series has nothing to sit on, so stacking changes nothing in it. Of the charts with more, only the stacked bars
+    // stackedBarsOf reads are described. A stacked chart refused below for any reason is refused as stacked, as it was before.
+    const asked = stackIsAsked(model, config);
+    if (asked && model.series.length > 1 && !model.stackedBars) return REASONS.STACKED;
+    const reason = classifyDrawing(model, config, REASONS, notes);
+    return asked && reason !== null ? REASONS.STACKED : reason;
+  }
+
+  /** classify, after the checks on the values and on stacking. */
+  function classifyDrawing(model, config, REASONS, notes) {
+    const { readScales, indexAxesOf, XYCHART_KINDS } = readCore();
     const options = config.options || {};
     const scales = readScales(options);
-    if (
-      model.stacked ||
-      Object.keys(scales).some((k) => scales[k] && scales[k].stacked)
-    ) {
-      return REASONS.STACKED;
-    }
     if (config.data.datasets.some((ds) => ds.stack !== undefined)) {
       return REASONS.NAMED_STACK_GROUPS;
     }
@@ -244,7 +309,8 @@
       if (state === SERIES_STATE.NOT_DRAWN) notes.push({ kind: "series-not-seen", series: index });
       else if (state === SERIES_STATE.PARTLY) notes.push({ kind: "marks-not-seen", series: index, mark: model.series[index].kind === "bar" ? "bar" : "point" });
     });
-    notes.push(...barsBehindOthers(config, model));
+    // In a stacked chart a bar stands on the bars before it, not on zero, so the two readings of one bar over another do not apply.
+    if (!model.stackedBars) notes.push(...barsBehindOthers(config, model));
     // What a config shows of the drawn call's findings. Two stay refusals, because the words would be wrong: a bar
     // painted away from its value or cut by its clip, and a value past a set end. Two are only what the picture shows
     // and are described with a note: bars that overlap, and a series under another's fill or
@@ -257,7 +323,7 @@
       throw problem;
     }
     notes.push(...barsOverlapNotes(config, model));
-    notes.push(...seriesUnderOthers(config, model));
+    if (!model.stackedBars) notes.push(...seriesUnderOthers(config, model));
     dropPartsOfHidden(notes);
     // Series the config draws in exactly one colour, told last. A series the picture is not known to show, or shows none of, is
     // told as that and not by its colour.
@@ -315,7 +381,9 @@
     if (model.domainAxis.labels.length < 2) return false;
     const bars = barIndexes(config);
     const grouped = bars.filter((index) => optionOf(config, index, "grouped", undefined, index, true));
-    const places = grouped.map((index) => barPlace(config, index, grouped)).filter((place) => place !== null && !place.inPixels);
+    // Stacked bars share one place in each category: each is placed as if it were the only one.
+    const shared = model.stackedBars ? [] : grouped;
+    const places = (model.stackedBars ? bars : grouped).map((index) => barPlace(config, index, shared)).filter((place) => place !== null && !place.inPixels);
     return places.some((place) => Math.abs(place.centre) + place.width / 2 > HALF_CATEGORY + EPSILON);
   }
 
@@ -340,6 +408,8 @@
   function valuesPastSetEnds(model) {
     const axis = model.valueAxis;
     if (!axis || (axis.min === null && axis.max === null)) return false;
+    // A whole stacked bar ends at its total. The allowance is for a sum of decimals a hair over the number typed.
+    if (model.stackedBars && axis.max !== null && stackTotals(model).some((total) => total - axis.max > total * Number.EPSILON * model.series.length)) return true;
     return model.series.some((series) => presentValues(series).some((v) => (axis.min !== null && v < axis.min) || (axis.max !== null && v > axis.max)));
   }
 
@@ -1068,6 +1138,8 @@
 
   const api = {
     classify,
+    stackIsAsked,
+    stackedBarsOf,
     legendIsDrawn,
     // A line dataset and a radar dataset are both a line with points: chartjs-radial.js asks this one question in the same way.
     seriesIsDrawn,

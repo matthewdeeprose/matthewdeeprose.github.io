@@ -566,6 +566,8 @@
       });
       const sources = [...overrides, Chart.defaults.scales ? Chart.defaults.scales[scale.type] : undefined, Chart.defaults.scale].filter(Boolean);
       out[id] = withoutDefaults(scale, sources, true);
+      // `beginAtZero: false` is also Chart.js's general default, but where a chart type starts its axis at 0 it is the author's and moves the axis.
+      if (scale.beginAtZero === false && overrides.some((set) => set && set.beginAtZero === true)) out[id] = { ...out[id], beginAtZero: false };
     }
     return out;
   }
@@ -1085,6 +1087,28 @@
     return found;
   }
 
+  /** The height a stacked bar starts at, from the values the words state; 0 where the words give the chart no stack. */
+  function valueBelow(claims, index, item) {
+    const piled = claims.model && claims.model.stackedBars;
+    if (!piled) return 0;
+    return piled.order.slice(0, piled.order.indexOf(index)).reduce((sum, other) => sum + claims.model.series[other].values[item], 0);
+  }
+
+  /** The words say each category has one whole bar, so its parts are drawn in one place across the chart. */
+  function checkStackedColumns(chart, claims) {
+    if (!claims.model || !claims.model.stackedBars) return [];
+    const across = claims.model.orientation === "horizontal" ? "y" : "x";
+    const first = [];
+    for (const { index, meta } of visibleMetas(chart)) {
+      for (let item = 0; item < meta.data.length; item += 1) {
+        const centre = endOf(meta.data[item], BAR_PROPS)[across];
+        if (first[item] === undefined) first[item] = centre;
+        else if (!(Math.abs(centre - first[item]) <= SAME_PIXEL)) return [difference(`series ${index} bar ${item} is not drawn on the bar it is said to be stacked on`)];
+      }
+    }
+    return [];
+  }
+
   /**
    * Every mark is where its scale puts its value (a stopped animation, a minBarLength or an inflated bar moves it).
    * Points along both axes; a bar along its value axis only (Chart.js places it across its category by slot); radar points by their axis.
@@ -1103,7 +1127,10 @@
         } else if (meta.type === "bar") {
           const scale = meta.vScale;
           const end = endOf(meta.data[item], BAR_PROPS);
-          off = Math.abs((scale.axis === "x" ? end.x : end.y) - scale.getPixelForValue(parsed[scale.axis]));
+          // A stacked bar ends at its own value on top of the values piled before it, and starts where those end.
+          const below = valueBelow(claims, index, item);
+          off = Math.abs((scale.axis === "x" ? end.x : end.y) - scale.getPixelForValue(below + parsed[scale.axis]));
+          if (below > 0) off = Math.max(off, Math.abs(end.base - scale.getPixelForValue(below)));
           const inflate = optionsOf(meta, item).inflateAmount;
           if (isFiniteNumber(inflate)) off = Math.max(off, Math.abs(inflate));
           if (off > BAR_END_PIXELS) found.push(difference(`series ${index} bar ${item} is painted ${off.toFixed(2)} px from where its value is`));
@@ -1705,7 +1732,7 @@
     differences.push(...checkMarks(chart, claims), ...checkClip(chart, claims), ...checkActive(chart, claims));
     differences.push(...checkNames(chart, claims), ...wideLines(claims));
     if (claims.family === "scatter") differences.push(...checkScatterSpots(chart, claims));
-    if (claims.family === "cartesian") differences.push(...checkCartesianEnds(chart, claims), ...checkCoveredBars(chart, claims));
+    if (claims.family === "cartesian") differences.push(...checkCartesianEnds(chart, claims), ...checkCoveredBars(chart, claims), ...checkStackedColumns(chart, claims));
     if (claims.family === "proportion") differences.push(...checkArcs(chart, claims));
     if (claims.family === "radial") {
       differences.push(...checkRadar(chart, claims));

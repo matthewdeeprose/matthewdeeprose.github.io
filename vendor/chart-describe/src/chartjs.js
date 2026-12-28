@@ -359,7 +359,7 @@
     // small or too faint to see (chartjs-read.js readTitleBlock).
     const titleText = readTitleBlock(options, "title").text;
 
-    return {
+    const model = {
       modelVersion: 0,
       family,
       title: Array.isArray(titleText) ? titleText : orNull(titleText),
@@ -387,6 +387,10 @@
       series,
       presentation: emptyPresentation(),
     };
+    // Set only for the stacked bar charts that are described, so every other model is as it was.
+    const piled = family === "cartesian" ? cartesianCore().stackedBarsOf(model, config) : null;
+    if (piled !== null) model.stackedBars = piled;
+    return model;
   }
 
   // ---------------------------------------------------------------------
@@ -402,6 +406,7 @@
       accTitle: model.accessibleTitle ?? "",
       accDescr: model.accessibleDescription ?? "",
       orientation: model.orientation,
+      ...(model.stackedBars ? { stacked: model.stackedBars } : {}),
       xAxis: { kind: AXIS_KIND_BAND, title: d.title, categories: d.labels },
       yAxis:
         model.valueAxis === null
@@ -888,7 +893,9 @@
       reason = cartesianCore().classify(model, config, REASONS, read.notes);
     }
     // Names a reader cannot tell apart, after each family's own reasons so a config they refuse keeps its reason (every type).
-    if (reason === null && namesCannotBeToldApart(model)) reason = REASONS.INVALID_CONFIG;
+    if (reason === null && namesCannotBeToldApart(model)) {
+      reason = model.family === "cartesian" && cartesianCore().stackIsAsked(model, config) ? REASONS.STACKED : REASONS.INVALID_CONFIG;
+    }
     // What the picture shows less of for the shared options (a title laid off the canvas, a ratio under the floor, a clip too large) comes after
     // the family's own notes.
     if (reason === null) read.notes.push(...pictureNotes);

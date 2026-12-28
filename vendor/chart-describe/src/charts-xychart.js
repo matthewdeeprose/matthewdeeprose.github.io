@@ -3111,7 +3111,7 @@
     const count = pointCount(chart);
     const standIn = drawnSeriesName(chart, options);
 
-    const runs = [text(`A ${typeWord} chart`)];
+    const runs = [text(`A ${chart.stacked ? "stacked " : ""}${typeWord} chart`)];
     if (chart.title) {
       runs.push(text(' titled "'), author(chart.title), text('"'));
     }
@@ -3201,7 +3201,7 @@
     const hasYDescriptor =
       !!(chart.yAxis && chart.yAxis.title) || standIn !== null;
 
-    const opening = [text(`This ${typeWord} chart`)];
+    const opening = [text(`This ${chart.stacked ? "stacked " : ""}${typeWord} chart`)];
     if (chart.title) {
       opening.push(text(' titled "'), author(chart.title), text('"'));
     }
@@ -3317,6 +3317,8 @@
         ),
       ]);
     }
+
+    if (chart.stacked) sentences.push(stackSentenceRuns(chart));
 
     sentences.push(...mismatchSentences);
 
@@ -3552,6 +3554,7 @@
       if (one.kind !== SERIES_KINDS.BAR || presentCount(one) === 0) continue;
       items.push(...buildBarInsights(chart, one, false));
     }
+    if (chart.stacked) items.push(...stackTotalItems(chart));
     return list(items);
   }
 
@@ -3570,6 +3573,76 @@
       return [text(", at "), ...pointReferencesRuns(chart, indices, REFERENCE_STYLE.STANDALONE), text(".")];
     }
     return [text(" ("), ...pointReferencesRuns(chart, indices, REFERENCE_STYLE.PARENTHETICAL), text(").")];
+  }
+
+  // Where the first series of a stack is drawn, and where the last is, by the end the first starts from.
+  const STACK_ENDS = Object.freeze({
+    bottom: Object.freeze({ first: "at the bottom", last: "on top" }),
+    top: Object.freeze({ first: "at the top", last: "at the bottom" }),
+    left: Object.freeze({ first: "on the left", last: "on the right" }),
+    right: Object.freeze({ first: "on the right", last: "on the left" }),
+  });
+
+  /**
+   * The sentence that says the bars are stacked, naming the series in the order they are piled.
+   * @param {Object} chart - The adapter's chart, with `stacked` ({ order, firstAt })
+   * @returns {Array<Object>} Runs
+   */
+  function stackSentenceRuns(chart) {
+    const { text, author } = modelCore();
+    const { order, firstAt } = chart.stacked;
+    const names = order.map((index) => {
+      const series = chart.series[index];
+      const shared = chart.series.filter((one) => seriesNameKey(one) === seriesNameKey(series));
+      return series.name && shared.length === 1 ? [text('"'), author(series.name), text('"')] : seriesLabelRuns(series, chart.series);
+    });
+    const ends = STACK_ENDS[firstAt];
+    const middle = names.slice(1, -1).flatMap((name) => [text(", then "), ...name]);
+    return [
+      text("The bars are stacked, with "),
+      ...names[0],
+      text(` ${ends.first}`),
+      ...middle,
+      text(`${middle.length > 0 ? "," : ""} and `),
+      ...names[names.length - 1],
+      text(` ${ends.last}. Each whole bar shows the series added together.`),
+    ];
+  }
+
+  /** An exact sum of the values as written, in digits. */
+  function exactSumDigits({ units, places }) {
+    const digits = units.toString().padStart(places + 1, "0");
+    const whole = digits.slice(0, digits.length - places);
+    const fraction = digits.slice(digits.length - places).replace(/0+$/, "");
+    return fraction ? `${whole}.${fraction}` : whole;
+  }
+
+  /**
+   * The highest and lowest whole bar of a stacked bar chart, in the form of a series' highest and lowest value. The totals are
+   * summed from the values as written, so 0.1 and 0.2 make 0.3.
+   * @param {Object} chart - The adapter's chart, cut to what is drawn
+   * @returns {Array<Object>} List items
+   */
+  function stackTotalItems(chart) {
+    const { text, item } = modelCore();
+    const places = Math.min(...chart.series.map((one) => one.values.length));
+    const sums = Array.from({ length: places }, (_, i) => exactSeriesSum(chart.series.map((one) => one.values[i])));
+    const finest = Math.max(...sums.map((sum) => sum.places));
+    const level = sums.map((sum) => sum.units * DECIMAL_BASE ** BigInt(finest - sum.places));
+    const holding = (wanted) => level.map((_, i) => i).filter((i) => level[i] === wanted);
+    const highest = level.reduce((a, b) => (b > a ? b : a));
+    const lowest = level.reduce((a, b) => (b < a ? b : a));
+    const said = (value) => exactSumDigits({ units: value, places: finest });
+    if (places === 1) {
+      return [item([text(`The chart has a single total, ${said(highest)}, at `), ...referenceRuns(pointReferencePartRuns(chart, 0), REFERENCE_STYLE.STANDALONE), text(".")])];
+    }
+    if (highest === lowest) {
+      return [item([text(places === 2 ? `Both totals are ${said(highest)}.` : `All ${countWord(places)} totals are ${said(highest)}.`)])];
+    }
+    return [
+      item([text(`Highest total: ${said(highest)}`), ...valueAtRuns(chart, holding(highest))]),
+      item([text(`Lowest total: ${said(lowest)}`), ...valueAtRuns(chart, holding(lowest))]),
+    ];
   }
 
   /**
