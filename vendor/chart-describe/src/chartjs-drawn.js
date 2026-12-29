@@ -316,19 +316,34 @@
   let styleCache = new WeakMap();
 
   /** A colour's opacity through the shared reader, or null when it cannot be read (a gradient, a pattern, a spelling it does not read). */
-  const alphaOf = (colour) => readCore().readColourAlpha(colour);
+  const alphaOf = (colour) => {
+    const read = readCore().readColourAlpha(colour);
+    return read !== null ? read : canvasAlphaOf(colour);
+  };
 
-  /** A gradient or a pattern: a canvas paints it, and no opacity can be read from it. */
-  const isPaint = (colour) => colour !== null && typeof colour === "object" && (typeof colour.addColorStop === "function" || typeof colour.setTransform === "function");
+  /** A spelling the shared reader cannot read (oklch(), color-mix(), currentColor) that a canvas does: the opacity of one painted pixel of it. */
+  function canvasAlphaOf(colour) {
+    if (colourKey(colour) === null) return null;
+    colourProbe.clearRect(0, 0, 1, 1);
+    colourProbe.fillStyle = colour;
+    colourProbe.fillRect(0, 0, 1, 1);
+    return colourProbe.getImageData(0, 0, 1, 1).data[3] / 255;
+  }
+
+  /** A string neither the shared reader nor a canvas reads: the canvas keeps whatever colour it had, so the mark may well be drawn. */
+  const isUnread = (colour) => typeof colour === "string" && typeof document !== "undefined" && readCore().readColourAlpha(colour) === null && colourKey(colour) === null;
+
+  /** A gradient, a pattern or an unread string: a canvas paints something, and no opacity can be read from it. */
+  const isPaint = (colour) => isUnread(colour) || (colour !== null && typeof colour === "object" && (typeof colour.addColorStop === "function" || typeof colour.setTransform === "function"));
 
   /**
-   * The opacity to ask "is this drawn?" with. A gradient or a pattern counts as drawn, so no series is called hidden for having one: the
-   * pixel check looks at what it paints. A string that cannot be read stays null.
+   * The opacity to ask "is this drawn?" with. A gradient, a pattern or an unread string counts as drawn, so no series is called hidden for
+   * having one: the pixel check looks at what it paints.
    */
   const drawnAlphaOf = (colour) => (isPaint(colour) ? 1 : alphaOf(colour));
 
   // A 2D context used only to read a colour string as a canvas reads it, so one colour in two spellings ("red", "#f00", "rgb(255,0,0)") is
-  // one colour. Never drawn on.
+  // one colour. canvasAlphaOf also paints one pixel on it to read an opacity; it is never in the page, and no chart is drawn on it.
   let colourProbe = null;
   /** The colour a canvas draws for this string, as one canonical string, or null when a canvas does not read it. */
   function colourKey(colour) {
@@ -595,6 +610,14 @@
     const held = chart.config;
     const options = isPlainObject(held.options) ? { ...held.options, scales: authorScales(chart, held.options.scales) } : held.options;
     return { type: held.type, data: dataWithoutHidden(held.data), options, plugins: held.plugins };
+  }
+
+  /** A title text given by a function is replaced by the text Chart.js drew. */
+  function withDrawnTitle(chart, config) {
+    const title = config.options && config.options.plugins && config.options.plugins.title;
+    const text = chart.titleBlock && chart.titleBlock.options && chart.titleBlock.options.text;
+    if (!title || typeof title.text !== "function" || typeof text !== "string") return config;
+    return { ...config, options: { ...config.options, plugins: { ...config.options.plugins, title: { ...title, text } } } };
   }
 
   /** True where the config names its legend entries with a function of its own (a page-wide default is not in the config). */
@@ -1753,7 +1776,8 @@
     const overrides = { title: false, domainTitle: false, valueTitle: false, legendNames: false, xTitle: false, yTitle: false };
     const title = drawnTitle(chart);
     if (claims.title !== null) {
-      if (title.text !== undefined && String(title.text) !== claims.title) differences.push(difference("the title drawn is not the title the words name"));
+      // A title drawn on several lines is compared joined, as the words join it.
+      if (title.text !== undefined && String(frontCore().oneLineTitle(title.text)) !== claims.title) differences.push(difference("the title drawn is not the title the words name"));
       else if (!title.shown) differences.push(difference("the title the words name is drawn where it cannot be read", "title-not-seen", { title: "chart" }));
     }
     // An axis title: another text than the words' refuses; none seen is kept and warned of. A scatter's words say an axis with none "has no title", so
@@ -1905,7 +1929,7 @@
       shownScale = pixelScale(chart);
       const notDrawn = notDrawnBecause(chart);
       if (notDrawn !== null) return { ...none, notDrawn, verdict: refuse(DRAWN_REASONS.NOT_DRAWN) };
-      const config = withoutLabelFunctions(configOf(chart), comparedCategoryAxis(chart), legendEntriesAsChartsOwn(chart));
+      const config = withoutLabelFunctions(withDrawnTitle(chart, configOf(chart)), comparedCategoryAxis(chart), legendEntriesAsChartsOwn(chart));
       const words = frontCore().describe(config);
       if (!words.supported) return { ...none, verdict: words };
       // `found` holds each difference with its kind; `differences`, as explainChart reports it, is their sentences.

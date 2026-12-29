@@ -1836,10 +1836,33 @@
     return ((covariance / spread) * (count - 1)) / range;
   }
 
+  // A generally-increasing or decreasing trend also needs the two ends of the picture to sit at different heights:
+  // the mean of the last third of the values is away from the mean of the first third, the same way as the change
+  // from start to end, by more than this share of the standard deviation. A zig-zag that only happens to end higher
+  // than it starts looks level from one end to the other, so it fails.
+  const TREND_END_PARTS = 3;
+  const END_PARTS_CHANGE_MIN_SPREAD_SHARE = 0.25;
+
+  /**
+   * True when the last third of the values sits away from the first third, in the direction of `overall`.
+   * @param {Array<number>} values - The series values in source order, gaps removed
+   * @param {number} overall - The last value minus the first, not 0
+   * @returns {boolean} Whether the picture moves that way from one end to the other
+   */
+  function endPartsMoveWith(values, overall) {
+    const count = Math.max(1, Math.round(values.length / TREND_END_PARTS));
+    const meanOf = (list) => list.reduce((sum, value) => sum + value, 0) / list.length;
+    const meanValue = meanOf(values);
+    const spread = Math.sqrt(meanOf(values.map((value) => (value - meanValue) ** 2)));
+    const change = meanOf(values.slice(-count)) - meanOf(values.slice(0, count));
+    return Math.sign(change) === Math.sign(overall) && Math.abs(change) > END_PARTS_CHANGE_MIN_SPREAD_SHARE * spread;
+  }
+
   /**
    * Chart.js's `analyzeTrend`, quoted, with three additions. More than 70% of
    * steps in one direction gives "consistently". Otherwise the sign of the last
-   * value minus the first decides, but only when a fitted line agrees with it.
+   * value minus the first decides, but only when a fitted line and the means of
+   * the first and last thirds both agree with it.
    * One or two steps read as a plain rise or fall, and a mostly flat series
    * that ends far from its start is level apart from one large change.
    * @param {Array<number>} values - The series values in source order
@@ -1902,10 +1925,12 @@
       return TRENDS.STABLE;
     }
 
-    // A direction needs the fitted line to agree with the end points and to move by a real share of the range.
+    // A direction needs the fitted line to agree with the end points and to move by a real share of the range,
+    // and the first and last thirds of the picture to move the same way.
     if (overall !== 0) {
       const fitted = fittedRiseShare(values);
       if (Math.sign(fitted) !== Math.sign(overall) || Math.abs(fitted) < FITTED_RISE_MIN_SHARE) return TRENDS.NONE;
+      if (!endPartsMoveWith(values, overall)) return TRENDS.NONE;
     }
 
     if (overall > 0) return negative === 0 ? TRENDS.UP_STEPPED : TRENDS.UP_NOISY;
@@ -3883,13 +3908,18 @@
           items.push(item([text(`Overall, the values go from ${formatAuthorValue(first)} at the start to ${formatAuthorValue(last)} at the end.`)]));
           return items;
         }
-        items.push(
-          item([
-            text(
-              `Overall ${percentChange > 0 ? "increase" : "decrease"} of ${exactPercentChange(first, last) ?? Math.abs(percentChange).toFixed(1)}% from start to end.`
-            ),
-          ])
-        );
+        // A reader told there is no clear trend is not then given a percentage, which reads as the rise or fall just denied.
+        // A series told as one turn is not told that, although its trend is NONE, so it keeps the percentage.
+        const toldNoTrend = lineTrend === TRENDS.NONE && !turnShape(present);
+        if (!toldNoTrend) {
+          items.push(
+            item([
+              text(
+                `Overall ${percentChange > 0 ? "increase" : "decrease"} of ${exactPercentChange(first, last) ?? Math.abs(percentChange).toFixed(1)}% from start to end.`
+              ),
+            ])
+          );
+        }
       }
     }
 

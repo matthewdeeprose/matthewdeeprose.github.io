@@ -74,6 +74,7 @@
   // ---------------------------------------------------------------------
 
   const TYPE_SCATTER = "scatter";
+  const TYPE_LINE = "line";
   const AXIS_IDS = Object.freeze(["x", "y"]);
 
   // The scale types a scatter axis may have. Chart.js gives a scatter chart linear axes when none is set.
@@ -282,11 +283,26 @@
 
   /**
    * Does Chart.js draw a line through this dataset? `showLine`, read through the shared reader from the place Chart.js takes it; a scatter's own
-   * default is false (Chart.js's scatter overrides), and any truthy value draws the line (a string drew one, measured).
+   * default is false (Chart.js's scatter overrides) and a line series' is true, and any truthy value draws the line (a string drew one, measured).
    * @throws {Object} CANNOT_READ for a value from a function
    */
   function drawsLineAt(config, datasetIndex) {
-    return !!optionOf(config, datasetIndex, "showLine", undefined, datasetIndex, false);
+    const fallback = config.data.datasets[datasetIndex].type === TYPE_LINE;
+    return !!optionOf(config, datasetIndex, "showLine", undefined, datasetIndex, fallback);
+  }
+
+  /**
+   * True when a `line` series is drawn as the same series of a scatter chart with `showLine: true` (measured, CD-192). Not when:
+   * its line is off (its legend key then differs); the first series is a line and the options give no x scale (Chart.js then makes the
+   * x axis a category axis); or a setting is made for one series type only (`datasets.line`, `datasets.scatter`).
+   */
+  function isScatterLine(config, datasetIndex, drawsLine) {
+    const list = config.data.datasets;
+    const options = config.options || {};
+    if (list[datasetIndex].type !== TYPE_LINE || !drawsLine) return false;
+    if (list[0].type === TYPE_LINE && !(options.scales && options.scales.x)) return false;
+    const perType = options.datasets;
+    return !(perType && (perType.line !== undefined || perType.scatter !== undefined)) && list[datasetIndex].datasets === undefined;
   }
 
   // ---------------------------------------------------------------------
@@ -397,6 +413,7 @@
       const broken = !spanning && first >= 0 && spots.slice(first, spots.length - [...spots].reverse().findIndex((spot) => spot !== null)).includes(null);
       datasets.push({
         type: ds.type,
+        scatterLine: isScatterLine(config, index, drawsLine),
         parsingSet: readOption(config, index, "parsing").found,
         hidden: ds.hidden,
         label: ds.label,
@@ -470,7 +487,8 @@
     // A series with no points has nothing to state.
     if (datasets.some((ds) => ds.series.rows.length === 0)) return REASONS.NO_DATA;
     // A dataset of another type (a line, a bubble) is drawn its own way.
-    if (datasets.some((ds) => ds.type !== undefined && ds.type !== TYPE_SCATTER)) return REASONS.UNSUPPORTED_SERIES_TYPE;
+    // A line series that Chart.js draws as a scatter series with a line is read as one.
+    if (datasets.some((ds) => ds.type !== undefined && ds.type !== TYPE_SCATTER && !ds.scatterLine)) return REASONS.UNSUPPORTED_SERIES_TYPE;
     // `parsing` changes which keys hold x and y, so the points read here would not be the ones drawn. Read through the shared readOption,
     // at every place Chart.js takes it (measured: the per-type one swapped x and y; the dataset's own datasets.scatter counts too).
     if (datasets.some((ds) => ds.parsingSet)) return REASONS.INVALID_CONFIG;

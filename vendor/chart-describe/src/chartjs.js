@@ -230,6 +230,20 @@
   /** In a ChartModel, an empty string from the author means "nothing given". */
   const orNull = (s) => (s === "" || s === undefined || s === null ? null : s);
 
+  /**
+   * A title on several lines (a list of strings, or a string with line breaks) as its lines joined by a space, which is how the words tell
+   * it. Anything else is returned as it is, a list holding something that is not a string, or nothing to read, among them.
+   * @param {*} text - The title's text
+   * @returns {*}
+   */
+  function oneLineTitle(text) {
+    let lines = null;
+    if (Array.isArray(text)) lines = text.every((line) => typeof line === "string") ? text : null;
+    else if (typeof text === "string" && /[\r\n]/.test(text)) lines = text.split(/[\r\n]+/);
+    const joined = lines === null ? "" : lines.map((line) => line.trim()).filter(Boolean).join(" ");
+    return joined === "" ? text : joined;
+  }
+
   const emptyPresentation = () => ({
     legend: null,
     gridDivisions: null,
@@ -362,7 +376,7 @@
     const model = {
       modelVersion: 0,
       family,
-      title: Array.isArray(titleText) ? titleText : orNull(titleText),
+      title: orNull(oneLineTitle(titleText)),
       accessibleTitle: null,
       accessibleDescription: null,
       orientation:
@@ -852,6 +866,11 @@
     if (!model.domainAxis || model.domainAxis.labels === null) {
       return unsupported(REASONS.MISSING_LABELS);
     }
+    // A timeseries axis places its points by date, so dates out of order or repeated are refused as a time scale is.
+    const indexScale = readCore().readScales(config.options || {})[model.orientation === ORIENTATION_HORIZONTAL ? "y" : "x"];
+    if (model.family === "cartesian" && indexScale && indexScale.type === "timeseries" && datesOutOfOrder(model.domainAxis.labels)) {
+      return unsupported(REASONS.TIME_SCALE);
+    }
     // An empty label is a string Chart.js draws as nothing, the same as a label of spaces, so it
     // reaches the builder and reads as unlabelled there ("Unlabelled segment 2"), as in Mermaid.
     if (model.domainAxis.labels.some((l) => typeof l !== "string")) {
@@ -1108,6 +1127,42 @@
   }
 
   // ---------------------------------------------------------------------
+  // Dates on a timeseries axis
+  // ---------------------------------------------------------------------
+
+  // "2026-01", "2026-01-31", or either with a time of day. Nothing else is read as a written date: the library has no date adapter.
+  const ISO_DATE = /^(\d{4})-(\d{2})(?:-(\d{2}))?(T\d{2}:\d{2}(?::\d{2}(?:\.\d{3})?)?Z?)?$/;
+
+  /** An ISO date or date-time string as a time, or NaN for anything else. */
+  function isoTime(label) {
+    const p = typeof label === "string" ? ISO_DATE.exec(label) : null;
+    if (!p) return NaN;
+    const clock = (p[4] || "T00:00").slice(1).split(/[:.Z]/).filter(Boolean).map(Number);
+    const time = Date.UTC(+p[1], +p[2] - 1, p[3] === undefined ? 1 : +p[3], ...clock);
+    // A day that does not exist rolls over into the next month.
+    return new Date(time).getUTCMonth() === +p[2] - 1 ? time : NaN;
+  }
+
+  /**
+   * Do the labels read as dates that are not strictly rising in the order written? Chart.js places the points of a timeseries axis by
+   * date, so the words, which tell them in written order, would not be the picture's. Labels are read as dates when every one is an
+   * ISO string, every one a finite number, or every one a Date; any other list is not judged here.
+   * @param {Array} labels - The category labels as read
+   * @returns {boolean}
+   */
+  function datesOutOfOrder(labels) {
+    const isDate = (l) => Object.prototype.toString.call(l) === "[object Date]";
+    let times;
+    if (labels.every(isDate)) times = labels.map((l) => l.getTime());
+    else if (labels.every(isFiniteNumber)) times = labels;
+    else {
+      times = labels.map(isoTime);
+      if (times.some(Number.isNaN)) return false;
+    }
+    return times.some((t, i) => i > 0 && !(t > times[i - 1]));
+  }
+
+  // ---------------------------------------------------------------------
   // Public describe()
   // ---------------------------------------------------------------------
 
@@ -1193,6 +1248,8 @@
     classify,
     describe,
     describeChart,
+    // Shared with describeChart (chartjs-drawn.js), so a drawn title is joined as the words' title is.
+    oneLineTitle,
     // The verdict for a chart described with warnings, shared with describeChart (chartjs-drawn.js) so there is one copy.
     withWarnings,
     warningSentence,

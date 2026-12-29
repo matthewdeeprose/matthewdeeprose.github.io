@@ -137,13 +137,46 @@
   }
 
   /**
-   * True when a category index scale carries a window: a `min` or a `max` that is set. Chart.js then shows only some of the categories, and the shared
-   * builders would describe all of them. A scale of another type is not read for this (a text list on a number scale is a separate known issue).
-   * @param {Object|undefined} scale - The index axis's scale object, when it has one
-   * @returns {boolean} True when a window is set
+   * Does one end of a category window leave the first (or last) category shown? Chart.js rounds a number and holds it inside the list, and
+   * reads a name as its place. A name that is not in the list, or is in it twice, is not read as showing it.
+   * @param {*} value - The scale's `min` or `max`
+   * @param {boolean} isStart - True for `min`
+   * @param {Array} labels - The category names
+   * @returns {boolean}
    */
-  function hasCategoryWindow(scale) {
-    return !!scale && (!scale.type || scale.type === "category") && (scale.min != null || scale.max != null);
+  function endShows(value, isStart, labels) {
+    if (value === undefined || value === null) return true;
+    if (typeof value === "number") return isStart ? value < 0.5 : value >= labels.length - 1.5;
+    if (typeof value !== "string") return false;
+    const at = labels.indexOf(value);
+    return at === labels.lastIndexOf(value) && at === (isStart ? 0 : labels.length - 1);
+  }
+
+  /**
+   * True when a category index scale carries a window that leaves a category out. Chart.js then shows only some of the categories, and the
+   * shared builders would describe all of them. A window that shows every category names the same categories as no window. A scale of
+   * another type is not read for this (a text list on a number scale is a separate known issue).
+   * @param {Object|undefined} scale - The index axis's scale object, when it has one
+   * @param {Array} labels - The category names
+   * @returns {boolean} True when a window leaves a category out
+   */
+  function hasCategoryWindow(scale, labels) {
+    if (!scale || (scale.type && scale.type !== "category")) return false;
+    return !(endShows(scale.min, true, labels) && endShows(scale.max, false, labels));
+  }
+
+  /**
+   * Does a window keep a stack from being described? Any start or end on `options.scale`, which Chart.js reads where the axis leaves one
+   * unset; any on an index scale of another type; or one on a category scale that leaves a category out.
+   * @param {Object} model - from toModel(config)
+   * @param {Object} config - the same Chart.js config
+   * @param {Object|undefined} index - The index axis's scale object, when it has one
+   * @returns {boolean}
+   */
+  function windowBlocksStack(model, config, index) {
+    const hasEnd = (set) => !!set && (set.min != null || set.max != null);
+    if (hasEnd(config.options.scale)) return true;
+    return hasEnd(index) && ((!!index.type && index.type !== "category") || hasCategoryWindow(index, model.domainAxis.labels));
   }
 
   /**
@@ -197,7 +230,7 @@
   /**
    * How a stacked bar chart of several series is piled, or null where it is not one this text describes. It is one of bars only,
    * stacked on the category axis and the value axis, with one value axis, no named group, and a value of 0 or more at every place.
-   * The value axis is not logarithmic and does not start above 0, and the category axis sets no start or end.
+   * The value axis is not logarithmic and does not start above 0, and no window on the category axis leaves a category out.
    * @param {Object} model - from toModel(config)
    * @param {Object} config - the same Chart.js config
    * @returns {{order: number[], firstAt: string}|null} The series in the order Chart.js piles them, and the end the first is drawn at
@@ -214,9 +247,8 @@
     // On a logarithmic axis the parts of a bar are not in proportion to their values.
     if (value.type === "logarithmic") return null;
     if (startsAboveZero(value)) return null;
-    // A start or an end on the category axis can leave a total naming a bar that is not drawn.
-    // Chart.js reads a start or an end that the axis leaves unset from options.scale.
-    if ([index, config.options.scale].some((set) => set && (set.min != null || set.max != null))) return null;
+    // A window that leaves a category out can leave a total naming a bar that is not drawn.
+    if (windowBlocksStack(model, config, index)) return null;
     if (hasMultipleValueAxes(config, horizontal)) return null;
     const places = model.domainAxis.labels.length;
     const whole = (r) => r.values.length >= places && r.values.every((v) => typeof v === "number" && Number.isFinite(v) && v >= 0);
@@ -283,7 +315,7 @@
   /**
    * How a stacked line chart or stacked area chart of several series is piled, or null where it is not one this text describes. It is one
    * of lines only, upright, stacked on the value axis, with one value axis, no named group, and a value of 0 or more at every place. No
-   * series is stepped, spans gaps or draws without a line. The value axis is not logarithmic, and the category axis sets no start or end.
+   * series is stepped, spans gaps or draws without a line. The value axis is not logarithmic, and no window on the category axis leaves a category out.
    * Every series is filled, or none is. A stack of areas has no reversed value axis: its sentence names the top edge of each area.
    * @param {Object} model - from toModel(config)
    * @param {Object} config - the same Chart.js config
@@ -298,7 +330,7 @@
     const scales = readCore().readScales(config.options || {});
     const [index, value] = [scales.x, scales.y];
     if (!(value && value.stacked) || value.type === "logarithmic") return null;
-    if ([index, config.options.scale].some((set) => set && (set.min != null || set.max != null))) return null;
+    if (windowBlocksStack(model, config, index)) return null;
     if (hasMultipleValueAxes(config, false)) return null;
     const places = model.domainAxis.labels.length;
     const whole = (r) => r.values.length >= places && r.values.every((v) => typeof v === "number" && Number.isFinite(v) && v >= 0);
@@ -376,7 +408,7 @@
     // Chart.js reads a list of names from options.scale before the data's own lists, so the names read here would not be the ones it draws.
     if (hasOptionsScaleLabels(options)) return REASONS.INVALID_CONFIG;
     // Chart.js shows only the categories between the index scale's min and max, and the shared builders would describe every one.
-    if (hasCategoryWindow(scales[model.orientation === ORIENTATION_HORIZONTAL ? "y" : "x"])) return REASONS.INVALID_CONFIG;
+    if (hasCategoryWindow(scales[model.orientation === ORIENTATION_HORIZONTAL ? "y" : "x"], model.domainAxis.labels)) return REASONS.INVALID_CONFIG;
     // With `parsing: false` Chart.js takes each plain number as an already parsed row with no x or y, and draws nothing for it.
     if (hasParsingOff(config)) return REASONS.INVALID_CONFIG;
     // Chart.js draws a series label that is a list on several lines of the legend, one per item, and the words would join them with a comma.
