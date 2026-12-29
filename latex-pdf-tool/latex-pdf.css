@@ -546,6 +546,26 @@ pre.latex-pdf-context.code-block-container {
   cursor: pointer;
 }
 
+/* Roadmap 2.12: the first screen's three lines, the "Next" line, and the Word maths fold-away. */
+.latex-pdf-first {
+  max-width: 70ch;
+  text-align: start;
+}
+.latex-pdf-first p {
+  margin-block: 0.3rem;
+}
+.latex-pdf-next {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3rem 1rem;
+  text-align: start;
+}
+.latex-pdf-wm-fold > .latex-pdf-wordmaths {
+  border: 0;
+  padding: 0;
+  margin-block: 0.4rem;
+}
+
 /* B2c2: which file is the paper's main file. One radio to a line, every line start-aligned, long paths broken anywhere. */
 .latex-pdf-main-ask {
   margin-block: 0.8rem;
@@ -645,6 +665,11 @@ pre.latex-pdf-context.code-block-container {
 }
 .latex-pdf-chip-todo {
   border-width: 0.15rem;
+}
+/* 2.12: the group labels on step 3's cards are longer, so they wrap on a narrow screen. */
+.latex-pdf-finding-head .latex-pdf-chip {
+  white-space: normal;
+  text-align: start;
 }
 .latex-pdf-warning,
 .latex-pdf-progress,
@@ -806,5 +831,43 @@ pre.latex-pdf-context.code-block-container {
 .latex-pdf .latex-pdf-wm-download {
   font-weight: bold;
   overflow-wrap: anywhere;
+}
+
+/* 2.11: the Word-maths chooser was wider than its column at 320px, and ran under the floating buttons. */
+#latex-pdf-app input[type="file"] {
+  max-width: 100%;
+}
+
+/* 2.11: the second line of a result, and what stands beside the stopped-build box's buttons. */
+.latex-pdf .latex-pdf-verdict .latex-pdf-noalt {
+  margin-block-start: 0.6rem;
+}
+.latex-pdf .latex-pdf-stop-card {
+  text-align: start;
+}
+
+/* 2.11: clear of the floating Top and Bottom buttons, which sit side by side 12.5rem in from the right edge
+   (measured 801 to 1920px). The page's own margin narrows the padding needed as the window widens. Up to 800px
+   main.css already keeps a column for them. */
+@media screen and (min-width: 801px) {
+  #latex-pdf-app {
+    padding-inline-end: 7.25rem; /* 2.11 */
+  }
+}
+@media screen and (min-width: 801px) and (max-width: 1199px) {
+  #latex-pdf-app {
+    padding-inline-end: 8rem;
+  }
+}
+@media screen and (min-width: 801px) and (max-width: 959px) {
+  #latex-pdf-app {
+    padding-inline-end: 11rem;
+  }
+}
+/* 2.11: with that padding, the picture cards still sit two across from the same window width as before. */
+@media screen and (min-width: 960px) and (max-width: 1199px) {
+  .latex-pdf-ref-list {
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 22rem), 1fr));
+  }
 }
 

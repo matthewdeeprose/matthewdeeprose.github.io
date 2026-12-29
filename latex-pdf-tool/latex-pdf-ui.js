@@ -157,9 +157,10 @@ window.LatexPdfUI = (function () {
   // closed "How to write alt text" fold-away. Every alt text box points to that list (2.4f parcel 3).
   const PICTURE_MIME = Object.freeze({ png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg" });
 
-  const SEVERITY_LABEL = Object.freeze({ error: "Must fix", warning: "Check this", suggestion: "Suggestion" });
-  // The icon beside each severity word (UX-PLAN.md § 3): the word and the icon carry the meaning, never colour alone.
-  const SEVERITY_ICON = Object.freeze({ error: "error", warning: "warning", suggestion: "pencil" });
+  // A card's label says what happens (2.12; the words are utils().GROUP_LABEL). The icon beside it and the look of the card
+  // go with the group, so the word, the icon and the border carry the meaning, never colour alone (UX-PLAN.md § 3).
+  const GROUP_ICON = Object.freeze({ access: "error", stop: "warning", check: "search", suggestion: "pencil" });
+  const GROUP_LOOK = Object.freeze({ access: "error", stop: "error", check: "warning", suggestion: "suggestion" });
   const HEADING_RULE = 2; // the service's "looks like a heading but is only styled text" rule
   const KIND_NOTE = Object.freeze({
     human: "You need to decide this one.",
@@ -233,6 +234,13 @@ window.LatexPdfUI = (function () {
     beamer: false, // the last check reported rule 101: the file is beamer slides and cannot be built until converted (D-94)
     conv: null, // { changes, left, source, name }: the last conversion this file came from, kept until another file is chosen
     projector: null, // { blob, body }: the projector PDF built after a handout (D-75)
+    // 2.11: what the last build was sent, so a stopped build can be told in the person's own terms
+    sentText: "",
+    sentPaths: [],
+    sentTagged: false,
+    builtUntagged: false, // the PDF on the page was built with "Build without tags"
+    builtTagging: false, // tagging was switched on for the PDF on the page
+    lateNeeded: [], // [{ target, line }]: pictures LaTeX asked for that the check could not list
   };
 
   let listeners = [];
@@ -489,6 +497,7 @@ window.LatexPdfUI = (function () {
     renderImages();
     if (bib()) bib().setCheck(body);
     if (files()) files().setCheck(body, state.tex.name, state.tex.text);
+    fileCardSentences(body);
     pictures().renderReadinessOnly();
     updateLimitsAndBuild();
     updateStale();
@@ -602,6 +611,10 @@ window.LatexPdfUI = (function () {
     state.busyAnnounced = false;
     state.builtCopy = null;
     state.builtSig = "";
+    state.sentText = "";
+    state.sentPaths = [];
+    state.builtUntagged = false;
+    state.lateNeeded = [];
     state.beamer = false;
     state.projector = null;
     revokeDescribeUrls();
@@ -878,11 +891,10 @@ window.LatexPdfUI = (function () {
       if (files() && files().isSupported() && files().hasUploads()) await recheckWithFiles();
       if (myRun !== state.runId) return;
       renderConverted(); // nothing unless this file came from a conversion (6.6b)
-      // One announcement for the whole event: the check's words, then what was kept (UX-PLAN.md § 5).
+      // One announcement for the whole event: the check's words, then what was kept (UX-PLAN.md § 5), and last the words of
+      // the "Next" line (2.12), which is not spoken by itself.
       const counts = needsCounts(result.body);
-      // A beamer deck that names other files says: slides, the files to add, then convert (6.17), the order the page shows.
-      const filesSentence = files() && files().needsSentence() ? " " + files().needsSentence() + utils().convertAfterFilesSentence(counts) : "";
-      say(utils().checkAnnouncement(counts) + (keptSentence ? " " + keptSentence : "") + (bib() && bib().needsSentence() ? " " + bib().needsSentence() : "") + filesSentence);
+      say(announcementFor(counts, keptSentence));
       focusHeading(IDS.NEEDS_HEADING);
     } finally {
       if (myRun === state.runId) {
@@ -951,6 +963,7 @@ window.LatexPdfUI = (function () {
     renderImages();
     if (bib()) bib().setCheck(body); // the bibliography files the file names (5.4b)
     if (files()) files().setCheck(body, state.tex.name, state.tex.text); // the other files the file loads or names (B2c); nothing from a service with no `loads`
+    fileCardSentences(body);
     pictures().renderReadinessOnly(); // 4.18b: renderImages drew step 4 before the bibliography was known
     show(IDS.BUILD, true);
     updateLimitsAndBuild();
@@ -960,6 +973,20 @@ window.LatexPdfUI = (function () {
     show(IDS.KEPT, keptSentence !== "");
     setText(IDS.KEPT_TEXT, keptSentence);
     return keptSentence;
+  }
+
+  /** The words of a check's announcement, ending with what the "Next" line says (2.12). */
+  function announcementFor(counts, keptSentence) {
+    const step = utils().nextStep(counts);
+    return [
+      utils().checkAnnouncement(counts),
+      keptSentence,
+      bib() ? bib().needsSentence() : "",
+      files() ? files().needsSentence() : "",
+      step ? step.text : "",
+    ]
+      .filter(Boolean)
+      .join(" ");
   }
 
   // ── What your file needs ──────────────────────────────────────────────────
@@ -973,10 +1000,16 @@ window.LatexPdfUI = (function () {
       if (!altEntry(refIndex).confirmed) noAlt += 1; // alt text kept from an earlier check (D-66) is already written
     });
     const placed = computeAssignments();
+    const listed = utils().listedFindings(utils().findingsWithoutCards(body, state.beamer), cardLines);
+    const stale = byId(IDS.STALE);
     return {
       pictures: placed.wanting.length + placed.ambiguous.length, // kept pictures (D-66) are already added
       noAlt: noAlt,
-      fixes: utils().thingsToFix(body.findings || [], cardLines),
+      fixes: listed.length,
+      groups: utils().groupCounts(listed), // 2.12: counted by what happens
+      stopReady: readyStops(listed),
+      decide: state.conv ? state.conv.left.filter(function (item) { return item.rule !== utils().ALT_RULE; }).length : 0, // 2.12: left by the slides converter
+      built: state.phase === PHASE.BUILT && Boolean(stale) && stale.hidden, // a current PDF needs no "Next" line
       convert: state.beamer, // beamer slides: the next thing to do is to convert them (6.6b)
       // 4.18: the bibliography, for the needs list only. checkAnnouncement does not read these, so what is spoken
       // is unchanged; the bibliography sentence stays the one bib().needsSentence() adds.
@@ -987,21 +1020,29 @@ window.LatexPdfUI = (function () {
     };
   }
 
-  function renderNeeds(body) {
-    const counts = needsCounts(body);
-    const lines = utils().needsLines(counts);
-    const list = clear(IDS.NEEDS_LIST);
-    show(IDS.NEEDS, true);
-    show(IDS.SLIDES, state.beamer);
-    show(IDS.NEEDS_LIST, lines.length > 0);
-    show(IDS.NEEDS_READY, lines.length === 0 && counts.deckTexFiles === 0);
-    show(IDS.NEEDS_NOT_READY, counts.deckTexFiles > 0); // 6.18d: the written section agrees with the spoken sentence
-    show(IDS.NEEDS_NOTE, lines.length > 0 && !state.beamer); // "You can build at any point" is untrue for beamer slides (6.6b)
-    lines.forEach(function (line) {
-      const icon = el("span", { "aria-hidden": "true", "data-icon": line.icon });
-      list.appendChild(el("li", { class: "latex-pdf-needs-" + line.key }, [icon, " ", el("strong", { text: line.lead }), " " + line.rest]));
+  /** How many things that can stop the build have a ready-made change the person has not made yet (2.12). */
+  function readyStops(findings) {
+    if (!window.LatexPdfFixesUI || !window.LatexPdfFixes) return 0;
+    const fixes = effectiveCopy().fixes;
+    const made = ((fixes && fixes.applied) || []).map(function (a) {
+      return a.key;
     });
-    if (window.IconLibrary && typeof window.IconLibrary.populateIcons === "function") window.IconLibrary.populateIcons(list);
+    return findings.filter(function (f) {
+      return f.edit && !f.file && utils().groupOf(f) === "stop" && made.indexOf(window.LatexPdfFixes.editKey(f.edit)) === -1;
+    }).length;
+  }
+
+  /** "What your file needs" (latex-pdf-summary-ui.js draws it, 2.12). Called again whenever the person's work changes it. */
+  function renderNeeds(body) {
+    summary().render(needsCounts(body));
+  }
+
+  function refreshNeeds() {
+    if (state.check && state.tex) renderNeeds(state.check);
+  }
+
+  function summary() {
+    return window.LatexPdfSummaryUI;
   }
 
   // ── Findings ──────────────────────────────────────────────────────────────
@@ -1036,7 +1077,8 @@ window.LatexPdfUI = (function () {
     if (window.LatexPdfFixesUI) window.LatexPdfFixesUI.reset(); // 4.28: a new list switches no fix on
     // One card for each rule (2.4f parcel 4, UX-PLAN.md § 3). A rule 12 finding on a picture's line is dealt
     // with on that picture's card in step 2, so it is not listed again here.
-    const cards = utils().ruleCards(body.findings || [], describableLines());
+    // 2.11 (D-368): a missing package that has a file card is one thing, said on that card, not twice.
+    const cards = utils().ruleCards(utils().findingsWithoutCards(body, state.beamer), describableLines());
     const list = clear(IDS.FINDINGS_LIST);
     // The step is there only when something is left to fix in the person's own file.
     show(IDS.FINDINGS, cards.length > 0);
@@ -1052,12 +1094,34 @@ window.LatexPdfUI = (function () {
       // Beamer slides cannot be built, so "build now and fix later" would be untrue (6.6b).
       setText(IDS.FINDINGS_SUMMARY, "The check found " + plural(total, "issue", "issues") + ". Press Convert and build PDF, under Convert your slides. The page then checks the converted file again.");
     } else {
-      setText(IDS.FINDINGS_SUMMARY, "The check found " + plural(total, "issue", "issues") + " to fix. Change " + (one ? "it" : "them") + " in your file, then choose the file again. Or build the PDF now and fix " + (one ? "it" : "them") + " later. The page keeps the pictures and alt text you added.");
+      setText(IDS.FINDINGS_SUMMARY, "The check found " + plural(total, "issue", "issues") + " to fix. Change " + (one ? "it" : "them") + " in your file, then choose the file again. Or build the PDF now and fix " + (one ? "it" : "them") + " later. The page keeps them while it stays open, for a file with the same name. To keep your alt text for another day, download the .tex with your alt text after you build.");
     }
-    cards.forEach(function (card) {
-      list.appendChild(buildRuleCard(card));
-    });
+    summary().appendCards(list, cards, buildRuleCard);
     if (window.LatexPdfFixesUI) window.LatexPdfFixesUI.refresh(); // 4.28: the fix-all button, once every item is in place
+  }
+
+  /** The heading of the file card that stands for a class or package the service does not have, or null. */
+  function fileCardHeading(need) {
+    const title = (need.kind === "class" ? "Class " : "Package ") + need.name;
+    return (
+      Array.prototype.slice.call(document.querySelectorAll("#" + IDS.ARTICLE + " h3.latex-pdf-card-title")).filter(function (node) {
+        return node.textContent === title;
+      })[0] || null
+    );
+  }
+
+  /** 2.11 (D-368): the file card says what the missing-package finding says, since the finding is not listed again. */
+  function fileCardSentences(body) {
+    (body.findings || []).forEach(function (finding) {
+      const need = utils().cardNeedFor(finding, body, state.beamer);
+      const heading = need ? fileCardHeading(need) : null;
+      const card = heading ? heading.closest("li") : null;
+      if (!card || card.querySelector("[data-added-line]")) return; // a file was added: the card says so instead
+      const text = card.querySelector(".latex-pdf-bib-card-body p.latex-pdf-help");
+      if (!text) return;
+      const file = need.name + (need.kind === "class" ? ".cls" : ".sty");
+      text.textContent = "Line " + need.line + " of " + (need.from || state.tex.name) + ". " + finding.explanation + " If you have " + file + ", add it here. If your document does not need it, take the line out.";
+    });
   }
 
   /** The lines of the pictures that have a card to describe them (a rule 12 finding there is not listed). */
@@ -1069,12 +1133,10 @@ window.LatexPdfUI = (function () {
     return lines;
   }
 
-  /** The small line under a card's title: what a person has to decide, or when only a build can tell, then the rule number in brackets. */
+  /** The small line under a card's title: what a person has to decide, or when only a build can tell. "" when neither. */
   function ruleNote(card) {
-    const tag = "(Rule " + card.rule + ")";
-    if (card.kind === "human" && card.rule === HEADING_RULE) return "Is this line a heading? If it is, make it a real one. " + tag;
-    if (KIND_NOTE[card.kind]) return KIND_NOTE[card.kind] + " " + tag;
-    return tag;
+    if (card.kind === "human" && card.rule === HEADING_RULE) return "Is this line a heading? If it is, make it a real one.";
+    return KIND_NOTE[card.kind] || "";
   }
 
   /** What one finding says that its card does not (D-184): the added sentence only when the card's text is its start, else the whole text. "" when the same. */
@@ -1090,16 +1152,17 @@ window.LatexPdfUI = (function () {
   }
 
   function buildRuleCard(card) {
-    const severity = SEVERITY_LABEL[card.severity] ? card.severity : "unknown";
+    const group = card.group;
+    const look = GROUP_LOOK[group];
     const base = "latex-pdf-rule-" + card.rule;
     const head = el("div", { class: "latex-pdf-finding-head" }, [
-      el("span", { class: "latex-pdf-chip latex-pdf-sev-" + severity, "data-severity": severity }, [iconSpan(SEVERITY_ICON[severity] || "warning"), SEVERITY_LABEL[severity] || card.severity]),
+      el("span", { class: "latex-pdf-chip latex-pdf-sev-" + look, "data-severity": card.severity, "data-group": group }, [iconSpan(GROUP_ICON[group]), utils().GROUP_LABEL[group]]),
       el("h3", { id: base + "-heading", text: card.title }),
     ]);
     const note = ruleNote(card);
     const lines = el("ul", { class: "latex-pdf-line-list" });
     card.items.forEach(function (f) {
-      const li = el("li", { class: "latex-pdf-finding" });
+      const li = el("li", { class: "latex-pdf-finding", "data-line": String(f.line), "data-file": f.file || "" });
       // B2c: a finding in an added file names it ("Line 6 of sections/method.tex"); one with no file is the main file, as before.
       li.appendChild(el("p", {}, [el("strong", { text: "Line " + f.line + " of " + (f.file ? f.file : "your file") })]));
       // The person's own line, as they wrote it, so they can find it in their editor.
@@ -1119,7 +1182,8 @@ window.LatexPdfUI = (function () {
       el("p", { text: card.explanation }),
       el("p", {}, [el("strong", { text: "How to fix it: " }), card.fix]),
     ]);
-    return el("div", { class: "latex-pdf-rule latex-pdf-rule-" + severity, id: base }, [head, el("p", { class: "latex-pdf-help", text: note }), lines, why]);
+    const more = summary().foldLines(lines, base); // 2.12: a long card shows its first three lines
+    return el("div", { class: "latex-pdf-rule latex-pdf-rule-" + look, id: base }, [head, note ? el("p", { class: "latex-pdf-help", text: note }) : null, lines, more, why]);
   }
 
   // ── Pictures: in latex-pdf-pictures-ui.js (roadmap 4.12) ─────────────────────
@@ -1249,6 +1313,7 @@ window.LatexPdfUI = (function () {
    */
   async function buildFlow(slides, options) {
     const quietStart = Boolean(options && options.quietStart);
+    const untagged = Boolean(options && options.untagged); // 2.11: "Build without tags"
     if (state.working) return;
     if (!state.tex || state.phase === PHASE.IDLE) {
       toastWarning("Check a file first.");
@@ -1293,7 +1358,7 @@ window.LatexPdfUI = (function () {
     // JSON, even with no pictures, whenever the file names a bibliography or the check asked for other files: only a
     // JSON body makes the service compare what the source names with what was sent (a missing-file answer before LaTeX starts).
     let sendFiles = null;
-    if (state.refs.length > 0 || (bib() && bib().hasBibliography()) || (files() && files().isAsking()) || (project() && project().hasZip())) {
+    if (state.refs.length > 0 || state.lateNeeded.length > 0 || (bib() && bib().hasBibliography()) || (files() && files().isAsking()) || (project() && project().hasZip())) {
       sendFiles = {};
       Object.keys(assign.byPath).forEach(function (path) {
         sendFiles[path] = utils().bytesToBase64(assign.byPath[path].upload.bytes);
@@ -1305,7 +1370,12 @@ window.LatexPdfUI = (function () {
     // D-60: with confirmed alt text the page builds from a copy that carries it. The person's own text is
     // never changed, and with nothing confirmed the request is exactly what it was before 2.4d.
     const copy = effectiveCopy();
-    const sendText = copy.applied.length > 0 ? copy.source : state.tex.text;
+    const taggedText = copy.applied.length > 0 ? copy.source : state.tex.text;
+    const plainText = untagged ? utils().sourceWithoutTags(taggedText) : null;
+    const sendText = plainText === null ? taggedText : plainText;
+    state.sentText = sendText;
+    state.sentTagged = utils().tagsSwitchedOn(sendText);
+    state.sentPaths = Object.keys(sendFiles || {});
     state.working = true;
     setBusyButtons(true);
     const myRun = ++state.runId;
@@ -1377,7 +1447,10 @@ window.LatexPdfUI = (function () {
       state.projector = null; // a new handout makes an older projector PDF out of date
       state.build = result.body;
       state.builtCopy = copy.applied.length > 0 || copy.refused.length > 0 ? copy : null;
-      state.builtSig = utils().buildSignature(sendText, currentBuildInputs().files);
+      // The signature is of the tagged copy, which is what a later change is compared with.
+      state.builtSig = utils().buildSignature(taggedText, currentBuildInputs().files);
+      state.builtUntagged = plainText !== null;
+      state.builtTagging = state.sentTagged;
       state.phase = PHASE.BUILT;
       try {
         state.pdfBlob = utils().base64ToBlob(result.body.pdf.base64, result.body.pdf.mediaType || "application/pdf");
@@ -1402,181 +1475,15 @@ window.LatexPdfUI = (function () {
   function announceResult(body) {
     // One announcement for the build: the outcome, then (only when the references came out wrong) what BibTeX or Biber did.
     const extra = bib() ? bib().resultSentence(body) : "";
-    say(utils().outcomeSummary(body.validation, body.tags).announcement + (extra ? " " + extra : ""));
+    say(resultUI().summaryOf(body).announcement + (extra ? " " + extra : ""));
   }
 
-  // ── Result ────────────────────────────────────────────────────────────────
-  function dl(rows) {
-    const list = el("dl", { class: "latex-pdf-facts" });
-    rows.forEach(function (row) {
-      list.appendChild(el("dt", { text: row[0] }));
-      // Values in bold, labels in normal weight (Matthew's standing rule for label and value rows).
-      list.appendChild(el("dd", {}, [el("strong", { text: row[1] })]));
-    });
-    return list;
+  // ── Result: in latex-pdf-result-ui.js (roadmap 2.11) ─────────────────────────
+  function resultUI() {
+    return window.LatexPdfResultUI;
   }
-
-  /** A fold-away. Native details, closed unless asked. */
-  function fold(id, label, open, children) {
-    const node = el("details", { id: id, class: "latex-pdf-fold" }, [el("summary", { text: label })].concat(children));
-    if (open) node.open = true;
-    return node;
-  }
-
-  /** The outcome box: the icon and the words say Passed, Failed or Not checked, and a failed list sits under it. */
-  function renderOutcome(v, tags) {
-    const summary = utils().outcomeSummary(v, tags);
-    const box = clear(IDS.OUTCOME);
-    box.className = "latex-pdf-verdict latex-pdf-verdict-" + summary.key;
-    box.appendChild(iconSpan(summary.icon));
-    const paragraphs = [el("p", { class: "latex-pdf-verdict-lead", text: summary.lead }), el("p", { text: summary.rest })];
-    // B2c (D-143): a build with no tags at all is called untagged, with a pointer to the \DocumentMetadata finding, not a failed tagging attempt.
-    if (summary.untagged) paragraphs.push(el("p", { class: "latex-pdf-untagged", text: utils().untaggedNote(state.check ? state.check.findings : []) }));
-    box.appendChild(el("div", {}, paragraphs));
-    if (window.IconLibrary && typeof window.IconLibrary.populateIcons === "function") window.IconLibrary.populateIcons(box);
-    return summary;
-  }
-
-  function renderFailedRules(out, v) {
-    if (!out || !(v.failedRules || []).length) return;
-    const ul = el("ul", { class: "latex-pdf-failed-rules" });
-    v.failedRules.forEach(function (r) {
-      ul.appendChild(
-        el("li", { text: "Clause " + r.clause + ", test " + r.test + " (" + r.specification + "): " + r.description + " Found " + r.count + " time" + (r.count === 1 ? "" : "s") + "." }),
-      );
-    });
-    out.appendChild(ul);
-  }
-
-  /** "Check these yourself": the two lists only a person can judge, and any alt text this page could not place. */
-  function renderChecks(out, body) {
-    const tags = body.tags || {};
-    out.appendChild(el("h3", { text: "Check these yourself" }));
-
-    out.appendChild(el("h4", { text: "Headings, as a screen reader will list them" }));
-    const headings = tags.headings || [];
-    if (headings.length === 0) out.appendChild(el("p", { text: "The PDF has no headings." }));
-    else {
-      const ol = el("ol", { class: "latex-pdf-outline" });
-      headings.forEach(function (h) {
-        ol.appendChild(el("li", { class: "latex-pdf-outline-" + h.level, text: "Level " + h.level + ": " + h.text }));
-      });
-      out.appendChild(ol);
-      if (tags.headingJumps) out.appendChild(el("p", { text: plural(tags.headingJumps, "place skips", "places skip") + " a heading level." }));
-    }
-
-    out.appendChild(el("h4", { text: "Pictures and their alt text" }));
-    const rows = utils().figureRows(tags.figures || [], (body.images || {}).used || []);
-    if (rows.length === 0) out.appendChild(el("p", { text: "The PDF has no pictures." }));
-    else {
-      const ol = el("ol", { class: "latex-pdf-figures" });
-      rows.forEach(function (row) {
-        const li = el("li", { class: row.missing ? "latex-pdf-figure-missing" : "latex-pdf-figure" });
-        if (row.missing) {
-          li.appendChild(el("strong", { text: "No alt text." }));
-          if (row.where) li.appendChild(document.createTextNode(" " + row.where));
-        } else {
-          li.appendChild(document.createTextNode(row.alt));
-        }
-        ol.appendChild(li);
-      });
-      out.appendChild(ol);
-    }
-
-    // Alt text this page could not place in its copy: the PDF was built without it (D-60).
-    const refused = (state.builtCopy && state.builtCopy.refused) || [];
-    if (refused.length) {
-      out.appendChild(el("h4", { text: "Alt text to add to your file yourself" }));
-      refused.forEach(function (item) {
-        out.appendChild(el("p", { text: "Line " + item.line + ": copy this line into your file yourself. The PDF was built without this alt text. Your alt text: " + item.alt }));
-        if (item.lineText) out.appendChild(window.LatexPdfUtils.latexBox(item.lineText));
-      });
-    }
-  }
-
-  /** "What is in the PDF": the counts and the pictures, with the path each picture was sent under. */
-  function renderContents(out, body) {
-    const v = body.validation || {};
-    const tags = body.tags || {};
-    const f = tags.formulas || {};
-    const c = tags.counts || {};
-    const rows = [
-      ["Title", tags.title || "none"],
-      ["Language", (tags.languages || []).join(", ") || "none"],
-      ["Formulas", f.total != null ? f.total + " (" + f.withStructureElements + " with structure, " + f.withAssociatedFile + " with MathML attached, " + f.withAltText + " with alt text, " + f.withNothing + " with nothing)" : "none reported"],
-      ["Lists", String(c.lists != null ? c.lists : 0)],
-      ["Tables", String(c.tables != null ? c.tables : 0)],
-      ["Links", String(c.links != null ? c.links : 0)],
-      ["PDF version", tags.pdfVersion || "unknown"],
-    ];
-    if (v.profile) rows.push(["Checked against", v.profile]);
-    const children = [dl(rows)];
-
-    // The path each picture was sent under is shown only here (the card no longer carries it).
-    const im = body.images || {};
-    if ((im.used || []).length || (im.unused || []).length || (im.unresolved || []).length) {
-      children.push(el("h4", { text: "Pictures" }));
-      const ul = el("ul");
-      (im.used || []).forEach(function (u) {
-        ul.appendChild(el("li", { text: "Used: " + u.target + " (line " + u.line + "), sent as " + u.path }));
-      });
-      (im.unused || []).forEach(function (p) {
-        ul.appendChild(el("li", { text: "Sent but not used by your file: " + p }));
-      });
-      (im.unresolved || []).forEach(function (r) {
-        ul.appendChild(el("li", { text: "Could not check: " + r.target + " (line " + r.line + "). " + unresolvedReason(r.reason) }));
-      });
-      children.push(ul);
-    }
-    out.appendChild(fold("latex-pdf-contents", "What is in the PDF", false, children));
-  }
-
-  /** "Notes from LaTeX", in plain words (UX-PLAN.md § 3). Left out when LaTeX said nothing. */
-  function renderNotes(out, body) {
-    const notes = utils().latexNotes(body.warnings, (body.validation || {}).status);
-    if (notes.none) return;
-    const children = [];
-    notes.lookAt.forEach(function (group) {
-      children.push(el("p", { text: group.lead }));
-      const ul = el("ul", { class: "latex-pdf-note-lines" });
-      group.lines.forEach(function (line) {
-        ul.appendChild(el("li", { text: line }));
-      });
-      children.push(ul);
-    });
-    if (notes.packages) {
-      children.push(el("p", { text: notes.packages.lead }));
-      const ul = el("ul", { class: "latex-pdf-note-lines" });
-      if (notes.packages.partly.length) ul.appendChild(el("li", { text: "partly tested: " + notes.packages.partly.join(", ") }));
-      if (notes.packages.unrated.length) ul.appendChild(el("li", { text: "not yet rated: " + notes.packages.unrated.join(", ") }));
-      notes.packages.other.forEach(function (line) {
-        ul.appendChild(el("li", { text: line }));
-      });
-      children.push(ul);
-    }
-    out.appendChild(fold("latex-pdf-notes", notes.label, notes.open, children));
-  }
-
   function renderResult(body) {
-    const U = utils();
-    const out = clear(IDS.RESULT_BODY);
-    show(IDS.RESULT, true);
-    renderAltCopy();
-    const v = body.validation || {};
-
-    // The outcome and the downloads come first; the failed checks sit straight under the outcome box.
-    renderOutcome(v, body.tags);
-    renderFailedRules(clear(IDS.FAILED), v);
-    if (bib()) bib().renderResult(body); // what BibTeX did: a failed step is still a built PDF that passed (5.4a, Finding 3)
-    renderChecks(out, body);
-    renderContents(out, body);
-    renderNotes(out, body);
-
-    const pdf = body.pdf || {};
-    const label = byId(IDS.DOWNLOAD_LABEL);
-    if (label) label.textContent = "Download " + U.downloadName(state.tex.name) + " (" + U.formatBytes(pdf.bytes || 0) + ")";
-    renderProjectorOffer(body);
-    updateStale();
+    return resultUI().renderResult(body);
   }
 
   function saveBlob(blob, name) {
@@ -1708,7 +1615,7 @@ window.LatexPdfUI = (function () {
         return { message: "The service needs " + plural((err.missing || []).length, "picture", "pictures") + " you have not added. They are listed under Pictures.", missing: err.missing || [] };
       case "latex-error":
         return {
-          message: "LaTeX stopped" + (err.line ? " at line " + err.line : "") + ". " + (err.latexMessage || ""),
+          message: resultUI().toastSentence(err, state.sentText),
           latex: err,
         };
       case "no-pdf":
@@ -1747,33 +1654,27 @@ window.LatexPdfUI = (function () {
     const box = phase === "build" ? BOX.BUILD : BOX.CHECK;
     const body = clear(IDS[box.errorBody]);
     show(IDS[box.error], true);
-    body.appendChild(el("p", { text: info.message }));
+    // A LaTeX error draws its own box (2.11); every other failure says its message here.
+    if (!info.latex) body.appendChild(el("p", { text: info.message }));
 
     if (info.detail) {
-      body.appendChild(dl(info.detail.filter(function (row) { return row[1]; })));
+      body.appendChild(resultUI().dl(info.detail.filter(function (row) { return row[1]; })));
     }
 
+    let pictureWanted = false;
     if (info.latex) {
-      const e = info.latex;
-      const rows = [
-        ["Where", (e.file && e.file !== "your file" ? "In " + e.file + " (not your file)" : "Your file") + (e.line ? ", line " + e.line : "")],
-        ["LaTeX said", e.latexMessage],
-        ["Why", e.cause],
-        ["What to try", e.fix],
-      ].filter(function (row) { return row[1]; });
-      body.appendChild(dl(rows));
-      if (e.context) {
-        body.appendChild(el("h3", { text: "What LaTeX was reading" }));
-        body.appendChild(window.LatexPdfUtils.latexBox(e.context));
+      const picture = utils().missingPictureFile(info.latex.latexMessage);
+      if (picture) {
+        // 2.11: a picture only LaTeX knows about. The pictures step can now send it.
+        pictureWanted = !pictures().addedPicture(picture);
+        state.lateNeeded = state.lateNeeded
+          .filter(function (late) {
+            return late.target !== picture;
+          })
+          .concat({ target: picture, line: info.latex.line });
+        renderImages();
       }
-      if (e.line && state.tex && (!e.file || e.file === "your file")) {
-        const lines = state.tex.text.split(/\r\n|\r|\n/);
-        const src = lines[e.line - 1];
-        if (src !== undefined) {
-          body.appendChild(el("h3", { text: "Line " + e.line + " of your file" }));
-          body.appendChild(window.LatexPdfUtils.latexBox(src));
-        }
-      }
+      resultUI().renderLatexError(body, info.latex, state.sentText);
     }
 
     if (info.missing) {
@@ -1812,7 +1713,24 @@ window.LatexPdfUI = (function () {
 
     if (info.missingLoads && files()) files().focusHeading();
     else if (info.missingFiles && bib()) bib().focusHeading();
-    else focusHeading(info.missing ? IDS.IMAGES_HEADING : IDS[box.errorHeading]);
+    else focusHeading(info.missing || pictureWanted ? IDS.IMAGES_HEADING : IDS[box.errorHeading]);
+  }
+
+  // ── What the stopped-build box can do (2.11) ─────────────────────────────────
+  /** Focus goes to the Build button first: the box holding the pressed button is hidden when the build starts. */
+  function focusBuildButton() {
+    const button = byId(IDS.BUILD_BTN);
+    if (button) button.focus();
+  }
+
+  function buildAgain() {
+    focusBuildButton();
+    onBuild();
+  }
+
+  function buildWithoutTags() {
+    focusBuildButton();
+    buildFlow(null, { untagged: true });
   }
 
   // ── Wiring ────────────────────────────────────────────────────────────────
@@ -1912,9 +1830,17 @@ window.LatexPdfUI = (function () {
       describableLines: describableLines,
       updateLimitsAndBuild: updateLimitsAndBuild,
       iconSpan: iconSpan,
+      refreshNeeds: refreshNeeds, // 2.12: the needs list and the "Next" line follow the person's work
     });
   } else {
     logError("latex-pdf-pictures-ui.js did not load");
+  }
+
+  // latex-pdf-summary-ui.js (2.12) is given this page's state and helpers once, here.
+  if (summary()) {
+    summary().init({ state: state, IDS: IDS, byId: byId, el: el, show: show, setText: setText, utils: utils });
+  } else {
+    logError("latex-pdf-summary-ui.js did not load");
   }
 
   // latex-pdf-slides-ui.js is given this page's state and helpers once, here (roadmap 4.12).
@@ -1970,6 +1896,55 @@ window.LatexPdfUI = (function () {
     });
   } else {
     logError("latex-pdf-progress-ui.js did not load");
+  }
+
+  // latex-pdf-result-ui.js (2.11) is given this page's state and helpers once, here.
+  if (resultUI()) {
+    resultUI().init({
+      state: state,
+      IDS: IDS,
+      byId: byId,
+      el: el,
+      iconSpan: iconSpan,
+      show: show,
+      clear: clear,
+      plural: plural,
+      bib: bib,
+      files: files,
+      focusHeading: focusHeading,
+      texLine: texLine,
+      describableLines: describableLines,
+      unresolvedReason: unresolvedReason,
+      renderAltCopy: renderAltCopy,
+      renderProjectorOffer: renderProjectorOffer,
+      updateStale: updateStale,
+      fileCardHeading: fileCardHeading,
+      addedPicture: function (target) {
+        const upload = pictures().addedPicture(target);
+        return upload ? upload.name : null;
+      },
+      sentPaths: function () {
+        return state.sentPaths;
+      },
+      latePaths: function () {
+        return state.lateNeeded
+          .map(function (late) {
+            const upload = pictures().addedPicture(late.target);
+            return upload ? utils().latePicturePath(late.target, upload.name) : null;
+          })
+          .filter(Boolean);
+      },
+      appliedFixKeys: function () {
+        const fixes = effectiveCopy().fixes;
+        return ((fixes && fixes.applied) || []).map(function (a) {
+          return a.key;
+        });
+      },
+      buildAgain: buildAgain,
+      buildWithoutTags: buildWithoutTags,
+    });
+  } else {
+    logError("latex-pdf-result-ui.js did not load");
   }
 
   logDebug("UI loaded");

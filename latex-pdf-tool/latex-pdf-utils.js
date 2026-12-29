@@ -366,24 +366,6 @@ window.LatexPdfUtils = (function () {
     return "The service says this is too large.";
   }
 
-  /** The rule that checks the \DocumentMetadata line (the service's rule 1). */
-  const DOCUMENT_METADATA_RULE = 1;
-
-  /**
-   * What to say about a PDF the service built with no tags at all (`tags.tagged === false`), and where to look. It is an
-   * untagged PDF, not a tagging attempt that failed (D-143: all 15 such builds in B2e). Points at the \DocumentMetadata
-   * finding when the check gave one.
-   *
-   * @param {Array<{rule:number}>} findings - the check's findings
-   */
-  function untaggedNote(findings) {
-    const lead = "The PDF has no tags at all, so a screen reader cannot read its structure. ";
-    const given = (findings || []).some(function (f) {
-      return f.rule === DOCUMENT_METADATA_RULE;
-    });
-    return lead + (given ? "The check found a \\DocumentMetadata problem, listed in Step 3. Fix that first." : "Tagging is switched on by a \\DocumentMetadata line at the top of your file.");
-  }
-
   /** "3.2 MB", "840 KB", "12 bytes". */
   function formatBytes(n) {
     if (n >= 1048576) return (n / 1048576).toFixed(1) + " MB";
@@ -519,6 +501,36 @@ window.LatexPdfUtils = (function () {
    * @param {number[]} cardLines - lines of the pictures that have a card to describe them
    * @returns {Array<{rule:number, severity:string, title:string, kind:string, explanation:string, fix:string, items:Array}>}
    */
+  // ── Grouping by what happens (2.12) ───────────────────────────────────────
+  const GROUP = Object.freeze({ ACCESS: "access", STOP: "stop", CHECK: "check", SUGGESTION: "suggestion" });
+
+  /** Rules whose fault leaves the PDF unusable with a screen reader, but does not stop the build. */
+  const ACCESS_RULES = Object.freeze([1, 4, 12, 16, 22, 28, 117]);
+
+  const GROUP_LABEL = Object.freeze({ access: "Stops the PDF being accessible", stop: "Can stop the build", check: "Check this", suggestion: "Suggestion" });
+
+  /** The order step 3 and the needs list show the groups. */
+  const GROUP_ORDER = Object.freeze([GROUP.ACCESS, GROUP.STOP, GROUP.CHECK, GROUP.SUGGESTION]);
+
+  /** A finding is counted once, in the first group that fits: can stop the build, then accessible, then to check, then suggestion. */
+  const GROUP_PRIORITY = Object.freeze([GROUP.STOP, GROUP.ACCESS, GROUP.CHECK, GROUP.SUGGESTION]);
+
+  function groupOf(finding) {
+    const rule = finding && finding.rule;
+    if (CAN_STOP_RULES.indexOf(rule) !== -1) return GROUP.STOP;
+    if (ACCESS_RULES.indexOf(rule) !== -1) return GROUP.ACCESS;
+    return finding && finding.severity === "suggestion" ? GROUP.SUGGESTION : GROUP.CHECK;
+  }
+
+  /** How many of the findings fall in each group. */
+  function groupCounts(findings) {
+    const out = { access: 0, stop: 0, check: 0, suggestion: 0 };
+    (findings || []).forEach(function (f) {
+      out[groupOf(f)] += 1;
+    });
+    return out;
+  }
+
   function ruleCards(findings, cardLines) {
     const byRule = {};
     const order = [];
@@ -529,20 +541,20 @@ window.LatexPdfUtils = (function () {
       }
       byRule[f.rule].items.push(f);
     });
-    const rank = function (severity) {
-      const at = SEVERITY_ORDER.indexOf(severity);
-      return at === -1 ? SEVERITY_ORDER.length : at;
-    };
     return order
       .map(function (rule) {
         const card = byRule[rule];
         card.items.sort(function (a, b) {
           return fileOrder(a, b) || (a.line || 0) - (b.line || 0);
         });
+        const groups = card.items.map(groupOf);
+        card.group = GROUP_PRIORITY.filter(function (g) {
+          return groups.indexOf(g) !== -1;
+        })[0];
         return card;
       })
       .sort(function (a, b) {
-        return rank(a.severity) - rank(b.severity) || a.rule - b.rule;
+        return GROUP_ORDER.indexOf(a.group) - GROUP_ORDER.indexOf(b.group) || a.rule - b.rule;
       });
   }
 
@@ -576,15 +588,15 @@ window.LatexPdfUtils = (function () {
         key: "pictures",
         icon: "upload",
         lead: countPhrase(counts.pictures, "picture", "pictures") + " to add.",
-        rest: "Your file uses " + (counts.pictures === 1 ? "it" : "them") + ", and the build needs the " + (counts.pictures === 1 ? "file" : "files") + ".",
+        rest: "The build needs the " + (counts.pictures === 1 ? "file" : "files") + ".",
       });
     }
     if (counts.noAlt > 0) {
       out.push({
         key: "alt",
         icon: "missingAlt",
-        lead: countPhrase(counts.noAlt, "picture needs", "pictures need") + " alt text.",
-        rest: "You can write it here.",
+        lead: countPhrase(counts.noAlt, "needs", "need") + " alt text.",
+        rest: "",
       });
     }
     if (counts.bibFiles > 0) {
@@ -613,38 +625,90 @@ window.LatexPdfUtils = (function () {
         rest: "Your file names " + (one ? "it" : "them") + ", and the service does not have " + (one ? "it" : "them") + ". Add " + (one ? "it" : "them") + " under " + FILES_PANEL_NAME + ".",
       });
     }
-    if (counts.fixes > 0) {
+    // 2.12: the things in the person's own file are counted by what happens (groupOf), not as one "to fix" figure.
+    const groups = counts.groups || {};
+    if (groups.access > 0) {
+      const one = groups.access === 1;
+      out.push({ key: "access", icon: "error", lead: countPhrase(groups.access, "thing stops", "things stop") + " the PDF being accessible.", rest: "" });
+    }
+    if (groups.stop > 0) {
+      out.push({ key: "stop", icon: "warning", lead: countPhrase(groups.stop, "thing", "things") + " can stop the build.", rest: "" });
+    }
+    if (groups.check > 0) {
+      out.push({ key: "check", icon: "search", lead: groups.check + " to check.", rest: groups.check === 1 ? "You decide." : "You decide each one." });
+    }
+    if (groups.suggestion > 0) {
+      // Beamer slides cannot be built (D-78), so "the build carries on" would be untrue for them (6.6b).
       out.push({
-        key: "fixes",
+        key: "suggestion",
         icon: "pencil",
-        lead: countPhrase(counts.fixes, "issue", "issues") + " to fix in your file.",
-        // Beamer slides cannot be built (D-78), so "the build carries on" would be untrue for them (6.6b).
-        rest: counts.convert ? "Press Convert and build PDF first. The check then runs again by itself." : "The build carries on without " + (counts.fixes === 1 ? "it" : "them") + ".",
+        lead: countPhrase(groups.suggestion, "suggestion", "suggestions") + ".",
+        rest: counts.convert ? "" : "The build carries on without " + (groups.suggestion === 1 ? "it" : "them") + ".",
       });
     }
     return out;
   }
 
-  /** The one announcement when a check finishes. A beamer deck adds the one thing to do next (6.6b). */
+  /** The line under the needs list while a picture is missing (2.12). "" when nothing is missing, or when something else stops the build too. */
+  function needsNote(counts) {
+    if (counts.convert || !(counts.pictures > 0) || counts.bibFiles > 0 || counts.otherFiles > 0) return "";
+    return "You can build once the " + (counts.pictures === 1 ? "picture is" : "pictures are") + " added.";
+  }
+
+  /**
+   * The one thing to do next (2.12), as words and where its link goes, or null when there is nothing to say
+   * (a PDF built and still current, or a converted deck that still names a .tex, whose advice says what to do).
+   *
+   * @param {{convert?:boolean, pictures:number, noAlt:number, bibFiles?:number, otherFiles?:number, deckTexFiles?:number,
+   *   stopReady?:number, groups?:object, built?:boolean}} c
+   *   stopReady: how many things that can stop the build have a ready-made change not yet made.
+   * @returns {{text:string, to:string, link:string}|null}
+   */
+  function nextStep(c) {
+    const step = function (text, to, link) {
+      return { text: "Next: " + text + ".", to: to, link: link };
+    };
+    if (c.built) return null;
+    const pictures = function (n) {
+      return countPhrase(n, "picture", "pictures");
+    };
+    const addOther = function () {
+      return step("add " + countPhrase(c.otherFiles, "other file", "other files"), "files", "Go to your other files");
+    };
+    if (c.convert) return c.otherFiles > 0 ? addOther() : step("convert your slides", "slides", "Go to Convert your slides");
+    if (c.deckTexFiles > 0) return null;
+    if (c.pictures > 0) return step("add " + pictures(c.pictures), "pictures", "Go to step 2");
+    if (c.bibFiles > 0) return step("add " + countPhrase(c.bibFiles, "bibliography file", "bibliography files"), "bib", "Go to your bibliography files");
+    if (c.otherFiles > 0) return addOther();
+    // 2.12: what the slides converter left for the person comes before "build", or the line would contradict the
+    // "things need you before the build" announcement.
+    if (c.decide > 0) return step("decide the " + (c.decide === 1 ? "thing" : c.decide + " things") + " left for you, then build the PDF", "converted", "Go to What the converter changed");
+    if (c.noAlt > 0) return step("describe " + pictures(c.noAlt), "pictures", "Go to step 2");
+    if (c.stopReady > 0) {
+      const total = (c.groups && c.groups.stop) || c.stopReady;
+      return step("look at the " + (total === 1 ? "thing" : total + " things") + " that can stop the build", "findings", "Go to step 3");
+    }
+    return step("build the PDF", "build", "Go to Build PDF");
+  }
+
+  /**
+   * The counts of the check's one announcement. The caller adds the sentences about kept work, the bibliography and other
+   * files, and ends with nextStep()'s words (2.12), so the announcement ends with what the "Next" line says.
+   */
   function checkAnnouncement(counts) {
     const parts = [];
     if (counts.pictures > 0) parts.push(countPhrase(counts.pictures, "picture", "pictures") + " to add");
     if (counts.noAlt > 0) parts.push(counts.noAlt + (counts.noAlt === 1 ? " needs" : " need") + " alt text");
-    if (counts.fixes > 0) parts.push(countPhrase(counts.fixes, "issue", "issues") + " to fix in your file");
-    // 6.17: with other files to add, the slides sentence stops at "slides" and the caller adds convertAfterFilesSentence() once
-    // the "It names ... to add." sentence has been said, so the steps come in the order the page shows them.
-    const slidesFirst = " These are beamer slides.";
-    const next = counts.convert ? (counts.otherFiles > 0 ? slidesFirst : slidesFirst + " Press Convert and build PDF.") : "";
+    const groups = counts.groups || {};
+    if (groups.access > 0) parts.push(countPhrase(groups.access, "thing stops", "things stop") + " the PDF being accessible");
+    if (groups.stop > 0) parts.push(countPhrase(groups.stop, "thing", "things") + " can stop the build");
+    if (groups.check > 0) parts.push(groups.check + " to check");
+    if (groups.suggestion > 0) parts.push(countPhrase(groups.suggestion, "suggestion", "suggestions"));
+    const slides = counts.convert ? " These are beamer slides." : "";
     // 6.18c: a converted deck that still names a .tex nobody folded in cannot build yet; the caller adds what to do about it.
-    if (parts.length === 0 && counts.deckTexFiles > 0) return "Check finished. Your file is not ready to build yet." + next;
-    if (parts.length === 0) return "Check finished. Your file is ready to build." + next;
-    return "Check finished. " + parts.join(", ") + "." + next;
-  }
-
-  /** The sentence that ends a beamer deck's check announcement when it names other files to add (6.17). "" for any other check. */
-  function convertAfterFilesSentence(counts) {
-    if (!counts.convert || !(counts.otherFiles > 0)) return "";
-    return " Add " + (counts.otherFiles === 1 ? "it" : "them") + ", then press Convert and build PDF.";
+    if (parts.length === 0 && counts.deckTexFiles > 0) return "Check finished. Your file is not ready to build yet." + slides;
+    if (parts.length === 0) return "Check finished. Your file is ready to build." + slides;
+    return "Check finished. " + parts.join(", ") + "." + slides;
   }
 
   // ── Slides (6.6b, D-94): the beamer panel, the converted file, the projector PDF ──
@@ -673,7 +737,12 @@ window.LatexPdfUtils = (function () {
 
   /** The words of the one announcement after a conversion. The check that follows adds its own sentence to it. */
   function convertedAnnouncement(changes, left) {
-    return "Converted to ltx-talk. " + countPhrase(changes, "change", "changes") + " made, " + left + " left for you to decide.";
+    return "Converted to ltx-talk. " + countPhrase(changes, "change", "changes") + " made" + (left > 0 ? ", " + left + " left for you to decide." : ".");
+  }
+
+  /** When "Convert and build PDF" stops after converting (2.12): how many things need the person. Missing alt text is not one. */
+  function mustStopSentence(count) {
+    return "Converted. " + countPhrase(count, "thing needs", "things need") + " you before the build.";
   }
 
   /**
@@ -699,10 +768,10 @@ window.LatexPdfUtils = (function () {
    * `leftForAPerson` items carry `outputLine`, the line in the CONVERTED file (the one the person now holds), and
    * `line`, the line in the beamer file; the page shows `outputLine` only (D-95). A `changes` item has no
    * `outputLine`, so it shows no line at all rather than a line in the wrong file. `what` can be null, and then
-   * only `why` is shown. `rule` 0 means no rule of the check names it, and then no "(Rule N)" is written.
+   * only `why` is shown. No rule number is written (2.12): nobody needs "(Rule 113)".
    *
    * @param {{rule?:number, outputLine?:number, what?:string|null, why?:string|null}} item
-   * @returns {{lead:string, rest:string}} lead is "Line 57." or ""; rest is the words and the rule number
+   * @returns {{lead:string, rest:string}} lead is "Line 57." or ""; rest is the words
    */
   function convertItemParts(item) {
     const it = item || {};
@@ -710,8 +779,7 @@ window.LatexPdfUtils = (function () {
     const words = [];
     if (it.what) words.push(/[.!?]$/.test(it.what) ? it.what : it.what + ".");
     if (it.why) words.push(it.why);
-    const tag = it.rule > 0 ? " (Rule " + it.rule + ")" : "";
-    return { lead: lead, rest: capitaliseFirst(words.join(" ")) + tag };
+    return { lead: lead, rest: capitaliseFirst(words.join(" ")) };
   }
 
   /** A sentence starts with a capital on the page (6.6c). A backslash start is LaTeX and stays as written. */
@@ -897,39 +965,62 @@ window.LatexPdfUtils = (function () {
     return parts.join("|");
   }
 
+  /** Why an untagged PDF has no tags: "asked" (the person built without), "off" (never switched on) or "on". */
+  const UNTAGGED_WHY = Object.freeze({
+    asked: "Tagging was switched off for this build.",
+    off: "Tagging was not switched on.",
+    on: "Tagging was switched on, but it did not work for this file.",
+  });
+
   /**
    * The outcome box at the top of "Your PDF". Words and an icon, never colour alone.
    *
    * @param {{status:string, failedRules:Array}} validation
-   * @param {{tagged?:boolean}} [tags] - the build's `tags`; with `tagged === false` the announcement adds that the PDF has no tags (B2c)
-   * @returns {{key:string, icon:string, lead:string, rest:string, announcement:string, untagged:boolean}}
+   * @param {{tagged?:boolean}} [tags] - the build's `tags`; `tagged === false` is a PDF with no tags
+   * @param {{tagging?:string, noAlt?:number}} [options] - tagging: a key of UNTAGGED_WHY; noAlt: pictures with no alt text
+   * @returns {{key:string, icon:string, lead:string, rest:string, announcement:string, untagged:boolean, noAlt:number}}
    */
-  function outcomeSummary(validation, tags) {
+  function outcomeSummary(validation, tags, options) {
     const v = validation || {};
+    const opts = options || {};
     const failed = (v.failedRules || []).length;
     const untagged = Boolean(tags) && tags.tagged === false;
-    const noTags = untagged ? " The PDF has no tags at all." : "";
+    if (untagged) {
+      const why = UNTAGGED_WHY[opts.tagging] || UNTAGGED_WHY.off;
+      return {
+        key: "failed",
+        icon: "warning",
+        lead: "Built, but the PDF has no tags.",
+        rest: "A screen reader cannot read its headings, pictures or maths. " + why,
+        announcement: "PDF built, but it has no tags, so a screen reader cannot read its headings, pictures or maths.",
+        untagged: true,
+        noAlt: 0,
+      };
+    }
     if (v.status === "PASSED") {
+      const noAlt = opts.noAlt > 0 ? opts.noAlt : 0;
       return {
         key: "passed",
         icon: "checkCircle",
         lead: "Built. It passed the PDF/UA-2 machine checks.",
         rest: "A pass is not a screen reader test. Check the lists below yourself.",
-        announcement: "PDF built. It passed the PDF/UA-2 machine checks. This is not a screen reader test." + noTags,
-        untagged: untagged,
+        announcement: "PDF built. It passed the PDF/UA-2 machine checks. This is not a screen reader test." + (noAlt ? " " + noAltSentence(noAlt) : ""),
+        untagged: false,
+        noAlt: noAlt,
       };
     }
     if (v.status === "FAILED") {
       const lead = "Built, but it failed " + countPhrase(failed, "PDF/UA-2 machine check", "PDF/UA-2 machine checks") + ".";
-      return { key: "failed", icon: "warning", lead: lead, rest: "The checks it failed are listed below.", announcement: "PDF built, but it failed " + countPhrase(failed, "PDF/UA-2 machine check", "PDF/UA-2 machine checks") + "." + noTags, untagged: untagged };
+      return { key: "failed", icon: "warning", lead: lead, rest: "The checks it failed are listed below.", announcement: "PDF built, but it failed " + countPhrase(failed, "PDF/UA-2 machine check", "PDF/UA-2 machine checks") + ".", untagged: false, noAlt: 0 };
     }
     return {
       key: "skipped",
       icon: "warning",
       lead: "Built. The PDF/UA-2 checker was not available, so the PDF was not checked.",
       rest: "Check the lists below yourself.",
-      announcement: "PDF built. The PDF/UA-2 checker was not available, so it was not checked." + noTags,
-      untagged: untagged,
+      announcement: "PDF built. The PDF/UA-2 checker was not available, so it was not checked.",
+      untagged: false,
+      noAlt: 0,
     };
   }
 
@@ -1012,8 +1103,11 @@ window.LatexPdfUtils = (function () {
     let packages = null;
     if (hasPackages) {
       const base = "The LaTeX team has not yet marked these packages as fully tested with tagging. ";
+      // 2.11: "nothing to change" is about the list of packages only, so it is not said under a warning.
       const tail = passed
-        ? "Your PDF passed its checks, so there is nothing to change."
+        ? lookAt.length === 0
+          ? "Your PDF passed its checks, so there is nothing to change."
+          : ""
         : failed
           ? "They could be related to the checks the PDF failed."
           : "The PDF was not checked, so this page cannot say whether they matter.";
@@ -1036,6 +1130,288 @@ window.LatexPdfUtils = (function () {
       label = "Notes from LaTeX: nothing you need to do";
     }
     return { none: none, open: open, label: label, lookAt: lookAt, packages: packages };
+  }
+
+  // ── A stopped build, and a build without tags (roadmap 2.11) ──────────────
+
+  /**
+   * The check rules whose own words in check-rules.mjs (or, for rule 35, missing-packages.mjs) say the build stops
+   * or errors, or that a command or environment does not exist: 3 a \title or \author command; 6 \\ after a display;
+   * 7 fleqn-style options; 8 a redefined command; 14 fleqn; 17 a TikZ maths matrix; 18 \kill or tabbing;
+   * 19 pdfTeX commands; 20 inputenc; 21 \DeclareUnicodeCharacter; 23 a list of contents in an AMS class;
+   * 25 microtype; 26 enumitem options; 27 xy; 29 LaTeX's own tagging code; 31 minted; 32 verbatim;
+   * 33 \flushleft on its own; 35 a missing package; 36 list, float or proof. Slides: 103 to 107, 109, 112 to 114, 118.
+   */
+  const CAN_STOP_RULES = Object.freeze([3, 6, 7, 8, 14, 17, 18, 19, 20, 21, 23, 25, 26, 27, 29, 31, 32, 33, 35, 36, 103, 104, 105, 106, 107, 109, 112, 113, 114, 118]);
+
+  const MISSING_PACKAGE_RULE = 35;
+  const PACKAGE_EXTENSIONS = Object.freeze({ class: ".cls", package: ".sty" });
+  const DEFAULT_LANGUAGE = "en-GB";
+  const DIFF_LIMIT = 4000; // more line changes than this and no line is mapped: none shown rather than a wrong one
+  const COMMON_COMMANDS = Object.freeze(["begin", "end", "item", "par", "documentclass", "usepackage", "relax"]);
+
+  function splitLines(text) {
+    return String(text).split(/\r\n|\r|\n/);
+  }
+
+  /**
+   * For each line of `copy`, the line of `original` it came from. Myers' diff over whole lines.
+   * @returns {Array<{line:number}|{added:true}|null>|null} 1-based; `added` is a line the copy has and the
+   *   original has not; null is a line that cannot be told. The whole answer is null past DIFF_LIMIT changes.
+   */
+  function lineMap(original, copy) {
+    const a = splitLines(original);
+    const b = splitLines(copy);
+    const n = a.length;
+    const m = b.length;
+    const max = Math.min(n + m, DIFF_LIMIT);
+    const v = { 1: 0 };
+    const trace = [];
+    let found = false;
+    for (let d = 0; d <= max && !found; d += 1) {
+      trace.push(Object.assign({}, v));
+      for (let k = -d; k <= d; k += 2) {
+        let x = k === -d || (k !== d && v[k - 1] < v[k + 1]) ? v[k + 1] : v[k - 1] + 1;
+        let y = x - k;
+        while (x < n && y < m && a[x] === b[y]) {
+          x += 1;
+          y += 1;
+        }
+        v[k] = x;
+        if (x >= n && y >= m) {
+          found = true;
+          break;
+        }
+      }
+    }
+    if (!found) return null;
+
+    // Walk the trace back, noting for each copy line whether it was kept (and from where) or inserted.
+    const steps = []; // in reverse order: ["same", x, y], ["ins", y], ["del", x]
+    let x = n;
+    let y = m;
+    for (let d = trace.length - 1; d >= 0; d -= 1) {
+      const at = trace[d];
+      const k = x - y;
+      const down = k === -d || (k !== d && at[k - 1] < at[k + 1]);
+      const prevK = down ? k + 1 : k - 1;
+      const prevX = d === 0 ? 0 : at[prevK];
+      const prevY = d === 0 ? 0 : prevX - prevK;
+      while (x > prevX && y > prevY) {
+        steps.push(["same", x, y]);
+        x -= 1;
+        y -= 1;
+      }
+      if (d > 0) {
+        steps.push(down ? ["ins", y] : ["del", x]);
+        x = prevX;
+        y = prevY;
+      }
+    }
+    steps.reverse();
+
+    const out = new Array(m).fill(null);
+    let removed = [];
+    let inserted = [];
+    // A run of changes between two kept lines: equal counts are lines the page changed, in place. Only insertions are
+    // the page's own lines. Anything else cannot be told.
+    const flush = function () {
+      inserted.forEach(function (copyLine, i) {
+        if (removed.length === inserted.length) out[copyLine - 1] = { line: removed[i] };
+        else if (removed.length === 0) out[copyLine - 1] = { added: true };
+      });
+      removed = [];
+      inserted = [];
+    };
+    steps.forEach(function (step) {
+      if (step[0] === "same") {
+        flush();
+        out[step[2] - 1] = { line: step[1] };
+      } else if (step[0] === "ins") inserted.push(step[1]);
+      else removed.push(step[1]);
+    });
+    flush();
+    return out;
+  }
+
+  /** The person's line for line `copyLine` of the copy that was built: {line}, {added:true} or null (unknown). */
+  function mapCopyLine(original, copy, copyLine) {
+    if (!copyLine) return null;
+    if (original === copy) return { line: copyLine };
+    const map = lineMap(original, copy);
+    return map ? map[copyLine - 1] || null : null;
+  }
+
+  /** LaTeX's stop that only the end of the file shows (4.64): tagpdf's count of paragraphs. */
+  function isCountStop(message) {
+    return /number of automatic begin/.test(String(message || ""));
+  }
+
+  /**
+   * The service's count-stop sentence with its line numbers (of the copy) turned into the person's, or unchanged when
+   * it cannot be done safely: only when the sentence names "your file" alone and every number maps to a person's line.
+   */
+  function mapCountSentence(sentence, original, copy) {
+    const text = String(sentence || "");
+    const places = text.match(/ of (?!the document\b)[^.,;]+?(?=[ .,;])/g) || [];
+    if (original === copy || places.length === 0) return text;
+    if (!places.every(function (p) { return p === " of your"; })) return text;
+    const map = lineMap(original, copy);
+    let ok = Boolean(map);
+    const out = text.replace(/\bline (\d+)/g, function (whole, number) {
+      const at = map && map[Number(number) - 1];
+      if (!at || !at.line) ok = false;
+      return at && at.line ? "line " + at.line : whole;
+    });
+    return ok ? out : text;
+  }
+
+  /**
+   * Is the file LaTeX names one the person gave the page? The service gives a base name, or "your file" for the main
+   * one; `sentPaths` are the added files' paths. Anything else is LaTeX's own.
+   */
+  function isPersonsFile(file, sentPaths) {
+    if (!file || file === "your file") return true;
+    return (sentPaths || []).some(function (path) {
+      return lastPart(path) === file;
+    });
+  }
+
+  /** The `\DocumentMetadata{...}` that is not in a comment: {start, end} of the braces' contents and the whole, or null. */
+  function findMetadata(text) {
+    const source = String(text);
+    let i = 0;
+    while (i < source.length) {
+      const ch = source[i];
+      if (ch === "%") {
+        const end = source.indexOf("\n", i);
+        i = end === -1 ? source.length : end;
+      } else if (ch !== "\\") {
+        i += 1;
+      } else if (source.startsWith("\\DocumentMetadata", i) && !/[A-Za-z@]/.test(source[i + 17] || "")) {
+        let at = i + 17;
+        while (/\s/.test(source[at] || "")) at += 1;
+        if (source[at] !== "{") return null;
+        let depth = 0;
+        for (let j = at; j < source.length; j += 1) {
+          if (source[j] === "\\") j += 1;
+          else if (source[j] === "%") {
+            const end = source.indexOf("\n", j);
+            j = end === -1 ? source.length : end - 1;
+          } else if (source[j] === "{") depth += 1;
+          else if (source[j] === "}") {
+            depth -= 1;
+            if (depth === 0) return { start: i, end: j + 1, body: source.slice(at + 1, j) };
+          }
+        }
+        return null;
+      } else {
+        i += 2; // an escaped character, so \% is not a comment
+      }
+    }
+    return null;
+  }
+
+  /** True when the build of this source would tag the PDF: \DocumentMetadata asks for it. */
+  function tagsSwitchedOn(text) {
+    const found = findMetadata(text);
+    if (!found) return false;
+    const body = found.body.replace(/(^|[^\\])%.*$/gm, "$1");
+    return /(^|[,{\s])testphase\s*=/.test(body) || /(^|[,{\s])tagging\s*=\s*\{?\s*on\b/.test(body);
+  }
+
+  /**
+   * The same source with tagging switched off: \DocumentMetadata keeps only the language and `tagging=off`, so
+   * commands of the tagging code still exist (measured, research/2-11-build-results) and no PDF/UA claim is made. The
+   * number of lines is unchanged, so LaTeX's line numbers still point at the same lines.
+   *
+   * @returns {string|null} null when there is no tagging to switch off
+   */
+  function sourceWithoutTags(text) {
+    if (!tagsSwitchedOn(text)) return null;
+    const found = findMetadata(text);
+    const lang = /(^|[,{\s])lang\s*=\s*\{?\s*([A-Za-z]{2,3}(?:-[A-Za-z0-9]+)*)/.exec(found.body);
+    const breaks = (String(text).slice(found.start, found.end).match(/\r\n|\r|\n/g) || []).join("");
+    const next = "\\DocumentMetadata{lang=" + (lang ? lang[2] : DEFAULT_LANGUAGE) + ", tagging=off}" + breaks;
+    return String(text).slice(0, found.start) + next + String(text).slice(found.end);
+  }
+
+  /** The picture LaTeX could not find, as it wrote it, or null when the message is not about a missing picture. */
+  function missingPictureFile(message) {
+    const text = String(message || "");
+    const m = /File [`']([^'`]+)' not found/.exec(text);
+    if (!m) return null;
+    const target = m[1];
+    const ext = extensionOf(target);
+    if (ext ? EXTENSION_ORDER.indexOf(ext) !== -1 : /using draft setting/.test(text)) return target;
+    return null;
+  }
+
+  /** The path to send an upload under for a picture LaTeX asked for by `target`, or null when the names differ. */
+  function latePicturePath(target, uploadName) {
+    const ref = { target: target };
+    if (namesFor(ref).indexOf(String(uploadName).toLowerCase()) === -1) return null;
+    return isImageName(target) ? target : target + "." + extensionOf(uploadName);
+  }
+
+  /** The missing-package need that has a card in the other-files panel for this finding, or undefined (D-368). */
+  function cardNeedFor(finding, body, isBeamer) {
+    if (!finding || finding.rule !== MISSING_PACKAGE_RULE || !body || !Array.isArray(body.loads)) return undefined;
+    return (body.needs || []).filter(function (need) {
+      const ext = PACKAGE_EXTENSIONS[need.kind];
+      if (!ext || !need.name || (isBeamer && need.kind === "class" && need.name.toLowerCase() === "beamer")) return false;
+      return need.line === finding.line && (need.from || "") === (finding.file || "") && String(finding.fix || "").indexOf(need.name + ext) !== -1;
+    })[0];
+  }
+
+  /** The findings without those that a missing-file card already says, so each is counted and drawn once. */
+  function findingsWithoutCards(body, isBeamer) {
+    return ((body && body.findings) || []).filter(function (f) {
+      return !cardNeedFor(f, body, isBeamer);
+    });
+  }
+
+  function commandsIn(text) {
+    return (String(text || "").match(/\\[A-Za-z@]+/g) || []).filter(function (c) {
+      return COMMON_COMMANDS.indexOf(c.slice(1)) === -1;
+    });
+  }
+
+  /**
+   * The open card to offer in the stopped-build box: one whose line or command is the stop's (matched), else the
+   * first that can stop a build (not matched, so the words do not claim it was the cause). Null when there is none.
+   *
+   * @param {Array<object>} findings - open findings, in the order step 3 lists them
+   * @param {{line:number|null, file:string, context:string[]}} stop - the person's line, the file ("" for the main one)
+   * @param {function(object):string} lineTextOf - a finding's source line
+   * @returns {{finding:object, matched:boolean}|null}
+   */
+  function pickStopCard(findings, stop, lineTextOf) {
+    const can = (findings || []).filter(function (f) {
+      return CAN_STOP_RULES.indexOf(f.rule) !== -1;
+    });
+    if (can.length === 0) return null;
+    const head = (stop.context || [])[0] || "";
+    const read = commandsIn(head);
+    const last = read.length ? read[read.length - 1] : "";
+    const byLine = can.filter(function (f) {
+      return stop.line && f.line === stop.line && (f.file || "") === (stop.file || "");
+    })[0];
+    const byCommand =
+      last &&
+      can.filter(function (f) {
+        return commandsIn(lineTextOf(f) + " " + (f.explanation || "")).indexOf(last) !== -1;
+      })[0];
+    if (byLine || byCommand) return { finding: byLine || byCommand, matched: true };
+    const error = can.filter(function (f) {
+      return f.severity === "error";
+    })[0];
+    return { finding: error || can[0], matched: false };
+  }
+
+  /** "2 pictures have no alt text. A screen reader will say nothing useful for them." */
+  function noAltSentence(count) {
+    return countPhrase(count, "picture has", "pictures have") + " no alt text.";
   }
 
   // ── Bytes and base64 ──────────────────────────────────────────────────────
@@ -1074,6 +1450,9 @@ window.LatexPdfUtils = (function () {
       // Prism also puts the language class on the parent pre, and pre[class*="language-"] would restyle the box.
       // The box keeps its own look, so the class stays on the code element only.
       if (codeEl.parentElement) codeEl.parentElement.classList.remove("language-latex");
+      // 2.12: Prism also makes the parent pre a Tab stop, for a box that scrolls. This box wraps its lines
+      // (latex-pdf.css, .latex-pdf-context), so it never scrolls and the stop would do nothing.
+      if (codeEl.parentElement) codeEl.parentElement.removeAttribute("tabindex");
     } catch (error) {
       logWarn("Prism could not highlight a line; the plain text stays", error);
     }
@@ -1112,7 +1491,6 @@ window.LatexPdfUtils = (function () {
     estimateBodyBytes: estimateBodyBytes,
     limitProblems: limitProblems,
     tooLargeSentence: tooLargeSentence,
-    untaggedNote: untaggedNote,
     FILES_PANEL_NAME: FILES_PANEL_NAME,
     formatBytes: formatBytes,
     groupFindings: groupFindings,
@@ -1125,8 +1503,14 @@ window.LatexPdfUtils = (function () {
     listedFindings: listedFindings,
     ruleCards: ruleCards,
     needsLines: needsLines,
+    needsNote: needsNote,
+    nextStep: nextStep,
     checkAnnouncement: checkAnnouncement,
-    convertAfterFilesSentence: convertAfterFilesSentence,
+    mustStopSentence: mustStopSentence,
+    ALT_RULE: ALT_RULE,
+    groupOf: groupOf,
+    groupCounts: groupCounts,
+    GROUP_LABEL: GROUP_LABEL,
     isBeamerDeck: isBeamerDeck,
     convertedName: convertedName,
     projectorName: projectorName,
@@ -1140,6 +1524,20 @@ window.LatexPdfUtils = (function () {
     readinessLines: readinessLines,
     buildSignature: buildSignature,
     outcomeSummary: outcomeSummary,
+    CAN_STOP_RULES: CAN_STOP_RULES,
+    lineMap: lineMap,
+    mapCopyLine: mapCopyLine,
+    isCountStop: isCountStop,
+    mapCountSentence: mapCountSentence,
+    isPersonsFile: isPersonsFile,
+    tagsSwitchedOn: tagsSwitchedOn,
+    sourceWithoutTags: sourceWithoutTags,
+    missingPictureFile: missingPictureFile,
+    latePicturePath: latePicturePath,
+    cardNeedFor: cardNeedFor,
+    findingsWithoutCards: findingsWithoutCards,
+    pickStopCard: pickStopCard,
+    noAltSentence: noAltSentence,
     figureRows: figureRows,
     latexNotes: latexNotes,
     bytesToBase64: bytesToBase64,

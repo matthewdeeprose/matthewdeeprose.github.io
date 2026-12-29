@@ -23701,6 +23701,12 @@ Science,91</pre
           <p class="tool-description">
             Turn a LaTeX file into a tagged PDF that a screen reader can read.
           </p>
+          <!-- Roadmap 2.12: what to have, how long it takes and what comes out, before anything is chosen. -->
+          <div class="latex-pdf-first">
+            <p>Have ready: your .tex file or a ZIP of your paper, and its pictures.</p>
+            <p>It takes: a few seconds to check, up to a few minutes to build.</p>
+            <p>You get: a PDF and a list of what to check yourself.</p>
+          </div>
 
           <!-- Roadmap 2.4f parcel 1: one warning replaces the "Before you start" box.
                "A pass is not a screen reader test" now sits with the result, and
@@ -23805,6 +23811,12 @@ Science,91</pre
             hidden
           >
             <h2 id="latex-pdf-needs-heading" tabindex="-1">What your file needs</h2>
+            <!-- 2.12: the one thing to do next, with a link to its place. Not a live region: the check's one
+                 announcement ends with the same words. -->
+            <p id="latex-pdf-next" class="latex-pdf-next" hidden>
+              <strong id="latex-pdf-next-text"></strong>
+              <a id="latex-pdf-next-link" href="#latex-pdf-needs-heading"></a>
+            </p>
             <ul id="latex-pdf-needs-list" class="latex-pdf-needs-list"></ul>
             <p id="latex-pdf-needs-ready" hidden>
               <strong>Your file is ready to build.</strong>
@@ -23812,10 +23824,7 @@ Science,91</pre
             <p id="latex-pdf-needs-not-ready" hidden>
               <strong>Your file is not ready to build yet.</strong>
             </p>
-            <p id="latex-pdf-needs-note" class="latex-pdf-help">
-              You can build the PDF at any point. The steps below make it
-              better.
-            </p>
+            <p id="latex-pdf-needs-note" class="latex-pdf-help" hidden></p>
             <!-- 2.4f parcel 7 (D-66): shown only when a same-named file was chosen again and
                  pictures or alt text were kept. A plain paragraph, not a live region: the
                  check's one announcement carries the same words. -->
@@ -23828,6 +23837,42 @@ Science,91</pre
                 </button>
               </p>
             </div>
+          </section>
+
+          <!-- The Convert block (6.6b, D-94), shown only when the check reports rule 101, beamer slides.
+               2.12: it sits straight after What your file needs, because converting comes first for slides.
+               A plain panel, not a live region: the check's one announcement says it. -->
+          <section
+            id="latex-pdf-slides"
+            class="latex-pdf-slides latex-pdf-notes"
+            aria-labelledby="latex-pdf-slides-heading"
+            hidden
+          >
+            <h2 id="latex-pdf-slides-heading" tabindex="-1">Convert your slides</h2>
+            <p id="latex-pdf-slides-text">
+              These are beamer slides. The service builds accessible slides
+              with ltx-talk, and this page can convert the deck for you.
+            </p>
+            <p class="latex-pdf-actions">
+              <button type="button" id="latex-pdf-convert-btn">
+                Convert and build PDF
+              </button>
+            </p>
+            <div id="latex-pdf-convert-progress" class="latex-pdf-progress" hidden>
+              <p id="latex-pdf-convert-progress-text"></p>
+              <p id="latex-pdf-convert-progress-detail" class="latex-pdf-help"></p>
+            </div>
+            <section
+              id="latex-pdf-convert-error"
+              class="latex-pdf-error"
+              aria-labelledby="latex-pdf-convert-error-heading"
+              hidden
+            >
+              <h3 id="latex-pdf-convert-error-heading" tabindex="-1">
+                The slides were not converted
+              </h3>
+              <div id="latex-pdf-convert-error-body"></div>
+            </section>
           </section>
 
           <!-- Roadmap 6.6b (D-94): what the converter did to a beamer deck. Written by
@@ -23947,7 +23992,7 @@ Science,91</pre
             hidden
           >
             <h2 id="latex-pdf-project-heading" tabindex="-1">
-              Your paper's ZIP
+              Your ZIP
             </h2>
             <p id="latex-pdf-project-summary" class="latex-pdf-help"></p>
             <p id="latex-pdf-project-note" class="latex-pdf-help" hidden></p>
@@ -23955,44 +24000,6 @@ Science,91</pre
               <summary id="latex-pdf-project-notsent-summary"></summary>
               <ul id="latex-pdf-project-notsent-list"></ul>
             </details>
-          </section>
-
-          <!-- Roadmap 6.17: the Convert block, after the other-files panel and the ZIP's section,
-               so the order is choose, check, add the other files, convert, build. It used to sit
-               at the top of What your file needs (6.6b, D-94). Shown only when the check reports
-               rule 101, beamer slides. A plain panel, not a live region: the check's one
-               announcement says it. -->
-          <section
-            id="latex-pdf-slides"
-            class="latex-pdf-slides latex-pdf-notes"
-            aria-labelledby="latex-pdf-slides-heading"
-            hidden
-          >
-            <h2 id="latex-pdf-slides-heading" tabindex="-1">Convert your slides</h2>
-            <p id="latex-pdf-slides-text">
-              These are beamer slides. The service builds accessible slides
-              with ltx-talk, and this page can convert the deck for you.
-            </p>
-            <p class="latex-pdf-actions">
-              <button type="button" id="latex-pdf-convert-btn">
-                Convert and build PDF
-              </button>
-            </p>
-            <div id="latex-pdf-convert-progress" class="latex-pdf-progress" hidden>
-              <p id="latex-pdf-convert-progress-text"></p>
-              <p id="latex-pdf-convert-progress-detail" class="latex-pdf-help"></p>
-            </div>
-            <section
-              id="latex-pdf-convert-error"
-              class="latex-pdf-error"
-              aria-labelledby="latex-pdf-convert-error-heading"
-              hidden
-            >
-              <h3 id="latex-pdf-convert-error-heading" tabindex="-1">
-                The slides were not converted
-              </h3>
-              <div id="latex-pdf-convert-error-body"></div>
-            </section>
           </section>
 
           <!-- Roadmap 5.4b (D-121): the bibliography files a paper names. Written by
@@ -24135,12 +24142,16 @@ Science,91</pre
                Needs no sign-in and no service: latex-pdf-wordmaths.js runs the tested Python in a Web
                Worker (Pyodide). The status line and the result are plain text, not live regions;
                the page announces once at the start and once at the end through the shared announcer. -->
+          <!-- 2.12: a different job from the steps above, so it is folded away until it is wanted. The script
+               opens it when a file is chosen there or a result is showing. -->
+          <details id="latex-pdf-wm-fold" class="latex-pdf-fold latex-pdf-wm-fold">
+            <summary>A different job: fix the maths in a PDF made by Word</summary>
           <section
             id="latex-pdf-wordmaths"
             class="latex-pdf-step latex-pdf-wordmaths"
             aria-labelledby="latex-pdf-wm-heading"
           >
-            <h2 id="latex-pdf-wm-heading">Fix the maths in a PDF made by Word</h2>
+            <h2 id="latex-pdf-wm-heading" class="visually-hidden">Fix the maths in a PDF made by Word</h2>
             <p>
               Choose a PDF that Word saved with tags on. This tags each equation
               so a screen reader can read it as maths. Your file stays on this
@@ -24177,6 +24188,7 @@ Science,91</pre
               </p>
             </div>
           </section>
+          </details>
 
           <!-- Roadmap 2.4c: the AI library needs a container to write into. It stays
                hidden and silent; the page reads the reply from the returned object
@@ -24994,6 +25006,8 @@ Science,91</pre
     <script src="latex-pdf-tool/latex-pdf-slides-ui.js"></script>
     <script src="latex-pdf-tool/latex-pdf-progress-ui.js"></script>
     <script src="latex-pdf-tool/latex-pdf-wordmaths.js"></script>
+    <script src="latex-pdf-tool/latex-pdf-result-ui.js"></script>
+    <script src="latex-pdf-tool/latex-pdf-summary-ui.js"></script>
     <script src="latex-pdf-tool/latex-pdf-ui.js"></script>
     <script src="latex-pdf-tool/latex-pdf-index.js"></script>
     <script

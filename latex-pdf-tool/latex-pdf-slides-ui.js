@@ -137,7 +137,7 @@ window.LatexPdfSlidesUI = (function () {
   }
 
   // ── Slides: the converted file, and the projector PDF (6.6b, D-94, D-75) ──
-  /** One list item of the converter's words: the line in bold, then what it found and why, then "(Rule N)". */
+  /** One list item of the converter's words: the line in bold, then what it found and why. No rule number (2.12). */
   function convertItem(item) {
     const parts = utils().convertItemParts(item);
     const children = [];
@@ -284,16 +284,22 @@ window.LatexPdfSlidesUI = (function () {
       const keptSentence = showCheckResult(checked.body);
       renderConverted();
       dismissConvertFirstToast(); // the "convert first" message is no longer true; closing it says nothing
-      // 6.18: with nothing for the person to do, the press goes straight on into the build.
-      const needs = whatNeedsThePerson(reply.leftForAPerson.length);
+      // 6.18: with nothing for the person to do, the press goes straight on into the build. 2.12: missing alt text is not
+      // something that needs the person first, since it never stops a build (D-64), so it is neither counted nor waited for.
+      const things = thingsNeedingThePerson(reply.leftForAPerson);
       const advice = deckTexAdvice(); // 6.18b: a .tex the deck still names cannot be added as a file; the advice says what to do instead
-      const goOn = needs.length === 0 && !advice;
-      // One announcement for the whole event: the conversion's counts, then the check's words and what was kept, then
-      // either the build starting or the next thing to do. The check that follows does not announce on its own (D-94, point 2).
-      say(
-        utils().convertedAnnouncement(reply.changes.length, reply.leftForAPerson.length) + (foldedSentence(state.conv) ? " " + foldedSentence(state.conv) : "") + " " + utils().checkAnnouncement(needsCounts(checked.body)) + (keptSentence ? " " + keptSentence : "") + (goOn ? " " + BUILDING_NOW : " " + nextStepSentence(needs, advice)),
-      );
-      if (!goOn) {
+      const goOn = things === 0 && !advice;
+      const folded = foldedSentence(state.conv);
+      // One announcement for the whole event. Going on: the conversion's counts, the check's words, what was kept, then the
+      // build starting. Stopping: how many things need the person, then the advice and the "Next" words (2.12). The check
+      // that follows does not announce on its own (D-94, point 2).
+      if (goOn) {
+        say([utils().convertedAnnouncement(reply.changes.length, 0), folded, utils().checkAnnouncement(needsCounts(checked.body)), keptSentence, BUILDING_NOW].filter(Boolean).join(" "));
+      } else {
+        const step = utils().nextStep(needsCounts(checked.body));
+        const stopped = things > 0 ? utils().mustStopSentence(things) : advice ? "Converted. Your file is not ready to build yet." : "Converted.";
+        showMustStop(stopped);
+        say([stopped, folded, keptSentence, advice, step ? step.text : ""].filter(Boolean).join(" "));
         focusHeading(IDS.CONVERTED_HEADING);
         return;
       }
@@ -314,31 +320,25 @@ window.LatexPdfSlidesUI = (function () {
   const BUILDING_NOW = "Building your PDF now. This can take a few minutes.";
 
   /**
-   * What stops Convert and build PDF going on into the build, as short phrases (6.18). Empty when nothing needs the person.
-   * The same tests Build PDF makes before any request (pictures with no file, too much to send), plus the other files the
-   * check names, which the service would refuse the build for. They are called quietly: no toast, no focus move.
+   * How many things stop Convert and build PDF going on into the build (6.18, 2.12). The same tests Build PDF makes before
+   * any request (pictures with no file, too much to send), the other files the check names, which the service would refuse
+   * the build for, and what the converter left for the person. Missing alt text is left out: it never stops a build.
+   * Called quietly: no toast, no focus move.
    */
-  function whatNeedsThePerson(leftCount) {
-    const needs = [];
-    if (leftCount > 0) needs.push("decide the " + leftCount + " left for you");
-    const wanting = ctx.computeAssignments().wanting.length;
-    if (wanting > 0) needs.push("add the " + plural(wanting, "picture", "pictures") + " it names");
+  function thingsNeedingThePerson(left) {
+    const decide = left.filter(function (item) {
+      return item.rule !== utils().ALT_RULE;
+    }).length;
     const files = window.LatexPdfFilesUI;
     const missing = files ? files.missingCount() : 0;
-    if (missing > 0) needs.push("add the " + plural(missing, "other file", "other files") + " it names");
-    if ((ctx.updateLimitsAndBuild() || []).length > 0) needs.push("bring the files within the limit");
-    return needs;
+    const overLimit = (ctx.updateLimitsAndBuild() || []).length > 0 ? 1 : 0;
+    return decide + ctx.computeAssignments().wanting.length + missing + overLimit;
   }
 
-  /**
-   * "Decide the 2 left for you below, then press Build PDF." (6.18). With `advice` (6.18b) the last step is to convert again, so the
-   * sentence ends with the advice instead: "Decide the 2 left for you below. Put part-two.tex in your ZIP, choose the ZIP again, ...".
-   */
-  function nextStepSentence(needs, advice) {
-    if (needs.length === 0) return advice;
-    const joined = needs.join(" and ");
-    const lead = joined.charAt(0).toUpperCase() + joined.slice(1) + " below";
-    return advice ? lead + ". " + advice : lead + ", then press Build PDF.";
+  /** The same words the announcement starts with, on screen at the top of what the converter did (2.12). */
+  function showMustStop(words) {
+    const summary = byId(IDS.CONVERTED_SUMMARY);
+    if (summary) summary.textContent = words + " " + summary.textContent;
   }
 
   /** What to do about the .tex files the converted deck still names, as one sentence; "" when it names none (6.18b). */

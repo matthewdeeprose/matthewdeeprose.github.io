@@ -199,7 +199,33 @@ window.LatexPdfPicturesUI = (function () {
       if (existing && existing.upload !== item.upload) clashes.push(item.path);
       else byPath[item.path] = item;
     });
+    // 2.11: a picture LaTeX asked for by name (the check could not list it) is sent when the person has added that file.
+    (state.lateNeeded || []).forEach(function (late) {
+      const upload = addedPicture(late.target);
+      if (!upload) return;
+      const path = U.latePicturePath(late.target, upload.name);
+      byPath[path] = byPath[path] || { refIndex: -1, upload: upload, path: path };
+      const at = unusedPool.indexOf(state.pool.indexOf(upload));
+      if (at !== -1) unusedPool.splice(at, 1);
+    });
     return { items: items, byPath: byPath, ambiguous: ambiguous, wanting: wanting, unusedPool: unusedPool, clashes: clashes };
+  }
+
+  /** The added picture whose file name is the one LaTeX asked for (with or without its extension), else null. */
+  function addedPicture(target) {
+    const wanted = utils().lastPart(String(target || "")).toLowerCase();
+    if (!wanted) return null;
+    const all = state.pool.concat(
+      Object.keys(state.direct).map(function (key) {
+        return state.direct[key];
+      }),
+    );
+    return (
+      all.filter(function (upload) {
+        const name = String(upload.name).toLowerCase();
+        return name === wanted || name.replace(/\.[^.]*$/, "") === wanted;
+      })[0] || null
+    );
   }
 
   function filesForLimits(assign) {
@@ -385,7 +411,7 @@ window.LatexPdfPicturesUI = (function () {
       pictures: state.refs.length,
       added: added,
       noAlt: stats.total - stats.done,
-      fixes: utils().thingsToFix(body.findings || [], describableLines()),
+      fixes: utils().thingsToFix(utils().findingsWithoutCards(body, state.beamer), describableLines()),
       bibTotal: bibState ? bibState.entries.length : 0,
       bibMissing: bib() ? bib().missingCount() : 0,
       biber: bib() ? bib().needsBiber() : false,
@@ -417,10 +443,11 @@ window.LatexPdfPicturesUI = (function () {
     if (!note) return;
     if (state.phase !== PHASE.BUILT || !state.builtSig || !state.tex) {
       note.hidden = true;
-      return;
+    } else {
+      const now = currentBuildInputs();
+      note.hidden = utils().buildSignature(now.text, now.files) === state.builtSig;
     }
-    const now = currentBuildInputs();
-    note.hidden = utils().buildSignature(now.text, now.files) === state.builtSig;
+    ctx.refreshNeeds(); // 2.12: a picture, an alt text, a fix or a build changes what to do next
   }
 
   function describeMessageFor(reason, line) {
@@ -776,7 +803,10 @@ window.LatexPdfPicturesUI = (function () {
     show(IDS.IMAGES, true);
     const none = state.refs.length === 0 && state.unresolved.length === 0;
     show(IDS.IMAGES_NONE, none);
-    show(IDS.IMAGES_TOOLS, state.refs.length > 0);
+    // 2.11: a picture LaTeX asked for when building needs the Add pictures area, even when the check listed none.
+    const late = (state.lateNeeded || []).length > 0;
+    if (late) show(IDS.IMAGES_NONE, false);
+    show(IDS.IMAGES_TOOLS, state.refs.length > 0 || late);
     const assign = computeAssignments();
 
     // Remember which control had focus, so a redraw does not drop it.
@@ -888,7 +918,7 @@ window.LatexPdfPicturesUI = (function () {
   function progressSentence() {
     const a = computeAssignments();
     const missing = a.wanting.length + a.ambiguous.length;
-    if (missing === 0) return "All pictures added.";
+    if (missing === 0) return "All the pictures the page found are added.";
     return state.refs.length - missing + " of " + state.refs.length + " pictures added.";
   }
 
@@ -1000,5 +1030,6 @@ window.LatexPdfPicturesUI = (function () {
     unresolvedReason: unresolvedReason,
     onBatchChosen: onBatchChosen,
     addPictureFiles: addPictureFiles,
+    addedPicture: addedPicture,
   };
 })();

@@ -1,0 +1,478 @@
+/**
+ * ═══════════════════════════════════════════════════════════════════════════
+ * LaTeX PDF tool: the stopped-build box and the build's result (roadmap 2.11)
+ * ═══════════════════════════════════════════════════════════════════════════
+ *
+ * Moved here from latex-pdf-ui.js, which was near the house size limit: the "Your PDF" section
+ * (outcome, failed checks, the person's own checks, what is in the PDF, LaTeX's notes) and the body of
+ * the box shown when LaTeX stops. The words and the line mapping are pure functions in latex-pdf-utils.js.
+ *
+ * THE STOPPED-BUILD BOX says the cause once, keeps LaTeX's own words in a closed fold-away, never tells a
+ * person to correct a file they did not give the page, offers the card that can stop a build, and offers
+ * "Build without tags" where the copy can be built that way. A missing picture has its own words.
+ *
+ * ANNOUNCEMENTS. Nothing here speaks. latex-pdf-ui.js says the one sentence for each event.
+ *
+ * WHAT IT IS GIVEN. latex-pdf-ui.js calls init(context) once, as it loads.
+ *
+ * Architecture: IIFE with a window global, no import/export. Load it before latex-pdf-ui.js.
+ * ═══════════════════════════════════════════════════════════════════════════
+ */
+
+window.LatexPdfResultUI = (function () {
+  "use strict";
+
+  // ── Logging (British spelling) ────────────────────────────────────────────
+  const LOG_LEVELS = { ERROR: 0, WARN: 1, INFO: 2, DEBUG: 3 };
+  const DEFAULT_LOG_LEVEL = LOG_LEVELS.WARN;
+  const ENABLE_ALL_LOGGING = false;
+  const DISABLE_ALL_LOGGING = false;
+
+  function shouldLog(level) {
+    if (DISABLE_ALL_LOGGING) return false;
+    if (ENABLE_ALL_LOGGING) return true;
+    return level <= DEFAULT_LOG_LEVEL;
+  }
+  function logError(message, ...args) {
+    if (shouldLog(LOG_LEVELS.ERROR)) console.error("[LatexPdfResultUI]", message, ...args);
+  }
+  function logWarn(message, ...args) {
+    if (shouldLog(LOG_LEVELS.WARN)) console.warn("[LatexPdfResultUI]", message, ...args);
+  }
+  function logInfo(message, ...args) {
+    if (shouldLog(LOG_LEVELS.INFO)) console.log("[LatexPdfResultUI]", message, ...args);
+  }
+  function logDebug(message, ...args) {
+    if (shouldLog(LOG_LEVELS.DEBUG)) console.log("[LatexPdfResultUI]", message, ...args);
+  }
+
+  const NOT_YOURS_TAGGING = "This stopped inside LaTeX's own tagging code, not in your file.";
+  const NOT_YOURS_PLAIN = "This stopped inside LaTeX's own code, not in your file.";
+  const UNTAGGED_NOTE_ID = "latex-pdf-untagged-note";
+
+  let ctx = null;
+
+  function init(context) {
+    ctx = context;
+  }
+
+  function utils() {
+    return window.LatexPdfUtils;
+  }
+
+  // ── Small builders ────────────────────────────────────────────────────────
+  function dl(rows) {
+    const list = ctx.el("dl", { class: "latex-pdf-facts" });
+    rows.forEach(function (row) {
+      list.appendChild(ctx.el("dt", { text: row[0] }));
+      // Values in bold, labels in normal weight (Matthew's standing rule for label and value rows).
+      list.appendChild(ctx.el("dd", {}, [ctx.el("strong", { text: row[1] })]));
+    });
+    return list;
+  }
+
+  /** A fold-away. Native details, closed unless asked. */
+  function fold(id, label, open, children) {
+    const node = ctx.el("details", { id: id, class: "latex-pdf-fold" }, [ctx.el("summary", { text: label })].concat(children));
+    if (open) node.open = true;
+    return node;
+  }
+
+  // ── The result ────────────────────────────────────────────────────────────
+  /** Pictures the built PDF holds with no alt text. */
+  function missingAltCount(body) {
+    const tags = body.tags || {};
+    return utils()
+      .figureRows(tags.figures || [], (body.images || {}).used || [])
+      .filter(function (row) {
+        return row.missing;
+      }).length;
+  }
+
+  /** The words and state of the outcome, for the box and for the announcement. */
+  function summaryOf(body) {
+    const tags = body.tags || {};
+    return utils().outcomeSummary(body.validation || {}, tags, {
+      tagging: ctx.state.builtUntagged ? "asked" : ctx.state.builtTagging ? "on" : "off",
+      noAlt: missingAltCount(body),
+    });
+  }
+
+  /** The outcome box: the icon and the words say what happened, and a failed list sits under it. */
+  function renderOutcome(body) {
+    const summary = summaryOf(body);
+    const box = ctx.clear(ctx.IDS.OUTCOME);
+    box.className = "latex-pdf-verdict latex-pdf-verdict-" + summary.key;
+    box.appendChild(ctx.iconSpan(summary.icon));
+    const paragraphs = [ctx.el("p", { class: "latex-pdf-verdict-lead", text: summary.lead })];
+    if (summary.noAlt > 0) {
+      const line = ctx.el("p", { class: "latex-pdf-verdict-lead latex-pdf-noalt" }, [utils().noAltSentence(summary.noAlt) + " A screen reader will say nothing useful for " + (summary.noAlt === 1 ? "it" : "them") + "."]);
+      paragraphs.push(line);
+      if (ctx.state.refs.length > 0) {
+        const link = ctx.el("a", { href: "#" + ctx.IDS.IMAGES_HEADING, class: "latex-pdf-goto", text: "Go to step 2" });
+        link.addEventListener("click", function (event) {
+          event.preventDefault();
+          ctx.focusHeading(ctx.IDS.IMAGES_HEADING);
+        });
+        paragraphs.push(ctx.el("p", {}, [link]));
+      }
+    }
+    paragraphs.push(ctx.el("p", { class: summary.untagged ? "latex-pdf-untagged" : "latex-pdf-verdict-rest", text: summary.rest }));
+    box.appendChild(ctx.el("div", {}, paragraphs));
+    if (window.IconLibrary && typeof window.IconLibrary.populateIcons === "function") window.IconLibrary.populateIcons(box);
+    return summary;
+  }
+
+  /** The failed checks. A PDF with tags shows them; a PDF with none has one cause, so they are folded away. */
+  function renderFailedRules(out, v, untagged) {
+    if (!out || !(v.failedRules || []).length) return;
+    const ul = ctx.el("ul", { class: "latex-pdf-failed-rules" });
+    v.failedRules.forEach(function (r) {
+      ul.appendChild(ctx.el("li", { text: "Clause " + r.clause + ", test " + r.test + " (" + r.specification + "): " + r.description + " Found " + r.count + " time" + (r.count === 1 ? "" : "s") + "." }));
+    });
+    if (!untagged) {
+      out.appendChild(ul);
+      return;
+    }
+    const n = v.failedRules.length;
+    const label = n === 1 ? "The 1 check it failed, in the standard's own words" : "The " + n + " checks it failed, in the standard's own words";
+    out.appendChild(fold("latex-pdf-failed-fold", label, false, [ul]));
+  }
+
+  /** "Check these yourself": the two lists only a person can judge, and any alt text this page could not place. */
+  function renderChecks(out, body) {
+    const tags = body.tags || {};
+    out.appendChild(ctx.el("h3", { text: "Check these yourself" }));
+
+    if (tags.tagged === false) {
+      out.appendChild(ctx.el("p", { text: "Headings and pictures cannot be listed from a PDF with no tags." }));
+    } else {
+      out.appendChild(ctx.el("h4", { text: "Headings, as a screen reader will list them" }));
+      const headings = tags.headings || [];
+      if (headings.length === 0) out.appendChild(ctx.el("p", { text: "The PDF has no headings." }));
+      else {
+        const ol = ctx.el("ol", { class: "latex-pdf-outline" });
+        headings.forEach(function (h) {
+          ol.appendChild(ctx.el("li", { class: "latex-pdf-outline-" + h.level, text: "Level " + h.level + ": " + h.text }));
+        });
+        out.appendChild(ol);
+        if (tags.headingJumps) out.appendChild(ctx.el("p", { text: ctx.plural(tags.headingJumps, "place skips", "places skip") + " a heading level." }));
+      }
+
+      out.appendChild(ctx.el("h4", { text: "Pictures and their alt text" }));
+      const rows = utils().figureRows(tags.figures || [], (body.images || {}).used || []);
+      if (rows.length === 0) out.appendChild(ctx.el("p", { text: "The PDF has no pictures." }));
+      else {
+        const ol = ctx.el("ol", { class: "latex-pdf-figures" });
+        rows.forEach(function (row) {
+          const li = ctx.el("li", { class: row.missing ? "latex-pdf-figure-missing" : "latex-pdf-figure" });
+          if (row.missing) {
+            li.appendChild(ctx.el("strong", { text: "No alt text." }));
+            if (row.where) li.appendChild(document.createTextNode(" " + row.where));
+          } else {
+            li.appendChild(document.createTextNode(row.alt));
+          }
+          ol.appendChild(li);
+        });
+        out.appendChild(ol);
+      }
+    }
+
+    // Alt text this page could not place in its copy: the PDF was built without it (D-60).
+    const refused = (ctx.state.builtCopy && ctx.state.builtCopy.refused) || [];
+    if (refused.length) {
+      out.appendChild(ctx.el("h4", { text: "Alt text to add to your file yourself" }));
+      refused.forEach(function (item) {
+        out.appendChild(ctx.el("p", { text: "Line " + item.line + ": copy this line into your file yourself. The PDF was built without this alt text. Your alt text: " + item.alt }));
+        if (item.lineText) out.appendChild(utils().latexBox(item.lineText));
+      });
+    }
+  }
+
+  /** "What is in the PDF": the counts and the pictures, with the path each picture was sent under. */
+  function renderContents(out, body) {
+    const v = body.validation || {};
+    const tags = body.tags || {};
+    const f = tags.formulas || {};
+    const c = tags.counts || {};
+    const rows = [
+      ["Title", tags.title || "none"],
+      ["Language", (tags.languages || []).join(", ") || "none"],
+      ["Formulas", f.total != null ? f.total + " (" + f.withStructureElements + " with structure, " + f.withAssociatedFile + " with MathML attached, " + f.withAltText + " with alt text, " + f.withNothing + " with nothing)" : "none reported"],
+      ["Lists", String(c.lists != null ? c.lists : 0)],
+      ["Tables", String(c.tables != null ? c.tables : 0)],
+      ["Links", String(c.links != null ? c.links : 0)],
+      ["PDF version", tags.pdfVersion || "unknown"],
+    ];
+    if (v.profile) rows.push(["Checked against", v.profile]);
+    const children = [dl(rows)];
+
+    // The path each picture was sent under is shown only here (the card no longer carries it). A picture the page sent
+    // because LaTeX asked for it (2.11) is not "unused": LaTeX read it, though the service's list does not know that.
+    const im = body.images || {};
+    const late = ctx.latePaths();
+    const unused = (im.unused || []).filter(function (p) {
+      return late.indexOf(p) === -1;
+    });
+    if ((im.used || []).length || unused.length || late.length || (im.unresolved || []).length) {
+      children.push(ctx.el("h4", { text: "Pictures" }));
+      const ul = ctx.el("ul");
+      (im.used || []).forEach(function (u) {
+        ul.appendChild(ctx.el("li", { text: "Used: " + u.target + " (line " + u.line + "), sent as " + u.path }));
+      });
+      late.forEach(function (p) {
+        ul.appendChild(ctx.el("li", { text: "Sent because LaTeX asked for it: " + p }));
+      });
+      unused.forEach(function (p) {
+        ul.appendChild(ctx.el("li", { text: "Sent but not used by your file: " + p }));
+      });
+      (im.unresolved || []).forEach(function (r) {
+        ul.appendChild(ctx.el("li", { text: "Could not check: " + r.target + " (line " + r.line + "). " + ctx.unresolvedReason(r.reason) }));
+      });
+      children.push(ul);
+    }
+    out.appendChild(fold("latex-pdf-contents", "What is in the PDF", false, children));
+  }
+
+  /** "Notes from LaTeX", in plain words (UX-PLAN.md § 3). Left out when LaTeX said nothing. */
+  function renderNotes(out, body) {
+    const notes = utils().latexNotes(body.warnings, (body.validation || {}).status);
+    if (notes.none) return;
+    const children = [];
+    notes.lookAt.forEach(function (group) {
+      children.push(ctx.el("p", { text: group.lead }));
+      const ul = ctx.el("ul", { class: "latex-pdf-note-lines" });
+      group.lines.forEach(function (line) {
+        ul.appendChild(ctx.el("li", { text: line }));
+      });
+      children.push(ul);
+    });
+    if (notes.packages) {
+      children.push(ctx.el("p", { text: notes.packages.lead }));
+      const ul = ctx.el("ul", { class: "latex-pdf-note-lines" });
+      if (notes.packages.partly.length) ul.appendChild(ctx.el("li", { text: "partly tested: " + notes.packages.partly.join(", ") }));
+      if (notes.packages.unrated.length) ul.appendChild(ctx.el("li", { text: "not yet rated: " + notes.packages.unrated.join(", ") }));
+      notes.packages.other.forEach(function (line) {
+        ul.appendChild(ctx.el("li", { text: line }));
+      });
+      children.push(ul);
+    }
+    out.appendChild(fold("latex-pdf-notes", notes.label, notes.open, children));
+  }
+
+  /** Fills "Your PDF". The caller decodes the PDF first and announces afterwards. */
+  function renderResult(body) {
+    const U = utils();
+    const out = ctx.clear(ctx.IDS.RESULT_BODY);
+    ctx.show(ctx.IDS.RESULT, true);
+    ctx.renderAltCopy();
+    const v = body.validation || {};
+
+    // The outcome and the downloads come first; the failed checks sit straight under the outcome box.
+    const summary = renderOutcome(body);
+    renderFailedRules(ctx.clear(ctx.IDS.FAILED), v, summary.untagged);
+    const bib = ctx.bib();
+    if (bib) bib.renderResult(body); // what BibTeX did: a failed step is still a built PDF that passed (5.4a, Finding 3)
+    renderChecks(out, body);
+    renderContents(out, body);
+    renderNotes(out, body);
+
+    const pdf = body.pdf || {};
+    const label = ctx.byId(ctx.IDS.DOWNLOAD_LABEL);
+    if (label) label.textContent = "Download " + U.downloadName(ctx.state.tex.name) + " (" + U.formatBytes(pdf.bytes || 0) + ")";
+    // The projector PDF would be built with tags, so it is not offered beside a PDF built without them.
+    if (ctx.state.builtUntagged) ctx.show(ctx.IDS.PROJECTOR, false);
+    else ctx.renderProjectorOffer(body);
+    ctx.updateStale();
+  }
+
+  // ── The stopped build ─────────────────────────────────────────────────────
+  /** The line of a person's file (the main one, or an added one). "" when not known. */
+  function personLineText(file, line) {
+    if (!line) return "";
+    if (file) return (ctx.files() && ctx.files().lineOf(file, line)) || "";
+    return ctx.texLine(line) || "";
+  }
+
+  /**
+   * What the stop is, in the person's own terms.
+   *
+   * @param {object} err - the service's `latex-error`
+   * @param {string} sentText - the copy that was built
+   * @returns {{count:boolean, persons:boolean, file:string, line:number|null, added:boolean, picture:string|null}}
+   *   file is "" for the main file, else an added file's path. line is the person's line.
+   */
+  function describeStop(err, sentText) {
+    const U = utils();
+    const sent = ctx.sentPaths();
+    const count = U.isCountStop(err.latexMessage);
+    const persons = U.isPersonsFile(err.file, sent);
+    let file = "";
+    if (persons && err.file && err.file !== "your file") {
+      file = sent.filter(function (p) {
+        return U.lastPart(p) === err.file;
+      })[0];
+    }
+    let line = null;
+    let added = false;
+    if (persons && err.line && !file) {
+      const at = U.mapCopyLine(ctx.state.tex.text, sentText, err.line);
+      if (at && at.line) line = at.line;
+      else if (at && at.added) added = true;
+    } else if (persons && err.line) line = err.line;
+    return { count: count, persons: persons, file: file, line: line, added: added, picture: U.missingPictureFile(err.latexMessage) };
+  }
+
+  /** The file's name in the person's words: theirs for the main one, the path for an added one. */
+  function nameOf(stop) {
+    return stop.file || ctx.state.tex.name;
+  }
+
+  function whereWords(stop) {
+    return stop.line ? "line " + stop.line + " of " + nameOf(stop) : "";
+  }
+
+  /** The box's first line. */
+  function stopSentence(err, sentText) {
+    const stop = describeStop(err, sentText);
+    if (stop.picture) return "The build needs one more picture: " + stop.picture + (stop.line ? ", " + whereWords(stop) : "") + ".";
+    if (stop.count) return "LaTeX could not finish your file.";
+    if (!stop.persons) return ctx.state.sentTagged ? NOT_YOURS_TAGGING : NOT_YOURS_PLAIN;
+    if (stop.added) return "LaTeX stopped at a line the page added to the copy it builds from.";
+    if (stop.line) return "LaTeX stopped at " + whereWords(stop) + ".";
+    return "LaTeX stopped in " + nameOf(stop) + ".";
+  }
+
+  /** The error toast: the same words, except where the box's first line starts with "This". */
+  function toastSentence(err, sentText) {
+    const words = stopSentence(err, sentText);
+    if (words === NOT_YOURS_TAGGING) return "The build stopped inside LaTeX's own tagging code, not in your file.";
+    if (words === NOT_YOURS_PLAIN) return "The build stopped inside LaTeX's own code, not in your file.";
+    return words;
+  }
+
+  /** The names of the card to offer and how to reach it: the rule card's heading, or the file card's. */
+  function stopCard(stop, err) {
+    const U = utils();
+    const body = ctx.state.check;
+    if (!body) return null;
+    const applied = ctx.appliedFixKeys();
+    const open = (body.findings || []).filter(function (f) {
+      if (f.edit && window.LatexPdfFixes && applied.indexOf(window.LatexPdfFixes.editKey(f.edit)) !== -1) return false;
+      return !(f.rule === 12 && !f.file && ctx.describableLines().indexOf(f.line) !== -1);
+    });
+    const picked = U.pickStopCard(open, { line: stop.line, file: stop.file, context: err.context }, function (f) {
+      return personLineText(f.file || "", f.line);
+    });
+    if (!picked) return null;
+    const need = U.cardNeedFor(picked.finding, body, ctx.state.beamer);
+    const heading = need ? ctx.fileCardHeading(need) : ctx.byId("latex-pdf-rule-" + picked.finding.rule + "-heading");
+    if (!heading) return null;
+    return { title: heading.textContent, heading: heading, matched: picked.matched, line: picked.finding.line, file: picked.finding.file || "" };
+  }
+
+  /** The box for a picture LaTeX did not find: name it, and send it if the person has already added it. */
+  function renderMissingPicture(box, err, sentText) {
+    const stop = describeStop(err, sentText);
+    const found = ctx.addedPicture(stop.picture);
+    box.appendChild(ctx.el("p", { text: stopSentence(err, sentText) }));
+    if (found) {
+      box.appendChild(ctx.el("p", { text: "You have already added " + found + "." }));
+      const again = ctx.el("button", { type: "button", id: "latex-pdf-again-btn", class: "latex-pdf-primary", text: "Build again with it" });
+      again.addEventListener("click", function () {
+        ctx.buildAgain();
+      });
+      box.appendChild(ctx.el("p", { class: "latex-pdf-actions" }, [again]));
+    } else {
+      box.appendChild(ctx.el("p", { text: "Add it under Add pictures, then press Build PDF." }));
+    }
+    renderLatexSaid(box, err, stop, sentText);
+  }
+
+  /** LaTeX's own words, closed. A count stop's line and excerpt are only where LaTeX noticed, so they are left out. */
+  function renderLatexSaid(box, err, stop) {
+    const children = [ctx.el("p", { text: err.latexMessage || "No message." })];
+    if (!stop.count && err.context && err.context.length) {
+      children.push(ctx.el("h4", { text: "What LaTeX was reading" }));
+      children.push(utils().latexBox(Array.isArray(err.context) ? err.context.join("\n") : err.context));
+    }
+    box.appendChild(fold("latex-pdf-latex-said", "What LaTeX said", false, children));
+  }
+
+  /**
+   * The body of the stopped-build box.
+   *
+   * @param {Element} box - the box to fill
+   * @param {object} err - the service's `latex-error`
+   * @param {string} sentText - the copy that was built
+   */
+  function renderLatexError(box, err, sentText) {
+    const U = utils();
+    const stop = describeStop(err, sentText);
+    if (stop.picture) {
+      renderMissingPicture(box, err, sentText);
+      return;
+    }
+
+    box.appendChild(ctx.el("p", { text: stopSentence(err, sentText) }));
+
+    // The service's cause usually repeats LaTeX's sentence, and its fix names the copy's file and line.
+    const rows = [];
+    if (err.cause && err.cause !== err.latexMessage) rows.push(["Why", err.cause]);
+    let fix = err.fix || "";
+    if (stop.count) fix = U.mapCountSentence(fix, ctx.state.tex.text, sentText);
+    else if (/^Correct .* at line /.test(fix)) fix = stop.persons && stop.line ? "Correct line " + stop.line + " of " + nameOf(stop) + " and build again." : "";
+    if (fix) rows.push(["What to try", fix]);
+    if (rows.length) box.appendChild(dl(rows));
+
+    if (stop.persons && stop.line && !stop.count) {
+      const text = personLineText(stop.file, stop.line);
+      if (text) {
+        box.appendChild(ctx.el("h4", { text: "Line " + stop.line + " of " + nameOf(stop) }));
+        box.appendChild(U.latexBox(text));
+      }
+    }
+
+    const card = stopCard(stop, err);
+    if (card) {
+      box.appendChild(ctx.el("p", { class: "latex-pdf-stop-card" }, [card.matched ? "The check warned about this: " : "The check found something that can stop a build: ", ctx.el("strong", { text: card.title }), "."]));
+      const go = ctx.el("button", { type: "button", id: "latex-pdf-goto-card-btn", class: "latex-pdf-small", text: "Go to that card" });
+      go.addEventListener("click", function () {
+        // A card's heading is not a tab stop; it takes focus only when this button sends it there.
+        if (!card.heading.hasAttribute("tabindex")) card.heading.setAttribute("tabindex", "-1");
+        // 2.12: the card may sit in the closed Suggestions fold, or its line may be one of the hidden ones.
+        if (window.LatexPdfSummaryUI) window.LatexPdfSummaryUI.reveal(card.heading, card.line, card.file);
+        card.heading.focus();
+        card.heading.scrollIntoView({ block: "start" });
+      });
+      box.appendChild(ctx.el("p", { class: "latex-pdf-actions" }, [go]));
+    }
+
+    // Only where tagging is on, and so switching it off changes what is built (measured, research/2-11-build-results).
+    if (U.sourceWithoutTags(sentText) !== null) {
+      const note = ctx.el("p", { id: UNTAGGED_NOTE_ID, class: "latex-pdf-help", text: "You get a PDF to look at. It will not be accessible." });
+      const untagged = ctx.el("button", { type: "button", id: "latex-pdf-untagged-btn", "aria-describedby": UNTAGGED_NOTE_ID, text: "Build without tags" });
+      untagged.addEventListener("click", function () {
+        ctx.buildWithoutTags();
+      });
+      box.appendChild(ctx.el("p", { class: "latex-pdf-actions" }, [untagged]));
+      box.appendChild(note);
+    }
+
+    renderLatexSaid(box, err, stop);
+  }
+
+  logDebug("Result UI loaded");
+
+  return {
+    init: init,
+    dl: dl,
+    fold: fold,
+    renderResult: renderResult,
+    summaryOf: summaryOf,
+    stopSentence: stopSentence,
+    toastSentence: toastSentence,
+    describeStop: describeStop,
+    renderLatexError: renderLatexError,
+  };
+})();

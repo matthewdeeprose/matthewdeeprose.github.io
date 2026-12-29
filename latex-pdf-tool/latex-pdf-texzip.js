@@ -423,6 +423,52 @@ window.LatexPdfTexZip = (function () {
     return { text: out, note: "Marked " + plural(count, "crossed-out term", "crossed-out terms") + " so that a screen reader can read " + (count === 1 ? "it." : "them.") };
   }
 
+  // ── A space where a line is broken by hand (8.19) ─────────────────────────
+
+  /** Act only while LaTeX's own \@gnewline is the known one. The nopar forms matter: a long command never equals it. */
+  const BREAK_LINES = String.raw`\ExplSyntaxOn\makeatletter
+\cs_new_nopar:Npn \__latexpdf_break:n #1 { \ifvmode \@nolnerr \else \unskip \reserved@e { \reserved@f #1 } \nobreak \hfil \break \fi }
+\cs_if_eq:NNT \@gnewline \__latexpdf_break:n
+  { \cs_set_nopar:Npn \@gnewline #1 { \ifvmode \@nolnerr \else \unskip \reserved@e { \reserved@f #1 } \nobreak \pdffakespace \hfil \break \fi } }
+\makeatother\ExplSyntaxOff`;
+  /** A definition of \@gnewline: the file's own, or these lines already there. */
+  const OWN_GNEWLINE = /\\(?:(?:re)?newcommand|providecommand|[egx]?def|let|(?:New|Renew|Provide|Declare)DocumentCommand|cs_g?(?:set|new)\w*:\w+)\s*\*?\s*\{?\s*\\@gnewline(?![A-Za-z])/;
+
+  /** The breaks in running text: every \newline, and each \\ outside maths and row environments; none from a comment, verbatim or a title block. */
+  function countBreaks(body) {
+    const tokens = /%[^\n]*|\\verb\*?([^A-Za-z\s*])[^\n]*?\1|\\(?:url|path|href)\s*\{[^{}\n]*\}|\\(begin|end)\s*\{([^{}]*)\}|\\[A-Za-z]+|\\[\s\S]|\$\$?/g;
+    const rowOrMaths = new RegExp(ROW_ENVIRONMENT.source + "|\\{(?:math|displaymath|equation|alignat|flalign)\\*?\\}");
+    let depth = 0;
+    let dollar = false;
+    let count = 0;
+    for (let match = tokens.exec(body); match; match = tokens.exec(body)) {
+      const [token, , side, name] = match;
+      if (side === "begin" && /^(?:verbatim\*?|Verbatim|lstlisting|minted|comment)$/.test(name)) {
+        const end = body.indexOf("\\end{" + name + "}", tokens.lastIndex);
+        tokens.lastIndex = end === -1 ? body.length : end + name.length + 6;
+      } else if (side) {
+        if (rowOrMaths.test("\\begin{" + name + "}")) depth += side === "begin" ? 1 : -1;
+      } else if (token === "\\title" || token === "\\author" || token === "\\date") {
+        const open = body.indexOf("{", tokens.lastIndex);
+        const close = open === -1 ? -1 : matchBrace(body, open);
+        if (close !== -1) tokens.lastIndex = close + 1;
+      } else if (token === "$" || token === "$$") dollar = !dollar;
+      else if (token === "\\(" || token === "\\[") depth += 1;
+      else if (token === "\\)" || token === "\\]") depth -= 1;
+      else if (token === "\\newline" || (token === "\\\\" && depth === 0 && !dollar)) count += 1;
+    }
+    return count;
+  }
+
+  /** A line broken by hand is stored with its two words joined; the lines keep a space there. Run after every other mend. */
+  function spaceAtBreaks(text) {
+    const code = blankComments(text);
+    const begin = /\\begin\s*\{document\}/.exec(code);
+    const count = begin ? countBreaks(text.slice(begin.index)) : 0;
+    if (count === 0 || OWN_GNEWLINE.test(code)) return { text: text, note: null };
+    return { text: beforeDocument(text, BREAK_LINES), note: "Kept a space between words at " + plural(count, "line break", "line breaks") + ", so that a screen reader does not join them." };
+  }
+
   /** The converter writes a line break typed in the title as \textbackslash, which prints. */
   function cleanTitle(text) {
     const code = blankComments(text);
@@ -605,6 +651,16 @@ window.LatexPdfTexZip = (function () {
   /** A command the file defines itself. \providecommand is left out: it never replaces an existing one. */
   const OWN_DEFINITION = /\\(?:(?:re)?newcommand|[egx]?def|DeclareRobustCommand|DeclareMathOperator)\s*\*?\s*\{?\s*\\([A-Za-z]+)/g;
 
+  /** With unicode-math, a Greek letter in a heading stops a hyperref build (unicode-math 532). Passed even when no hyperref is seen: a package or a .sty in the zip can load it. */
+  const PSDEXTRA_LINE = "\\PassOptionsToPackage{psdextra}{hyperref}";
+  const OWN_PSDEXTRA = /\\(?:usepackage|RequirePackage|PassOptionsToPackage)\s*[[{][^\\]*?\bpsdextra\b[^\\]*?[\]}]\s*\{[^}]*\bhyperref\b/;
+  function passPsdextra(text) {
+    const code = blankComments(text);
+    const match = CLASS_PATTERN.exec(code);
+    if (!match || OWN_PSDEXTRA.test(code)) return text;
+    return text.slice(0, match.index) + (/[^\n]$/.test(text.slice(0, match.index)) ? "\n" : "") + PSDEXTRA_LINE + "\n" + text.slice(match.index);
+  }
+
   /** Loads unicode-math in a file that holds maths: without it, symbols are stored as other characters and accents lose the equation. */
   function loadMathsFont(text) {
     const code = blankComments(text);
@@ -624,7 +680,7 @@ window.LatexPdfTexZip = (function () {
     // The package redefines commands at \begin{document}; a copy taken before it loads puts the file's own back.
     const keep = own.map((name) => "\\ifdefined\\" + name + "\\NewCommandCopy\\LatexPdfKept" + name + "\\" + name + "\\fi");
     own.forEach((name) => lines.push("\\AtBeginDocument{\\ifdefined\\LatexPdfKept" + name + "\\RenewCommandCopy\\" + name + "\\LatexPdfKept" + name + "\\fi}"));
-    return { text: beforeDocument(negations.text, keep.concat(lines).join("\n")), note: "Loaded a maths font package, so that screen readers get the right symbols, roots and accents." };
+    return { text: passPsdextra(beforeDocument(negations.text, keep.concat(lines).join("\n"))), note: "Loaded a maths font package, so that screen readers get the right symbols, roots and accents." };
   }
 
   // With the package, a typed \not can lose its slash in what a screen reader gets (\not\to, \not\leqslant); the single character keeps it.
@@ -688,8 +744,8 @@ window.LatexPdfTexZip = (function () {
     result.undescribed = described.undescribed;
 
     // The label mend runs after the pin: it looks for [H].
-    // loadCancel runs last, so its lines come after the maths font and are not read as the file's own maths.
-    for (const mend of [cleanTitle, pinPictures, dropCaptionColon, dropBreakAfterDisplay, raiseItemNumber, (source) => keepLabelWithPicture(source, result.files), loadMathsFont, loadCancel]) {
+    // loadCancel runs after the maths font, so its lines are not read as the file's own maths; spaceAtBreaks runs last (its block is the last one).
+    for (const mend of [cleanTitle, pinPictures, dropCaptionColon, dropBreakAfterDisplay, raiseItemNumber, (source) => keepLabelWithPicture(source, result.files), loadMathsFont, loadCancel, spaceAtBreaks]) {
       const step = mend(text);
       text = step.text;
       steps.push(step);
