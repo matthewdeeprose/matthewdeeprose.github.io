@@ -1571,7 +1571,7 @@
       case "P10": return `${plural(count, "table has", "tables have")} no header row marked, out of ${plural(totals.tables, "table", "tables")}.`;
       case "W01":
       case "P01": return extra;
-      case "W04": return `This document has ${plural(totals.filledParagraphs, "paragraph of text and it is not a heading", "paragraphs of text and none is a heading")}.`;
+      case "W04": return totals.filledParagraphs === 0 ? "This document has no text." : `This document has ${plural(totals.filledParagraphs, "paragraph of text and it is not a heading", "paragraphs of text and none is a heading")}.`;
       case "W05": return `${plural(count, "heading skips", "headings skip")} a level, out of ${plural(totals.headings, "heading", "headings")}.`;
       case "W06": return `${plural(count, "heading is", "headings are")} empty, out of ${plural(totals.headings, "heading", "headings")}.`;
       case "W16": return `Found in ${plural(count, "paragraph", "paragraphs")}.`;

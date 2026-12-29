@@ -121,7 +121,8 @@
   height: auto;
 }
 
-/* The buttons stack to full width on a narrow screen and wrap side by side on a wide one. */
+/* The buttons wrap side by side on a wide screen. V13: main.css gives every button margin 0.5rem 0.3rem 0.5rem 0;
+   the row's own gap already spaces them, so the margin only added space above and below. */
 .smiles-viewer-result .chemistry-actions {
   display: flex;
   flex-wrap: wrap;
@@ -134,9 +135,31 @@
   text-align: start;
 }
 
+.smiles-viewer-result .chemistry-actions .chemistry-action-btn {
+  margin: 0;
+}
+
+/* V13: the icon's box was 1em square with a larger drawing hanging out of it, so the icon sat 4 px below the
+   middle of the words. The box now fits the drawing, and the button's own centring does the rest. */
+.smiles-viewer-result .chemistry-actions .chemistry-action-btn [data-icon],
+.smiles-viewer-report .chemistry-action-btn [data-icon] {
+  display: inline-flex;
+  flex: none;
+  width: auto;
+  height: auto;
+}
+
+/* V13: on a narrow screen the buttons sit in equal columns wherever the longest label fits on one line
+   (two on most phones: a block of four with the fifth below), and in one full-width stack where it does not. */
 @media (max-width: 40rem) {
   .smiles-viewer-result .chemistry-actions {
-    flex-direction: column;
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(11.2rem, 1fr));
+  }
+
+  .smiles-viewer-result .chemistry-actions .chemistry-action-btn {
+    justify-content: flex-start;
+    padding-inline: 0.6rem;
   }
 
   .smiles-viewer-result .chemistry-actions .chemistry-action-btn,

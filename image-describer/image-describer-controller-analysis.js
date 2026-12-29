@@ -94,21 +94,21 @@
   // enabled on that same predicate and naming a disabled control would be a
   // lie. The count itself is NOT here — it is the control's own description.
   const COMPLETE_WITH_OCR =
-    "Analysis complete. Review OCR and the analysis overlay controls are now available.";
+    "Analysis complete. Review OCR and the image buttons are now available.";
   const COMPLETE_WITHOUT_OCR =
-    "Analysis complete. The analysis overlay controls are now available.";
+    "Analysis complete. The image buttons are now available.";
   // Text detection ended without a result (H-31). Chosen on the OCR status, not
   // on items, so a run that never read the picture does not sound like a
   // picture with no text in it.
   const COMPLETE_OCR_TIMED_OUT =
-    "Analysis complete. Text detection did not finish, so the description will not use any text from the picture. The analysis overlay controls are now available.";
+    "Analysis complete. Text detection did not finish, so the description will not use any text from the picture. The image buttons are now available.";
   const COMPLETE_OCR_FAILED =
-    "Analysis complete. Text detection could not run, so the description will not use any text from the picture. The analysis overlay controls are now available.";
+    "Analysis complete. Text detection could not run, so the description will not use any text from the picture. The image buttons are now available.";
   // Text detection finished after a description was already written without it
   // (H-36). Replaces the ordinary "Review OCR" line only, so it never implies the
   // description used the text.
   const COMPLETE_AFTER_DESCRIPTION =
-    "Text detection has now finished. The description was written before it finished, so it does not use any text from the picture. Review OCR and the analysis overlay controls are now available.";
+    "Text detection has now finished. The description was written before it finished, so it does not use any text from the picture. Review OCR and the image buttons are now available.";
 
   // What the start of text detection says (H-13, moved and reworded at H-64). The
   // wait used to be voiced by the Model Manager naming each model the analyser
@@ -130,8 +130,8 @@
      * Keys match analysis:stage event stage values.
      */
     _ANALYSIS_STATUS_SLOTS: {
-      colour: { label: "Colour sampling" },
-      ocr: { label: "Tesseract OCR" },
+      colour: { label: "Colour analysis" },
+      ocr: { label: "Text detection" },
       florenceOCR: { label: "Florence-2 OCR (optional)" },
     },
 

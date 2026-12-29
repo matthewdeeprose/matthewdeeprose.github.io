@@ -2270,8 +2270,8 @@ ${ESCAPE_GUARD_INSTRUCTION}`;
      * Keys match analysis:stage event stage values.
      */
     _ANALYSIS_SLOTS: {
-      ocr: { label: "Tesseract OCR" },
-      colour: { label: "Colour sampling" },
+      ocr: { label: "Text detection" },
+      colour: { label: "Colour analysis" },
       florenceCaption: { label: "Florence-2 caption" },
       florenceObjects: { label: "Florence-2 objects" },
     },

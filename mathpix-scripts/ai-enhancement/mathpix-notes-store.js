@@ -662,6 +662,8 @@
     const summary = makeEl("summary", "", summaryWords(open.length, dismissed.length));
     summary.id = `${prefix}-summary`;
     const nodes = [summary];
+    const review = window.MathPixReviewNotes?.listButton?.(prefix, open.length); // LT-13c
+    if (review) nodes.push(review);
 
     if (all.length === 0) {
       nodes.push(makeEl("p", "notes-intro", PANEL_WORDS.empty));

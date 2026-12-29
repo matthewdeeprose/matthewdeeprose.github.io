@@ -4,10 +4,11 @@
  * @version 1.0.0
  * @since LT-13b
  *
- * While a tie's lines are shown (from "Show this line on page" or a note's "Show on page"), the tab holds, in one
- * column: the handwriting cut out and drawn big enough to read, a preview of the typed line, a box holding the typed
- * line, Accept and Cancel, and the whole page behind a closed "Whole page" disclosure. Accept calls the restorer's
- * replaceLines (one undo step, the line's link to the page kept). Cancel puts the box back to what the document holds.
+ * While a tie's lines are shown (from "Show this line on page" or a note's "Show on page"), the tab holds: a task
+ * line; the handwriting cut out and drawn big enough to read, across the top; then a preview of the typed line beside
+ * a box holding it, with Accept and Cancel (one column on a narrower window, LT-16b); and the whole page behind a
+ * closed "Whole page" disclosure. Accept calls the restorer's replaceLines (one undo step, the line's link to the
+ * page kept). Cancel puts the box back to what the document holds.
  *
  * The page check owns the tab and calls in: open() when lines are shown, drawCut() after each page draw, refresh()
  * when the tab is shown again, close() when the shown lines are cleared. Nothing here runs in the page-check trial's
@@ -80,7 +81,8 @@
     accept: "Accept",
     cancel: "Cancel",
     wholePage: "Whole page",
-    help: "Change it here if it does not match the handwriting. Maths goes between dollar signs, as in the rest of your text.",
+    task: "Change the text if it does not match the handwriting.",
+    help: "Maths goes between dollar signs, as in the rest of your text.",
     noLink: "This note has no link to the page, so there is no handwriting to show. You can still change the typed line.",
     draft: "You have typing here that is not accepted yet.",
     cannotShow: "This cannot be shown as maths yet. Check the dollar signs and the brackets.",
@@ -88,9 +90,11 @@
     unchanged: "Nothing has changed in the box.",
     empty: "The box is empty. To remove a line, delete it on the Text tab.",
     moved: "This line has changed in your text since you opened it here. Press Cancel to load it again.",
+    cannotTell: "The tool cannot tell which line in your text this is, so nothing has been changed. Change it on the Text tab.",
     folded: "This line cannot be changed here while pictures are folded. Change it on the Text tab.",
     notSaved: "This line could not be changed here. Change it on the Text tab.",
-    cutLead: (page, pages) => `On page ${page} of ${pages} of the original:`,
+    // LT-16b: a heading that already names the page needs no page number here.
+    cutLead: (page, pages, pageInHeading) => (pageInHeading ? "Handwriting" : `Handwriting, page ${page} of ${pages}`),
     cutName: (page, pages, count) =>
       `Handwriting from page ${page} of ${pages} of the original, with ${count} matching ${count === 1 ? "line" : "lines"} outlined`,
     cutScrolls: "Handwriting. Scrolls sideways.",
@@ -110,6 +114,7 @@
     section: `${PREFIX}fix`,
     note: `${PREFIX}fix-note`,
     noLink: `${PREFIX}fix-unlinked`,
+    task: `${PREFIX}fix-task`,
     cutPart: `${PREFIX}fix-cut-part`,
     cutLead: `${PREFIX}fix-cut-lead`,
     frame: `${PREFIX}fix-frame`,
@@ -147,8 +152,8 @@
   // STATE
   // ============================================================================
 
-  let current = null; // { key, lineIds, noteId, startLine, endLine, base }
-  const drafts = new Map(); // key -> { text, base, startLine, endLine }
+  let current = null; // { key, lineIds, noteId, startLine, endLine, base, loadedText, copies }
+  const drafts = new Map(); // key -> { text, base, startLine, endLine, loadedText, copies }
   let draftSession = null;
   let cutSource = null; // the last drawCut argument, for a redraw on resize
   let cutObserver = null;
@@ -211,12 +216,37 @@
     return subject.lineIds.length ? locateTie(text, subject.lineIds) : locateNote(text, subject.noteId);
   }
 
-  /** Where the lines the box was loaded with are now; null when they are no longer in the text as loaded. */
+  /** Every place in `lines` that holds exactly `base`, as line numbers. */
+  function placesOf(lines, base) {
+    const length = base.split(LINE_BREAK).length;
+    const places = [];
+    for (let start = 1; start + length - 1 <= lines.length; start++) {
+      if (slice(lines, start, start + length - 1) === base) places.push({ startLine: start, endLine: start + length - 1 });
+    }
+    return places;
+  }
+
+  /** Where the link says the lines are now, or where the note does; null when neither can say which place it is. */
+  function saysWhere(text, subject) {
+    if (subject.lineIds.length) return locateTie(text, subject.lineIds);
+    const note = noteById(subject.noteId);
+    const found = note && window.MathPixNotesStore.findQuoteLine(text, note.quote, note.line);
+    // A note whose words are on two lines cannot say which one it means.
+    return found && found.hits === 1 ? locateNote(text, subject.noteId) : null;
+  }
+
+  /**
+   * Where the lines the box was loaded with are now; null when that cannot be told. Two lines can be word for word the
+   * same, so the old line number is never taken on the words alone: the link (or the note) is asked first. Without its
+   * answer, the old place holds only while the text is untouched, or while there was, and is, just one such place.
+   */
   function whereLoaded(text) {
     const lines = linesOf(text);
-    if (slice(lines, current.startLine, current.endLine) === current.base) return current;
-    const found = locate(text, current);
-    return found && slice(lines, found.startLine, found.endLine) === current.base ? found : null;
+    const said = saysWhere(text, current);
+    if (said) return slice(lines, said.startLine, said.endLine) === current.base ? said : null;
+    if (text === current.loadedText) return current;
+    const places = placesOf(lines, current.base);
+    return current.copies === 1 && places.length === 1 ? places[0] : null;
   }
 
   // ============================================================================
@@ -232,9 +262,22 @@
     el.hidden = !text;
   }
 
+  /** The box is described by the reason (when there is one), the task line (when it shows) and the hint. A hidden
+   * element named here would still be read, so only what shows is named. */
+  function describeBox() {
+    const ids = [IDS.reason, IDS.task].filter((id) => byId(id) && !byId(id).hidden);
+    byId(IDS.text)?.setAttribute("aria-describedby", [...ids, IDS.help].join(" "));
+  }
+
   function setReason(text) {
     setLine(IDS.reason, text);
-    byId(IDS.text)?.setAttribute("aria-describedby", text ? `${IDS.reason} ${IDS.help}` : IDS.help);
+    describeBox();
+  }
+
+  /** LT-16b: the task line is true only when there is handwriting to compare with. */
+  function setTask(shown) {
+    setLine(IDS.task, shown ? WORDS.task : "");
+    describeBox();
   }
 
   function fillBox(value) {
@@ -313,7 +356,10 @@
     setLine(IDS.draft, "");
     const value = normalise(byId(IDS.text).value);
     if (value === current.base) drafts.delete(current.key);
-    else drafts.set(current.key, { text: value, base: current.base, startLine: current.startLine, endLine: current.endLine });
+    else {
+      const { base, startLine, endLine, loadedText, copies } = current;
+      drafts.set(current.key, { text: value, base, startLine, endLine, loadedText, copies });
+    }
     clearTimeout(previewTimer);
     previewTimer = setTimeout(redrawPreview, PREVIEW_PAUSE_MS);
   }
@@ -322,15 +368,26 @@
   // ACCEPT AND CANCEL
   // ============================================================================
 
+  /** "Press Cancel" only when Cancel can find the line again; otherwise Accept would only be refused again. */
+  function movedWords(text) {
+    return locate(text, current) ? WORDS.moved : WORDS.cannotTell;
+  }
+
   function refuse(words) {
     setReason(words);
     byId(IDS.text)?.focus();
     return { written: false, reason: words };
   }
 
+  /** Remember the text the box's lines were read from, and how often they stand in it. */
+  function markLoaded(text) {
+    current.loadedText = text;
+    current.copies = placesOf(linesOf(text), current.base).length;
+  }
+
   /** The one voice for an Accept: a toast, with any copy of it still up taken away first. */
-  function sayAccepted() {
-    const text = lastToast.text === WORDS.accepted ? WORDS.accepted + REPEAT_MARK : WORDS.accepted;
+  function sayAccepted(words) {
+    const text = lastToast.text === words ? words + REPEAT_MARK : words;
     if (lastToast.id) window.UniversalNotifications?.dismiss?.(lastToast.id);
     lastToast = { id: window.notifySuccess?.(text) || null, text };
   }
@@ -342,19 +399,24 @@
       const text = textNow();
       if (text === null) return refuse(WORDS.notSaved);
       const at = value.trim() === "" ? current : whereLoaded(text);
-      if (!at) return refuse(WORDS.moved);
+      if (!at) return refuse(movedWords(text));
 
       const result = restorer().replaceLines(at.startLine, at.endLine, current.base, value);
-      if (!result.written) return refuse(REFUSALS[result.reason] || WORDS.notSaved);
+      if (!result.written) {
+        const words = REFUSALS[result.reason] || WORDS.notSaved;
+        return refuse(words === WORDS.moved ? movedWords(text) : words);
+      }
 
       current.base = value;
       current.startLine = at.startLine;
       current.endLine = at.startLine + value.split(LINE_BREAK).length - 1;
+      markLoaded(textNow() ?? text);
       drafts.delete(current.key);
       setReason("");
       setLine(IDS.draft, "");
       redrawPreview();
-      sayAccepted();
+      // LT-13c: from a note, that one note is dismissed and the one toast says both.
+      sayAccepted(window.MathPixReviewNotes?.accepted?.(current.noteId) || WORDS.accepted);
       // The notes list is drawn again, so none of its buttons is out of date.
       const changed = window.MathPixNotesStore?.CHANGE_EVENT;
       if (changed) document.dispatchEvent(new CustomEvent(changed));
@@ -374,6 +436,7 @@
     current.startLine = found.startLine;
     current.endLine = found.endLine;
     current.base = slice(linesOf(text), found.startLine, found.endLine);
+    markLoaded(text);
     fillBox(current.base);
   }
 
@@ -381,6 +444,7 @@
     if (!current) return;
     try {
       drafts.delete(current.key);
+      fillBox(current.base); // the typing goes even when the line's place cannot be told
       reload();
       setReason("");
       setLine(IDS.draft, "");
@@ -437,6 +501,7 @@
       if (!part) return;
       const usable = current && source && source.boxes.length && source.canvas.width && source.pageWidth;
       part.hidden = !usable;
+      if (current?.lineIds.length) setTask(Boolean(usable));
       if (!usable) {
         cutSource = null;
         return;
@@ -473,7 +538,7 @@
       ring.style.width = `${(lines.w / view.w) * 100}%`;
       ring.style.height = `${(lines.h / view.h) * 100}%`;
 
-      setLine(IDS.cutLead, WORDS.cutLead(source.page, source.pages));
+      setLine(IDS.cutLead, WORDS.cutLead(source.page, source.pages, current.pageInHeading));
       byId(IDS.cut).setAttribute("aria-label", WORDS.cutName(source.page, source.pages, source.boxes.length));
       cutSource = { view, unit };
       sizeCut();
@@ -494,13 +559,19 @@
       [IDS.previewHeading]: WORDS.preview,
       [IDS.label]: WORDS.text,
       [IDS.help]: WORDS.help,
-      [IDS.accept]: WORDS.accept,
       [IDS.cancel]: WORDS.cancel,
       [IDS.wholeSummary]: WORDS.wholePage,
     };
     for (const [id, text] of Object.entries(words)) {
       const el = byId(id);
       if (el) el.textContent = text;
+    }
+    // Accept's words go beside its tick, never over it. The template is inert, so its icon is drawn here.
+    const acceptButton = byId(IDS.accept);
+    if (acceptButton) {
+      const wording = acceptButton.querySelector(".page-check-accept-words");
+      if (wording) wording.textContent = WORDS.accept;
+      window.IconLibrary?.populateIcons(acceptButton);
     }
     byId(IDS.text)?.addEventListener("input", onInput);
     byId(IDS.accept)?.addEventListener("click", accept);
@@ -523,7 +594,8 @@
 
   /**
    * Show the fix view for these handwriting lines, or for a note whose line has no link.
-   * @param {{ lineIds?: string[], noteId?: (string|null) }} subject
+   * @param {{ lineIds?: string[], noteId?: (string|null), pageInHeading?: boolean }} subject - pageInHeading (LT-16b):
+   *   the view's heading already names the page
    * @returns {boolean} true when the view is showing
    */
   function open(subject) {
@@ -548,7 +620,11 @@
 
       wire();
       const base = draft ? draft.base : slice(linesOf(text), found.startLine, found.endLine);
-      current = { key, lineIds, noteId, startLine: found.startLine, endLine: found.endLine, base };
+      const pageInHeading = subject?.pageInHeading === true;
+      current = { key, lineIds, noteId, pageInHeading, startLine: found.startLine, endLine: found.endLine, base };
+      // A held draft found only by its old numbers keeps the text they belong to.
+      if (found === draft) Object.assign(current, { loadedText: draft.loadedText, copies: draft.copies });
+      else markLoaded(text);
       fillBox(draft ? draft.text : base);
       setReason("");
       setLine(IDS.draft, draft ? WORDS.draft : "");
@@ -557,6 +633,7 @@
       const kind = note ? window.MathPixNotesStore.kindLabel?.(note.kind, note.words) : "";
       setLine(IDS.note, note ? `${kind || ""} ${note.words || ""}`.trim() : "");
       setLine(IDS.noLink, lineIds.length ? "" : WORDS.noLink);
+      setTask(lineIds.length > 0);
 
       cutSource = null;
       byId(IDS.cutPart).hidden = true; // drawn when the page has been
@@ -587,6 +664,12 @@
     }
   }
 
+  /** LT-13c: a note with no line shows no fix view; the whole page is still behind its closed disclosure. */
+  function wholeBehind() {
+    wire();
+    setWhole(true);
+  }
+
   /** The tab is shown again: a box with no typing of its own follows the document (an Undo on the Text tab). */
   function refresh() {
     try {
@@ -608,6 +691,7 @@
     open,
     close,
     refresh,
+    wholeBehind,
     drawCut,
     isOpen: () => current !== null,
     /** The preview draw in progress (or the last one). */

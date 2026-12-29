@@ -51,7 +51,7 @@
   // dozens of tab stops, all of them between the image and the toolbar that
   // carries Review OCR. The link exists only while a layer below holds one.
   const SKIP_LINK_ID = "imgdesc-overlay-skip";
-  const SKIP_LINK_TEXT = "Skip text boxes to analysis controls";
+  const SKIP_LINK_TEXT = "Skip past the text boxes";
   const TOOLBAR_ID = "imgdesc-overlay-toolbar";
   const BOX_LAYER_TYPES = Object.freeze(["ocr", "objects"]);
   // H-88: where a plain suppressed box parks its toggletip id until review mode
@@ -244,7 +244,7 @@
       colourLayer.className = "imgdesc-overlay-layer imgdesc-overlay-colour";
       colourLayer.setAttribute("data-layer", "colour");
       colourLayer.setAttribute("role", "group");
-      colourLayer.setAttribute("aria-label", "Colour sampling regions");
+      colourLayer.setAttribute("aria-label", "Colour areas");
       colourLayer.hidden = true;
       container.appendChild(colourLayer);
 
@@ -948,7 +948,7 @@
     _buildOCRAccessibleLabel(item, index, isSuppressed, isRestored) {
       const SOURCE_LABELS = {
         tesseract: "Tesseract",
-        primary: "Primary",
+        primary: "Detected",
         preprocessed: "Preprocessed",
         florence2: "Florence-2",
         user: "User",
@@ -961,7 +961,7 @@
       const utils = window.ImageDescriberAnalyserUtils;
       const position =
         (utils && utils.getItemPositionWord(item)) || item.quadrant || "unknown";
-      const source = SOURCE_LABELS[item.source] || item.source || "Primary";
+      const source = SOURCE_LABELS[item.source] || item.source || "Detected";
       let label =
         "OCR item " +
         (index + 1) +
@@ -991,7 +991,7 @@
     _buildOCRToggletipContent(item, index, isSuppressed, isRestored) {
       const SOURCE_LABELS = {
         tesseract: "Tesseract",
-        primary: "Primary",
+        primary: "Detected",
         preprocessed: "Preprocessed",
         florence2: "Florence-2",
         user: "User",
@@ -1007,7 +1007,7 @@
       const utils = window.ImageDescriberAnalyserUtils;
       const quadrant =
         (utils && utils.getItemPositionWord(item)) || item.quadrant || "unknown";
-      const source = SOURCE_LABELS[item.source] || item.source || "Primary";
+      const source = SOURCE_LABELS[item.source] || item.source || "Detected";
 
       let html =
         '<dl class="toggletip-data">' +

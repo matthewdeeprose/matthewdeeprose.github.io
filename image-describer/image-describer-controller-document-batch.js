@@ -136,10 +136,11 @@
   /** How a run ended. */
   const ENDING = Object.freeze({ DONE: "done", STOPPED: "stopped", FAILED_IN_A_ROW: "failed-in-a-row", KEY_OR_CREDIT: "key-or-credit", CLOSED: "closed" });
   const WORDS = Object.freeze({
-    LOCAL: "Describe all needs a cloud model. Choose one under Model, then try again.",
+    LOCAL: "Describe all needs a cloud model. Choose one with Change model, then try again.",
     SKIPPED: "Text detection and colour analysis are skipped.",
     NOT_CHECKED: "Each description is marked not checked yet.",
     CHECK_BEFORE_SAVE: "They are marked not checked yet. Check each one before you save.",
+    CHECK_BEFORE_SAVE_ONE: "It is marked not checked yet. Check it before you save.",
   });
   /**
    * The two lines the shared OpenRouter client says through the shared announcer on every NON-streaming request, which is
@@ -770,7 +771,7 @@
       } else {
         const how = run.copied ? `: ${run.sent} sent, ${run.copied} copied` : "";
         parts.push(`Described ${pictures(stored)}${how}.`);
-        parts.push(WORDS.CHECK_BEFORE_SAVE);
+        parts.push(stored === 1 ? WORDS.CHECK_BEFORE_SAVE_ONE : WORDS.CHECK_BEFORE_SAVE);
       }
       if (run.failed.length) {
         const label = run.failed.length === 1 ? "Picture" : "Pictures";
@@ -778,7 +779,7 @@
       }
       if (run.ending === ENDING.STOPPED) parts.push(`Stopped after ${stored} of ${plan.items.length}.`);
       if (run.ending === ENDING.FAILED_IN_A_ROW) parts.push(`Stopped because ${MAX_FAILURES_IN_ROW} pictures in a row failed.`);
-      if (run.ending === ENDING.KEY_OR_CREDIT) parts.push("Stopped: there is a problem with your key or your credit, so no more were sent.");
+      if (run.ending === ENDING.KEY_OR_CREDIT) parts.push("Stopped: there is a problem with your sign-in, your key or your credit, so no more were sent.");
       return parts.join(" ");
     },
 

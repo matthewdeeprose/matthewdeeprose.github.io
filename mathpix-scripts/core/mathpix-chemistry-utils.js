@@ -2373,6 +2373,8 @@ const MathPixChemistryUtils = (function () {
     benzene:    { label: "benzene",    sizeWord: "six"  },
     pyridine:   { label: "pyridine",   sizeWord: "six"  },
     pyrimidine: { label: "pyrimidine", sizeWord: "six"  },
+    pyridazine: { label: "pyridazine", sizeWord: "six"  },
+    pyrazine:   { label: "pyrazine",   sizeWord: "six"  },
     pyrrole:    { label: "pyrrole",    sizeWord: "five" },
     furan:      { label: "furan",      sizeWord: "five" },
     thiophene:  { label: "thiophene",  sizeWord: "five" },

@@ -120,7 +120,7 @@
   ]);
 
   /** The line the existing analysis speaks after "Image loaded". Document mode silences it (ruling 32). */
-  const ANALYSIS_COMPLETE_LINE = "Analysis complete. The analysis overlay controls are now available.";
+  const ANALYSIS_COMPLETE_LINE = "Analysis complete. The image buttons are now available.";
   /** Characters per token used to fit the cloud text to a model's own context (OA-3b measured 3). */
   const CHARS_PER_TOKEN = 3;
 
@@ -861,7 +861,7 @@
 
       const actions = el("div", { class: "imgdesc-doc-actions", "data-role": "actions" });
       if (pic.canDescribe) actions.appendChild(actionButton("describe", "Describe this picture", n));
-      actions.appendChild(actionButton("edit", "Edit by hand", n, { "aria-expanded": "false" }));
+      actions.appendChild(actionButton("edit", "Edit alt text", n, { "aria-expanded": "false" }));
       actions.appendChild(actionButton("decorative", "Decorative", n, { "aria-pressed": "false" }));
       // OA-7d: shown by _docFillCard only when the picture this one repeats has a description.
       actions.appendChild(actionButton(COPY_ACT, COPY_LABEL(n), n, { hidden: true }));
@@ -1327,7 +1327,7 @@
     },
 
     // ------------------------------------------------------------------------
-    // Edit by hand
+    // Edit alt text
     // ------------------------------------------------------------------------
 
     _docToggleEditor(key) {
@@ -2144,7 +2144,7 @@
   // ============================================================================
 
   if (window.ImageDescriberController) {
-    // Ruling 32: with a document open, the existing "Analysis complete. The analysis overlay controls..." line is not spoken for each
+    // Ruling 32: with a document open, the existing "Analysis complete. The image buttons..." line is not spoken for each
     // picture. The plain journey (no document) passes straight through to the original method, unchanged.
     const plainAnnounceStatus = window.ImageDescriberController.announceStatus;
     if (typeof plainAnnounceStatus === "function") {

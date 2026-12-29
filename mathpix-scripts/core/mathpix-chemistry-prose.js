@@ -2989,6 +2989,7 @@
    */
   function _groupDisplayName(group) {
     if (group && group._ionDisplay) return group._ionDisplay.std;
+    if (_isHydroxylOnNitrogen(group)) return "a hydroxyl group on " + group.onNitrogenWord + " nitrogen (–OH)"; // Phase 17-F160 (KD-160)
     if (group && group.subtype === "ring" && _RING_ESTER_WORDS[group.shortName]) return _RING_ESTER_WORDS[group.shortName]; // Phase 17-F134 (KD-134)
     if (group && group.shortName === "sulfonamide" && group.subtype === "ring") return "a cyclic sulfonamide group"; // Phase 17-F131 (KD-131)
     const names = {
@@ -3098,6 +3099,7 @@
    */
   function _shortGroupName(group) {
     if (group && group._ionDisplay) return group._ionDisplay.short;
+    if (_isHydroxylOnNitrogen(group)) return "a hydroxyl group on " + group.onNitrogenWord + " nitrogen"; // Phase 17-F160 (KD-160)
     if (group && group.subtype === "ring" && _RING_ESTER_WORDS[group.shortName]) return _RING_ESTER_WORDS[group.shortName]; // Phase 17-F134 (KD-134)
     if (group && group.shortName === "sulfonamide" && group.subtype === "ring") return "a cyclic sulfonamide"; // Phase 17-F131 (KD-131)
     const names = {
@@ -3202,7 +3204,15 @@
   // collapse helpers below. Halogens of different elements are different
   // groups, so a halogen is keyed by its shorthand ("–F", "–Cl"), which
   // carries the element; every other group keeps its shortName.
+  // Phase 17-F160 (KD-160): a hydroxyl group whose oxygen sits on a nitrogen says so; it is counted apart from one on a carbon.
+  function _isHydroxylOnNitrogen(g) { return !!(g && g.shortName === "hydroxyl" && g.subtype === "on-nitrogen" && g.onNitrogenWord); }
+  // Where the sentence already names the nitrogen as the atom that carries the group, the plain words are said.
+  function _plainHydroxyl(g) { return _isHydroxylOnNitrogen(g) ? { ...g, subtype: undefined, onNitrogenWord: undefined } : g; }
+  // Two or more of them: "two hydroxyl groups on nitrogen", true whether they share a nitrogen or not.
+  function _hydroxylOnNitrogenPlural(base) { return /^hydroxyl group on (the|a) nitrogen/.test(base) ? base.replace(/^hydroxyl group on (the|a) nitrogen/, "hydroxyl groups on nitrogen") : null; }
+
   function _collapseKey(g) {
+    if (_isHydroxylOnNitrogen(g)) return "hydroxyl-on-nitrogen";
     if (g.subtype === "ring" && _RING_ESTER_WORDS[g.shortName]) return g.shortName + "-ring"; // Phase 17-F134 (KD-134): a ring ester is not counted with a chain one
     if (g.shortName === "sulfonamide" && g.subtype === "ring") return "sulfonamide-ring"; // Phase 17-F131 (KD-131): a ring sulfonamide is not counted with a chain one
     return g.shortName === "halogen" ? "halogen" + (g.shorthand || "") : g.shortName;
@@ -3265,7 +3275,7 @@
         // Phase 17-F130 (KD-130): sulfonamide groups whose formulas differ share no formula, so the count is said with none.
         const mixedFormulas = ["sulfonamide", "amide", "secondary amide", "tertiary amide", "hydrazide", "hydrazine"].includes(g.shortName) && groups.some((x) => _collapseKey(x) === _collapseKey(g) && x.shorthand !== g.shorthand);
         const base = _groupDisplayName(mixedFormulas ? { ...g, shorthand: null } : g).replace(/^an? /, "");
-        const plural = base.includes(" (") ? base.replace(" (", "s (") : base + "s";
+        const plural = _hydroxylOnNitrogenPlural(base) || (base.includes(" (") ? base.replace(" (", "s (") : base + "s");
         out.push(_numberWord(n) + " " + plural);
       } else if (n === 1) {
         out.push(_groupDisplayName(g));
@@ -3308,7 +3318,7 @@
       if (n > 1 && !seen.has(_collapseKey(g))) {
         seen.add(_collapseKey(g));
         const base = _shortGroupName(g).replace(/^an? /, "");
-        const plural = base.includes(" (") ? base.replace(" (", "s (") : base + "s";
+        const plural = _hydroxylOnNitrogenPlural(base) || (base.includes(" (") ? base.replace(" (", "s (") : base + "s");
         out.push(_numberWord(n) + " " + plural);
       } else if (n === 1) {
         out.push(_shortGroupName(g));
@@ -4039,8 +4049,8 @@
     const otherItems = _uncoveredAtomItems(analysis, new Set([host]));
     return {
       hostPhrase: (/^[aeiou]/.test(word) ? "an " : "a ") + word + " atom",
-      short: _joinItems([..._collapseGroupListShort(_orderGroupsBySeniority(off)), ...otherItems]),
-      std: _joinItems([..._collapseGroupList(_orderGroupsBySeniority(off)), ...otherItems]),
+      short: _joinItems([..._collapseGroupListShort(_orderGroupsBySeniority(elem.get(host) === "N" ? off.map(_plainHydroxyl) : off)), ...otherItems]),
+      std: _joinItems([..._collapseGroupList(_orderGroupsBySeniority(elem.get(host) === "N" ? off.map(_plainHydroxyl) : off)), ...otherItems]),
     };
   }
 

@@ -264,11 +264,18 @@
     if (intro.textContent !== text) intro.textContent = text;
   }
 
-  /** LT-10: with no page picture the simple tab leaves its introduction out: it tells how to see a page there is none of. */
+  /** LT-10: with no page picture the simple tab leaves its introduction out: it tells how to see a page there is none of.
+   * LT-16b: and while a line is shown, the person has arrived, so the words go too (the Review notes button stays). */
   function setSimpleIntroHidden(noPage) {
     if (!isSimple()) return;
+    state.noPage = noPage;
     const intro = document.getElementById(IDS.INTRO);
-    if (intro) intro.hidden = noPage;
+    if (intro) intro.hidden = noPage || Boolean(state.shown);
+  }
+
+  /** LT-16b: the view's heading at the top of the window, at once. */
+  function headingToTop() {
+    byId(IDS.SHOW_HEADING)?.scrollIntoView({ block: "start", behavior: "instant" });
   }
 
   /** LT-7: make the cloned trial templates into the simple tab: rename it and take the picture questions out. */
@@ -300,7 +307,10 @@
     const mode = isTrialOn() ? MODES.TRIAL : MODES.SIMPLE;
     const panelNow = document.getElementById(IDS.PANEL);
     if (panelNow && (panelNow.dataset.pageCheckMode || MODES.TRIAL) !== mode) unstamp();
-    if (document.getElementById(IDS.TAB) && document.getElementById(IDS.PANEL)) return true;
+    if (document.getElementById(IDS.TAB) && document.getElementById(IDS.PANEL)) {
+      window.MathPixReviewNotes?.sync?.(); // LT-13c: the page data can arrive after the notes
+      return true;
+    }
 
     const tabTemplate = document.getElementById(IDS.TAB_TEMPLATE);
     const panelTemplate = document.getElementById(IDS.PANEL_TEMPLATE);
@@ -322,6 +332,7 @@
     }
     updateSimpleIntro();
     wirePanel();
+    window.MathPixReviewNotes?.sync?.();
     logDebug("Page check tab and panel stamped");
     return true;
   }
@@ -355,6 +366,7 @@
     // LT-3a: a tie's lines being shown: { ids: Set, count, pages: number[], onBack, scrollPending }. Survives page turns.
     shown: null,
     labelObserver: null, // LT-14: puts the shown label right again when the page or the label changes size
+    noPage: false, // LT-16b: what setSimpleIntroHidden was last told, so the introduction comes back as it was
   };
 
   // TB-4: the answers. Held here, never in browser storage; saved only in the session ZIP.
@@ -605,7 +617,7 @@
       const cssWidth = stage.clientWidth || FALLBACK_CSS_WIDTH;
       const dpr = window.devicePixelRatio || 1;
       // LT-13b: while a line is fixed the page is drawn larger than it is shown, and is behind a closed disclosure.
-      const fixing = window.MathPixLineFix?.isOpen?.() === true;
+      const fixing = window.MathPixLineFix?.isOpen?.() === true || state.shown?.noLine === true;
       const scale = (fixing ? FIX_CANVAS_PX : Math.min(cssWidth * dpr, MAX_CANVAS_PX)) / unit.width;
       const viewport = pdfPage.getViewport({ scale });
       canvas.width = Math.floor(viewport.width);
@@ -646,6 +658,7 @@
     const data = getConfidenceData();
     if (data !== state.source) resetFor(data);
     window.MathPixLineFix?.refresh?.(); // LT-13b: an Undo on the Text tab shows in the box
+    window.MathPixReviewNotes?.sync?.(); // LT-13c: the note's number, and whether its line is still there
     // TB-6: the redraw clears the chosen picture, so remember it and put it back (same session, same page only).
     const keep = state.choice && state.choice.page === state.page ? { ...state.choice } : null;
     const drawn = render();
@@ -1342,6 +1355,7 @@
   function shownHeadingText() {
     const shown = state.shown;
     if (!shown) return "";
+    if (shown.heading) return shown.heading; // LT-13c: the note view names the note
     if (shown.line) return `Line ${shown.line} of your text`; // LT-13b: a line with no link to the page
     const total = state.numPages || (state.source?.linesData?.pages?.length ?? 0);
     const lines = `${shown.count} matching ${shown.count === 1 ? "line" : "lines"}`;
@@ -1479,10 +1493,13 @@
    * page data, or none of the ids is on a page. Otherwise it goes to the first page holding one, draws, shows the
    * heading and the back button, and moves focus once to the heading.
    * @param {string[]} lineIds MathPix line ids (a tie's lineIds)
-   * @param {{onBack?: function, backLabel?: string, noteId?: string, unlinkedLine?: number}} [options] onBack runs
+   * @param {{onBack?: function, backLabel?: string, noteId?: string, unlinkedLine?: number, heading?: string,
+   *   noLine?: boolean, focus?: boolean}} [options] onBack runs
    *   after the back button has cleared this module's own state; backLabel (LT-7) replaces the back button's words for
    *   this show only; noteId (LT-13b) is the note the person came from; unlinkedLine (LT-13b, simple tab only) opens
-   *   the fix view for a note's line that has no link, with no ids and nothing outlined
+   *   the fix view for a note's line that has no link, with no ids and nothing outlined; heading (LT-13c) replaces the
+   *   heading's words; noLine (LT-13c, simple tab only) shows the heading and back button with no line and no fix view;
+   *   focus: false (LT-13c) draws again without moving focus
    * @returns {{shown: boolean, reason?: string, pages?: number[], count?: number}}
    */
   function showLines(lineIds, options) {
@@ -1493,7 +1510,8 @@
       if (!data || !Array.isArray(dataPages)) return { shown: false, reason: TEXT.SHOW_NO_DATA };
       const ids = new Set((Array.isArray(lineIds) ? lineIds : []).filter((id) => typeof id === "string" && id));
       const unlinked = isSimple() && Number.isInteger(options?.unlinkedLine) && options.noteId ? options.unlinkedLine : null;
-      if (!ids.size && !unlinked) return { shown: false, reason: TEXT.SHOW_NO_IDS };
+      const noLine = isSimple() && options?.noLine === true;
+      if (!ids.size && !unlinked && !noLine) return { shown: false, reason: TEXT.SHOW_NO_IDS };
 
       const found = new Set();
       const pages = [];
@@ -1507,7 +1525,7 @@
         }
         if (here) pages.push(Number.isFinite(p.page) ? p.page : index + 1);
       });
-      if (!found.size && !unlinked) return { shown: false, reason: TEXT.SHOW_NOT_FOUND };
+      if (!found.size && !unlinked && !noLine) return { shown: false, reason: TEXT.SHOW_NOT_FOUND };
       pages.sort((a, b) => a - b);
       if (!pages.length) pages.push(1);
 
@@ -1518,8 +1536,10 @@
         count: found.size,
         pages,
         onBack: options && typeof options.onBack === "function" ? options.onBack : null,
-        scrollPending: !unlinked,
+        scrollPending: !unlinked && !noLine,
         line: unlinked,
+        noLine,
+        heading: typeof options?.heading === "string" ? options.heading : "",
       };
       state.page = pages[0];
       const boxes = byId(IDS.BOXES);
@@ -1540,9 +1560,26 @@
         }
         back.hidden = false;
       }
-      if (isSimple()) window.MathPixLineFix?.open?.({ lineIds: [...found], noteId: options?.noteId || null });
-      render();
-      heading?.focus();
+      if (noLine) window.MathPixLineFix?.wholeBehind?.();
+      else if (isSimple()) {
+        const pageInHeading = !state.shown.heading; // the default headings name the page; a note's does not
+        window.MathPixLineFix?.open?.({ lineIds: [...found], noteId: options?.noteId || null, pageInHeading });
+      }
+      setSimpleIntroHidden(state.noPage);
+      const drawing = render();
+      if (options?.focus !== false) {
+        // LT-16b: the heading goes to the top of the window, so the view fits under it. Again once the page is drawn,
+        // for a page that was too short to scroll that far at once.
+        const toTop = isSimple();
+        heading?.focus(toTop ? { preventScroll: true } : undefined);
+        if (toTop) {
+          headingToTop();
+          const mine = state.shown;
+          drawing.then(() => window.MathPixLineFix?.whenPreviewed?.()).then(() => {
+            if (state.shown === mine) headingToTop();
+          });
+        }
+      }
       return { shown: true, pages: pages.slice(), count: found.size };
     } catch (e) {
       logWarn("showLines failed", e);
@@ -1556,6 +1593,8 @@
       state.shown = null;
       removeRing();
       window.MathPixLineFix?.close?.();
+      window.MathPixReviewNotes?.detach?.(); // LT-13c
+      setSimpleIntroHidden(state.noPage); // LT-16b: the person has left the view
       const simple = isSimple();
       let removed = 0;
       for (const el of byId(IDS.BOXES)?.querySelectorAll(`.${BOX_SHOWN_CLASS}`) || []) {
@@ -1586,6 +1625,13 @@
     } catch (e) {
       logWarn("clearShown failed", e);
     }
+  }
+
+  /** LT-13c: change the shown heading's words (a note dismissed, or renumbered). Moves no focus, says nothing. */
+  function setShownHeading(text) {
+    if (!state.shown || typeof text !== "string" || !text) return;
+    state.shown.heading = text;
+    updateShownHeading();
   }
 
   /** The back button: clear this module's state first, then hand back to whoever asked. */
@@ -1643,6 +1689,7 @@
     whenRendered,
     showLines,
     clearShown,
+    setShownHeading,
     IDS,
     // TB-4: the answers and their place in the session ZIP
     SAVED_PATH,

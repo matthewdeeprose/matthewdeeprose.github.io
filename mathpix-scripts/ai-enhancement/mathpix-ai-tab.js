@@ -1723,7 +1723,7 @@
    * never ran keeps today's "<step>: skipped, <reason>." (it has no duration).
    */
   function stepEndLine(step, outcome, elapsedMs) {
-    if (outcome.skipped) return `${step.label}: ${outcome.line}`;
+    if (outcome.skipped || outcome.notStarted) return `${step.label}: ${outcome.line}`;
     // M-5y: a step whose request got no reply has no duration worth saying (a cut says "four minutes" for a failure)
     if (outcome.noReply) return `${step.label} did not finish. ${upperFirst(outcome.line)}`;
     const base = `${step.label} finished in ${durationWords(elapsedMs)}. ${upperFirst(outcome.line)}`;
@@ -2160,6 +2160,8 @@
       // publishes the two sentences it gives a bare fetch failure, and a refusal that did get a reply never equals them
       const noReply = !outcome.ok && isNoReplyLine(result && result.line);
       if (noReply) return { ...outcome, noReply: true };
+      // LT-15: a run that never started says its own sentence once: no duration, and the closing count does not repeat it
+      if (result && result.notStarted) return { ...outcome, notStarted: true, saidAtStepEnd: true };
       // 159-D3: an applied correction carries the checks of the text it left
       // NS-2: and the count of the notes the store now holds open
       // NS-3: and the open possible slips, counted apart from the notes; and whether the slip check did not run (a stopped one says nothing)
@@ -2288,23 +2290,28 @@
    * "Done: 3 of 3 steps ran." A step that returned its own refusal line (RP-D4a)
    * follows the count with that line alone: "Done: 2 of 3 steps ran. <line>".
    * A skipped or thrown step keeps "Done: 2 of 3; <step> was not applied: <line>".
+   * LT-17: the spoken form follows the last step's own end line in one
+   * announcement, so that step's sentence is not said again. A thrown one is
+   * still named, "<step> was not applied", which its end line does not say.
    */
   function finalLine(results, { spoken = false } = {}) {
     const ran = results.filter((entry) => entry.outcome.ok).length;
     const missed = results.filter((entry) => !entry.outcome.ok);
-    if (missed.length === 0) return `Done: ${ran} of ${results.length} steps ran.`;
+    const count = `Done: ${ran} of ${results.length} steps ran.`;
+    const heard = spoken ? results[results.length - 1] : null;
+    const toTell = missed.filter((entry) => entry !== heard || entry.outcome.threw);
+    if (toTell.length === 0) return count;
     if (missed.every((entry) => !entry.outcome.skipped && !entry.outcome.threw)) {
       // M-5y: the spoken line already carried a no-reply step's sentence at that step's end, so it is not said again
-      const details = missed
+      const details = toTell
         .filter((entry) => !(spoken && (entry.outcome.noReply || entry.outcome.saidAtStepEnd)))
         .map((entry) => entry.outcome.detail);
-      const count = `Done: ${ran} of ${results.length} steps ran.`;
       return details.length > 0 ? `${count} ${details.join(" ")}` : count;
     }
-    const named = missed.map(
-      (entry) =>
-        `${entry.step.label} was ${entry.outcome.skipped ? "skipped" : "not applied"}: ${entry.outcome.detail.replace(/\.$/, "")}`,
-    );
+    const named = toTell.map((entry) => {
+      const what = `${entry.step.label} was ${entry.outcome.skipped ? "skipped" : "not applied"}`;
+      return entry === heard ? what : `${what}: ${entry.outcome.detail.replace(/\.$/, "")}`;
+    });
     return `Done: ${ran} of ${results.length}; ${named.join("; ")}.`;
   }
 

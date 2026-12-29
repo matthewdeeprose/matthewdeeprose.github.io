@@ -1958,7 +1958,7 @@
     },
 
     /**
-     * Open the Model & Generation Settings panel, highlight it, and move
+     * Open the Model settings panel, highlight it, and move
      * keyboard focus to the relevant control.
      * @param {HTMLElement} [focusTarget] - Element to focus after the panel opens
      *   (e.g. the cloud or local model <select>). Falls back to the panel summary.

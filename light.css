@@ -7670,3 +7670,20 @@ button#toggle-highlighting-btn:not([disabled]):not(
         background-color: #eceef0;
 	
 }
+
+/* LT-18: MathPix "Original page" note box and Accept. Colours live here so they follow the page's own theme button,
+   which the computer's theme setting does not see. Layout is in mathpix-main.css. */
+#resume-panel-page-check .page-check-note:not([hidden]) {
+  border-inline-start-color: #005c84;
+  background: #e1e8ec;
+}
+
+#resume-panel-page-check #resume-page-check-fix-accept {
+  background-color: #00131d;
+  color: #fffff4;
+}
+
+#resume-panel-page-check #resume-page-check-fix-accept:hover:not(:focus-visible) {
+  background-color: #d5e4dc;
+  color: #00131d;
+}

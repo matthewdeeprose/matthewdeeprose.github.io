@@ -311,7 +311,11 @@
         focusBack(buttonId, noteId).catch((e) => logWarn("Back to the note: focus failed", e));
       };
 
-      return await openOnLines(tie ? tie.lineIds : [], { onBack, noteId, unlinkedLine });
+      // LT-13c: the note's own view, with its number and Previous, Next and Dismiss.
+      const heading = window.MathPixReviewNotes?.headingFor?.(noteId) || undefined;
+      const result = await openOnLines(tie ? tie.lineIds : [], { onBack, noteId, unlinkedLine, heading });
+      if (result?.shown) window.MathPixReviewNotes?.attach?.(noteId, { onBack });
+      return result;
     } catch (e) {
       logError("Show on page failed", e);
       return { shown: false, reason: REASONS.failed };
@@ -348,6 +352,7 @@
         : null,
     tieForNote,
     tieForLine,
+    lineWithNoTie,
     hasTies,
     show,
     openOnLines,

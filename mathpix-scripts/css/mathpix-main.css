@@ -5574,7 +5574,58 @@ mjx-container[data-mathpix-enhanced]:focus-visible {
   z-index: 1;
 }
 
-/* LT-13b: fix one line beside its handwriting. One column at every width. */
+/* LT-13c: the note's Previous, Next and Dismiss, its plain sentences, and the Review notes buttons. */
+#resume-panel-page-check .page-check-review {
+  max-width: 60rem;
+  text-align: start;
+}
+
+#resume-panel-page-check .page-check-review p {
+  text-align: start;
+}
+
+/* LT-16b: one row, Back first. The note's three buttons join it as items of the row itself. */
+#resume-panel-page-check .page-check-steps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  max-width: 60rem;
+}
+
+#resume-panel-page-check .page-check-steps:has(> button:not([hidden]), > p:not([hidden])) {
+  margin-block-end: 1rem;
+}
+
+#resume-panel-page-check .page-check-review-buttons:not([hidden]) {
+  display: contents;
+}
+
+#resume-panel-page-check .page-check-steps button {
+  margin: 0;
+}
+
+#resume-panel-page-check .page-check-review-buttons button {
+  text-align: start;
+}
+
+#resume-panel-page-check .page-check-review-buttons button[aria-disabled="true"] {
+  opacity: 0.7;
+  cursor: not-allowed;
+}
+
+#resume-panel-page-check #resume-page-check-review-words {
+  overflow-wrap: anywhere;
+}
+
+#resume-page-check-review-start:not([hidden]),
+.notes-review:not([hidden]) {
+  display: inline-block;
+  margin-block-end: 0.75rem;
+  text-align: start;
+}
+
+/* LT-13b: fix one line beside its handwriting. LT-16b: the handwriting across the top, then Preview and Text side by
+   side from 75rem of window; one column in the same order below that, and at 200% text. */
 #resume-panel-page-check .page-check-fix {
   max-width: 60rem;
   margin-block-end: 1rem;
@@ -5584,6 +5635,82 @@ mjx-container[data-mathpix-enhanced]:focus-visible {
 #resume-panel-page-check .page-check-fix p,
 #resume-panel-page-check .page-check-fix h5 {
   text-align: start;
+}
+
+/* The big gaps go: the view's paragraphs and headings start with no margin, and each part below sets its own.
+   :where() keeps this weaker than those. */
+#resume-panel-page-check[data-page-check-mode="simple"] :where(.page-check-fix p, .page-check-fix h5, .page-check-review p) {
+  margin-block: 0;
+}
+
+#resume-panel-page-check[data-page-check-mode="simple"] #resume-page-check-show-heading {
+  margin-block: 0.5rem 0.75rem;
+  scroll-margin-block-start: 0.5rem;
+  text-align: start;
+}
+
+/* Every button in the view starts at the start when its words wrap. */
+#resume-panel-page-check[data-page-check-mode="simple"] button {
+  text-align: start;
+}
+
+#resume-panel-page-check .page-check-review p {
+  margin-block-end: 0.75rem;
+}
+
+/* The note, as the app's left-bar callout: the bar and the tint are not the only cue, its words say what it is. */
+#resume-panel-page-check .page-check-note:not([hidden]) {
+  margin-block: 0 0.75rem;
+  padding: 0.5rem 0.75rem;
+  /* LT-18: no colour here. light.css and dark.css colour the box and its bar, and this sheet loads after both, so a
+     colour (or the border shorthand, which carries one) would beat them. */
+  border-inline-start-width: 0.3rem;
+  border-inline-start-style: solid;
+}
+
+#resume-panel-page-check .page-check-task {
+  margin-block: 0 0.75rem;
+}
+
+#resume-panel-page-check .page-check-compare {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 1rem 1.5rem;
+  align-items: start;
+}
+
+/* Two columns only where the window is wide and each column still has room for its text: a column narrower than
+   28rem wraps, so larger text gives one column too (the media query alone does not see a size set on the page). */
+@media (min-width: 75rem) {
+  #resume-panel-page-check .page-check-compare {
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 28rem), 1fr));
+  }
+
+  #resume-panel-page-check .page-check-hand {
+    grid-column: 1 / -1;
+  }
+}
+
+/* One look, and one colour, for the three names: Handwriting, Preview and Text. */
+#resume-panel-page-check .page-check-label,
+#resume-panel-page-check .page-check-label label {
+  color: inherit;
+  font: inherit;
+  font-weight: 700;
+}
+
+#resume-panel-page-check .page-check-fix .page-check-label {
+  margin-block: 0 0.35rem;
+  line-height: 1.5;
+}
+
+#resume-panel-page-check .page-check-label label {
+  display: inline;
+  margin: 0;
+  padding: 0;
+  line-height: inherit;
+  /* The app's labels sit at `middle`, which put this one lower than the Preview name beside it. */
+  vertical-align: baseline;
 }
 
 /* The paper is white in every theme. A wide cut-out scrolls inside this frame; the page does not. */
@@ -5614,10 +5741,33 @@ mjx-container[data-mathpix-enhanced]:focus-visible {
   height: auto;
 }
 
+/* The paper is white in every theme; on the light theme it needs an edge to be seen as paper. */
+#resume-panel-page-check .page-check-fix .page-check-cut {
+  border: 0.1rem solid currentColor;
+}
+
 #resume-panel-page-check .page-check-preview {
+  box-sizing: border-box;
   max-width: 100%;
+  min-height: 3.5rem;
+  max-height: none;
   overflow-x: auto;
-  margin-block-end: 0.75rem;
+  padding: 0.5rem 0.75rem;
+  border: 0.1rem solid currentColor;
+  border-radius: 4px;
+}
+
+#resume-panel-page-check .page-check-fix #resume-page-check-fix-reason {
+  margin-block: 0.5rem 0;
+  padding-inline-start: 0.75rem;
+  border-inline-start: 0.3rem solid currentColor;
+  font-weight: 700;
+}
+
+#resume-panel-page-check .page-check-fix #resume-page-check-fix-draft,
+#resume-panel-page-check .page-check-fix #resume-page-check-fix-help,
+#resume-panel-page-check .page-check-fix #resume-page-check-fix-problem {
+  margin-block: 0.5rem 0;
 }
 
 #resume-panel-page-check .page-check-fix textarea {
@@ -5638,9 +5788,33 @@ mjx-container[data-mathpix-enhanced]:focus-visible {
   line-height: 1.5;
 }
 
+#resume-panel-page-check .page-check-fix .page-check-fix-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-block: 0.75rem 0;
+}
+
 #resume-panel-page-check .page-check-fix-buttons button {
-  margin-inline-end: 0.5rem;
+  margin: 0;
   text-align: start;
+}
+
+/* The tick is drawn at the size of the word beside it. */
+#resume-panel-page-check #resume-page-check-fix-accept [data-icon] svg {
+  width: 1em;
+  height: 1em;
+  vertical-align: -0.1em;
+}
+
+/* The main action: filled, bold and ticked, so it is not told apart by colour alone. Its focus ring is the app's.
+   Its fill is coloured in light.css and dark.css (LT-18). */
+#resume-panel-page-check #resume-page-check-fix-accept {
+  font-weight: 700;
+}
+
+#resume-panel-page-check .page-check-whole {
+  margin-block-start: 1.25rem;
 }
 
 /* No page picture: no disclosure with nothing in it. */
@@ -5695,6 +5869,19 @@ mjx-container[data-mathpix-enhanced]:focus-visible {
     background: CanvasText;
     color: Canvas;
     border: 1px solid CanvasText;
+  }
+}
+
+/* Contrast themes drop the fill and the tint: the tick, the bold and a thicker edge still mark the main action, and
+   the note keeps its bar. */
+@media (forced-colors: active) {
+  #resume-panel-page-check #resume-page-check-fix-accept {
+    border-width: 0.3rem;
+  }
+
+  #resume-panel-page-check .page-check-note:not([hidden]) {
+    border: 0.1rem solid CanvasText;
+    border-inline-start-width: 0.3rem;
   }
 }
 

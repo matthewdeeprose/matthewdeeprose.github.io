@@ -8321,3 +8321,20 @@ pre.language-json {
 .chart-sound-switch input[type="checkbox"]:focus-visible {
   outline-color: #e1e8ec !important;
 }
+
+/* LT-18: MathPix "Original page" note box and Accept. Colours live here so they follow the page's own theme button,
+   which the computer's theme setting does not see. Layout is in mathpix-main.css. */
+#resume-panel-page-check .page-check-note:not([hidden]) {
+  border-inline-start-color: #74c9e5;
+  background: #00131d;
+}
+
+#resume-panel-page-check #resume-page-check-fix-accept {
+  background-color: #e1e8ec;
+  color: #00131d;
+}
+
+#resume-panel-page-check #resume-page-check-fix-accept:hover:not(:focus-visible) {
+  background-color: #00131d;
+  color: #e1e8ec;
+}

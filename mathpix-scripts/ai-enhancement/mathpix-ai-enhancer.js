@@ -474,6 +474,14 @@
     "The AI service could not be reached. Your document has not been changed. " +
     "Check your connection and try again.";
 
+  /** The correction box's heading, as it is on screen. */
+  const AI_BOX_TITLE = "Enhance MMD with AI";
+
+  /** LT-15: why a run that was asked for did not start; the AI tab speaks these. */
+  const ALREADY_RUNNING_LINE =
+    "A correction is already running. Wait for it to finish, then press Run again.";
+  const BOX_OPEN_LINE = `The ${AI_BOX_TITLE} box is open. Close it, then press Run again.`;
+
   /**
    * M-10g: models whose correction defaults to extended thinking ON until the
    * person chooses. Measured on Foundry gpt-6.1-sol (M-10d, M-10e): reasoning
@@ -3199,7 +3207,7 @@
       try {
         // Create modal using Modal class for persistent control
         this.currentModal = new UniversalModal.Modal({
-          title: "Enhance MMD with AI",
+          title: AI_BOX_TITLE,
           content: content,
           size: "fullscreen",
           className: "ai-enhancement-modal",
@@ -5962,6 +5970,10 @@ Native is recommended for mathematics documents. Mistral OCR suits scanned docum
         return 1;
       };
 
+      // LT-17: an own-line note with no line of the text above it is marked, so that the notes store quotes the
+      // text's first line instead of the note above it, a blank line or "(start of document)".
+      const atStart = () => (cleanedLines.every((line) => line.trim() === "") ? { atStart: true } : {});
+
       for (let i = 0; i < lines.length; i++) {
         const match = lines[i].match(/^%%\s*AI:\s*(.+)$/);
         if (match) {
@@ -5971,6 +5983,7 @@ Native is recommended for mathematics documents. Mistral OCR suits scanned docum
             contextLine: i > 0 ? lines[i - 1] : "(start of document)",
             // NS-4c: what the notes store quotes (contextLine is unchanged).
             quoteLine: i > 0 ? betterQuoteLine(lines, i - 1) : undefined,
+            ...atStart(),
           });
           // Do not include this line in the cleaned output
           continue;
@@ -6006,6 +6019,7 @@ Native is recommended for mathematics documents. Mistral OCR suits scanned docum
                 ? betterQuoteLine(lines, i - 1)
                 : undefined
               : betterQuoteLine([...lines.slice(0, i), kept], i),
+            ...(ownLine ? atStart() : {}),
           });
         }
         if (!ownLine) {
@@ -6123,9 +6137,14 @@ Native is recommended for mathematics documents. Mistral OCR suits scanned docum
     /**
      * NS-4c: the quote the store keeps for an entry. quoteLine is used only
      * when it is found in the final text, so a note is never born stale;
-     * otherwise the entry's contextLine, as before.
+     * otherwise the entry's contextLine, as before. LT-17: a note with no line
+     * above it quotes the first line that is not blank in the final text, or
+     * nothing when there is none (a note with no quote is never stale).
      */
     quoteForStore(entry) {
+      if (entry.atStart) {
+        return (this.enhancedMMD || "").split("\n").find((line) => line.trim() !== "") || "";
+      }
       const candidate =
         typeof entry.quoteLine === "string" ? entry.quoteLine.trim() : "";
       const text = this.enhancedMMD || "";
@@ -9913,6 +9932,7 @@ Native is recommended for mathematics documents. Mistral OCR suits scanned docum
         applied: outcome.applied,
         cancelled: outcome.cancelled === true,
         refused: outcome.refused,
+        notStarted: outcome.notStarted === true,
         line: outcome.line,
         before: outcome.before,
         after: outcome.after,
@@ -9927,7 +9947,15 @@ Native is recommended for mathematics documents. Mistral OCR suits scanned docum
           : null,
       });
 
-      if (this.isProcessing || this.currentModal) return finish();
+      // LT-15: a box that has closed but is still held blocks nothing
+      if (this.currentModal && !this.currentModal.isOpen) this.currentModal = null;
+      const running = this.isProcessing || Boolean(this._quietRun);
+      if (running || this.currentModal) {
+        outcome.refused = true;
+        outcome.notStarted = true;
+        outcome.line = running ? ALREADY_RUNNING_LINE : BOX_OPEN_LINE;
+        return finish();
+      }
 
       if (!this.isEnhancementAvailable()) {
         outcome.refused = true;
@@ -10516,6 +10544,8 @@ Native is recommended for mathematics documents. Mistral OCR suits scanned docum
   MathPixAIEnhancer.PROXY_CUT_LINE = PROXY_CUT_LINE;
   MathPixAIEnhancer.SERVICE_UNREACHABLE_LINE = SERVICE_UNREACHABLE_LINE;
   MathPixAIEnhancer.PROXY_CUT_MIN_ELAPSED_MS = PROXY_CUT_MIN_ELAPSED_MS;
+  MathPixAIEnhancer.ALREADY_RUNNING_LINE = ALREADY_RUNNING_LINE;
+  MathPixAIEnhancer.BOX_OPEN_LINE = BOX_OPEN_LINE;
 
   // AW-16: the incomplete-reply predicate, published on the same terms and for
   // the same two reasons. startEnhancement calls the STATIC, so one patch of it

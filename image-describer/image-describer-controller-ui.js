@@ -958,7 +958,7 @@
       // picture is loaded (reset clears currentFile before calling this).
       this._showTextChoice(!!this.currentFile);
 
-      // Show the "Upload Image" heading
+      // Show the "Choose an image" heading
       const uploadHeading = document.querySelector(
         ".imgdesc-input-column .imgdesc-section h2",
       );
@@ -1020,7 +1020,7 @@
         this.elements.generateArea.hidden = true;
       }
 
-      // Hide the "Upload Image" heading
+      // Hide the "Choose an image" heading
       const uploadHeading = document.querySelector(
         ".imgdesc-input-column .imgdesc-section h2",
       );

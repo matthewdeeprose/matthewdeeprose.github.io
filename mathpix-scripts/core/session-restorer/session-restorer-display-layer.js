@@ -882,6 +882,8 @@
         pdfBlob,
         loaded: false,
       };
+      // LT-13c: the notes are restored before the page arrives, so their Review notes buttons are shown now.
+      window.MathPixReviewNotes?.sync?.();
 
       logInfo("Confidence data stored for lazy loading on tab activation");
     } catch (error) {

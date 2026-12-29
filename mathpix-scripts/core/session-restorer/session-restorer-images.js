@@ -2049,6 +2049,7 @@
       return false;
     }
     const entry = this.imageRegistry?.getImage(imageId);
+    this._takeInTyping(); // LT-15
     const current = this.restoredSession?.currentMMD;
     if (!entry || typeof current !== "string") {
       logWarn(`insertAfterImage: image ${imageId} not found`);
@@ -2094,6 +2095,26 @@
       return this.displayLayer.expand(area.value);
     }
     return area.value;
+  };
+
+  /**
+   * LT-15: take in typing that is still waiting for its 300 ms copy or its save, before the text is changed from
+   * the session's copy. The text from before the typing keeps an undo level of its own and currentMMD becomes what
+   * the editor holds. With no typing waiting, nothing is touched. The waiting save is left to run, so a change that
+   * then fails loses nothing; a change that succeeds arms its own save, which replaces it.
+   * @private
+   */
+  proto._takeInTyping = function () {
+    const typedFrom = this._typingBaseMMD;
+    if (typedFrom === undefined || !this.restoredSession) return;
+    const typed = this._editorTextNow();
+    if (typeof typed !== "string") return;
+
+    clearTimeout(this.previewDebounce); // its callback would put this text back over the change
+    this._typingBaseMMD = undefined;
+    if (typedFrom !== typed) this.pushToUndoStack(typedFrom);
+    this.restoredSession.currentMMD = typed;
+    if (this.isDisplayCollapsed) this.restoredSession.workingMMD = typed;
   };
 
   /**
@@ -2143,9 +2164,7 @@
     clearTimeout(this.autoSaveTimer);
     this._pendingAutoSave = null;
     // Typing still waiting for its save keeps an undo level of its own.
-    const typedFrom = this._typingBaseMMD;
-    this._typingBaseMMD = undefined;
-    if (typedFrom !== undefined && typedFrom !== current) this.pushToUndoStack(typedFrom);
+    this._takeInTyping();
     this.pushToUndoStack(current);
 
     this.restoredSession.currentMMD = next;
@@ -2229,7 +2248,8 @@
     // auto-save below reads the snapshot.
     const swapDigest = await this._digestBlob(fileData.blob);
 
-    // Push undo
+    // Push undo. LT-15: typing is taken in here, after the awaits above.
+    this._takeInTyping();
     this.pushToUndoStack(this.restoredSession.currentMMD);
 
     // FI-9e: the swap's own state, and the file-name entry it leaves (Arm B:
@@ -2339,6 +2359,7 @@
     logInfo("Adding new image to document");
 
     // Push undo
+    this._takeInTyping(); // LT-15
     this.pushToUndoStack(this.restoredSession.currentMMD);
 
     // Build MMD reference before registry call so we can include it
@@ -2407,8 +2428,86 @@
   };
 
   /**
+   * LT-17: take one picture's entry out of the document's list of long descriptions, and change no other entry.
+   * Not serialiser.writeAppendix: that rebuilds every entry from the registry and replaces everything to the end of
+   * the document, so it takes back a description typed into another entry and drops anything added after the list.
+   * An entry ends at the next entry. The last one ends where its description, as the list writer writes it, ends;
+   * what follows that is the person's and is kept, above the list when other entries remain (below it, it would
+   * read as theirs). A last description that was edited by hand ends at the next picture, or at the end.
+   * The list's heading goes with the last entry. A picture with no entry: the text comes back as it was.
+   *
+   * @param {string} mmd
+   * @param {Object} entry - the picture's registry entry, as it was before it was removed
+   * @returns {string}
+   * @private
+   */
+  proto._withoutListEntry = function (mmd, entry) {
+    const serialiser = window.MathPixAltTextMMDSerialiser;
+    const lines = String(mmd).split("\n");
+    const isMarker = (line) => /<!--\s*img-desc:[^\s>]+\s*-->/.test(line);
+    const isHeading = (line) => /^#{1,6}\s+\S/.test(line.trim());
+    const start = lines.findIndex((line) => line.trim() === `<!-- img-desc:${entry.id} -->`);
+    if (start < 0) return mmd;
+
+    const blankEnds = (part) => {
+      let from = 0;
+      let to = part.length;
+      while (from < to && part[from].trim() === "") from += 1;
+      while (to > from && part[to - 1].trim() === "") to -= 1;
+      return part.slice(from, to);
+    };
+    const next = lines.findIndex((line, i) => i > start && isMarker(line));
+    if (next >= 0) return [...lines.slice(0, start), ...lines.slice(next)].join("\n");
+
+    // The last entry: where does its own text end?
+    const writtenEnd = () => {
+      const heading = /^(#{1,6})\s/.exec((lines[start + 1] || "").trim());
+      if (!heading || typeof serialiser?.demoteEntryHeadings !== "function" || !entry.longDescription) return -1;
+      const expected = ["", ...serialiser.demoteEntryHeadings(entry.longDescription, heading[1].length).split("\n")];
+      const listed = serialiser.writableTextInImage?.(entry);
+      if (typeof listed === "string") {
+        // null stands for a line matched by its shape: the list's marker and its heading
+        expected.push("", null, "", null, "", ...listed.split("\n"));
+      }
+      while (expected.length && expected[expected.length - 1] !== null && expected[expected.length - 1].trim() === "") {
+        expected.pop();
+      }
+      const first = start + 2;
+      const same = expected.every((want, i) => {
+        const line = lines[first + i];
+        if (line === undefined) return false;
+        return want === null ? line.trim() !== "" : line.trimEnd() === want.trimEnd();
+      });
+      return same ? first + expected.length : -1;
+    };
+    let end = writtenEnd();
+    if (end < 0) {
+      const picture = lines.findIndex((line, i) => i > start && /!\[[^\]]*\]\([^)]+\)|\\includegraphics/.test(line));
+      end = picture >= 0 ? picture : lines.length;
+    }
+
+    const rest = blankEnds(lines.slice(end));
+    // only the end of what comes before is tidied: the document's own first lines stay as they are
+    const head = lines.slice(0, start);
+    const trimEndBlanks = () => {
+      while (head.length && head[head.length - 1].trim() === "") head.pop();
+    };
+    trimEndBlanks();
+    if (!head.some(isMarker)) {
+      if (head.length && isHeading(head[head.length - 1])) head.pop();
+      trimEndBlanks();
+      return (rest.length ? [...head, "", ...rest] : head).join("\n");
+    }
+    if (rest.length === 0) return head.join("\n");
+    let listStart = head.findIndex(isMarker) - 1;
+    while (listStart >= 0 && head[listStart].trim() === "") listStart -= 1;
+    if (listStart < 0 || !isHeading(head[listStart])) listStart = head.findIndex(isMarker);
+    return [...head.slice(0, listStart), ...rest, "", ...head.slice(listStart)].join("\n");
+  };
+
+  /**
    * Delete an image from the document.
-   * Removes the MMD reference line and the registry entry.
+   * Removes the MMD reference line, the registry entry and the picture's long description.
    *
    * @param {string} imageId - Registry image ID
    */
@@ -2430,6 +2529,7 @@
     }
 
     // Push undo
+    this._takeInTyping(); // LT-15
     this.pushToUndoStack(this.restoredSession.currentMMD);
 
     // Remove the MMD reference line
@@ -2464,6 +2564,10 @@
 
     // Remove from registry
     this.imageRegistry.removeImage(imageId);
+    // LT-17: its long description leaves the document's list in the same undo step.
+    if (this.restoredSession?.currentMMD) {
+      this.restoredSession.currentMMD = this._withoutListEntry(this.restoredSession.currentMMD, entry);
+    }
     // Convert-size encode cache: image removed, so drop any memoised dataURI
     // for its id to prevent a stale embed in a later estimate.
     this._invalidateEncode(imageId);

@@ -503,9 +503,14 @@
   font-size: 0.8rem;
 }
 
+/* V14: the icon's box was 1em square with a larger drawing hanging out of it, so the icon sat 4 px below the
+   middle of the words and ran into the first letter. The box now fits the drawing, and the button's own
+   centring does the rest (V13 did the same for the SMILES tool). */
 .chemistry-action-btn [data-icon] {
-  width: 1em;
-  height: 1em;
+  display: inline-flex;
+  flex: none;
+  width: auto;
+  height: auto;
 }
 
 /* Structure selector (for multiple structures) */

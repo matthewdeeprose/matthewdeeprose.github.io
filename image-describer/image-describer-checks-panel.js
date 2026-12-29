@@ -224,7 +224,6 @@
 
   /** OA-20: the text-colour fix block, a box per pair of colours. Words are the panel's own; the colours and counts come from the fix's plan. */
   const COLOUR_WORDS = Object.freeze({
-    SHORTCUT: "Use the nearest passing colour for every pair",
     LEAVE: "Leave it as it is",
     NOW: "Now",
     AFTER: "After saving",
@@ -457,7 +456,7 @@
   /**
    * OA-22t: what "Fix all in Part 1" does. Every pair still on "Leave it as it is" gets its first listed radio; a pair set by hand
    * keeps its radio; a pair with no radio is skipped; the style tick box is never touched; an unticked empty-heading box is ticked.
-   * Then the boxes, the sentence and the save summary refresh through the calls the shortcut and the tick box already use, and
+   * Then the boxes, the sentence and the save summary refresh through the calls a radio and the tick box already use, and
    * the one sentence is announced. Focus stays where it is.
    */
   function pressFixAll(root, refresh) {
@@ -533,7 +532,7 @@
     samples.appendChild(now.box);
     samples.appendChild(group.after.box);
 
-    // OA-21: a pair made only of links has no radio buttons, and the shortcut skips it.
+    // OA-21: a pair made only of links has no radio buttons, and Fix all skips it.
     if (isDeck && pair.linksOnly) {
       choices.appendChild(make("div", COLOUR_WORDS.LINKS_ONLY, COLOUR_CLASS.LINE));
       group.after.box.hidden = true;
@@ -720,18 +719,14 @@
   }
 
   /**
-   * OA-20: the colour-fix block for a Word file's faint text, and (OA-21, `isDeck`) a deck's. Built with textContent; a shortcut button, a box per pair in a grid, and one
-   * plain sentence. Changing a radio announces nothing (its label speaks); pressing the shortcut announces the sentence once, through the
-   * shared announcer resolved at call time. No live region is added.
+   * OA-20: the colour-fix block for a Word file's faint text, and (OA-21, `isDeck`) a deck's. Built with textContent; a box per pair in a grid, and one
+   * plain sentence. Changing a radio announces nothing (its label speaks); "Fix all in Part 1" announces once, through the
+   * shared announcer resolved at call time. No live region is added. (H-220 removed the block's own shortcut button.)
    */
   function buildColourFix(root, state, pairs, notify, isDeck) {
     const rootId = root.id || "imgdesc-checks";
     const colour = { groups: [], sentence: null };
     const block = make("div", null, COLOUR_CLASS.BLOCK);
-    const shortcut = make("button", COLOUR_WORDS.SHORTCUT);
-    shortcut.type = "button";
-    shortcut.id = `${rootId}-colour-shortcut`;
-    block.appendChild(shortcut);
     const grid = make("div", null, COLOUR_CLASS.GRID);
     pairs.forEach((pair, i) => grid.appendChild(buildColourPair(rootId, colour, pair, i, notify, isDeck)));
     block.appendChild(grid);
@@ -740,19 +735,6 @@
     block.appendChild(colour.sentence);
     refreshColourSentence(colour);
 
-    shortcut.addEventListener("click", () => {
-      for (const group of colour.groups) {
-        const first = group.radios.find((r) => r.hex !== null);
-        if (!first) continue;
-        first.input.checked = true;
-        showAfter(group);
-      }
-      refreshColourSentence(colour);
-      notify();
-      // The one announcement: the sentence under the boxes. Focus stays on the button.
-      const announcer = window.accessibilityHelpers;
-      if (announcer && typeof announcer.announce === "function") announcer.announce(colour.sentence.textContent, "polite");
-    });
     state.colour = colour;
     return block;
   }
@@ -948,7 +930,8 @@
 
   function buildPassed(passedTitles) {
     const details = make("details", null, CLASS.PASSED);
-    details.appendChild(make("summary", `Passed (${passedTitles.length})`));
+    // H-220: the list is of checks that found nothing, so the summary says that rather than "Passed".
+    details.appendChild(make("summary", `Not found in this file (${passedTitles.length})`));
     const list = document.createElement("ul");
     passedTitles.forEach((title) => list.appendChild(make("li", title)));
     details.appendChild(list);

@@ -955,6 +955,23 @@
    * @returns {Object} { size, type, aromatic, heteroatoms, isFused, isBridged, isSpiro, memberVertexIds }
    * @private
    */
+  // Phase 17-F82 (KD-82): name an aromatic six-ring with two nitrogens by their placement, read from the bonds (not from the order
+  // of the member list): bonded to each other, pyridazine; one ring atom between them, pyrimidine; otherwise pyrazine.
+  function _diazineType(memberIds, graphData) {
+    const members = new Set(memberIds);
+    const vertices = graphData.graph.vertices;
+    const elementOf = (id) => { const v = vertices.find((x) => x.id === id); return (v && v.value && v.value.element) || "C"; };
+    const ringNeighbours = (id) => graphData.graph.edges
+      .filter((e) => (e.sourceId === id || e.targetId === id) && members.has(e.sourceId) && members.has(e.targetId))
+      .map((e) => (e.sourceId === id ? e.targetId : e.sourceId));
+    const ns = memberIds.filter((id) => elementOf(id) === "N");
+    if (ns.length !== 2) return "six-membered";
+    const near = ringNeighbours(ns[0]);
+    if (near.includes(ns[1])) return "pyridazine";
+    if (near.some((id) => ringNeighbours(id).includes(ns[1]))) return "pyrimidine";
+    return "pyrazine";
+  }
+
   function _classifyRing(ring, graphData) {
     const memberIds = ring.members || [];
     const size = memberIds.length;
@@ -995,7 +1012,8 @@
     } else if (size === 6 && aromatic && heteroatoms.length === 1 && heteroatoms[0] === "N") {
       type = "pyridine";
     } else if (size === 6 && aromatic && heteroatoms.length === 2 && heteroatoms.every(h => h === "N")) {
-      type = "pyrimidine";
+      // Phase 17-F82 (KD-82): the three two-nitrogen six-rings differ by where the nitrogens sit.
+      type = _diazineType(memberIds, graphData);
     } else if (size === 5 && aromatic && heteroatoms.length === 1 && heteroatoms[0] === "N") {
       type = "pyrrole";
     } else if (size === 5 && aromatic && heteroatoms.length === 1 && heteroatoms[0] === "O") {
@@ -2339,6 +2357,23 @@
    * @param {Map} adjacency - from _buildAdjacencyMap(graphData.graph).
    * @returns {Object[]} group records matching the legacy detector's shape.
    */
+  // Phase 17-F160 (KD-160, the owner's ruling of 28 December 2026): an O–H whose oxygen sits on a nitrogen is still a hydroxyl group in the
+  // data field, and is tagged so the prose can say where it sits ("a hydroxyl group on the nitrogen"). `onNitrogenWord` is "the" when the
+  // molecule holds one nitrogen and "a" when it holds more.
+  function _tagHydroxylOnNitrogen(groups, graphData, adjacency) {
+    const el = (v) => (v && v.value && v.value.element) || "C";
+    const vertices = (graphData && graphData.graph && graphData.graph.vertices) || [];
+    const nitrogens = vertices.filter((v) => el(v) === "N").length;
+    if (!nitrogens) return;
+    for (const g of groups) {
+      if (g.shortName !== "hydroxyl" || !g.atoms || g.atoms.length !== 1) continue;
+      const onN = (adjacency.get(g.atoms[0]) || []).some((n) => el(n.vertex) === "N");
+      if (!onN) continue;
+      g.subtype = "on-nitrogen";
+      g.onNitrogenWord = nitrogens === 1 ? "the" : "a";
+    }
+  }
+
   function runCatalogue(smiles, graphData, adjacency) {
     const groups = [];
     if (!graphData || !graphData.graph) {
@@ -3004,6 +3039,7 @@
     if (!ring || !ring.aromatic || ring.size !== 6) return null;
     if (!ring.heteroatoms || ring.heteroatoms.length !== 2) return null;
     if (!ring.heteroatoms.every(h => h === "N")) return null;
+    if (ring.type !== "pyrimidine") return null; // Phase 17-F82 (KD-82): a pyridazine or pyrazine ring is not a pyrimidinone
     const count = _countExocyclicCarbonyls(ring, graphData, adjacency);
     if (count === 2) return "pyrimidine-2,4-dione";
     if (count === 1) return "pyrimidin-2(1H)-one";
@@ -3547,6 +3583,7 @@
         groups = legacyGroups;
       }
     }
+    _tagHydroxylOnNitrogen(groups, graphData, adjacency);
     const chain = rings.length === 0 ? _analyseChainFromGraph(graphData, adjacency) : null;
 
     // Phase 15-2b: attach principal-FG anchor for IUPAC P-14.5 lowest-locant
