@@ -406,6 +406,8 @@
     if (piled !== null) model.stackedBars = piled;
     const lines = family === "cartesian" ? cartesianCore().stackedLinesOf(model, config) : null;
     if (lines !== null) model.stackedLines = lines;
+    // Set only where the category scale runs backwards, for the same reason.
+    if (family === "cartesian" && cartesianCore().categoryAxisReversed(config, horizontal, domainAxis && domainAxis.labels)) model.categoryAxisReversed = true;
     return model;
   }
 
@@ -424,7 +426,7 @@
       orientation: model.orientation,
       ...(model.stackedBars ? { stacked: model.stackedBars } : {}),
       ...(model.stackedLines ? { stacked: model.stackedLines } : {}),
-      xAxis: { kind: AXIS_KIND_BAND, title: d.title, categories: d.labels },
+      xAxis: { kind: AXIS_KIND_BAND, title: d.title, categories: d.labels, ...(model.categoryAxisReversed ? { reversed: true } : {}) },
       yAxis:
         model.valueAxis === null
           ? null

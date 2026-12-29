@@ -3353,6 +3353,10 @@
     const axisRuns = buildAxisSentenceRuns(chart);
     if (axisRuns !== null) paragraphs.push(paragraph(axisRuns));
 
+    // The categories follow the order of the data above, and the picture runs them the other way. "x-axis" is the
+    // category axis here on a horizontal chart too, as in the sentences above. Mermaid sets no `reversed`.
+    if (chart.xAxis && chart.xAxis.reversed) paragraphs.push(paragraph([text("The x-axis is reversed.")]));
+
     return paragraphs;
   }
 

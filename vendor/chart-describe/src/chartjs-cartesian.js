@@ -208,6 +208,46 @@
     return scaleKeys.some((k) => k !== valueKey && k !== domainKey);
   }
 
+  // The scale types besides "category" that lay an upright chart's categories out from the left.
+  const UPRIGHT_NUMBER_SCALES = Object.freeze(["linear", "logarithmic", "timeseries"]);
+
+  /**
+   * With `reverse: true`, does the category scale draw the categories in the opposite order to the one the words tell? A category
+   * scale does. A number scale on a horizontal chart is drawn from the bottom up, so reversing it gives the usual top-to-bottom
+   * order. On an upright chart a number scale places each category at the number its name gives, so it follows the order told only
+   * where the names are numbers that rise.
+   * @param {string|undefined} type - The category scale's `type`
+   * @param {boolean} horizontal - True when the index axis is y
+   * @param {Array|null} labels - The category names, in the order the words take them
+   * @returns {boolean}
+   */
+  function reverseTurnsTheOrder(type, horizontal, labels) {
+    if (!type || type === "category") return true;
+    if (horizontal || !UPRIGHT_NUMBER_SCALES.includes(type)) return false;
+    // Dates on a timeseries axis that are out of order are refused before this is read.
+    if (type === "timeseries") return true;
+    const numbers = (labels || []).map((label) => (typeof label === "string" && label.trim() !== "" ? Number(label) : NaN));
+    return numbers.every((n, i) => Number.isFinite(n) && (i === 0 || n > numbers[i - 1]));
+  }
+
+  /**
+   * Is the category scale written to run backwards, and does the picture then run against the order the words tell? It is the scale
+   * Chart.js holds the categories on: `x`, or `y` on a horizontal chart. Only `reverse: true` counts. A dataset moved to another
+   * category scale is not drawn on the reversed one, so the chart says nothing.
+   * @param {Object} config - A Chart.js config
+   * @param {boolean} horizontal - True when the index axis is y
+   * @param {Array|null} labels - The category names, in the order the words take them
+   * @returns {boolean}
+   */
+  function categoryAxisReversed(config, horizontal, labels) {
+    const domainKey = horizontal ? "y" : "x";
+    const idKey = horizontal ? "yAxisID" : "xAxisID";
+    const scale = readCore().readScales(config.options || {})[domainKey];
+    if (!scale || scale.reverse !== true) return false;
+    if (!reverseTurnsTheOrder(scale.type, horizontal, labels)) return false;
+    return (config.data.datasets || []).every((ds) => ds[idKey] === undefined || ds[idKey] === domainKey);
+  }
+
   /** True when the config asks Chart.js to stack: the value axis (model.stacked) or any scale entry. */
   function stackIsAsked(model, config) {
     const scales = readCore().readScales(config.options || {});
@@ -1271,6 +1311,7 @@
     stackIsAsked,
     stackedBarsOf,
     stackedLinesOf,
+    categoryAxisReversed,
     legendIsDrawn,
     // A line dataset and a radar dataset are both a line with points: chartjs-radial.js asks this one question in the same way.
     seriesIsDrawn,
