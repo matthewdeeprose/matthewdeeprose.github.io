@@ -8338,3 +8338,57 @@ pre.language-json {
   background-color: #00131d;
   color: #e1e8ec;
 }
+
+/* LT-19: the error box's dark colours. They live here so they follow the page's own theme button, which the computer's
+   theme setting does not see. error-handler.css uses them, with its light values as var() fallbacks. */
+.error-modal-content {
+  --bg-primary: #0d1117;
+  --bg-secondary: #161b22;
+  --bg-hover: #21262d;
+  --text-color: #e6edf3;
+  --text-color-secondary: #7d8590;
+  --border-color: #30363d;
+  --error-title-color: #ff7b72;
+  --error-bg: #2d1117;
+  --error-border: #6e2c00;
+  --error-text: #ffa198;
+  --info-bg: #0c2d6b;
+  --info-border: #1f6feb;
+  --info-text: #79c0ff;
+  --warning-bg: #341a00;
+  --warning-border: #f85149;
+  --warning-text: #ffab70;
+  --code-bg: #161b22;
+  --accent-color: #1f6feb;
+  --accent-color-hover: #388bfd;
+  --focus-color: #1f6feb;
+}
+
+/* LT-20: Previous and Next question's dark colours. They live here so they follow the page's own theme button, which
+   the computer's theme setting does not see. Layout is in chat/chat-turn-nav.css.
+   P16j (dark theme, 801px and wider): Previous and Next take Top and Bottom's colours, which main.css gives
+   #myBtn and #myBtn2 by id with !important: cream text and border, a navy outline at rest, no outline on
+   keyboard focus. The fill (#231f20), the navy hover, the hover border colour and the lime focus glow already
+   come from this sheet's button rules, the same ones Top and Bottom get, so they are not repeated. 800px and
+   below is left as it was: dark is already icon-only there.
+   The hover border WIDTH is pinned: this sheet's button:hover sets "border: 0.2rem solid #e1e8ec !important", which
+   shrinks a button from 4px to 3px on hover. Top and Bottom do that, but Next in this two-by-two block then
+   stopped taking the hover at all (MEASURED 3 Nov 2026: :hover flapped on and off under a still pointer and the
+   navy fill never showed; with the width pinned it held for 2s). The cause of the flapping is not isolated;
+   light pins the same width in chat-turn-nav.css's wide layout block, where nothing overrides it. */
+@media screen and (min-width: 801px) {
+  #panel .chat-turn-nav-btn {
+    color: #fffff4;
+    border-color: #fffff4;
+    outline: 0.3rem solid #00131d;
+  }
+
+  #panel .chat-turn-nav-btn:hover:not(:where(:focus-visible)) {
+    color: #fffff4;
+    border-width: 0.3rem !important;
+  }
+
+  #panel .chat-turn-nav-btn:focus-visible {
+    outline: none !important;
+  }
+}

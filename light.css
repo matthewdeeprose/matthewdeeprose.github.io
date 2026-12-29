@@ -7687,3 +7687,40 @@ button#toggle-highlighting-btn:not([disabled]):not(
   background-color: #d5e4dc;
   color: #00131d;
 }
+
+/* LT-20: Previous and Next question's light colours. They live here so they follow the page's own theme button, which
+   the computer's theme setting does not see. Layout is in chat/chat-turn-nav.css.
+   HOV-7 (light theme only): Previous and Next question take the look #myBtn and #myBtn2 have in main.css:
+   black rest (#231f20) with cream text, a #002e3b hover, no glow except on keyboard focus, and a cream
+   border inside a navy outline. Dark theme and the layout are untouched. */
+#panel .chat-turn-nav-btn {
+  color: #fffff4;
+  background-color: #231f20;
+  border-color: #fffff4;
+  border-style: solid;
+  outline: 0.3rem solid #00131d;
+}
+
+#panel .chat-turn-nav-btn:hover:not(:where(:focus-visible)) {
+  color: #fffff4;
+  background-color: #002e3b;
+  border-color: #fffff4;
+  border-style: solid;
+}
+
+#panel .chat-turn-nav-btn:not(:focus-visible) {
+  box-shadow: none;
+}
+
+#panel .chat-turn-nav-btn:focus-visible {
+  outline: none;
+}
+
+/* 800px and below, light theme: icon-only like Top and Bottom, with their border and outline widths. */
+@media screen and (max-width: 800px) {
+  #panel .chat-turn-nav-btn,
+  #panel .chat-turn-nav-btn:hover:not(:where(:focus-visible)) {
+    border-width: 0.1rem;
+    outline-width: 0.1rem;
+  }
+}

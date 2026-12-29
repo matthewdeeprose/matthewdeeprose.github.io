@@ -370,31 +370,7 @@
   }
 }
 
-/* Dark Mode Support */
-@media (prefers-color-scheme: dark) {
-  .error-modal-content {
-    --bg-primary: #0d1117;
-    --bg-secondary: #161b22;
-    --bg-hover: #21262d;
-    --text-color: #e6edf3;
-    --text-color-secondary: #7d8590;
-    --border-color: #30363d;
-    --error-title-color: #ff7b72;
-    --error-bg: #2d1117;
-    --error-border: #6e2c00;
-    --error-text: #ffa198;
-    --info-bg: #0c2d6b;
-    --info-border: #1f6feb;
-    --info-text: #79c0ff;
-    --warning-bg: #341a00;
-    --warning-border: #f85149;
-    --warning-text: #ffab70;
-    --code-bg: #161b22;
-    --accent-color: #1f6feb;
-    --accent-color-hover: #388bfd;
-    --focus-color: #1f6feb;
-  }
-}
+/* Dark theme: the box's dark colour variables are in dark.css, so they follow the page's own theme button. */
 
 /* Print Styles */
 @media print {
