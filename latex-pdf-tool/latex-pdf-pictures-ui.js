@@ -306,19 +306,33 @@ window.LatexPdfPicturesUI = (function () {
   function effectiveCopy() {
     const original = state.tex ? state.tex.text : "";
     const drafts = window.LatexPdfDrafts;
-    if (!drafts || !state.tex) return { source: original, applied: [], refused: [], altCount: 0, fixes: { applied: [], refused: [] } };
+    if (!drafts || !state.tex) return withTagging({ source: original, applied: [], refused: [], altCount: 0, fixes: { applied: [], refused: [] } });
     const alt = drafts.applyConfirmedAlts(original, confirmationList());
     // Roadmap 4.28: the fixes a person switched on, made on top of the alt text, bottom-up. A fix whose
     // line the alt text changed is refused. `applied` is everything the copy holds (so a copy with only
     // fixes is still sent and offered); `refused` stays the alt text this page could not place.
     const fixes = fixesFor(alt.source);
-    return {
+    return withTagging({
       source: fixes.source,
       applied: alt.applied.concat(fixes.applied),
       refused: alt.refused,
       altCount: alt.applied.length,
       fixes: { applied: fixes.applied, refused: fixes.refused },
-    };
+    });
+  }
+
+  /**
+   * 2.13: the tagging line goes in LAST, joined to the first line, so the fixes above are made on the person's own lines.
+   * `added` says the copy holds it. A converted deck or a file that has the line is left as it is.
+   */
+  function withTagging(copy) {
+    const tagging = window.LatexPdfTaggingUI;
+    if (!tagging || !state.tex || state.beamer) return Object.assign(copy, { added: false });
+    const line = tagging.addLine(copy.source, state.lang);
+    // `plain` is the copy with no line at all, which is what "Build without tags" sends: many papers stop as soon as
+    // there is a \DocumentMetadata line of any kind, tagging=off included (measured, 2.13). A file with its own line
+    // goes through sourceWithoutTags, which takes it out for the same reason (2.14).
+    return Object.assign(copy, { source: line.source, added: line.added, plain: copy.source });
   }
 
   /** The fixes switched on in the findings list, applied to a source (the alt-text copy). Nothing switched on: no change. */
@@ -411,7 +425,7 @@ window.LatexPdfPicturesUI = (function () {
       pictures: state.refs.length,
       added: added,
       noAlt: stats.total - stats.done,
-      fixes: utils().thingsToFix(utils().findingsWithoutCards(body, state.beamer), describableLines()),
+      groups: utils().groupCounts(utils().listedFindings(utils().findingsWithoutCards(body, state.beamer), describableLines())), // what step 3 lists
       bibTotal: bibState ? bibState.entries.length : 0,
       bibMissing: bib() ? bib().missingCount() : 0,
       biber: bib() ? bib().needsBiber() : false,
@@ -429,7 +443,7 @@ window.LatexPdfPicturesUI = (function () {
   /** What a build would send right now: the text (the copy when alt text is confirmed) and the matched files. */
   function currentBuildInputs() {
     const copy = effectiveCopy();
-    const text = copy.applied.length > 0 ? copy.source : state.tex ? state.tex.text : "";
+    const text = copy.applied.length > 0 || copy.added ? copy.source : state.tex ? state.tex.text : "";
     const assign = computeAssignments();
     const files = Object.keys(assign.byPath).map(function (path) {
       return { path: path, bytes: assign.byPath[path].upload.bytes };

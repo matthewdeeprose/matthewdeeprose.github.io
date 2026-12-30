@@ -659,6 +659,24 @@ pre.latex-pdf-context.code-block-container {
   text-align: start;
 }
 
+/* 2.15: "Show all N lines" has a chevron after its words, turned over while the lines are shown (aria-expanded). */
+.latex-pdf button.latex-pdf-more {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+.latex-pdf-more-icon {
+  display: inline-flex;
+}
+.latex-pdf button.latex-pdf-more[aria-expanded="true"] .latex-pdf-more-icon {
+  transform: rotate(180deg);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .latex-pdf-more-icon {
+    transition: transform 0.2s ease;
+  }
+}
+
 /* The card's own boxes. */
 .latex-pdf-chip {
   font-size: 0.9rem;

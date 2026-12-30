@@ -123,6 +123,7 @@ window.LatexPdfUI = (function () {
     ALT_COPY: "latex-pdf-alt-copy",
     ALT_COPY_NOTE: "latex-pdf-alt-copy-note",
     DOWNLOAD_TEX_BTN: "latex-pdf-download-tex-btn",
+    DOWNLOAD_TEX_LABEL: "latex-pdf-download-tex-label",
     KEPT: "latex-pdf-kept",
     KEPT_TEXT: "latex-pdf-kept-text",
     START_AGAIN_BTN: "latex-pdf-start-again-btn",
@@ -159,8 +160,10 @@ window.LatexPdfUI = (function () {
 
   // A card's label says what happens (2.12; the words are utils().GROUP_LABEL). The icon beside it and the look of the card
   // go with the group, so the word, the icon and the border carry the meaning, never colour alone (UX-PLAN.md § 3).
-  const GROUP_ICON = Object.freeze({ access: "error", stop: "warning", check: "search", suggestion: "pencil" });
-  const GROUP_LOOK = Object.freeze({ access: "error", stop: "error", check: "warning", suggestion: "suggestion" });
+  const GROUP_ICON = Object.freeze({ hidden: "eyeOff", access: "error", stop: "warning", check: "search", suggestion: "pencil" });
+  const GROUP_LOOK = Object.freeze({ hidden: "error", access: "error", stop: "error", check: "warning", suggestion: "suggestion" });
+  const BEAMER_RULE = 101; // the service's "slides that use beamer"
+  const BEAMER_LABEL = "Convert your slides first"; // 2.13: a beamer deck cannot be built, so "Check this" was untrue
   const HEADING_RULE = 2; // the service's "looks like a heading but is only styled text" rule
   const KIND_NOTE = Object.freeze({
     human: "You need to decide this one.",
@@ -241,6 +244,7 @@ window.LatexPdfUI = (function () {
     builtUntagged: false, // the PDF on the page was built with "Build without tags"
     builtTagging: false, // tagging was switched on for the PDF on the page
     lateNeeded: [], // [{ target, line }]: pictures LaTeX asked for that the check could not list
+    lang: null, // 2.13: the language the person chose for the tagging line; null means the file's own
   };
 
   let listeners = [];
@@ -380,6 +384,17 @@ window.LatexPdfUI = (function () {
     if (api()) api().cancelAll();
   }
 
+  /** "Build tagged PDF" (2.13), in its own file: the line the page adds, and step 4's words. */
+  function tagging() {
+    return window.LatexPdfTaggingUI;
+  }
+  function checkCopy(text, send) { // one check of the copy the build would get
+    return tagging() ? tagging().check(text, state.lang, send) : send(text);
+  }
+  function buildName() { // the main button's name now
+    return tagging() ? tagging().buttonName() : "Build PDF";
+  }
+
   /** The bibliography panel (5.4b), in its own file. Undefined if that file did not load. */
   function bib() {
     return window.LatexPdfBibUI;
@@ -461,7 +476,9 @@ window.LatexPdfUI = (function () {
     added.forEach(function (f) {
       payload[f.path] = utils().bytesToBase64(f.bytes);
     });
-    const result = await api().checkWithFiles(tex.text, payload);
+    const result = await checkCopy(tex.text, function (source) {
+      return api().checkWithFiles(source, payload);
+    });
     if (myRun !== state.runId || mySeq !== recheckSeq || state.tex !== tex) return quiet; // a newer re-check or a new file took over
     if (!result.ok) {
       const info = describe(result, "check");
@@ -665,7 +682,7 @@ window.LatexPdfUI = (function () {
     Object.keys(state.alts).forEach(function (key) {
       if (state.alts[key] && state.alts[key].confirmed) confirmed[key] = state.alts[key];
     });
-    return { name: state.tex.identity || state.tex.name, refs: state.refs.slice(), pool: state.pool, direct: state.direct, chosen: state.chosen, alts: confirmed };
+    return { name: state.tex.identity || state.tex.name, refs: state.refs.slice(), pool: state.pool, direct: state.direct, chosen: state.chosen, alts: confirmed, lang: state.lang };
   }
 
   /**
@@ -677,6 +694,7 @@ window.LatexPdfUI = (function () {
     const carry = state.carry;
     state.carry = null;
     if (!carry) return { pictures: 0, alts: 0 };
+    state.lang = carry.lang || null; // 2.13: kept as the alt text is
     state.pool = carry.pool;
     state.direct = utils().mapByRef(carry.refs, state.refs, carry.direct);
     state.chosen = utils().mapByRef(carry.refs, state.refs, carry.chosen);
@@ -697,6 +715,7 @@ window.LatexPdfUI = (function () {
     state.direct = {};
     state.chosen = {};
     state.alts = {};
+    state.lang = null;
     state.carry = null;
     renderImages();
     updateLimitsAndBuild();
@@ -736,6 +755,7 @@ window.LatexPdfUI = (function () {
     resetResults();
     state.tex = null;
     state.alts = {};
+    state.lang = null; // 2.13: a language chosen for one file is not the next one's (a same-named file gets it back with its alt text)
     state.conv = null; // a conversion belongs to the file it made, not to the next one (6.6b)
     if (!file) {
       setFileName(NO_FILE_TEXT);
@@ -875,7 +895,9 @@ window.LatexPdfUI = (function () {
     );
     say("Checking your file.");
     try {
-      let result = await api().check(state.tex.text);
+      let result = await checkCopy(state.tex.text, function (source) {
+        return api().check(source);
+      });
       if (myRun !== state.runId) return;
       // B2c2: with a ZIP, the page checks again WITH its files before anything is drawn or said, so the one "Check finished" counts the whole paper.
       if (result.ok) result = await checkWithProject(result);
@@ -930,7 +952,9 @@ window.LatexPdfUI = (function () {
     payload.forEach(function (f) {
       body[f.path] = utils().bytesToBase64(f.bytes);
     });
-    return api().checkWithFiles(state.tex.text, body);
+    return checkCopy(state.tex.text, function (source) {
+      return api().checkWithFiles(source, body);
+    });
   }
 
   /**
@@ -1010,6 +1034,7 @@ window.LatexPdfUI = (function () {
       stopReady: readyStops(listed),
       decide: state.conv ? state.conv.left.filter(function (item) { return item.rule !== utils().ALT_RULE; }).length : 0, // 2.12: left by the slides converter
       built: state.phase === PHASE.BUILT && Boolean(stale) && stale.hidden, // a current PDF needs no "Next" line
+      tagged: Boolean(tagging()) && tagging().willBeTagged(), // 2.13: the "Next" words name the button as it is
       convert: state.beamer, // beamer slides: the next thing to do is to convert them (6.6b)
       // 4.18: the bibliography, for the needs list only. checkAnnouncement does not read these, so what is spoken
       // is unchanged; the bibliography sentence stays the one bib().needsSentence() adds.
@@ -1072,6 +1097,8 @@ window.LatexPdfUI = (function () {
     };
   }
 
+  const cardIds = new Set(); // 2.13: the ids of the cards drawn now
+
   function renderFindings(body) {
     if (window.LatexPdfDraftsUI) window.LatexPdfDraftsUI.reset();
     if (window.LatexPdfFixesUI) window.LatexPdfFixesUI.reset(); // 4.28: a new list switches no fix on
@@ -1089,13 +1116,8 @@ window.LatexPdfUI = (function () {
     const total = cards.reduce(function (sum, card) {
       return sum + card.items.length;
     }, 0);
-    const one = total === 1;
-    if (state.beamer) {
-      // Beamer slides cannot be built, so "build now and fix later" would be untrue (6.6b).
-      setText(IDS.FINDINGS_SUMMARY, "The check found " + plural(total, "issue", "issues") + ". Press Convert and build PDF, under Convert your slides. The page then checks the converted file again.");
-    } else {
-      setText(IDS.FINDINGS_SUMMARY, "The check found " + plural(total, "issue", "issues") + " to fix. Change " + (one ? "it" : "them") + " in your file, then choose the file again. Or build the PDF now and fix " + (one ? "it" : "them") + " later. The page keeps them while it stays open, for a file with the same name. To keep your alt text for another day, download the .tex with your alt text after you build.");
-    }
+    if (tagging()) setText(IDS.FINDINGS_SUMMARY, tagging().findingsSummary(cards, total));
+    cardIds.clear();
     summary().appendCards(list, cards, buildRuleCard);
     if (window.LatexPdfFixesUI) window.LatexPdfFixesUI.refresh(); // 4.28: the fix-all button, once every item is in place
   }
@@ -1152,11 +1174,17 @@ window.LatexPdfUI = (function () {
   }
 
   function buildRuleCard(card) {
+    const convertFirst = state.beamer && card.rule === BEAMER_RULE;
     const group = card.group;
-    const look = GROUP_LOOK[group];
-    const base = "latex-pdf-rule-" + card.rule;
+    const look = convertFirst ? "error" : GROUP_LOOK[group];
+    // 2.13: one rule can give two cards (two titles), so the second and later carry a number.
+    const stem = "latex-pdf-rule-" + card.rule;
+    // (A set, not the document: the folded suggestions are not in the page yet while they are built.)
+    let base = stem;
+    for (let n = 2; cardIds.has(base); n += 1) base = stem + "-" + n;
+    cardIds.add(base);
     const head = el("div", { class: "latex-pdf-finding-head" }, [
-      el("span", { class: "latex-pdf-chip latex-pdf-sev-" + look, "data-severity": card.severity, "data-group": group }, [iconSpan(GROUP_ICON[group]), utils().GROUP_LABEL[group]]),
+      el("span", { class: "latex-pdf-chip latex-pdf-sev-" + look, "data-severity": card.severity, "data-group": group }, [iconSpan(convertFirst ? "warning" : GROUP_ICON[group]), convertFirst ? BEAMER_LABEL : utils().GROUP_LABEL[group]]),
       el("h3", { id: base + "-heading", text: card.title }),
     ]);
     const note = ruleNote(card);
@@ -1183,7 +1211,7 @@ window.LatexPdfUI = (function () {
       el("p", {}, [el("strong", { text: "How to fix it: " }), card.fix]),
     ]);
     const more = summary().foldLines(lines, base); // 2.12: a long card shows its first three lines
-    return el("div", { class: "latex-pdf-rule latex-pdf-rule-" + look, id: base }, [head, note ? el("p", { class: "latex-pdf-help", text: note }) : null, lines, more, why]);
+    return el("div", { class: "latex-pdf-rule latex-pdf-rule-" + look, id: base, "data-rule": String(card.rule) }, [head, note ? el("p", { class: "latex-pdf-help", text: note }) : null, lines, more, why]);
   }
 
   // ── Pictures: in latex-pdf-pictures-ui.js (roadmap 4.12) ─────────────────────
@@ -1294,6 +1322,7 @@ window.LatexPdfUI = (function () {
       if (problems.length) buildBtn.setAttribute("aria-disabled", "true");
       else buildBtn.removeAttribute("aria-disabled");
     }
+    if (tagging()) tagging().render(); // 2.13: step 4's words, language and button name follow the file
     return problems;
   }
 
@@ -1370,8 +1399,8 @@ window.LatexPdfUI = (function () {
     // D-60: with confirmed alt text the page builds from a copy that carries it. The person's own text is
     // never changed, and with nothing confirmed the request is exactly what it was before 2.4d.
     const copy = effectiveCopy();
-    const taggedText = copy.applied.length > 0 ? copy.source : state.tex.text;
-    const plainText = untagged ? utils().sourceWithoutTags(taggedText) : null;
+    const taggedText = copy.applied.length > 0 || copy.added ? copy.source : state.tex.text;
+    const plainText = untagged ? (copy.added ? copy.plain : utils().sourceWithoutTags(taggedText)) : null;
     const sendText = plainText === null ? taggedText : plainText;
     state.sentText = sendText;
     state.sentTagged = utils().tagsSwitchedOn(sendText);
@@ -1386,13 +1415,15 @@ window.LatexPdfUI = (function () {
     const priorPhase = state.phase;
     state.phase = PHASE.BUILDING;
     const cfg = window.LatexPdfConfig.CONFIG;
+    // 2.13: the start and end sentences say "tagged" when the copy sent is.
+    const pdfWords = state.sentTagged && !slides ? "tagged PDF" : "PDF";
     startProgress(
       BOX.BUILD,
-      slides ? "Building the projector PDF." : "Building the PDF.",
+      slides ? "Building the projector PDF." : "Building the " + pdfWords + ".",
       "The service may take about " + cfg.COLD_START_SECONDS + " seconds to start, then about " + cfg.BUILD_SECONDS_FROM + " to " + cfg.BUILD_SECONDS_TO + " seconds to build.",
     );
     if (progress()) progress().begin(slides ? IDS.PROJECTOR_BTN : IDS.BUILD_BTN);
-    if (!quietStart) say((slides ? "Building your projector PDF." : "Building your PDF.") + " This can take a few minutes. Progress is shown under the Build button.");
+    if (!quietStart) say((slides ? "Building your projector PDF." : "Building your " + pdfWords + ".") + " This can take a few minutes. Progress is shown under the Build button.");
     try {
       const outcome = await api().buildWithRetry(sendText, sendFiles, {
         // 4.10b: a build job's progress is shown in a plain line, never spoken (one announcement per event).
@@ -1430,7 +1461,7 @@ window.LatexPdfUI = (function () {
       if (outcome.gaveUp) {
         state.phase = slides ? priorPhase : PHASE.CHECKED;
         toastWarning(
-          "The service is still busy after " + outcome.attempts + " tries. Press " + (slides ? "Build the projector PDF too" : "Build PDF") + " to try again.",
+          "The service is still busy after " + outcome.attempts + " tries. Press " + (slides ? "Build the projector PDF too" : buildName()) + " to try again.",
         );
         return;
       }
@@ -1446,7 +1477,7 @@ window.LatexPdfUI = (function () {
       }
       state.projector = null; // a new handout makes an older projector PDF out of date
       state.build = result.body;
-      state.builtCopy = copy.applied.length > 0 || copy.refused.length > 0 ? copy : null;
+      state.builtCopy = copy.applied.length > 0 || copy.refused.length > 0 || copy.added ? copy : null;
       // The signature is of the tagged copy, which is what a later change is compared with.
       state.builtSig = utils().buildSignature(taggedText, currentBuildInputs().files);
       state.builtUntagged = plainText !== null;
@@ -1504,26 +1535,13 @@ window.LatexPdfUI = (function () {
     saveBlob(state.pdfBlob, utils().downloadName(state.tex.name));
   }
 
-  /** The offer beside the PDF download: the copy the build used, only when it carries confirmed alt text (D-60). */
+  // The offer beside the PDF download and what it saves (D-60) are in latex-pdf-tagging-ui.js (2.13).
   function renderAltCopy() {
-    const copy = state.builtCopy;
-    const has = Boolean(copy) && copy.applied.length > 0 && Boolean(state.tex) && Boolean(window.LatexPdfDrafts);
-    show(IDS.ALT_COPY, has);
-    show(IDS.DOWNLOAD_TEX_BTN, has);
-    if (!has) return;
-    // 4.28: the copy holds confirmed alt text and the automatic fixes; the note names whichever it holds.
-    const holds = [];
-    if (copy.altCount > 0) holds.push("the alt text you wrote here, for " + plural(copy.altCount, "picture", "pictures"));
-    const fixCount = copy.fixes ? copy.fixes.applied.length : 0;
-    if (fixCount > 0) holds.push(plural(fixCount, "automatic fix", "automatic fixes"));
-    setText(IDS.ALT_COPY_NOTE, "The PDF was built from a copy of your file that holds " + holds.join(" and ") + ". Your own file was not changed.");
+    if (tagging()) tagging().renderAltCopy();
   }
 
   function onDownloadTex() {
-    if (!state.builtCopy || !state.builtCopy.applied.length || !state.tex || !window.LatexPdfDrafts) return;
-    const hasFixes = state.builtCopy.fixes && state.builtCopy.fixes.applied.length > 0 && window.LatexPdfFixes;
-    const name = hasFixes ? window.LatexPdfFixes.fixedTexName(state.tex.name) : window.LatexPdfDrafts.correctedTexName(state.tex.name);
-    saveBlob(new Blob([state.builtCopy.source], { type: "text/plain;charset=utf-8" }), name);
+    if (tagging()) tagging().downloadTex();
   }
 
   // ── Slides: in latex-pdf-slides-ui.js (roadmap 4.12) ─────────────────────────
@@ -1942,9 +1960,31 @@ window.LatexPdfUI = (function () {
       },
       buildAgain: buildAgain,
       buildWithoutTags: buildWithoutTags,
+      buildName: buildName,
     });
   } else {
     logError("latex-pdf-result-ui.js did not load");
+  }
+
+  // latex-pdf-tagging-ui.js (2.13) is given this page's state and helpers once, here.
+  if (tagging()) {
+    tagging().init({
+      state: state,
+      IDS: IDS,
+      show: show,
+      setText: setText,
+      plural: plural,
+      saveBlob: saveBlob,
+      sourceToBuild: function () {
+        return effectiveCopy().source;
+      },
+      changed: function () {
+        updateLimitsAndBuild();
+        updateStale();
+      },
+    });
+  } else {
+    logError("latex-pdf-tagging-ui.js did not load");
   }
 
   logDebug("UI loaded");

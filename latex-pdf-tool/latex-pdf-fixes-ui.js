@@ -147,11 +147,13 @@ window.LatexPdfFixesUI = (function () {
     const base = "latex-pdf-fix-" + counter;
     const button = el("button", { type: "button", id: base + "-btn", class: "latex-pdf-fix-btn" });
     const detail = el("div", { id: base + "-detail", class: "latex-pdf-fix-detail", hidden: "" });
-    const item = { finding: finding, edit: finding.edit, key: F.editKey(finding.edit), button: button, detail: detail };
+    // 2.13: the checker may send one change for two problems on a line; each item then says so (filled by refresh).
+    const shared = el("p", { id: base + "-shared", class: "latex-pdf-help latex-pdf-fix-shared", hidden: "" });
+    const item = { finding: finding, edit: finding.edit, key: F.editKey(finding.edit), button: button, detail: detail, shared: shared };
     button.addEventListener("click", function () {
       onItemPressed(item);
     });
-    li.appendChild(el("div", { class: "latex-pdf-fix" }, [button, detail]));
+    li.appendChild(el("div", { class: "latex-pdf-fix" }, [button, shared, detail]));
     items.push(item);
     paintItem(item, null);
   }
@@ -252,7 +254,25 @@ window.LatexPdfFixesUI = (function () {
   }
 
   // ── Counting, and the C button's name ─────────────────────────────────────
-  /** The applied, blocked and remaining findings, from what applying the switched-on edits does right now. */
+  /** One entry for each distinct change (2.13: two problems with one change are one change). */
+  function changes() {
+    const seen = new Set();
+    return items.filter(function (item) {
+      if (seen.has(item.key)) return false;
+      seen.add(item.key);
+      return true;
+    });
+  }
+
+  function paintShared(item) {
+    const others = items.filter(function (other) {
+      return other !== item && other.key === item.key;
+    }).length;
+    item.shared.hidden = others === 0;
+    item.shared.textContent = others === 0 ? "" : "This change also fixes the other " + (others === 1 ? "problem" : others + " problems") + " on line " + item.finding.line + ".";
+  }
+
+  /** The applied, blocked and remaining changes, from what applying the switched-on edits does right now. */
   function counts() {
     const result = trial(null);
     const appliedKeys = new Set(
@@ -269,11 +289,12 @@ window.LatexPdfFixesUI = (function () {
     });
     let applied = 0;
     let blocked = 0;
-    items.forEach(function (item) {
+    const distinct = changes();
+    distinct.forEach(function (item) {
       if (appliedKeys.has(item.key)) applied += 1;
       else if (blockedWhy.has(item.key)) blocked += 1;
     });
-    return { total: items.length, applied: applied, blocked: blocked, remaining: items.length - applied - blocked, result: result, blockedWhy: blockedWhy };
+    return { total: distinct.length, applied: applied, blocked: blocked, remaining: distinct.length - applied - blocked, result: result, blockedWhy: blockedWhy };
   }
 
   function allFixed() {
@@ -300,6 +321,7 @@ window.LatexPdfFixesUI = (function () {
     const c = counts();
     const shown = options && options.show;
     items.forEach(function (item) {
+      paintShared(item);
       paintItem(item, c.result);
       // A switched-off item whose fix cannot be made says why, in its own item.
       const why = c.blockedWhy.get(item.key);

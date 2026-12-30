@@ -154,24 +154,29 @@ window.LatexPdfSummaryUI = (function () {
   /**
    * A card with many lines shows the first three and a button for the rest. Every line stays in the DOM; the hidden
    * ones are hidden from sight and from a screen reader until the button is pressed.
+   *
+   * 2.15: the button says whether it is open with aria-expanded (and a chevron that turns, for the eye). Its words
+   * never change, so its name and its state do not both change at one press. Nothing is announced.
    */
   function foldLines(list, cardId) {
     const items = Array.prototype.slice.call(list.children);
     if (items.length < FOLD_FROM) return null;
     list.id = cardId + "-lines";
     const rest = items.slice(LINES_SHOWN);
-    const all = "Show all " + items.length + " lines";
-    const fewer = "Show the first " + LINES_SHOWN + " lines";
-    const button = el("button", { type: "button", id: cardId + "-more", class: "latex-pdf-small latex-pdf-more", "aria-controls": list.id, text: all });
+    const button = el("button", { type: "button", id: cardId + "-more", class: "latex-pdf-small latex-pdf-more", "aria-expanded": "false", "aria-controls": list.id }, [
+      el("span", { text: "Show all " + items.length + " lines" }),
+      el("span", { class: "latex-pdf-more-icon", "aria-hidden": "true", "data-icon": "chevronDown" }),
+    ]);
+    if (window.IconLibrary && typeof window.IconLibrary.populateIcons === "function") window.IconLibrary.populateIcons(button);
     rest.forEach(function (li) {
       li.hidden = true;
     });
     button.addEventListener("click", function () {
-      const opening = rest[0].hidden;
+      const opening = button.getAttribute("aria-expanded") !== "true";
       rest.forEach(function (li) {
         li.hidden = !opening;
       });
-      button.textContent = opening ? fewer : all;
+      button.setAttribute("aria-expanded", String(opening));
     });
     return el("p", { class: "latex-pdf-actions" }, [button]);
   }

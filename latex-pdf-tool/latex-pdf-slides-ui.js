@@ -294,7 +294,7 @@ window.LatexPdfSlidesUI = (function () {
       // build starting. Stopping: how many things need the person, then the advice and the "Next" words (2.12). The check
       // that follows does not announce on its own (D-94, point 2).
       if (goOn) {
-        say([utils().convertedAnnouncement(reply.changes.length, 0), folded, utils().checkAnnouncement(needsCounts(checked.body)), keptSentence, BUILDING_NOW].filter(Boolean).join(" "));
+        say([utils().convertedAnnouncement(reply.changes.length, 0), folded, utils().checkAnnouncement(needsCounts(checked.body)), keptSentence, buildingNow()].filter(Boolean).join(" "));
       } else {
         const step = utils().nextStep(needsCounts(checked.body));
         const stopped = things > 0 ? utils().mustStopSentence(things) : advice ? "Converted. Your file is not ready to build yet." : "Converted.";
@@ -316,8 +316,11 @@ window.LatexPdfSlidesUI = (function () {
     }
   }
 
-  /** The words Convert and build PDF's announcement ends with when it goes on into the build (6.18). */
-  const BUILDING_NOW = "Building your PDF now. This can take a few minutes.";
+  /** The words Convert and build PDF's announcement ends with when it goes on into the build (6.18; "tagged", 2.13). */
+  function buildingNow() {
+    const tagged = window.LatexPdfTaggingUI && window.LatexPdfTaggingUI.willBeTagged();
+    return "Building your " + (tagged ? "tagged PDF" : "PDF") + " now. This can take a few minutes.";
+  }
 
   /**
    * How many things stop Convert and build PDF going on into the build (6.18, 2.12). The same tests Build PDF makes before

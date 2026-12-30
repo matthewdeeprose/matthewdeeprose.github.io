@@ -24084,6 +24084,46 @@ Science,91</pre
             hidden
           >
             <h2 id="latex-pdf-step4">Step 4: build the PDF</h2>
+            <!-- Roadmap 2.13 (D-374): the page adds the line that switches tagging on, in a copy.
+                 Written by latex-pdf-tagging-ui.js. Plain text and a native drop-down, no live
+                 region: nothing here is announced. -->
+            <div id="latex-pdf-tagline" hidden>
+              <p id="latex-pdf-tagline-added">
+                Your file has no line that switches tagging on. The page adds it
+                in a copy. Your file is not changed.
+              </p>
+              <p id="latex-pdf-tagline-wrapper" hidden>
+                Your main file has no \documentclass line, so the page does not
+                add the line that switches tagging on. If the file with
+                \documentclass has no such line, put it at the top of that file.
+              </p>
+              <p id="latex-pdf-lang-line"></p>
+              <p id="latex-pdf-lang-row">
+                <label for="latex-pdf-lang">Language of your document</label>
+                <select id="latex-pdf-lang">
+                  <option value="en-GB">English (UK)</option>
+                  <option value="en-US">English (US)</option>
+                  <option value="en-AU">English (Australia)</option>
+                  <option value="en-CA">English (Canada)</option>
+                  <option value="cy-GB">Welsh</option>
+                  <option value="da-DK">Danish</option>
+                  <option value="nl-NL">Dutch</option>
+                  <option value="fi-FI">Finnish</option>
+                  <option value="fr-FR">French</option>
+                  <option value="de-DE">German</option>
+                  <option value="de-AT">German (Austria)</option>
+                  <option value="de-CH">German (Switzerland)</option>
+                  <option value="el-GR">Greek</option>
+                  <option value="it-IT">Italian</option>
+                  <option value="pl-PL">Polish</option>
+                  <option value="pt-PT">Portuguese</option>
+                  <option value="pt-BR">Portuguese (Brazil)</option>
+                  <option value="ru-RU">Russian</option>
+                  <option value="es-ES">Spanish</option>
+                  <option value="sv-SE">Swedish</option>
+                </select>
+              </p>
+            </div>
             <!-- 2.4f parcel 5 (UX-PLAN.md § 3, step 4): what is and is not ready, one line for each
                  thing that applies. A plain list, not a live region. -->
             <ul id="latex-pdf-ready-list" class="latex-pdf-needs-list" hidden></ul>
@@ -24139,7 +24179,7 @@ Science,91</pre
                    carries alt text the person confirmed. -->
               <button type="button" id="latex-pdf-download-tex-btn" hidden>
                 <span aria-hidden="true" data-icon="download"></span>
-                Download the .tex with your alt text
+                <span id="latex-pdf-download-tex-label">Download the .tex with your alt text</span>
               </button>
             </p>
             <div id="latex-pdf-alt-copy" hidden>
@@ -25036,6 +25076,7 @@ Science,91</pre
     <script src="latex-pdf-tool/latex-pdf-wordmaths.js"></script>
     <script src="latex-pdf-tool/latex-pdf-result-ui.js"></script>
     <script src="latex-pdf-tool/latex-pdf-summary-ui.js"></script>
+    <script src="latex-pdf-tool/latex-pdf-tagging-ui.js"></script>
     <script src="latex-pdf-tool/latex-pdf-ui.js"></script>
     <script src="latex-pdf-tool/latex-pdf-index.js"></script>
     <script

@@ -49,6 +49,9 @@ window.LatexPdfResultUI = (function () {
   const NOT_YOURS_TAGGING = "This stopped inside LaTeX's own tagging code, not in your file.";
   const NOT_YOURS_PLAIN = "This stopped inside LaTeX's own code, not in your file.";
   const UNTAGGED_NOTE_ID = "latex-pdf-untagged-note";
+  // 2.15: build.mjs's sentence for a stop with no file named, and what the page says in its place.
+  const LOG_ABOVE = "See the log lines above.";
+  const LOG_BELOW = "See the log lines below.";
 
   let ctx = null;
 
@@ -95,6 +98,7 @@ window.LatexPdfResultUI = (function () {
     return utils().outcomeSummary(body.validation || {}, tags, {
       tagging: ctx.state.builtUntagged ? "asked" : ctx.state.builtTagging ? "on" : "off",
       noAlt: missingAltCount(body),
+      tagged: ctx.state.builtTagging && !ctx.state.builtUntagged, // 2.13: the words say "with tags"
     });
   }
 
@@ -366,9 +370,22 @@ window.LatexPdfResultUI = (function () {
     });
     if (!picked) return null;
     const need = U.cardNeedFor(picked.finding, body, ctx.state.beamer);
-    const heading = need ? ctx.fileCardHeading(need) : ctx.byId("latex-pdf-rule-" + picked.finding.rule + "-heading");
+    const heading = need ? ctx.fileCardHeading(need) : cardHeading(picked.finding);
     if (!heading) return null;
     return { title: heading.textContent, heading: heading, matched: picked.matched, line: picked.finding.line, file: picked.finding.file || "" };
+  }
+
+  /** 2.13: one rule can give two cards, so the card is the one holding this finding's line, not the first of its rule. */
+  function cardHeading(finding) {
+    const line = String(finding.line);
+    const file = finding.file || "";
+    const cards = Array.prototype.slice.call(document.querySelectorAll("#latex-pdf-findings .latex-pdf-rule[data-rule='" + Number(finding.rule) + "']"));
+    const holds = cards.filter(function (card) {
+      return Array.prototype.some.call(card.querySelectorAll(".latex-pdf-finding"), function (item) {
+        return item.getAttribute("data-line") === line && item.getAttribute("data-file") === file && card.querySelector("h3").textContent === finding.title;
+      });
+    })[0];
+    return holds ? holds.querySelector("h3") : null;
   }
 
   /** The box for a picture LaTeX did not find: name it, and send it if the person has already added it. */
@@ -384,7 +401,7 @@ window.LatexPdfResultUI = (function () {
       });
       box.appendChild(ctx.el("p", { class: "latex-pdf-actions" }, [again]));
     } else {
-      box.appendChild(ctx.el("p", { text: "Add it under Add pictures, then press Build PDF." }));
+      box.appendChild(ctx.el("p", { text: "Add it under Add pictures, then press " + ctx.buildName() + "." }));
     }
     renderLatexSaid(box, err, stop, sentText);
   }
@@ -422,6 +439,9 @@ window.LatexPdfResultUI = (function () {
     let fix = err.fix || "";
     if (stop.count) fix = U.mapCountSentence(fix, ctx.state.tex.text, sentText);
     else if (/^Correct .* at line /.test(fix)) fix = stop.persons && stop.line ? "Correct line " + stop.line + " of " + nameOf(stop) + " and build again." : "";
+    else if (!stop.persons) fix = U.withoutNotYours(fix); // 2.14: the box's first line has said it (the toast keeps it)
+    // 2.15: the service's sentence is written for the command line, where the log is above; here LaTeX's words are below.
+    fix = fix.replace(LOG_ABOVE, LOG_BELOW);
     if (fix) rows.push(["What to try", fix]);
     if (rows.length) box.appendChild(dl(rows));
 

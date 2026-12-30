@@ -46,6 +46,11 @@ window.LatexPdfUtils = (function () {
 
   /** The extensions LuaLaTeX tries for a name with none, in its order (API.md). */
   const EXTENSION_ORDER = Object.freeze(["pdf", "png", "jpg", "jpeg"]);
+  // Both as tools/latex-pdf/build.mjs has them (GRAPHICS_MISSING_PATTERN, NOT_YOURS_TAGGED and NOT_YOURS_PLAIN).
+  const GRAPHICS_MISSING_PATTERN = /^LaTeX Error: File [`']/;
+  // With no line at all these stop: ltx-talk asks for \DocumentMetadata, and the tagging code's commands are undefined.
+  const NEEDS_LINE_PATTERN = /\\documentclass\s*(?:\[[^\]]*\])?\s*\{\s*ltx-talk\s*\}|\\(?:tagpdf|tagstruct|tagmc|tagtool)[A-Za-z]*/;
+  const NOT_YOURS_OPENING =/^This stopped inside LaTeX's own (?:tagging )?code, not in your file\.\s*/;
 
   /** Names in a ZIP that are never pictures, whatever their extension. */
   const JUNK_FOLDERS = Object.freeze(["__macosx"]);
@@ -502,21 +507,39 @@ window.LatexPdfUtils = (function () {
    * @returns {Array<{rule:number, severity:string, title:string, kind:string, explanation:string, fix:string, items:Array}>}
    */
   // ── Grouping by what happens (2.12) ───────────────────────────────────────
-  const GROUP = Object.freeze({ ACCESS: "access", STOP: "stop", CHECK: "check", SUGGESTION: "suggestion" });
+  const GROUP = Object.freeze({ HIDDEN: "hidden", ACCESS: "access", STOP: "stop", CHECK: "check", SUGGESTION: "suggestion" });
 
   /** Rules whose fault leaves the PDF unusable with a screen reader, but does not stop the build. */
-  const ACCESS_RULES = Object.freeze([1, 4, 12, 16, 22, 28, 117]);
+  const ACCESS_RULES = Object.freeze([1, 4, 12, 16, 22, 28, 39, 117]);
 
-  const GROUP_LABEL = Object.freeze({ access: "Stops the PDF being accessible", stop: "Can stop the build", check: "Check this", suggestion: "Suggestion" });
+  /** 2.13: something that is not on the page and is still in the PDF (hidden answers, an unused box, hidden slide content). */
+  const HIDDEN_RULES = Object.freeze([37, 41, 120]);
+
+  const GROUP_LABEL = Object.freeze({ hidden: "Still in the PDF", access: "Stops the PDF being accessible", stop: "Can stop the build", check: "Check this", suggestion: "Suggestion" });
 
   /** The order step 3 and the needs list show the groups. */
-  const GROUP_ORDER = Object.freeze([GROUP.ACCESS, GROUP.STOP, GROUP.CHECK, GROUP.SUGGESTION]);
+  const GROUP_ORDER = Object.freeze([GROUP.HIDDEN, GROUP.ACCESS, GROUP.STOP, GROUP.CHECK, GROUP.SUGGESTION]);
 
-  /** A finding is counted once, in the first group that fits: can stop the build, then accessible, then to check, then suggestion. */
-  const GROUP_PRIORITY = Object.freeze([GROUP.STOP, GROUP.ACCESS, GROUP.CHECK, GROUP.SUGGESTION]);
+  /** A finding is counted once, in the first group that fits: hidden, then can stop the build, then accessible, then to check, then suggestion. */
+  const GROUP_PRIORITY = Object.freeze([GROUP.HIDDEN, GROUP.STOP, GROUP.ACCESS, GROUP.CHECK, GROUP.SUGGESTION]);
+
+  /**
+   * 2.15: what the checker says our build does about a finding (check.mjs, OUR_BUILD), and the group it then goes in.
+   * The checker says it and the page reads it: a service from before 2.15 sends no field, so a rule number alone never
+   * decides this, and such a finding groups as it did.
+   */
+  const OUR_BUILD_GROUP = Object.freeze({ mends: GROUP.SUGGESTION, "mends-check": GROUP.CHECK, "builds-but-fails": GROUP.ACCESS });
+
+  function ourBuildGroup(finding) {
+    const said = finding && finding.ourBuild;
+    return Object.prototype.hasOwnProperty.call(OUR_BUILD_GROUP, said) ? OUR_BUILD_GROUP[said] : null;
+  }
 
   function groupOf(finding) {
+    const said = ourBuildGroup(finding);
+    if (said) return said;
     const rule = finding && finding.rule;
+    if (HIDDEN_RULES.indexOf(rule) !== -1) return GROUP.HIDDEN;
     if (CAN_STOP_RULES.indexOf(rule) !== -1) return GROUP.STOP;
     if (ACCESS_RULES.indexOf(rule) !== -1) return GROUP.ACCESS;
     return finding && finding.severity === "suggestion" ? GROUP.SUGGESTION : GROUP.CHECK;
@@ -524,26 +547,28 @@ window.LatexPdfUtils = (function () {
 
   /** How many of the findings fall in each group. */
   function groupCounts(findings) {
-    const out = { access: 0, stop: 0, check: 0, suggestion: 0 };
+    const out = { hidden: 0, access: 0, stop: 0, check: 0, suggestion: 0 };
     (findings || []).forEach(function (f) {
       out[groupOf(f)] += 1;
     });
     return out;
   }
 
+  // 2.13: one card for each rule AND title, because one rule may say different things (two KOMA faults, say).
   function ruleCards(findings, cardLines) {
-    const byRule = {};
+    const byKey = {};
     const order = [];
     listedFindings(findings, cardLines).forEach(function (f) {
-      if (!byRule[f.rule]) {
-        byRule[f.rule] = { rule: f.rule, severity: f.severity || "unknown", title: f.title, kind: f.kind, explanation: f.explanation, fix: f.fix, items: [] };
-        order.push(f.rule);
+      const key = f.rule + "|" + f.title;
+      if (!byKey[key]) {
+        byKey[key] = { rule: f.rule, severity: f.severity || "unknown", title: f.title, kind: f.kind, explanation: f.explanation, fix: f.fix, items: [] };
+        order.push(key);
       }
-      byRule[f.rule].items.push(f);
+      byKey[key].items.push(f);
     });
     return order
-      .map(function (rule) {
-        const card = byRule[rule];
+      .map(function (key) {
+        const card = byKey[key];
         card.items.sort(function (a, b) {
           return fileOrder(a, b) || (a.line || 0) - (b.line || 0);
         });
@@ -599,6 +624,11 @@ window.LatexPdfUtils = (function () {
         rest: "",
       });
     }
+    // 2.13: before every other count but the pictures, because the person cannot see it on the page.
+    const hidden = (counts.groups || {}).hidden;
+    if (hidden > 0) {
+      out.push({ key: "hidden", icon: "eyeOff", lead: hiddenSentence(hidden), rest: "" });
+    }
     if (counts.bibFiles > 0) {
       const one = counts.bibFiles === 1;
       out.push({
@@ -649,6 +679,38 @@ window.LatexPdfUtils = (function () {
     return out;
   }
 
+  /** "1 thing is hidden on the page but still in the PDF." */
+  function hiddenSentence(n) {
+    return countPhrase(n, "thing is", "things are") + " hidden on the page but still in the PDF.";
+  }
+
+  /** The counts by what happens, as clauses of one sentence: the check's announcement and step 3's first line say these. */
+  function groupClauses(groups) {
+    const g = groups || {};
+    const parts = [];
+    if (g.hidden > 0) parts.push(hiddenSentence(g.hidden).replace(/\.$/, ""));
+    if (g.access > 0) parts.push(countPhrase(g.access, "thing stops", "things stop") + " the PDF being accessible");
+    if (g.stop > 0) parts.push(countPhrase(g.stop, "thing", "things") + " can stop the build");
+    if (g.check > 0) parts.push(g.check + " to check");
+    if (g.suggestion > 0) parts.push(countPhrase(g.suggestion, "suggestion", "suggestions"));
+    return parts;
+  }
+
+  /**
+   * The same groups for step 4's one line (2.14): step 3's words cut short, so that all five still fit on one line at
+   * 1280 px (the list is about 690 px wide, measured; drive-ui S25 (3) counts the lines).
+   */
+  function shortGroupClauses(groups) {
+    const g = groups || {};
+    const parts = [];
+    if (g.hidden > 0) parts.push(g.hidden + " hidden");
+    if (g.access > 0) parts.push(countPhrase(g.access, "stops", "stop") + " access");
+    if (g.stop > 0) parts.push(g.stop + " can stop a build");
+    if (g.check > 0) parts.push(g.check + " to check");
+    if (g.suggestion > 0) parts.push(countPhrase(g.suggestion, "suggestion", "suggestions"));
+    return parts;
+  }
+
   /** The line under the needs list while a picture is missing (2.12). "" when nothing is missing, or when something else stops the build too. */
   function needsNote(counts) {
     if (counts.convert || !(counts.pictures > 0) || counts.bibFiles > 0 || counts.otherFiles > 0) return "";
@@ -660,8 +722,9 @@ window.LatexPdfUtils = (function () {
    * (a PDF built and still current, or a converted deck that still names a .tex, whose advice says what to do).
    *
    * @param {{convert?:boolean, pictures:number, noAlt:number, bibFiles?:number, otherFiles?:number, deckTexFiles?:number,
-   *   stopReady?:number, groups?:object, built?:boolean}} c
+   *   stopReady?:number, groups?:object, built?:boolean, tagged?:boolean}} c
    *   stopReady: how many things that can stop the build have a ready-made change not yet made.
+   *   tagged: the next build will be tagged, so the words name the button "Build tagged PDF" (2.13).
    * @returns {{text:string, to:string, link:string}|null}
    */
   function nextStep(c) {
@@ -682,13 +745,14 @@ window.LatexPdfUtils = (function () {
     if (c.otherFiles > 0) return addOther();
     // 2.12: what the slides converter left for the person comes before "build", or the line would contradict the
     // "things need you before the build" announcement.
-    if (c.decide > 0) return step("decide the " + (c.decide === 1 ? "thing" : c.decide + " things") + " left for you, then build the PDF", "converted", "Go to What the converter changed");
+    const pdf = c.tagged ? "the tagged PDF" : "the PDF";
+    if (c.decide > 0) return step("decide the " + (c.decide === 1 ? "thing" : c.decide + " things") + " left for you, then build " + pdf, "converted", "Go to What the converter changed");
     if (c.noAlt > 0) return step("describe " + pictures(c.noAlt), "pictures", "Go to step 2");
     if (c.stopReady > 0) {
       const total = (c.groups && c.groups.stop) || c.stopReady;
       return step("look at the " + (total === 1 ? "thing" : total + " things") + " that can stop the build", "findings", "Go to step 3");
     }
-    return step("build the PDF", "build", "Go to Build PDF");
+    return step("build " + pdf, "build", "Go to " + (c.tagged ? "Build tagged PDF" : "Build PDF"));
   }
 
   /**
@@ -699,11 +763,9 @@ window.LatexPdfUtils = (function () {
     const parts = [];
     if (counts.pictures > 0) parts.push(countPhrase(counts.pictures, "picture", "pictures") + " to add");
     if (counts.noAlt > 0) parts.push(counts.noAlt + (counts.noAlt === 1 ? " needs" : " need") + " alt text");
-    const groups = counts.groups || {};
-    if (groups.access > 0) parts.push(countPhrase(groups.access, "thing stops", "things stop") + " the PDF being accessible");
-    if (groups.stop > 0) parts.push(countPhrase(groups.stop, "thing", "things") + " can stop the build");
-    if (groups.check > 0) parts.push(groups.check + " to check");
-    if (groups.suggestion > 0) parts.push(countPhrase(groups.suggestion, "suggestion", "suggestions"));
+    groupClauses(counts.groups).forEach(function (clause) {
+      parts.push(clause);
+    });
     const slides = counts.convert ? " These are beamer slides." : "";
     // 6.18c: a converted deck that still names a .tex nobody folded in cannot build yet; the caller adds what to do about it.
     if (parts.length === 0 && counts.deckTexFiles > 0) return "Check finished. Your file is not ready to build yet." + slides;
@@ -863,9 +925,9 @@ window.LatexPdfUtils = (function () {
    * The short list above the Build button: what is and is not ready, one entry for each thing that
    * applies, or the one "Everything is in place." entry when nothing does.
    *
-   * @param {{pictures:number, added:number, noAlt:number, fixes:number, bibTotal?:number, bibMissing?:number, biber?:boolean}} c
+   * @param {{pictures:number, added:number, noAlt:number, groups?:object, bibTotal?:number, bibMissing?:number, biber?:boolean}} c
    *   pictures: how many the file uses; added: how many of those have a file; noAlt: how many still have no
-   *   alt text; fixes: things left to fix in the person's own file; bibTotal: .bib files the source names;
+   *   alt text; groups: what step 3 lists, counted by groupCounts; bibTotal: .bib files the source names;
    *   bibMissing: how many of those are not added (0 when a .bbl is added); biber: needs Biber and no .bbl.
    * @returns {Array<{key:string, icon:string, lead:string, rest:string}>}
    */
@@ -923,12 +985,15 @@ window.LatexPdfUtils = (function () {
         rest: "The build stops if one is missing.",
       });
     }
-    if (c.fixes > 0) {
+    const left = shortGroupClauses(c.groups);
+    if (left.length > 0) {
+      // "You can still build" is not said beside something that stops the build, or that may (2.14).
+      const blocked = c.convert || c.pictures > c.added || c.bibMissing > 0 || c.filesMissing > 0 || c.groups.stop > 0;
       out.push({
         key: "fixes",
         icon: "pencil",
-        lead: countPhrase(c.fixes, "issue", "issues") + " left to fix in your file.",
-        rest: "You can still build.",
+        lead: "Left: " + left.join(", ") + ".",
+        rest: blocked ? "" : "You can still build.",
       });
     }
     if (out.length === 0) out.push({ key: "ok", icon: "checkCircle", lead: "Everything is in place.", rest: "" });
@@ -977,7 +1042,8 @@ window.LatexPdfUtils = (function () {
    *
    * @param {{status:string, failedRules:Array}} validation
    * @param {{tagged?:boolean}} [tags] - the build's `tags`; `tagged === false` is a PDF with no tags
-   * @param {{tagging?:string, noAlt?:number}} [options] - tagging: a key of UNTAGGED_WHY; noAlt: pictures with no alt text
+   * @param {{tagging?:string, noAlt?:number, tagged?:boolean}} [options] - tagging: a key of UNTAGGED_WHY; noAlt: pictures
+   *   with no alt text; tagged: tagging was on for this build, so the words say "with tags" (2.13)
    * @returns {{key:string, icon:string, lead:string, rest:string, announcement:string, untagged:boolean, noAlt:number}}
    */
   function outcomeSummary(validation, tags, options) {
@@ -997,28 +1063,31 @@ window.LatexPdfUtils = (function () {
         noAlt: 0,
       };
     }
+    // 2.13: the end sentence says "tagged" when the build was.
+    const built = opts.tagged ? "Built with tags" : "Built";
+    const spoken = opts.tagged ? "Tagged PDF built" : "PDF built";
     if (v.status === "PASSED") {
       const noAlt = opts.noAlt > 0 ? opts.noAlt : 0;
       return {
         key: "passed",
         icon: "checkCircle",
-        lead: "Built. It passed the PDF/UA-2 machine checks.",
+        lead: built + ". It passed the PDF/UA-2 machine checks.",
         rest: "A pass is not a screen reader test. Check the lists below yourself.",
-        announcement: "PDF built. It passed the PDF/UA-2 machine checks. This is not a screen reader test." + (noAlt ? " " + noAltSentence(noAlt) : ""),
+        announcement: spoken + ". It passed the PDF/UA-2 machine checks. This is not a screen reader test." + (noAlt ? " " + noAltSentence(noAlt) : ""),
         untagged: false,
         noAlt: noAlt,
       };
     }
     if (v.status === "FAILED") {
-      const lead = "Built, but it failed " + countPhrase(failed, "PDF/UA-2 machine check", "PDF/UA-2 machine checks") + ".";
-      return { key: "failed", icon: "warning", lead: lead, rest: "The checks it failed are listed below.", announcement: "PDF built, but it failed " + countPhrase(failed, "PDF/UA-2 machine check", "PDF/UA-2 machine checks") + ".", untagged: false, noAlt: 0 };
+      const lead = built + ", but it failed " + countPhrase(failed, "PDF/UA-2 machine check", "PDF/UA-2 machine checks") + ".";
+      return { key: "failed", icon: "warning", lead: lead, rest: "The checks it failed are listed below.", announcement: spoken + ", but it failed " + countPhrase(failed, "PDF/UA-2 machine check", "PDF/UA-2 machine checks") + ".", untagged: false, noAlt: 0 };
     }
     return {
       key: "skipped",
       icon: "warning",
-      lead: "Built. The PDF/UA-2 checker was not available, so the PDF was not checked.",
+      lead: built + ". The PDF/UA-2 checker was not available, so the PDF was not checked.",
       rest: "Check the lists below yourself.",
-      announcement: "PDF built. The PDF/UA-2 checker was not available, so it was not checked.",
+      announcement: spoken + ". The PDF/UA-2 checker was not available, so it was not checked.",
       untagged: false,
       noAlt: 0,
     };
@@ -1321,29 +1390,45 @@ window.LatexPdfUtils = (function () {
   }
 
   /**
-   * The same source with tagging switched off: \DocumentMetadata keeps only the language and `tagging=off`, so
-   * commands of the tagging code still exist (measured, research/2-11-build-results) and no PDF/UA claim is made. The
-   * number of lines is unchanged, so LaTeX's line numbers still point at the same lines.
+   * The same source built without tags: the whole \DocumentMetadata is taken out, because many real papers stop as
+   * soon as there is such a line of any kind (2.14: of 20 papers, 17 gave a PDF with no line and 7 with `tagging=off`).
+   * A file that cannot build with no line (an ltx-talk deck, or one using the tagging code's own commands) keeps the
+   * language and `tagging=off`. Either way no PDF/UA claim is made, and the number of lines is unchanged, so LaTeX's
+   * line numbers still point at the same lines.
    *
    * @returns {string|null} null when there is no tagging to switch off
    */
   function sourceWithoutTags(text) {
     if (!tagsSwitchedOn(text)) return null;
-    const found = findMetadata(text);
+    const source = String(text);
+    const found = findMetadata(source);
+    const breaks = (source.slice(found.start, found.end).match(/\r\n|\r|\n/g) || []).join("");
+    const code = source.replace(/(^|[^\\])%.*$/gm, "$1");
+    if (!NEEDS_LINE_PATTERN.test(code)) return source.slice(0, found.start) + breaks + source.slice(found.end);
     const lang = /(^|[,{\s])lang\s*=\s*\{?\s*([A-Za-z]{2,3}(?:-[A-Za-z0-9]+)*)/.exec(found.body);
-    const breaks = (String(text).slice(found.start, found.end).match(/\r\n|\r|\n/g) || []).join("");
     const next = "\\DocumentMetadata{lang=" + (lang ? lang[2] : DEFAULT_LANGUAGE) + ", tagging=off}" + breaks;
-    return String(text).slice(0, found.start) + next + String(text).slice(found.end);
+    return source.slice(0, found.start) + next + source.slice(found.end);
   }
 
-  /** The picture LaTeX could not find, as it wrote it, or null when the message is not about a missing picture. */
+  /**
+   * The service's "What to try" without its opening "not in your file" sentence, which the box's first line has
+   * already said (2.14). A service that does not send it, or any other sentence, is returned as it was.
+   */
+  function withoutNotYours(fix) {
+    return String(fix || "").replace(NOT_YOURS_OPENING, "");
+  }
+
+  /**
+   * The picture LaTeX could not find, as it wrote it, or null when the message is not about a missing picture. With
+   * no ending only a picture is named so (the service's rule since 4.74): a missing \input, class or package has one.
+   */
   function missingPictureFile(message) {
     const text = String(message || "");
     const m = /File [`']([^'`]+)' not found/.exec(text);
     if (!m) return null;
     const target = m[1];
     const ext = extensionOf(target);
-    if (ext ? EXTENSION_ORDER.indexOf(ext) !== -1 : /using draft setting/.test(text)) return target;
+    if (ext ? EXTENSION_ORDER.indexOf(ext) !== -1 : /using draft setting/.test(text) || GRAPHICS_MISSING_PATTERN.test(text)) return target;
     return null;
   }
 
@@ -1387,8 +1472,9 @@ window.LatexPdfUtils = (function () {
    * @returns {{finding:object, matched:boolean}|null}
    */
   function pickStopCard(findings, stop, lineTextOf) {
+    // 2.15: a finding our build does something about is never offered as the cause of a stop.
     const can = (findings || []).filter(function (f) {
-      return CAN_STOP_RULES.indexOf(f.rule) !== -1;
+      return CAN_STOP_RULES.indexOf(f.rule) !== -1 && !ourBuildGroup(f);
     });
     if (can.length === 0) return null;
     const head = (stop.context || [])[0] || "";
@@ -1510,6 +1596,9 @@ window.LatexPdfUtils = (function () {
     ALT_RULE: ALT_RULE,
     groupOf: groupOf,
     groupCounts: groupCounts,
+    groupClauses: groupClauses,
+    hiddenSentence: hiddenSentence,
+    findMetadata: findMetadata,
     GROUP_LABEL: GROUP_LABEL,
     isBeamerDeck: isBeamerDeck,
     convertedName: convertedName,
@@ -1533,6 +1622,7 @@ window.LatexPdfUtils = (function () {
     tagsSwitchedOn: tagsSwitchedOn,
     sourceWithoutTags: sourceWithoutTags,
     missingPictureFile: missingPictureFile,
+    withoutNotYours: withoutNotYours,
     latePicturePath: latePicturePath,
     cardNeedFor: cardNeedFor,
     findingsWithoutCards: findingsWithoutCards,
