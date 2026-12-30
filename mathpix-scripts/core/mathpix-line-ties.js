@@ -6,7 +6,8 @@
  *   LT-2c-1: the stored form of ties as pure rules: markOfText, toStored, cleanStored, resolveStored. Called by nothing.
  *   LT-13a: retieStored and pickStored keep a link through an edit (called by the line-tie store).
  *   LT-9: one description of a marker for reader, strip and map, however the AI writes it.
- *   LT-10: a marker needs no space before it; repair 2 checks the words, on the marker's line or across the block)
+ *   LT-10: a marker needs no space before it; repair 2 checks the words, on the marker's line or across the block.
+ *   LT-28: an AI note on its own line between a block and its marker no longer hides the block)
  *
  * @description
  * Before a correction, code puts one part marker after each plain line of the original text that a MathPix
@@ -507,7 +508,8 @@
     // The block a marker sits under: the nearest line above that holds content, and every maths line joined to it.
     const blockAbove = (line) => {
       let end = line - 1;
-      while (end >= 1 && holdsNoContent(replyLines[end - 1])) end--;
+      // LT-28: a line that holds only an AI note is passed too: the AI often puts the note between a block and its marker.
+      while (end >= 1 && holdsNoContentApartFromNote(replyLines[end - 1])) end--;
       if (end < 1) return null;
       let start = end;
       while (replyMaths[end - 1] && start > 1 && replyMaths[start - 2]) start--;

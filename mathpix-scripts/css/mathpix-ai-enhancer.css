@@ -312,6 +312,15 @@
   font-style: italic;
 }
 
+/* LT-26: the closing line under the list. Its words start and end where the list's do (the list's
+   1rem each side), and it takes no paragraph margins, so it sits close under the list. */
+.ai-uncertainty-panel .ai-uncertainty-kept {
+  margin-block: 0;
+  padding-block: 0 0.5rem;
+  padding-inline: 1rem;
+  text-align: start;
+}
+
 /* Skip Link */
 .ai-comparison-column .skip-link {
   position: absolute;

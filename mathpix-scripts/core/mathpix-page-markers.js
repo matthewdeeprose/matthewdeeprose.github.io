@@ -1370,6 +1370,118 @@
   const NOT_PROSE_LINE = /^(>|\||\$\$|```|~~~)|\\begin\{/;
   const alnumOnly = (s) => String(s ?? "").toLowerCase().replace(/[^a-z0-9]/g, "");
 
+  // PF-14: the answer planner reads a line as the lookup (`normLine`) does, ignoring LaTeX command names, so putting
+  // `\mathbb{}` round a letter does not make a found line look like a different one. `alnumOnly` is left as it was:
+  // the line-ties module uses it.
+  const answerNorm = (s) => alnumOnly(String(s ?? "").replace(/\\[a-zA-Z]+/g, ""));
+
+  // PF-14. A line that is a table's edge or row, or a heading: no ink is ever placed on one.
+  const PLACE_REFUSED_PATTERN = /^(\\(begin|end)\{(tabular|array|table|longtable)|\\hline|\||#{1,6}\s|\\(sub){0,2}section\*?\{|\\title\{)/;
+  // PF-14. At or above this (and nearer to it than to what stood here), the line now at a place reads as a line that
+  // stood somewhere else in the first text.
+  const MOVED_LINE_LIKENESS = 0.6;
+  // PF-14. The shortest normalised line that may fix a place by standing once in each text.
+  const MIN_ANCHOR_LINE = 8;
+
+  const letterPairs = (s) => {
+    const pairs = new Map();
+    for (let i = 0; i + 1 < s.length; i++) {
+      const p = s.slice(i, i + 2);
+      pairs.set(p, (pairs.get(p) || 0) + 1);
+    }
+    return pairs;
+  };
+
+  /** PF-14. 0 to 1: how alike two normalised lines are (shared letter pairs; identical is 1). */
+  function lineLikeness(a, b) {
+    if (a === b) return a === "" ? 0 : 1;
+    const x = letterPairs(a);
+    const y = letterPairs(b);
+    let shared = 0;
+    x.forEach((n, p) => { shared += Math.min(n, y.get(p) || 0); });
+    const total = Math.max(0, a.length - 1) + Math.max(0, b.length - 1);
+    return total ? (2 * shared) / total : 0;
+  }
+
+  /**
+   * PF-14. Where a line the lookup lost now stands. Between two lines that are certainly found, when the first
+   * text and the text now hold the SAME number of content lines, each line takes the one in the same position.
+   * Different counts mean lines were added or taken out there, so nothing is placed. Only a gap where words changed
+   * is used (an unchanged text places nothing), never onto a picture, a table edge or a heading, and never onto a
+   * line that reads as some other line of the first text which was not handwritten only (a printed line moved here).
+   *
+   * @param {{ originalLines:Array<string>, workLines:Array<string>, certain:Map<number,number>, handwrittenOnly:Set<number>, printed:Set<number> }} args
+   *   `certain` is original line to working line, both 1-based; `handwrittenOnly` and `printed` hold original line numbers
+   * @returns {{ placed:Map<number,number>, movedPrinted:Array<number> }} `placed` is original line to working line;
+   *   `movedPrinted` holds working lines that read as a printed line moved there
+   */
+  function placeByNeighbours({ originalLines, workLines, certain, handwrittenOnly, printed }) {
+    const placed = new Map();
+    const movedPrinted = [];
+    const isContent = (s) => s.trim() !== "" && !isPageBreak(s);
+    const between = (lines, from, to) => {
+      const out = [];
+      for (let n = from + 1; n < to; n++) if (isContent(lines[n - 1])) out.push(n);
+      return out;
+    };
+    // An unchanged line that stands once in each text is found too (a line inside a long display has no MathPix line of
+    // its own). It is used only where it keeps the order of the lines around it, and it makes the gaps smaller.
+    const onceOnly = (lines) => {
+      const at = new Map();
+      lines.forEach((s, i) => {
+        const key = normLine(s);
+        if (key.length >= MIN_ANCHOR_LINE) at.set(key, at.has(key) ? 0 : i + 1);
+      });
+      return at;
+    };
+    const fixed = new Map(certain);
+    const workingAt = onceOnly(workLines);
+    onceOnly(originalLines).forEach((originalLine, key) => {
+      const workingLine = workingAt.get(key);
+      if (!originalLine || !workingLine || fixed.has(originalLine)) return;
+      const inOrder = [...certain].every(([o, w]) => (o < originalLine ? w < workingLine : w > workingLine));
+      if (inOrder) fixed.set(originalLine, workingLine);
+    });
+    const anchors = [...fixed].sort((a, b) => a[0] - b[0]);
+    let others = null;
+    // The other lines of the first text (not handwritten only) that this text reads as, more than as what stood here.
+    const readsAsOtherLines = (text, ownLine, ownText) => {
+      others = others || originalLines.map(answerNorm);
+      const own = lineLikeness(text, ownText);
+      return others.reduce((out, s, j) => {
+        if (j + 1 === ownLine || handwrittenOnly.has(j + 1)) return out;
+        const alike = lineLikeness(text, s);
+        if (alike >= MOVED_LINE_LIKENESS && alike > own) out.push(j + 1);
+        return out;
+      }, []);
+    };
+    for (let k = 1; k < anchors.length; k++) {
+      const [originalAbove, workingAbove] = anchors[k - 1];
+      const [originalBelow, workingBelow] = anchors[k];
+      if (workingBelow <= workingAbove) continue;
+      const was = between(originalLines, originalAbove, originalBelow);
+      const is = between(workLines, workingAbove, workingBelow);
+      if (was.length !== is.length) continue;
+      // Only where words changed: a gap that reads as it did is left exactly to the lookup, so an unedited paper is
+      // untouched. Inside an edited gap an unchanged line may need its place too (a repeated `$$\begin{aligned}` is told
+      // apart by its neighbours, and they are what changed).
+      if (was.every((originalLine, i) => normLine(originalLines[originalLine - 1]) === normLine(workLines[is[i] - 1]))) continue;
+      was.forEach((originalLine, i) => {
+        const before = originalLines[originalLine - 1];
+        const now = workLines[is[i] - 1];
+        const t = now.trim();
+        if (PICTURE_START.test(t) || PLACE_REFUSED_PATTERN.test(t) || QUESTION_HEADING_PATTERN.test(t)) return;
+        const reads = readsAsOtherLines(answerNorm(now), originalLine, answerNorm(before));
+        if (reads.length) {
+          if (reads.some((n) => printed.has(n))) movedPrinted.push(is[i]);
+          return;
+        }
+        placed.set(originalLine, is[i]);
+      });
+    }
+    return { placed, movedPrinted };
+  }
+
   /**
    * PF-6b. Where a mixed paragraph can be cut so every piece is printed only or handwritten only.
    * A cut goes between two ADJACENT working lines when each is placed with certainty (the key
@@ -1512,27 +1624,59 @@
       b.flags = [];
       b.lineInk = new Map();
       b.firstPage = null;
-      b.norm = alnumOnly(workLines.slice(b.start - 1, b.end).join(" "));
+      b.norm = answerNorm(workLines.slice(b.start - 1, b.end).join(" "));
     });
+    const blockAt = (line) => blocks.find((b) => line >= b.start && line <= b.end);
+    const flagOf = (ln) => (ln.is_printed && ln.is_handwritten ? "both" : ln.is_printed ? "printed" : ln.is_handwritten ? "handwritten" : null);
+    // PF-6b: the same line, seen as the split needs it: on its own working line, and only when that line holds its own text.
+    const carry = (block, f, line, sure) => {
+      if (block.firstPage === null) block.firstPage = f.pageIndex + 1;
+      const flag = flagOf(f.ln);
+      if (flag) block.flags.push(flag);
+      const ink = block.lineInk.get(line) || { flags: [], sure: true };
+      if (flag) ink.flags.push(flag);
+      if (!sure || !flag) ink.sure = false;
+      block.lineInk.set(line, ink);
+    };
+    // PF-14: the lines certainly found (original line to working line), and the MathPix lines not found.
+    const certain = new Map();
+    const missed = [];
     flat.forEach((f, fi) => {
       const ln = f.ln;
-      if (!ln || !ln.conversion_output) return;
+      if (!ln || !ln.conversion_output || !matched.get(fi)) return;
       const found = workingFor.get(matched.get(fi));
-      if (!found || found.line == null || !KEY_STATUS_OK.includes(found.status)) return;
-      const block = blocks.find((b) => found.line >= b.start && found.line <= b.end);
-      if (!block) return;
+      const block = found && found.line != null && KEY_STATUS_OK.includes(found.status) ? blockAt(found.line) : null;
       // MISPLACED: the matcher found this line's probe inside another line. Its own text must lie inside the block.
-      const own = String(ln.text_display || ln.text || "").split("\n").map(alnumOnly).find((s) => s.length >= 3) || "";
-      if (own && !block.norm.includes(own.slice(0, MATCH_PROBE_LENGTH))) return;
-      if (block.firstPage === null) block.firstPage = f.pageIndex + 1;
-      const flag = ln.is_printed && ln.is_handwritten ? "both" : ln.is_printed ? "printed" : ln.is_handwritten ? "handwritten" : null;
-      if (flag) block.flags.push(flag);
-      // PF-6b: the same line, seen as the split needs it: on its own working line, and only when that line holds its own text.
-      const ink = block.lineInk.get(found.line) || { flags: [], sure: true };
-      if (flag) ink.flags.push(flag);
-      if (!own || !alnumOnly(workLines[found.line - 1]).includes(own.slice(0, MATCH_PROBE_LENGTH)) || !flag) ink.sure = false;
-      block.lineInk.set(found.line, ink);
+      const own = String(ln.text_display || ln.text || "").split("\n").map(answerNorm).find((s) => s.length >= 3) || "";
+      if (!block || (own && !block.norm.includes(own.slice(0, MATCH_PROBE_LENGTH)))) { missed.push({ f, originalLine: matched.get(fi) }); return; }
+      const sure = !!own && answerNorm(workLines[found.line - 1]).includes(own.slice(0, MATCH_PROBE_LENGTH));
+      if (sure) certain.set(matched.get(fi), found.line);
+      carry(block, f, found.line, sure);
     });
+    if (missed.length) {
+      // PF-14: a line not found takes its ink from its place, when that place is certain.
+      const inkOn = new Map();
+      flat.forEach((f, fi) => {
+        const n = matched.get(fi);
+        if (n) inkOn.set(n, [...(inkOn.get(n) || []), flagOf(f.ln)]);
+      });
+      const handwrittenOnly = new Set([...inkOn].filter(([, flags]) => flags.every((x) => x === "handwritten")).map(([n]) => n));
+      const printed = new Set([...inkOn].filter(([, flags]) => flags.includes("printed")).map(([n]) => n));
+      const { placed, movedPrinted } = placeByNeighbours({ originalLines, workLines, certain, handwrittenOnly, printed });
+      missed.forEach(({ f, originalLine }) => {
+        const line = placed.get(originalLine);
+        const block = line ? blockAt(line) : null;
+        if (block) carry(block, f, line, true);
+      });
+      // A printed line moved into handwriting and corrected there: its block is not all the student's, and is never cut.
+      movedPrinted.forEach((line) => {
+        const block = blockAt(line);
+        // A line the lookup found already carries its own ink.
+        if (!block || block.lineInk.has(line)) return;
+        block.flags.push("printed");
+        block.lineInk.set(line, { flags: ["printed"], sure: false });
+      });
+    }
     blocks.forEach((b) => {
       b.cls = b.other ? BLOCK_CLASS.OTHER : classOfFlags(b.flags);
       // PF-10: MathPix reads a whole handwritten table as ONE line flagged both (printed and handwritten), so the table
@@ -1556,7 +1700,7 @@
         const end = bounds[p + 1] - 1;
         const flags = [];
         for (let n = start; n <= end; n++) flags.push(...b.lineInk.get(n).flags);
-        pieces.push({ start, end, other: false, flags, lineInk: b.lineInk, firstPage: b.firstPage, norm: alnumOnly(workLines.slice(start - 1, end).join(" ")), cls: classOfFlags(flags), split: true });
+        pieces.push({ start, end, other: false, flags, lineInk: b.lineInk, firstPage: b.firstPage, norm: answerNorm(workLines.slice(start - 1, end).join(" ")), cls: classOfFlags(flags), split: true });
       }
       result.splits.push({ start: b.start, end: b.end, cuts: found.cuts });
     });
@@ -1892,6 +2036,18 @@
     return out;
   }
 
+  // PF-14: the answers in the text as MathPix read it, kept per lines.json so an edit does not work it out again.
+  const scannedAnswers = new WeakMap();
+  const countAnswers = (plan) => plan.runs.filter((r) => r.kind !== RUN_KIND.QUESTION).length;
+
+  function answersAsRead(linesData, originalMMD) {
+    const kept = scannedAnswers.get(linesData);
+    if (kept && kept.originalMMD === originalMMD) return kept.answers;
+    const answers = countAnswers(planAnswerRuns({ linesData, originalMMD, workingMMD: originalMMD }));
+    scannedAnswers.set(linesData, { originalMMD, answers });
+    return answers;
+  }
+
   /**
    * PF-12. The figures the Resume page's answer-labelling hint is built from, worked out from the three
    * inputs the export passes the planner. No wording here: the page puts its own words round the figures.
@@ -1899,17 +2055,20 @@
    *
    * @param {Object} linesData - `restoredSession.linesData`
    * @param {{ originalMMD:string, workingMMD:string }} [texts] - the stored and the working text; without them `answers` is `null`
-   * @returns {{ pass:boolean, headings:number, example:?string, handwrittenPages:number, pages:number, answers:?number }}
+   * `answersLost` (PF-14) is how many more answers the text as MathPix read it gives than the text now does.
+   *
+   * @returns {{ pass:boolean, headings:number, example:?string, handwrittenPages:number, pages:number, answers:?number, answersLost:number }}
    */
   function describeAnswerLabelling(linesData, { originalMMD, workingMMD } = {}) {
     const guard = answerRunGuard(linesData);
-    const described = { pass: guard.pass, headings: guard.headings, example: null, handwrittenPages: guard.handwrittenPages, pages: guard.pages, answers: null };
+    const described = { pass: guard.pass, headings: guard.headings, example: null, handwrittenPages: guard.handwrittenPages, pages: guard.pages, answers: null, answersLost: 0 };
     if (!guard.pass) return described;
     const first = findQuestionHeadings(linesData, { printedOnly: true })[0];
     described.example = first ? first.text : null;
     if (typeof originalMMD === "string" && typeof workingMMD === "string") {
       const plan = planAnswerRuns({ linesData, originalMMD, workingMMD });
-      described.answers = plan.runs.filter((r) => r.kind !== RUN_KIND.QUESTION).length;
+      described.answers = countAnswers(plan);
+      if (toLf(workingMMD) !== toLf(originalMMD)) described.answersLost = Math.max(0, answersAsRead(linesData, originalMMD) - described.answers);
     }
     return described;
   }

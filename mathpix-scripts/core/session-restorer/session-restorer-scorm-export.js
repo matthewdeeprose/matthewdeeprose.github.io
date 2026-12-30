@@ -1185,7 +1185,7 @@
    * words, written into a plain paragraph: nothing here announces. An example heading is quoted
    * only when the paper has one.
    *
-   * @param {{ headings:number, example:?string, handwrittenPages:number, pages:number, answers:?number }} figures - from describeAnswerLabelling
+   * @param {{ headings:number, example:?string, handwrittenPages:number, pages:number, answers:?number, answersLost?:number }} figures - from describeAnswerLabelling
    * @returns {string}
    */
   function composeAnswerLabelsHint(figures) {
@@ -1194,7 +1194,11 @@
     const answers = figures.answers === null ? "Answers will be labelled" : figures.answers === 0
       ? "No answers could be labelled in the text as it stands, but any that are will be"
       : `Up to ${count(figures.answers, "answer", "answers")} will be labelled`;
-    return `${found} ${answers} \u201CAnswer\u201D and the printed questions get a light style. This applies to the SCORM package and the Standalone HTML. Untick it if the labels look wrong.`;
+    // PF-14: only when the text as MathPix read it gives more answers than the text now does.
+    const lost = !figures.answersLost ? "" : figures.answersLost === 1
+      ? " 1 other answer will not be labelled: its words have changed or been taken out."
+      : ` ${figures.answersLost} other answers will not be labelled: their words have changed or been taken out.`;
+    return `${found} ${answers} \u201CAnswer\u201D and the printed questions get a light style.${lost} This applies to the SCORM package and the Standalone HTML. Untick it if the labels look wrong.`;
   }
 
   /**
