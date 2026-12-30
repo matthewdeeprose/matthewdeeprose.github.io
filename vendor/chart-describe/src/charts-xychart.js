@@ -2769,9 +2769,11 @@
    *
    * @param {Object} chart - The adapter's chart
    * @param {string} tier - A TIERS member
+   * @param {Object} [spoken] - Filled where the sentence says a percentage from the average: `value` (the highest or lowest value),
+   *   `percent` (the digits said), `above`, and `capped` for "more than 99"
    * @returns {Array<Object>} Runs for one sentence, ending in a full stop
    */
-  function buildTakeawayRuns(chart, tier) {
+  function buildTakeawayRuns(chart, tier, spoken = {}) {
     const { text } = modelCore();
     const series = chart.series;
     const isRangeAxis = !chart.xAxis || chart.xAxis.kind === AXIS_KINDS.RANGE;
@@ -2937,10 +2939,12 @@
     }
 
     if (maxRatio > HIGH_POINT_RATIO) {
+      const percent = String(exactPercentFromAverage(stats, stats.max, true) ?? Math.round((maxRatio - 1) * 100));
+      Object.assign(spoken, { value: stats.max, percent, above: true, capped: false });
       return [
         text(`The highest value, ${formatAuthorValueForTier(tier, stats.max)} at `),
         ...pointReferencesRuns(chart, stats.maxIndices, REFERENCE_STYLE.STANDALONE),
-        text(`, is ${exactPercentFromAverage(stats, stats.max, true) ?? Math.round((maxRatio - 1) * 100)}% above the average.`),
+        text(`, is ${percent}% above the average.`),
       ];
     }
     // This is the sign guard, and it is deliberately NOT mirrored above.
@@ -2953,13 +2957,55 @@
     // branches would suppress a sentence that is doing its job.
     if (minRatio < LOW_POINT_RATIO && stats.min >= 0) {
       const below = Number(exactPercentFromAverage(stats, stats.min, false) ?? Math.round((1 - minRatio) * 100));
+      const capped = stats.min > 0 && below >= 100;
+      Object.assign(spoken, { value: stats.min, percent: String(capped ? 99 : below), above: false, capped });
       return [
         text(`The lowest value, ${formatAuthorValueForTier(tier, stats.min)} at `),
         ...pointReferencesRuns(chart, stats.minIndices, REFERENCE_STYLE.STANDALONE),
-        text(`, is ${stats.min > 0 && below >= 100 ? "more than 99" : below}% below the average.`),
+        text(`, is ${capped ? "more than 99" : below}% below the average.`),
       ];
     }
     return rangeSentence;
+  }
+
+  /**
+   * The percentage a reader works out from a value and an average as both are written: how far the value lies above (or below) the
+   * average, as a whole percentage of the average, rounded half away from zero. Worked from the digits, because a double cannot hold
+   * every average that is written.
+   * @param {string} value - The highest or lowest value in digits
+   * @param {string} average - The average in digits
+   * @param {boolean} above - True for "above the average", false for "below"
+   * @returns {string|null} The whole percentage in digits, or null where the average is written as zero
+   */
+  function percentOfWritten(value, average, above) {
+    const digitsOf = (written) => {
+      const [whole, fraction = ""] = written.split(".");
+      return { units: BigInt(whole + fraction), places: fraction.length };
+    };
+    const typed = digitsOf(value);
+    const mean = digitsOf(average);
+    if (mean.units === 0n) return null;
+    const scaledMean = mean.units * DECIMAL_BASE ** BigInt(typed.places);
+    const scaledValue = typed.units * DECIMAL_BASE ** BigInt(mean.places);
+    const gap = above ? scaledValue - scaledMean : scaledMean - scaledValue;
+    return exactToFixed({ sum: { units: gap * PERCENT_FACTOR, places: 0 }, count: scaledMean }, 0);
+  }
+
+  /**
+   * The "Average value:" figure beside a sentence that says a percentage from the average. Where the percentage worked from the written
+   * average and value is not the one said, the average takes one more decimal (trailing zeros dropped, as elsewhere).
+   * @param {string} written - The average as spokenAverage chose it
+   * @param {Object} stats - Statistics from computeStatistics
+   * @param {Object} spoken - What buildTakeawayRuns filled; empty where no percentage is said
+   * @returns {string} The average as the bullet writes it
+   */
+  function averageBesidePercent(written, stats, spoken) {
+    if (spoken.percent === undefined) return written;
+    const worked = percentOfWritten(formatAuthorValue(spoken.value), written, spoken.above);
+    // "more than 99" holds for any worked figure from 99 up.
+    const agrees = worked === null || (spoken.capped ? Number(worked) >= Number(spoken.percent) : worked === spoken.percent);
+    if (agrees) return written;
+    return dropTrailingZeros(fixedDigits(stats.mean, printedDecimals(written) + 1, meanExactOf(stats)));
   }
 
   /**
@@ -3634,7 +3680,8 @@
    */
   function buildInsightsModel(chart, wholeChart = chart, options) {
     const { list, item, strong } = modelCore();
-    const takeawayRuns = buildTakeawayRuns(chart, TIERS.DETAILED);
+    const spokenPercent = {};
+    const takeawayRuns = buildTakeawayRuns(chart, TIERS.DETAILED, spokenPercent);
     // Only a caller that asks says where series have the same value (the Chart.js adapter does).
     const sameValues = { ...DEFAULT_DESCRIBE_OPTIONS, ...(options || {}) }.saysSameValues ? sameValueItems(wholeChart) : [];
     const items = [item([strong(takeawayRuns)]), ...sameValues, ...undrawnValueItems(wholeChart)];
@@ -3647,7 +3694,7 @@
       if (only.kind === SERIES_KINDS.LINE) {
         items.push(...buildLineInsights(chart, only, isRangeAxis, true));
       } else {
-        items.push(...buildBarInsights(chart, only, true, { printsRangeSentence }));
+        items.push(...buildBarInsights(chart, only, true, { printsRangeSentence, spokenPercent }));
       }
       return list(items);
     }
@@ -3777,10 +3824,11 @@
    * @param {Object} chart - The adapter's chart
    * @param {Object} series - The bar series
    * @param {boolean} isOnlySeries - True when this is the chart's only series
-   * @param {{printsRangeSentence: boolean}} [takeaway] - Whether the takeaway is the range sentence, whose average the bullet then repeats
+   * @param {{printsRangeSentence: boolean, spokenPercent: Object}} [takeaway] - Whether the takeaway is the range sentence, whose average the
+   *   bullet then repeats, and the percentage it says from the average where it says one
    * @returns {Array<Object>} List items (model items)
    */
-  function buildBarInsights(chart, series, isOnlySeries, takeaway = { printsRangeSentence: false }) {
+  function buildBarInsights(chart, series, isOnlySeries, takeaway = { printsRangeSentence: false, spokenPercent: {} }) {
     const { text, item } = modelCore();
     const stats = computeStatistics(series.values);
     const items = [];
@@ -3814,7 +3862,7 @@
       const averageText = takeaway.printsRangeSentence
         ? spokenAverage(stats, formatRangeEndsForTier(TIERS.DETAILED, stats.min, stats.max))
         : spokenAverage(stats, { min: formatAuthorValue(stats.min), max: formatAuthorValue(stats.max) });
-      items.push(item([text(`Average value: ${averageText}.`)]));
+      items.push(item([text(`Average value: ${averageBesidePercent(averageText, stats, takeaway.spokenPercent)}.`)]));
 
       if (stats.count >= STATISTICS_MIN_POINTS) {
         items.push(

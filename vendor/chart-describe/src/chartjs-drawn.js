@@ -1296,6 +1296,9 @@
       meta.data.forEach((element, item) => {
         // A radar or scatter gap has no point to lie anywhere.
         if (family !== "cartesian" && isGapItem(claims, meta, index, item)) return;
+        // The words already say the picture leaves this name out, so its mark lying outside the plot is not a second thing to tell.
+        const shownOnly = claims.model && claims.model.categoryWindow;
+        if (shownOnly && (item < shownOnly.from || item > shownOnly.to)) return;
         const end = endOf(element, bar ? BAR_PROPS : POINT_PROPS);
         const options = optionsOf(meta, item);
         const own = bar ? 0 : (isFiniteNumber(options.radius) ? options.radius : 0) + (isFiniteNumber(options.borderWidth) ? options.borderWidth : 0);
