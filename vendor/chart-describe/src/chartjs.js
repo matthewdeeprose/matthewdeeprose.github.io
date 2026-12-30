@@ -119,10 +119,7 @@
   // The words the shared builders' overflow refusals share ("... add up to more than a number can hold.").
   const OVERFLOW_MESSAGE = /add up to more than a number can hold/;
 
-  const UNSUPPORTED_BY_TYPE = Object.freeze({
-    polarArea: REASONS.UNSUPPORTED_TYPE_POLAR_AREA,
-    bubble: REASONS.UNSUPPORTED_TYPE_BUBBLE,
-  });
+  const UNSUPPORTED_BY_TYPE = Object.freeze({});
 
   const FAMILY_BY_TYPE = Object.freeze({
     bar: "cartesian",
@@ -136,6 +133,9 @@
   });
 
   const TYPE_SCATTER = "scatter";
+  const TYPE_BUBBLE = "bubble";
+  // The types whose points each sit at two numbers, which chartjs-points.js reads and words.
+  const isPointsType = (type) => type === TYPE_SCATTER || type === TYPE_BUBBLE;
 
   const AXIS_KIND_BAND = "band";
   const AXIS_KIND_TIME = "time";
@@ -408,6 +408,9 @@
     if (lines !== null) model.stackedLines = lines;
     // Set only where the category scale runs backwards, for the same reason.
     if (family === "cartesian" && cartesianCore().categoryAxisReversed(config, horizontal, domainAxis && domainAxis.labels)) model.categoryAxisReversed = true;
+    // Set only where a window on a number category scale hides categories, and the picture shows exactly the rest.
+    const windowed = family === "cartesian" ? cartesianCore().categoryWindow(config, horizontal, domainAxis && domainAxis.labels) : null;
+    if (windowed !== null) model.categoryWindow = windowed;
     return model;
   }
 
@@ -426,7 +429,7 @@
       orientation: model.orientation,
       ...(model.stackedBars ? { stacked: model.stackedBars } : {}),
       ...(model.stackedLines ? { stacked: model.stackedLines } : {}),
-      xAxis: { kind: AXIS_KIND_BAND, title: d.title, categories: d.labels, ...(model.categoryAxisReversed ? { reversed: true } : {}) },
+      xAxis: { kind: AXIS_KIND_BAND, title: d.title, categories: d.labels, ...(model.categoryAxisReversed ? { reversed: true } : {}), ...(model.categoryWindow ? { shown: model.categoryWindow } : {}) },
       yAxis:
         model.valueAxis === null
           ? null
@@ -693,8 +696,8 @@
     return isPlainNumber(value) && value <= -size;
   }
 
-  // The two types that draw segments of a circle (the proportion family), which read their own clip and padding rules (chartjs-proportion.js).
-  const PROPORTION_TYPES = Object.freeze(["pie", "doughnut"]);
+  // The types that draw segments of a circle (the proportion family), which read their own clip and padding rules (chartjs-proportion.js).
+  const PROPORTION_TYPES = Object.freeze(["pie", "doughnut", "polarArea"]);
 
   /**
    * Does a legend that may be drawn name its entries with a `generateLabels` of its own? Its entries are then whatever the function returns, not
@@ -829,9 +832,11 @@
     }
     const type = config.type;
     if (UNSUPPORTED_BY_TYPE[type]) return unsupported(UNSUPPORTED_BY_TYPE[type]);
-    if (type !== "bar" && type !== "line" && type !== "pie" && type !== "doughnut" && type !== "radar" && type !== TYPE_SCATTER) {
+    if (type !== "bar" && type !== "line" && !PROPORTION_TYPES.includes(type) && type !== "radar" && !isPointsType(type)) {
       return unsupported(REASONS.UNSUPPORTED_TYPE_OTHER);
     }
+    // A page that describes no scatter chart need not load chartjs-points.js; a bubble chart there stays refused by its type.
+    if (type === TYPE_BUBBLE && !root.ChartDescribeChartJsPoints && typeof require !== "function") return unsupported(REASONS.UNSUPPORTED_TYPE_BUBBLE);
     if (Array.isArray(model.title) || hasLineBreak(model.title)) {
       return unsupported(REASONS.MULTI_LINE_TITLE);
     }
@@ -843,9 +848,9 @@
     if (config.data.datasets.some(hasKeyedData)) return unsupported(REASONS.OBJECT_DATA);
     // Data that is a string, number or boolean is not a list. Chart.js reads a string as its characters and draws nothing for a number.
     if (config.data.datasets.some(hasMalformedData)) return unsupported(REASONS.INVALID_CONFIG);
-    // A scatter chart's points are its data, so its own rules (chartjs-points.js) take it from here, after the picture checks every type
-    // shares.
-    if (type === TYPE_SCATTER) {
+    // A scatter or bubble chart's points are its data, so their own rules (chartjs-points.js) take it from here, after the picture checks
+    // every type shares.
+    if (isPointsType(type)) {
       if (pictureIsRefused(config, pictureNotes)) return unsupported(REASONS.INVALID_CONFIG);
       const pointsReason = pointsCore().classify(model, config, REASONS, read.notes);
       if (pointsReason !== null) return unsupported(pointsReason);
@@ -908,9 +913,13 @@
     if (model.family === "proportion") {
       // Read the drawing options once; the word for the chart is worked out from the same reading.
       read.drawn = proportionCore().readDrawing(config);
-      reason = proportionCore().classify(model, config, REASONS, read.drawn, read.notes);
+      // A polar area chart draws its values along a scale, so it has its own rules on top of the pie's (its `r` scale among them).
+      const polar = type === "polarArea";
+      reason = polar
+        ? proportionCore().classifyPolar(model, config, REASONS, read.drawn, read.notes)
+        : proportionCore().classify(model, config, REASONS, read.drawn, read.notes);
       // Any scale on a pie or doughnut, after the pie's own reasons, so a config they already refuse keeps its reason.
-      if (reason === null && pieSetsScales(optionsOf(config))) reason = REASONS.INVALID_CONFIG;
+      if (reason === null && !polar && pieSetsScales(optionsOf(config))) reason = REASONS.INVALID_CONFIG;
     } else if (model.family === "radial") {
       reason = radialCore().classify(model, config, REASONS, read.notes);
     } else {
@@ -1006,7 +1015,8 @@
       case "marks-not-seen":
         if (pie) return `The picture does not show the ${segment(warning.item)} segment while it is highlighted.`;
         if (warning.mark === "active") return `The picture does not show the highlighted part of ${series(warning.series)}.`;
-        return `The picture does not show some ${warning.mark}s of ${series(warning.series)}.`;
+        // A bubble chart's point marks are bubbles.
+        return `The picture does not show some ${warning.mark === "point" && claims.shape && claims.shape.bubble ? "bubble" : warning.mark}s of ${series(warning.series)}.`;
       case "line-not-seen":
         return `The picture does not show the line that joins the points of ${series(warning.series)}.`;
       case "line-filled":
@@ -1184,11 +1194,15 @@
       const { verdict, drawn, notes } = classifyModel(model, config);
       if (!verdict.supported) return verdict;
       readingConfig = false;
-      const pieOptions = model.family === "proportion" && config.type !== TYPE_SCATTER ? proportionCore().pieOptionsFor(config, drawn) : undefined;
-      const pointsShape = config.type === TYPE_SCATTER ? pointsCore().toPointsShape(model, config) : null;
+      // A polar area chart is never a ring: Chart.js draws it no hole for a `cutout`.
+      const polar = config.type === "polarArea";
+      const pieOptions = model.family === "proportion" && config.type !== TYPE_SCATTER && !polar ? proportionCore().pieOptionsFor(config, drawn) : undefined;
+      const pointsShape = isPointsType(config.type) ? pointsCore().toPointsShape(model, config) : null;
       const tiers =
-        config.type === TYPE_SCATTER
+        pointsShape !== null
           ? pointsCore().composePoints(pointsShape)
+          : polar
+            ? proportionCore().composePolar(model.title ?? "", toPieSegmentsShape(model))
           : model.family === "proportion"
             ? composePie(model.title ?? "", toPieSegmentsShape(model), pieOptions)
             : model.family === "radial"

@@ -3350,6 +3350,9 @@
     // The sentences are joined by one describer space.
     const paragraphs = [paragraph(joinSentenceRuns(sentences))];
 
+    // The words and figures cover every category, and the picture does not. Mermaid sets no `shown`.
+    if (chart.xAxis && chart.xAxis.shown) paragraphs.push(paragraph(windowSentenceRuns(chart)));
+
     const axisRuns = buildAxisSentenceRuns(chart);
     if (axisRuns !== null) paragraphs.push(paragraph(axisRuns));
 
@@ -3358,6 +3361,27 @@
     if (chart.xAxis && chart.xAxis.reversed) paragraphs.push(paragraph([text("The x-axis is reversed.")]));
 
     return paragraphs;
+  }
+
+  /**
+   * Which categories the picture shows, where it shows only some, and that the figures cover them all.
+   * @param {Object} chart - The adapter's chart, with `xAxis.shown`
+   * @returns {Array<Object>} The two sentences as runs
+   */
+  function windowSentenceRuns(chart) {
+    const { text } = modelCore();
+    const name = (index) => referenceRuns(pointReferencePartRuns(chart, index), REFERENCE_STYLE.STANDALONE);
+    const { from, to } = chart.xAxis.shown;
+    const shown = from === to ? name(from) : [...name(from), text(" to "), ...name(to)];
+    return [
+      text("The picture shows only "),
+      ...shown,
+      text(`. The figures here cover every ${axisNoun(chart).singular.toLowerCase()}, from `),
+      ...name(0),
+      text(" to "),
+      ...name(declaredCategories(chart).length - 1),
+      text("."),
+    ];
   }
 
   /**

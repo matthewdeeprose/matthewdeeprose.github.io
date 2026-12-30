@@ -83,7 +83,7 @@
    * The cutout Chart.js 4.5.1 uses when none is set: a pie draws a whole disc, a doughnut a ring with a hole half the radius.
    * Measured: a doughnut with no cutout drew an inner radius of 74.5 against an outer of 149.
    */
-  const DEFAULT_CUTOUT = Object.freeze({ pie: 0, doughnut: "50%" });
+  const DEFAULT_CUTOUT = Object.freeze({ pie: 0, doughnut: "50%", polarArea: 0 });
 
   /** What a cutout draws, as far as the words may rely on it. */
   const CUTOUT = Object.freeze({
@@ -617,7 +617,7 @@
     // A ring whose every fill is under the opacity floor draws its segments as outlines. It is still described from its data, with
     // a note for the warning; a ring with some fills seen and some not, or one whose colours cannot be read, is
     // left to the segment reading below, which notes each segment it knows is not seen.
-    const ringIsOutlines = cutoutKind(read) === CUTOUT.RING && ringFillState(config) === RING_FILLS.OUTLINES;
+    const ringIsOutlines = config.type !== "polarArea" && cutoutKind(read) === CUTOUT.RING && ringFillState(config) === RING_FILLS.OUTLINES;
     if (ringIsOutlines) notes.push({ kind: "ring-fills-not-seen" });
     // Chart.js draws nothing for a pie whose values are all zero (measured in 4.5.1), and the words would give each a share.
     // A pie with no values at all is the empty pie it always was, and is not refused here.
@@ -701,6 +701,86 @@
   }
 
   // ---------------------------------------------------------------------
+  // Polar area: the pie's rules, then the ones its value scale adds
+  // ---------------------------------------------------------------------
+
+  // Chart.js 4.5.1's linear radial scale is `radialLinear` (a polar area chart's own, when `type` is left out). `linear` is a
+  // cartesian scale, and Chart.js throws on it here.
+  const POLAR_SCALE_TYPE = "radialLinear";
+  // What a pie note can say of a polar area chart without speaking of "the pie" or of a segment's share.
+  const POLAR_NOTE_KINDS = Object.freeze(["segment-not-seen", "same-colour", "segments-straight"]);
+
+  // A colour with all three channels at or above this is taken for white, which does not show on a plain page.
+  const NEAR_WHITE = 250;
+
+  /** Is a segment outlined in a colour a reader sees: a border with a width, neither see-through nor white? */
+  function outlineShows(width, colour) {
+    const { readColourRGBA, markIsBelowFloor } = readCore();
+    const read = width > 0 ? readColourRGBA(colour) : null;
+    return read !== null && !markIsBelowFloor(read[3]) && !read.slice(0, 3).every((channel) => channel >= NEAR_WHITE);
+  }
+
+  /** The same, read from a config for one segment of a polar area chart. */
+  function segmentOutlineShows(config, item) {
+    const read = (name) => {
+      const option = readCore().readPlainOption(config, 0, name, "arc", item);
+      return option.cannotRead ? undefined : option.found ? option.value : ARC_DEFAULTS[name];
+    };
+    return outlineShows(read("borderWidth"), read("borderColor"));
+  }
+
+  /** Does any place Chart.js reads an arc option from set `angle`? Segments then need not have the same angle. */
+  const setsAngle = (config) => collect(placeHolders(config), EVERY_PLACE, "angle").length > 0;
+
+  /**
+   * Is the `r` scale one whose radius grows with the value and keeps every value on the plot: linear, not reversed, and with no set end
+   * that cuts a value off?
+   * @param {Object} scale - `options.scales.r`, or an empty object
+   * @param {number[]} values - The chart's values, every one a number
+   * @returns {boolean}
+   */
+  function radiusFollowsValue(scale, values) {
+    if (scale.reverse) return false;
+    if (scale.type !== undefined && scale.type !== POLAR_SCALE_TYPE) return false;
+    const isSet = (end) => end !== undefined && end !== null;
+    if (isSet(scale.min) && !(isFiniteNumber(scale.min) && values.every((value) => value >= scale.min))) return false;
+    return !isSet(scale.max) || (isFiniteNumber(scale.max) && values.every((value) => value <= scale.max));
+  }
+
+  /**
+   * The rules for a polar area chart. It meets the pie's rules first, so a fault a pie has too keeps the pie's reason, and then needs
+   * two or more categories, no value missing or below 0, one angle for every segment, and an `r` scale whose radius follows the value.
+   * A pie note whose sentence would name the pie, or a ring, refuses the chart; a value of 0 has no segment and gets no note.
+   * @param {Object} model - from toModel(config)
+   * @param {Object} config - the same Chart.js config, of type polarArea
+   * @param {Object} REASONS - the front door's frozen reasons
+   * @param {Object} drawn - from readDrawing
+   * @param {Object[]} notes - receives the notes a polar area chart can be told with
+   * @returns {string|null} The refusal reason, or null
+   */
+  function classifyPolar(model, config, REASONS, drawn, notes) {
+    const found = [];
+    const reason = classify(model, config, REASONS, drawn, found);
+    if (reason !== null) return reason;
+    const values = model.series[0].values;
+    const options = isObjectLike(config.options) ? config.options : {};
+    const { readScales } = readCore();
+    // A scale other than `r` is drawn over the segments, as any scale on a pie is.
+    if (isObjectLike(options.scales) && Object.keys(options.scales).some((id) => id !== "r")) return REASONS.INVALID_CONFIG;
+    const scale = readScales(options).r || {};
+    const start = scale.startAngle;
+    if (start !== undefined && !SAFE_VALUE.rotation(start)) return REASONS.UNSUPPORTED_PIE_OPTION;
+    const notDescribed = values.length < 2 || values.some((value) => value === null || value < 0) || setsAngle(config) || !radiusFollowsValue(scale, values);
+    if (notDescribed) return REASONS.UNSUPPORTED_TYPE_POLAR_AREA;
+    if (found.some((note) => !POLAR_NOTE_KINDS.includes(note.kind))) return REASONS.UNSUPPORTED_PIE_OPTION;
+    // With a scale that starts below 0, a value of 0 does have a segment.
+    const zeroDrawn = [scale.min, scale.suggestedMin].some((end) => isFiniteNumber(end) && end < 0);
+    const told = (note) => note.kind !== "segment-not-seen" || !((values[note.item] === 0 && !zeroDrawn) || segmentOutlineShows(config, note.item));
+    notes.push(...found.filter(told));
+    return null;
+  }
+
+  // ---------------------------------------------------------------------
   // Composition
   // ---------------------------------------------------------------------
 
@@ -773,10 +853,36 @@
     };
   }
 
+  /** ChartDescribePie (charts-pie.js): the global, otherwise (Node only) require. */
+  function pieBuilder() {
+    if (root.ChartDescribePie) return root.ChartDescribePie;
+    if (typeof require === "function") return require("./charts-pie.js");
+    throw new Error("ChartDescribePie is not loaded");
+  }
+
+  /**
+   * The polar area describer's three tiers: buildPolarModel under the headed layout the bar and line charts use.
+   * @param {string} title - "" when there is none
+   * @param {Array<{name: string, value: number}>} segments - in the chart's own order
+   * @returns {{short: string, shortHTML: string, detailed: string}}
+   */
+  function composePolar(title, segments) {
+    const model = pieBuilder().buildPolarModel(title, segments);
+    const rendered = renderCore().renderHtml(model, renderCore().PROFILES.lines);
+    return {
+      short: modelCore().flatten(model.short),
+      shortHTML: rendered.shortHTML,
+      detailed: rendered.detailed,
+    };
+  }
+
   logDebug("Chart.js pie adapter initialised");
 
   const api = {
     classify,
+    classifyPolar,
+    composePolar,
+    outlineShows,
     composePie,
     pieOptionsFor,
     readDrawing,

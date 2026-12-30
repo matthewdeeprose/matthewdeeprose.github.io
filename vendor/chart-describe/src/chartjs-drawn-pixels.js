@@ -173,7 +173,7 @@
   // How far, in layout pixels, a drawn piece of text may sit outside its entry's box and still be that entry's (anchor and baseline slack).
   const TEXT_SLACK = 2;
   // The types whose segments are left out one at a time, taken out of meta.data for a redraw.
-  const ARC_TYPES = Object.freeze(["pie", "doughnut"]);
+  const ARC_TYPES = Object.freeze(["pie", "doughnut", "polarArea"]);
   // Why a chart the pixels cannot settle is refused (each is the `differences` text the call gives).
   const PAGE_PAINT_WORDS = "the canvas holds paint Chart.js did not draw (the page painted on it, or Chart.js's first frame differs from its later ones)";
   const ANIMATING_WORDS = "the chart is still animating (call describeChart once the animation has finished, or with animation off)";

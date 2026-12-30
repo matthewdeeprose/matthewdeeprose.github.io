@@ -205,6 +205,8 @@
   const POINT_PROPS = Object.freeze(["x", "y"]);
   const BAR_PROPS = Object.freeze(["x", "y", "base", "width", "height"]);
   const ARC_PROPS = Object.freeze(["x", "y", "startAngle", "endAngle", "innerRadius", "outerRadius", "circumference"]);
+  // A polar area chart's arc has no `circumference`.
+  const POLAR_ARC_PROPS = Object.freeze(ARC_PROPS.filter((name) => name !== "circumference"));
   // Point styles Chart.js draws as lines only: with no border they draw nothing, whatever their fill.
   const STROKED_STYLES = Object.freeze(["cross", "crossRot", "dash", "line", "star"]);
   // The element options whose drawn value must equal what Chart.js resolves for them once no animation runs (checkStopped).
@@ -703,7 +705,9 @@
   function claimsOf(config) {
     const front = frontCore();
     const model = front.toModel(config);
-    const claims = { model, family: config.type === "scatter" ? "scatter" : model.family, title: typeof model.title === "string" ? model.title : null };
+    // A bubble chart is checked as the scatter chart of its points is.
+    const points = config.type === "scatter" || config.type === "bubble";
+    const claims = { model, family: points ? "scatter" : model.family, title: typeof model.title === "string" ? model.title : null };
     if (claims.family === "cartesian") {
       claims.namesSeriesByLegend = readCore().readLegend(config).drawsName;
       claims.domainTitle = model.domainAxis ? model.domainAxis.title : null;
@@ -722,7 +726,8 @@
       claims.shape = pointsCore().toPointsShape(model, config);
       claims.seriesNames = claims.shape.series.map((series) => series.name);
     } else if (claims.family === "proportion") {
-      const options = proportionCore().pieOptionsFor(config);
+      claims.polar = config.type === "polarArea";
+      const options = claims.polar ? undefined : proportionCore().pieOptionsFor(config);
       claims.ring = !!(options && options.chartWord === "doughnut");
       claims.segmentNames = model.domainAxis ? model.domainAxis.labels : [];
     }
@@ -897,7 +902,7 @@
         continue;
       }
       const meta = chart.getDatasetMeta(index);
-      const kind = family === "proportion" ? ARC_PROPS : meta.type === "bar" ? BAR_PROPS : POINT_PROPS;
+      const kind = family === "proportion" ? (claims.polar ? POLAR_ARC_PROPS : ARC_PROPS) : meta.type === "bar" ? BAR_PROPS : POINT_PROPS;
       meta.data.forEach((element, item) => {
         if (isGapItem(claims, meta, index, item)) return;
         const end = endOf(element, kind);
@@ -924,6 +929,13 @@
     return typeof chart.getDataVisibility === "function" && !chart.getDataVisibility(item);
   }
 
+  /** True where a polar area chart's values differ and a segment with the largest or smallest of them is switched off. */
+  function extremeSwitchedOff(chart) {
+    const values = chart.getDatasetMeta(0).data.map((_, item) => chart.getDatasetMeta(0).controller.getParsed(item).r);
+    const [largest, smallest] = [Math.max(...values), Math.min(...values)];
+    return largest !== smallest && values.some((value, item) => (value === largest || value === smallest) && itemSwitchedOff(chart, item));
+  }
+
   /** The values Chart.js parsed are the values the words state. */
   function checkValues(chart, claims) {
     const found = [];
@@ -936,11 +948,14 @@
         const parsed = meta.controller.getParsed(item);
         let drawn;
         let stated;
-        if (claims.family === "proportion") [drawn, stated] = [parsed, series.values[item]];
+        // A polar area chart's parsed value is held as `r`.
+        if (claims.family === "proportion") [drawn, stated] = [claims.polar ? parsed && parsed.r : parsed, series.values[item]];
         else if (claims.family === "radial") [drawn, stated] = [parsed && parsed.r, series.values[item]];
         else if (claims.family === "scatter") {
           const point = claims.shape.series[index].points[item];
-          const same = parsed && Math.fround(parsed.x) === Math.fround(point.x) && Math.fround(parsed.y) === Math.fround(point.y);
+          // A bubble's size is told from the config, so it must also be drawn with the radius the config gives.
+          const sized = !claims.shape.bubble || optionsOf(meta, item).radius === point.r;
+          const same = sized && parsed && Math.fround(parsed.x) === Math.fround(point.x) && Math.fround(parsed.y) === Math.fround(point.y);
           if (!same) found.push(difference(`series ${index} point ${item} is parsed as another value`));
           continue;
         } else {
@@ -1068,9 +1083,10 @@
         if ((scale.type === "logarithmic") !== !!said.logarithmic) found.push(difference(`the ${id}-axis is drawn as ${scale.type}, and the words say otherwise`));
       }
     }
-    if (claims.family === "radial") {
+    // A polar area chart's words say a larger value reaches further, so its scale is never drawn reversed.
+    if (claims.family === "radial" || claims.polar) {
       const scale = chart.scales ? chart.scales.r : undefined;
-      if (scale && scale.options && !!scale.options.reverse !== !!claims.configForm.reverse) found.push(difference(`the radar scale is drawn ${scale.options.reverse ? "reversed" : "not reversed"}, and the words say otherwise`));
+      if (scale && scale.options && !!scale.options.reverse !== !!(claims.configForm && claims.configForm.reverse)) found.push(difference(`the ${claims.polar ? "polar area" : "radar"} scale is drawn ${scale.options.reverse ? "reversed" : "not reversed"}, and the words say otherwise`));
     }
     return found;
   }
@@ -1158,6 +1174,12 @@
           if (isFiniteNumber(inflate)) off = Math.max(off, Math.abs(inflate));
           if (off > BAR_END_PIXELS) found.push(difference(`series ${index} bar ${item} is painted ${off.toFixed(2)} px from where its value is`));
           continue;
+        } else if (claims.polar) {
+          // A segment reaches where the scale puts its value, and neither past the plot nor short of its centre.
+          if (itemSwitchedOff(chart, item)) continue;
+          const { outerRadius } = endOf(meta.data[item], POLAR_ARC_PROPS);
+          const scale = chart.scales.r;
+          off = Math.max(Math.abs(outerRadius - scale.getDistanceFromCenterForValue(parsed.r)), outerRadius - scale.drawingArea, -outerRadius);
         } else if (claims.family !== "proportion") {
           const end = endOf(meta.data[item], POINT_PROPS);
           const x = meta.xScale.getPixelForValue(parsed[meta.xScale.axis]);
@@ -1532,12 +1554,15 @@
     const found = [];
     for (const { index, meta } of visibleMetas(chart)) {
       const controller = meta.controller;
+      // A polar area chart gives every segment that is switched on the same share of the circle. Its hole, its sweep and its size are
+      // judged as such below; a short segment is meant to be short, so its rim and area are left to the pixel check.
+      const equalTurn = (2 * Math.PI) / meta.data.filter((_, item) => !itemSwitchedOff(chart, item)).length;
       meta.data.forEach((element, item) => {
         // A segment the page switched off is told as that and nothing else (itemSwitchedOff).
         if (itemSwitchedOff(chart, item)) return;
         // A segment with no value draws nothing, and the words say it has none.
         if (isGapItem(claims, meta, index, item)) return;
-        const end = endOf(element, ARC_PROPS);
+        const end = endOf(element, claims.polar ? POLAR_ARC_PROPS : ARC_PROPS);
         const options = optionsOf(meta, item);
         // A spacing or offset Chart.js could not use as a number (a list, which a doughnut does not index for spacing) draws no segment
         // Chart.js does arithmetic on it, so a list of one number is that number (measured).
@@ -1557,19 +1582,24 @@
         else if (claims.ring && end.innerRadius - holeLoss < shownPixels(MIN_HOLE_PAST_BORDER)) found.push(difference(`segment ${item} has a hole its border closes`, "hole-not-seen", {}));
         if (claims.ring && end.outerRadius - end.innerRadius - ringLoss < shownPixels(MIN_RING_PIXELS)) found.push(difference(`segment ${item} has a coloured ring under ${MIN_RING_PIXELS} px`, "ring-thin", {}));
         if (!claims.ring && end.innerRadius >= shownPixels(MIN_RING_PIXELS)) found.push(difference(`segment ${item} is drawn as a ring, and the words name a pie`));
-        if (!(end.outerRadius >= shownPixels(MIN_DRAWN_PIXELS))) found.push(difference(`segment ${item} has a radius under ${MIN_DRAWN_PIXELS} px`, "chart-too-small", {}));
+        // A polar area chart is too small to read where its whole plot is, never because one value is small.
+        const reach = claims.polar ? chart.scales.r.drawingArea : end.outerRadius;
+        if (!(reach >= shownPixels(MIN_DRAWN_PIXELS))) found.push(difference(`segment ${item} has a radius under ${MIN_DRAWN_PIXELS} px`, "chart-too-small", {}));
         // Its length along the rim, as Chart.js paths it (spacing and offset narrow the sweep), less what its border takes.
-        const rim = drawnRim(end, options) - ringLoss;
+        const rim = claims.polar ? Infinity : drawnRim(end, options) - ringLoss;
         if (!(rim >= shownPixels(MIN_RIM_PIXELS))) found.push(difference(`segment ${item} is under ${MIN_RIM_PIXELS} px along its rim`, "segment-not-seen", { item }));
         // Its area as drawn: a spaced wedge is widest at its rim and narrows to nothing towards the centre.
-        else {
+        else if (!claims.polar) {
           const area = drawnArea(end, options, ringLoss);
           if (!(area >= shownPixels(1) ** 2 * MIN_SEGMENT_AREA)) found.push(difference(`segment ${item} is drawn on ${area.toFixed(2)} square px, under ${MIN_SEGMENT_AREA}`, "segment-not-seen", { item }));
         }
         // Each arc ends where the layout puts it (an animation with its own end values, or one stopped part way, can leave it elsewhere).
-        if (isFiniteNumber(controller.innerRadius) && Math.abs(end.innerRadius - controller.innerRadius) > SAME_PIXEL) found.push(difference(`segment ${item} ends with another hole`));
-        const sweep = controller.calculateCircumference(controller.getParsed(item));
+        const holed = claims.polar ? end.innerRadius > SAME_PIXEL : isFiniteNumber(controller.innerRadius) && Math.abs(end.innerRadius - controller.innerRadius) > SAME_PIXEL;
+        if (holed) found.push(difference(`segment ${item} ends with another hole`));
+        const sweep = claims.polar ? equalTurn : controller.calculateCircumference(controller.getParsed(item));
         if (isFiniteNumber(sweep) && Math.abs(end.endAngle - end.startAngle - sweep) > EPSILON) found.push(difference(`segment ${item} ends with another sweep`));
+        // A polar area segment with no length has no colour to see.
+        if (claims.polar && !(end.outerRadius > SAME_PIXEL)) return;
         // Its colour: a list inside a list cannot be read; a fill under the floor is an outline at most.
         if (Array.isArray(options.backgroundColor)) {
           found.push(difference(`segment ${item} has a list for a fill`));
@@ -1577,7 +1607,8 @@
         }
         const fill = alphaOf(options.backgroundColor);
         if (fill === null) found.push(difference(`segment ${item} has a fill that cannot be read`));
-        else if (markIsBelowFloor(fill)) found.push(difference(`segment ${item} has a fill a reader cannot see`, "segment-not-seen", { item }));
+        // A polar area segment's coloured outline still shows how far it reaches, so it is not told as not shown.
+        else if (markIsBelowFloor(fill) && !(claims.polar && proportionCore().outlineShows(options.borderWidth, options.borderColor))) found.push(difference(`segment ${item} has a fill a reader cannot see`, "segment-not-seen", { item }));
         // The resolved offset, spacing and border width are not held to a fixed limit here (a pie border of 5 is a
         // plain pie). A segment pushed off the canvas, or covered by its own border, is found by the area and rim counts above.
       });
@@ -1707,7 +1738,7 @@
         // Its hover border and offset too: a border wider than the segment leaves no colour,
         // and an offset can push it off the canvas.
         const element = meta.data[index];
-        if (seen && element) {
+        if (seen && element && !claims.polar) { // a short polar area segment is meant to be short
           const end = endOf(element, ARC_PROPS);
           const border = borderWidthOf(options.borderWidth) || 0;
           const loss = options.borderAlign === "inner" ? 2 * border : border;
@@ -1859,6 +1890,7 @@
       return pointsCore().composePoints(shape);
     }
     if (claims.family === "radial") return radialCore().composeRadar(model, config);
+    if (claims.polar) return proportionCore().composePolar(model.title ?? "", front.toPieSegmentsShape(model));
     return front.composePie(model.title ?? "", front.toPieSegmentsShape(model), proportionCore().pieOptionsFor(config));
   }
 
@@ -1932,8 +1964,14 @@
       const config = withoutLabelFunctions(withDrawnTitle(chart, configOf(chart)), comparedCategoryAxis(chart), legendEntriesAsChartsOwn(chart));
       const words = frontCore().describe(config);
       if (!words.supported) return { ...none, verdict: words };
+      // A polar area chart with its one dataset switched off shows nothing the words could be true of (configOf took its `hidden` out).
+      if (config.type === "polarArea" && !chart.isDatasetVisible(0)) return { ...none, verdict: refuse(frontCore().REASONS.HIDDEN_SERIES) };
+      // Nor, with the largest or smallest segment switched off, are the words that name it: another is then the longest or shortest drawn.
+      if (config.type === "polarArea" && extremeSwitchedOff(chart)) return { ...none, differences: ["the largest or smallest segment is switched off"], verdict: refuse(DRAWN_REASONS.DRAWN_DIFFERS) };
       // `found` holds each difference with its kind; `differences`, as explainChart reports it, is their sentences.
       const { differences: found, overrides, claims } = compare(chart, config);
+      // The paragraph on a window over the categories says what the picture shows, and with every series off it shows none.
+      if (claims.model.categoryWindow && !chart.config.data.datasets.some((_, index) => chart.isDatasetVisible(index))) delete claims.model.categoryWindow;
       // What describe(config) already says the picture shows less of (a series or segment the config draws with nothing to see, bars behind
       // bars) comes first; the checks' own findings follow, and a series named by both is told once, by withWarnings.
       found.unshift(...(Array.isArray(words.warnings) ? words.warnings : []));
@@ -1974,7 +2012,9 @@
         return !!series && series.values.every((value) => value === null);
       };
       const gapSegment = (item) => claims.family === "proportion" && saidMissing(claims, 0, item);
-      found.splice(0, found.length, ...found.filter((item) => !(isWarning(item) && ((Number.isInteger(item.series) && hasNoValues(item.series)) || (Number.isInteger(item.item) && gapSegment(item.item))))));
+      // A polar area chart's value of 0 has no segment (unless the scale starts below 0), and the table says 0: no warning names it.
+      const noSegment = (item) => claims.polar === true && claims.model.series[0].values[item] === 0 && !(chart.getDatasetMeta(0).data[item].outerRadius > SAME_PIXEL);
+      found.splice(0, found.length, ...found.filter((item) => !(isWarning(item) && ((Number.isInteger(item.series) && hasNoValues(item.series)) || (Number.isInteger(item.item) && (gapSegment(item.item) || noSegment(item.item)))))));
       // Where the picture only shows less than the words, the words are given with a sentence for each thing it hides.
       found.splice(0, found.length, ...oneColourOfWhatShows(chart, found, claims));
       // A bar chart shows 0 by drawing no bar, so a series of such bars is no warning.

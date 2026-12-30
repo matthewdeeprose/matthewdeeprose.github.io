@@ -1,5 +1,7 @@
 /**
- * The scatter rules and describer for the Chart.js adapter.
+ * The scatter and bubble rules and describer for the Chart.js adapter. A
+ * bubble chart is read as the scatter chart of its points, with each bubble's
+ * size (see asDrawn and readSizes).
  *
  * This file holds what only a scatter chart needs: the rules that refuse a
  * scatter chart whose picture the words could not match, the reading of a
@@ -75,6 +77,7 @@
 
   const TYPE_SCATTER = "scatter";
   const TYPE_LINE = "line";
+  const TYPE_BUBBLE = "bubble";
   const AXIS_IDS = Object.freeze(["x", "y"]);
 
   // The scale types a scatter axis may have. Chart.js gives a scatter chart linear axes when none is set.
@@ -378,6 +381,60 @@
     };
   }
 
+  // ---------------------------------------------------------------------
+  // Bubble charts: the scatter reading, with each point's own radius
+  // ---------------------------------------------------------------------
+
+  /**
+   * The config as Chart.js draws it, for the scatter rules to read. Any other chart is returned as it is. A bubble chart is drawn with each
+   * point's own `r` as its radius, whatever a radius setting says, and draws no line, whatever `showLine` says (both measured, CD-220), so
+   * its datasets carry those two facts in the places the shared option reader looks first.
+   * @param {Object} config - A Chart.js config
+   * @returns {Object} The config, or a shallow copy of it
+   */
+  function asDrawn(config) {
+    if (config.type !== TYPE_BUBBLE) return config;
+    const { dataList } = readCore();
+    const datasets = config.data.datasets.map((ds) => ({
+      ...ds,
+      showLine: false,
+      pointRadius: (dataList(ds) ?? []).map((row) => valueAt(row, "r")),
+    }));
+    return { ...config, data: { ...config.data, datasets } };
+  }
+
+  const isSize = (v) => isFiniteNumber(v) && v > 0;
+
+  /**
+   * The size each bubble tells, and its drawn radius, read once from each row. Where every point has its own `_rRaw` (a tool that draws a
+   * typed value rescaled into pixels keeps the typed one there) the size is `_rRaw`; where none has, it is `r`. Null, so the chart is not
+   * described, when a point has no size or radius that is a finite number above 0, when only some points have `_rRaw`, or when the radii
+   * do not follow the `_rRaw` sizes (a larger size drawn smaller, or equal sizes drawn differently).
+   * @param {Object[]} datasets - Readings whose `series.rows` are the data rows
+   * @returns {Array<Array<{size: (number|null), r: *}>>|null} One list per dataset, one entry per row
+   */
+  function readSizes(datasets) {
+    const read = datasets.map((ds) =>
+      ds.series.rows.map((row, index) => {
+        const has = isPlainRow(row) && Object.prototype.hasOwnProperty.call(row, "_rRaw");
+        const point = ds.series.points[index];
+        return { has, raw: has ? row._rRaw : undefined, r: valueAt(row, "r"), drawn: !!point && isPoint(point) };
+      }),
+    );
+    const points = read.flat().filter((one) => one.drawn);
+    const typed = points.filter((one) => one.has).length;
+    // Where only some points have `_rRaw`, the others have no size here, so the next line refuses them.
+    const sizeOf = (one) => (typed > 0 ? one.raw : one.r);
+    if (!points.every((one) => isSize(sizeOf(one)) && isSize(one.r))) return null;
+    if (typed > 0) {
+      const bySize = [...points].sort((a, b) => a.raw - b.raw || a.r - b.r);
+      const follows = bySize.every((one, i) => i === 0 || (one.raw === bySize[i - 1].raw ? one.r === bySize[i - 1].r : one.r >= bySize[i - 1].r));
+      if (!follows) return null;
+    }
+    // A row that is not a point is in the table with its size, where it gives one.
+    return read.map((rows) => rows.map((one) => ({ size: isSize(sizeOf(one)) ? sizeOf(one) : null, r: one.r })));
+  }
+
   /**
    * The config read once into a plain reading: everything the words use, and the values the rules judge. `parsing` and `showLine` are read
    * through the shared readOption, from every place Chart.js takes them (the dataset, its own `datasets.scatter`, `options.datasets.scatter`,
@@ -429,7 +486,11 @@
     const scales = {};
     for (const [id, scale] of Object.entries(readScales(options))) scales[id] = readScale(scale);
 
+    const bubble = config.type === TYPE_BUBBLE;
+
     return {
+      bubble,
+      sizes: bubble ? readSizes(datasets) : null,
       scale: valueAt(options, "scale"),
       scales,
       datasets,
@@ -476,9 +537,10 @@
    * @returns {string|null} The refusal reason, or null when the family has no objection
    */
   function classify(model, config, REASONS, notes = []) {
-    const chart = readChart(config);
+    const drawn = asDrawn(config);
+    const chart = readChart(drawn);
     READINGS.set(config, chart);
-    return rules(chart, REASONS, config, notes);
+    return rules(chart, REASONS, drawn, notes);
   }
 
   function rules(chart, REASONS, config, notes) {
@@ -488,7 +550,9 @@
     if (datasets.some((ds) => ds.series.rows.length === 0)) return REASONS.NO_DATA;
     // A dataset of another type (a line, a bubble) is drawn its own way.
     // A line series that Chart.js draws as a scatter series with a line is read as one.
-    if (datasets.some((ds) => ds.type !== undefined && ds.type !== TYPE_SCATTER && !ds.scatterLine)) return REASONS.UNSUPPORTED_SERIES_TYPE;
+    // A bubble chart is described only when every series is a bubble series.
+    if (chart.bubble && datasets.some((ds) => ds.type !== undefined && ds.type !== TYPE_BUBBLE)) return REASONS.UNSUPPORTED_TYPE_BUBBLE;
+    if (!chart.bubble && datasets.some((ds) => ds.type !== undefined && ds.type !== TYPE_SCATTER && !ds.scatterLine)) return REASONS.UNSUPPORTED_SERIES_TYPE;
     // `parsing` changes which keys hold x and y, so the points read here would not be the ones drawn. Read through the shared readOption,
     // at every place Chart.js takes it (measured: the per-type one swapped x and y; the dataset's own datasets.scatter counts too).
     if (datasets.some((ds) => ds.parsingSet)) return REASONS.INVALID_CONFIG;
@@ -557,6 +621,9 @@
       // A title over the text limit, or one whose size or colour the shared reader cannot read, is refused.
       if (scale && scale.title.refused) return REASONS.INVALID_CONFIG;
     }
+
+    // A bubble chart whose sizes cannot all be told is not described.
+    if (chart.bubble && chart.sizes === null) return REASONS.UNSUPPORTED_TYPE_BUBBLE;
 
     for (let index = 0; index < datasets.length; index += 1) {
       const ds = datasets[index];
@@ -722,7 +789,7 @@
    * @returns {Object} The points shape (see charts-points.js)
    */
   function toPointsShape(model, config) {
-    const chart = READINGS.get(config) || readChart(config);
+    const chart = READINGS.get(config) || readChart(asDrawn(config));
     READINGS.delete(config);
     const axis = (id) => {
       const scale = chart.scales[id];
@@ -736,11 +803,13 @@
       title: model.title,
       xAxis: axis("x"),
       yAxis: axis("y"),
-      series: chart.datasets.map((ds) => ({
+      ...(chart.bubble ? { bubble: true } : {}),
+      series: chart.datasets.map((ds, series) => ({
         name: typeof ds.label === "string" ? ds.label : null,
         joined: ds.joined,
         ...(ds.broken ? { broken: true } : {}),
-        points: ds.series.points,
+        // A bubble also carries the size it tells and the radius it is drawn with.
+        points: chart.sizes ? ds.series.points.map((p, index) => ({ ...p, ...chart.sizes[series][index] })) : ds.series.points,
       })),
     };
   }

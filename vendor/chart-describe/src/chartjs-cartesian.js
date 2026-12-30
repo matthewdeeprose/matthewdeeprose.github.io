@@ -248,6 +248,108 @@
     return (config.data.datasets || []).every((ds) => ds[idKey] === undefined || ds[idKey] === domainKey);
   }
 
+  // What can widen an end of a number scale that the config does not set, past the last name on that side.
+  const WIDENS_AN_UNSET_END = Object.freeze(["beginAtZero"]);
+  const WIDENING_TICKS = Object.freeze(["stepSize", "count", "maxTicksLimit", "precision"]);
+  // What options.scale can put on a scale whose own entry is silent about it.
+  const SHARED_SCALE_SETTINGS = Object.freeze(["min", "max", "offset", "suggestedMin", "suggestedMax", "grace", "beginAtZero", "ticks"]);
+  // A left-out name nearer the window than this part of its width can show at the edge of the plot.
+  const WINDOW_EDGE_SHARE = 1 / 20;
+  // The largest point, radius and border together in pixels, that the share above covers.
+  const LARGEST_POINT_REACH = 12;
+
+  const numberIn = (value) => (typeof value === "number" || (typeof value === "string" && value.trim() !== "") ? Number(value) : NaN);
+  const isSet = (value) => value !== undefined && value !== null;
+
+  // How far in pixels any point of the chart paints from its centre: Infinity where that cannot be read.
+  function largestPointReach(config, count) {
+    let reach = 0;
+    try {
+      (config.data.datasets || []).forEach((ds, d) => {
+        for (let i = 0; i < count; i += 1) {
+          if (optionOf(config, d, "pointStyle", "point", i, undefined) === false) continue;
+          const radius = optionOf(config, d, "radius", "point", i, DEFAULTS.point.radius);
+          const border = optionOf(config, d, "borderWidth", "point", i, DEFAULTS.point.borderWidth);
+          if (!Number.isFinite(radius) || !Number.isFinite(border)) throw CANNOT_READ;
+          if (radius > 0) reach = Math.max(reach, radius + border);
+        }
+      });
+    } catch (problem) {
+      if (problem === CANNOT_READ) return Infinity;
+      throw problem;
+    }
+    return reach;
+  }
+
+  // Does every dataset put a mark at every name? A logarithmic value scale draws none for 0 or less.
+  function everyNameHasAValue(datasets, count, logarithmic) {
+    return datasets.every((ds) => {
+      const data = ds.data;
+      if (!data || data.length !== count) return false;
+      for (let i = 0; i < count; i += 1) {
+        const value = numberIn(data[i]);
+        if (!Number.isFinite(value) || (logarithmic && value <= 0)) return false;
+      }
+      return true;
+    });
+  }
+
+  /**
+   * Which of the categories a window on a number category scale leaves in the picture, where that can be told from the config
+   * alone. It answers only for a picture whose marks are exactly those: points and lines on an unpadded scale, every dataset with
+   * a value at every name, and no left-out name close enough to the window to show at the edge of the plot. Anywhere else it is
+   * null and the chart says nothing about the window.
+   * @param {Object} config - A Chart.js config
+   * @param {boolean} horizontal - True when the index axis is y
+   * @param {Array|null} labels - The category names, in the order the words take them
+   * @returns {{from: number, to: number}|null} The first and last category shown, as indexes into labels
+   */
+  function categoryWindow(config, horizontal, labels) {
+    const domainKey = horizontal ? "y" : "x";
+    const idKey = horizontal ? "yAxisID" : "xAxisID";
+    const options = config.options || {};
+    const scales = readCore().readScales(options);
+    const scale = scales[domainKey];
+    if (!scale || scale.type !== "linear") return null;
+
+    const datasets = config.data.datasets || [];
+    if (config.type === "bar" || datasets.some((ds) => ds.type === "bar") || scale.offset || scale.grace) return null;
+    if (datasets.some((ds) => ds[idKey] !== undefined && ds[idKey] !== domainKey)) return null;
+    if (SHARED_SCALE_SETTINGS.some((key) => isSet(Object(options.scale)[key]))) return null;
+
+    const hasMin = isSet(scale.min);
+    const hasMax = isSet(scale.max);
+    const min = hasMin ? numberIn(scale.min) : -Infinity;
+    const max = hasMax ? numberIn(scale.max) : Infinity;
+    if (!(hasMin || hasMax) || (hasMin && !Number.isFinite(min)) || (hasMax && !Number.isFinite(max)) || !(min < max)) return null;
+
+    // An end the config leaves unset is taken to stop at the last name, so nothing may push it further.
+    if (!(hasMin && hasMax)) {
+      if (isSet(hasMin ? scale.suggestedMax : scale.suggestedMin)) return null;
+      if (WIDENS_AN_UNSET_END.some((key) => scale[key])) return null;
+      if (WIDENING_TICKS.some((key) => isSet(Object(scale.ticks)[key]))) return null;
+    }
+
+    const numbers = (labels || []).map((label) => (typeof label === "string" ? numberIn(label) : NaN));
+    if (!numbers.length || !numbers.every(Number.isFinite)) return null;
+    const inside = numbers.map((n) => n >= min && n <= max);
+    const from = inside.indexOf(true);
+    const to = inside.lastIndexOf(true);
+    const shown = inside.filter(Boolean).length;
+    if (!shown || shown === numbers.length || shown !== to - from + 1) return null;
+    // With an end set on the only name shown, how wide Chart.js draws the axis cannot be told from the names.
+    if (shown === 1 && (numbers[from] === min || numbers[from] === max)) return null;
+
+    if (!everyNameHasAValue(datasets, numbers.length, Object(scales[horizontal ? "x" : "y"]).type === "logarithmic")) return null;
+
+    if (largestPointReach(config, numbers.length) > LARGEST_POINT_REACH) return null;
+    const low = hasMin ? min : Math.min(...numbers);
+    const high = hasMax ? max : Math.max(...numbers);
+    const least = (high - low) * WINDOW_EDGE_SHARE;
+    const close = numbers.some((n, i) => !inside[i] && (n < min ? min - n : n - max) < least);
+    return close ? null : { from, to };
+  }
+
   /** True when the config asks Chart.js to stack: the value axis (model.stacked) or any scale entry. */
   function stackIsAsked(model, config) {
     const scales = readCore().readScales(config.options || {});
@@ -1312,6 +1414,7 @@
     stackedBarsOf,
     stackedLinesOf,
     categoryAxisReversed,
+    categoryWindow,
     legendIsDrawn,
     // A line dataset and a radar dataset are both a line with points: chartjs-radial.js asks this one question in the same way.
     seriesIsDrawn,

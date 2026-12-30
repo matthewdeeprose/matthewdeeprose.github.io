@@ -1,5 +1,8 @@
 /**
- * Chart description builder for point charts: scatter charts.
+ * Chart description builder for point charts: scatter and bubble charts.
+ *
+ * A bubble chart is a points shape with `bubble: true`, each point also
+ * carrying `size`, the third value its bubble shows.
  *
  * buildPointsModel describes a chart whose points each sit at two numbers, an
  * x value and a y value. It states facts only: how many points and series
@@ -83,8 +86,13 @@
   // The drawn-chart call's one sentence when over half of a chart's points share spots.
   const MANY_SHARED_SPOTS = "Many points are drawn on top of each other.";
 
+  // What a bubble's size is, said once, after the chart's opening sentences.
+  const SIZE_MEANING = "The size of each bubble shows a third value, which the chart does not name. A bigger bubble means a bigger value.";
+
   // A title or name that is empty, or only white space or invisible characters, reads as none.
   const BLANK_TEXT = /^[\s­​-‏⁠﻿]*$/u;
+
+  const SIZE_HEADER = "Bubble size";
 
   const AXIS_WORDS = Object.freeze({
     x: Object.freeze({ letter: "x", reversedClause: "its lowest values are on the right" }),
@@ -138,9 +146,12 @@
     return `${sign}${digits.slice(0, point)}.${digits.slice(point)}`;
   }
 
-  /** "one point", "two points", "30 points". */
-  function pointCount(count) {
-    return `${shared().countWord(count)} ${count === 1 ? "point" : "points"}`;
+  /** What the chart calls one of its marks: a bubble chart draws bubbles, a scatter chart points. */
+  const markWord = (chart, count = 1) => `${chart.bubble ? "bubble" : "point"}${count === 1 ? "" : "s"}`;
+
+  /** "one point", "two points", "30 bubbles". */
+  function pointCount(chart, count) {
+    return `${shared().countWord(count)} ${markWord(chart, count)}`;
   }
 
   /** A row with both numbers: the only kind that is a point. A row with `null` or `undefined` for either is a gap. */
@@ -154,7 +165,7 @@
    * @param {boolean} several - Whether the chart has more than one series
    * @returns {Array} The sentence, as runs
    */
-  function gapRuns(one, several) {
+  function gapRuns(chart, one, several) {
     const { text } = modelCore();
     const gaps = one.rows.filter((p) => !isPoint(p));
     if (gaps.length === 0) return [];
@@ -170,11 +181,11 @@
     const count = shared().capitalise(shared().countWord(gaps.length));
     const rows = one1 ? "row" : "rows";
     const has = one1 ? "has" : "have";
-    const tail = one1 ? "so it is not a point." : "so they are not points.";
+    const tail = one1 ? `so it is not a ${markWord(chart)}.` : `so they are not ${markWord(chart, 2)}.`;
     if (!several) return [text(` ${count} more ${rows} ${has} ${missing}, ${tail}`)];
     const label = [text(" "), ...capitaliseRuns(one.label)];
     if (one.points.length === 0) {
-      return [...label, text(` has ${shared().countWord(gaps.length)} ${rows} with ${missing}, so it has no points.`)];
+      return [...label, text(` has ${shared().countWord(gaps.length)} ${rows} with ${missing}, so it has no ${markWord(chart, 2)}.`)];
     }
     return [...label, text(` has ${shared().countWord(gaps.length)} more ${rows} with ${missing}, ${tail}`)];
   }
@@ -197,6 +208,7 @@
     return {
       // Given only by the Chart.js drawn-chart call: which points the drawn chart puts within half a pixel of each other (sharedSpots).
       ...(Array.isArray(chart.drawnSpots) ? { drawnSpots: chart.drawnSpots } : {}),
+      bubble: !!chart.bubble,
       title: drawnText(chart.title),
       xAxis: { ...chart.xAxis, title: drawnText(chart.xAxis.title) },
       yAxis: { ...chart.yAxis, title: drawnText(chart.yAxis.title) },
@@ -259,7 +271,7 @@
   function countPhrase(chart) {
     const total = chart.series.reduce((sum, one) => sum + one.points.length, 0);
     const series = chart.series.length;
-    return series === 1 ? pointCount(total) : `${pointCount(total)} in ${shared().countWord(series)} series`;
+    return series === 1 ? pointCount(chart, total) : `${pointCount(chart, total)} in ${shared().countWord(series)} series`;
   }
 
   /**
@@ -279,12 +291,14 @@
     return runs;
   }
 
+  const chartOpening = (chart) => (chart.bubble ? "A bubble chart" : "A scatter chart");
+
   function buildShortRuns(chart) {
     const { text, author } = modelCore();
     const titled = chart.title ? [text(' titled "'), author(chart.title), text('"')] : [];
     const plotting = plottingRuns(chart);
     const comma = plotting.length ? "," : "";
-    return [text("A scatter chart"), ...titled, ...plotting, text(`${comma} with ${countPhrase(chart)}.`), ...axisStyleSentences(chart)];
+    return [text(chartOpening(chart)), ...titled, ...plotting, text(`${comma} with ${countPhrase(chart)}.`), ...axisStyleSentences(chart)];
   }
 
   // ---------------------------------------------------------------------
@@ -313,7 +327,7 @@
       const one = chart.series[0];
       return drawnText(one.name) ? [text("It has one series, "), ...one.label, text(".")] : [];
     }
-    const entries = chart.series.map((one) => [...one.label, text(one.points.length === 0 ? " with no points" : ` with ${pointCount(one.points.length)}`)]);
+    const entries = chart.series.map((one) => [...one.label, text(one.points.length === 0 ? ` with no ${markWord(chart, 2)}` : ` with ${pointCount(chart, one.points.length)}`)]);
     return [text(`It has ${shared().countWord(chart.series.length)} series: `), ...joinRuns(entries), text(".")];
   }
 
@@ -341,16 +355,17 @@
     const { text, author, paragraph, list } = modelCore();
     const titled = chart.title ? [text(' titled "'), author(chart.title), text('"')] : [];
     const total = chart.series.reduce((sum, one) => sum + one.points.length, 0);
-    const placed = total === 1 ? "The point is" : "Each point is";
+    const placed = total === 1 ? `The ${markWord(chart)} is` : `Each ${markWord(chart)} is`;
     const opening = [
-      text("A scatter chart"),
+      text(chartOpening(chart)),
       ...titled,
       text(` with ${countPhrase(chart)}. ${placed} placed by two numbers: its x value on the horizontal axis and its y value on the vertical axis.`),
     ];
     const series = seriesRuns(chart);
     const joined = joinedRuns(chart);
-    const gaps = chart.series.flatMap((one) => gapRuns(one, chart.series.length > 1));
+    const gaps = chart.series.flatMap((one) => gapRuns(chart, one, chart.series.length > 1));
     const blocks = [paragraph([...opening, ...(series.length ? [text(" "), ...series] : []), ...gaps])];
+    if (chart.bubble) blocks.push(paragraph([text(SIZE_MEANING)]));
     blocks.push(list([axisItem(chart, "x"), axisItem(chart, "y")]));
     if (joined.length) blocks.push(paragraph(joined));
     return blocks;
@@ -368,7 +383,7 @@
     const { low, high } = extent(values);
     const named = axis.title ? [text(" ("), ...quoted(axis.title), text(")")] : [];
     if (low === high) {
-      const every = values.length === 1 ? "The point has" : values.length === 2 ? "Both points have" : "Every point has";
+      const every = values.length === 1 ? `The ${markWord(chart)} has` : values.length === 2 ? `Both ${markWord(chart, 2)} have` : `Every ${markWord(chart)} has`;
       return item([text(`${every} the ${key} value ${numberDigits(low)}`), ...named, text(".")]);
     }
     return item([text(`The ${key} values`), ...named, text(` run from ${numberDigits(low)} to ${numberDigits(high)}.`)]);
@@ -380,18 +395,53 @@
     if (chart.series.length < 2) return [];
     return chart.series.map((one) => {
       const label = capitaliseRuns(one.label);
-      if (one.points.length === 0) return item([...label, text(": no points.")]);
+      if (one.points.length === 0) return item([...label, text(`: no ${markWord(chart, 2)}.`)]);
       if (one.points.length === 1) {
         const [only] = one.points;
-        return item([...label, text(`: one point, at x ${numberDigits(only.x)}, y ${numberDigits(only.y)}.`)]);
+        const size = chart.bubble ? `, with size ${numberDigits(only.size)}` : "";
+        return item([...label, text(`: one ${markWord(chart)}, at x ${numberDigits(only.x)}, y ${numberDigits(only.y)}${size}.`)]);
       }
       const all = one.points.length === 2 ? "both" : "all";
       const span = (key) => {
         const { low, high } = extent(one.points.map((p) => p[key]));
         return low === high ? `${all} with the ${key} value ${numberDigits(low)}` : `${key} from ${numberDigits(low)} to ${numberDigits(high)}`;
       };
-      return item([...label, text(`: ${pointCount(one.points.length)}, ${span("x")}, ${span("y")}.`)]);
+      const sizeSpan = () => {
+        const { low, high } = extent(one.points.map((p) => p.size));
+        return low === high ? `, ${all} with size ${numberDigits(low)}` : `, sizes from ${numberDigits(low)} to ${numberDigits(high)}`;
+      };
+      return item([...label, text(`: ${pointCount(chart, one.points.length)}, ${span("x")}, ${span("y")}${chart.bubble ? sizeSpan() : ""}.`)]);
     });
+  }
+
+  /**
+   * Where one bubble is: ` at "Spend" 20, "Sales" 190`, with its series first when there are several. An axis with no title, or two axes
+   * titled alike, are called x and y.
+   */
+  function placeRuns(chart, one, p) {
+    const { text } = modelCore();
+    const titles = [chart.xAxis.title, chart.yAxis.title];
+    const alike = titles[0] !== null && titles[1] !== null && spokenKey(titles[0]) === spokenKey(titles[1]);
+    const axis = (key, title) => (title === null || alike ? [text(`${key} ${numberDigits(p[key])}`)] : [...quoted(title), text(` ${numberDigits(p[key])}`)]);
+    const series = chart.series.length > 1 ? [text(" in "), ...one.label, text(",")] : [];
+    return [...series, text(" at "), ...axis("x", titles[0]), text(", "), ...axis("y", titles[1])];
+  }
+
+  /** The largest and the smallest bubble: where each is and its size, or how many share that size. */
+  function sizeItem(chart) {
+    const { text, item } = modelCore();
+    if (!chart.bubble) return [];
+    const all = chart.series.flatMap((one) => one.points.map((p) => ({ one, p })));
+    const { low, high } = extent(all.map(({ p }) => p.size));
+    if (all.length === 1) return [item([text(`The bubble has size ${numberDigits(low)}.`)])];
+    if (low === high) return [item([text(`Every bubble has the same size, ${numberDigits(low)}.`)])];
+    const extreme = (size, word, opening) => {
+      const found = all.filter(({ p }) => p.size === size);
+      if (found.length > 1) return [text(`${shared().capitalise(shared().countWord(found.length))} bubbles share the ${word} size, ${numberDigits(size)}.`)];
+      const [{ one, p }] = found;
+      return [text(`${opening} is`), ...placeRuns(chart, one, p), text(`, with size ${numberDigits(size)}.`)];
+    };
+    return [item([...extreme(high, "largest", "The largest bubble"), text(" "), ...extreme(low, "smallest", "The smallest")])];
   }
 
   /** Raise the first letter of the describer's own words at the start of a run list; author text is never re-cased. */
@@ -440,7 +490,7 @@
       const total = chart.series.reduce((sum, one) => sum + one.points.length, 0);
       const inSpots = spots.reduce((sum, s) => sum + s.count, 0);
       // Only above MAX_LISTED_SPOTS spots: at five or fewer the list below names every spot.
-      if (inSpots * 2 > total && spots.length > MAX_LISTED_SPOTS) return [item([text(MANY_SHARED_SPOTS)])];
+      if (inSpots * 2 > total && spots.length > MAX_LISTED_SPOTS) return [item([text(chart.bubble ? MANY_SHARED_SPOTS.replace("points", "bubbles") : MANY_SHARED_SPOTS)])];
     }
     // A drawn spot that holds different values is named by its first point: "three at or within half a pixel of x 1, y 1".
     const at = (s) => (s.exact ? "at" : "at or within half a pixel of");
@@ -448,12 +498,12 @@
     const rest = spots.length - listed.length;
     if (rest > 0) listed.push(`${shared().countWord(rest)} more shared ${rest === 1 ? "spot" : "spots"}`);
     const joined = listed.length === 1 ? listed[0] : listed.length === 2 ? listed.join(" and ") : `${listed.slice(0, -1).join("; ")}; and ${listed[listed.length - 1]}`;
-    return [item([text(`Some points share a spot, so they are drawn on top of each other: ${joined}.`)])];
+    return [item([text(`Some ${markWord(chart, 2)} share a spot, so they are drawn on top of each other: ${joined}.`)])];
   }
 
   function buildFactsBlocks(chart) {
     const { list } = modelCore();
-    return [list([rangeItem(chart, "x"), rangeItem(chart, "y"), ...seriesItems(chart), ...sharedSpotItem(chart)])];
+    return [list([rangeItem(chart, "x"), rangeItem(chart, "y"), ...sizeItem(chart), ...seriesItems(chart), ...sharedSpotItem(chart)])];
   }
 
   // ---------------------------------------------------------------------
@@ -490,9 +540,11 @@
     const several = chart.series.length > 1;
     const gapped = chart.series.some((one) => one.rows.length !== one.points.length);
     const fixedHeaders = [gapped ? "Row" : "Point", ...(several ? ["Series"] : [])];
+    const sizeHeader = chart.bubble ? [SIZE_HEADER] : [];
     const figure = (value) => text(value === null || value === undefined ? "no value" : numberDigits(value));
-    const [xHeader, yHeader] = axisHeaders(chart, fixedHeaders);
-    const columns = [...fixedHeaders.map((words) => [text(words)]), xHeader, yHeader];
+    // An axis titled like the size column is told apart from it too.
+    const [xHeader, yHeader] = axisHeaders(chart, [...fixedHeaders, ...sizeHeader]);
+    const columns = [...fixedHeaders.map((words) => [text(words)]), xHeader, yHeader, ...sizeHeader.map((words) => [text(words)])];
     const rows = [];
     let number = 0;
     for (const one of chart.series) {
@@ -500,7 +552,7 @@
         number += 1;
         rows.push({
           header: [text(String(number))],
-          cells: [...(several ? [one.cell] : []), [figure(p.x)], [figure(p.y)]],
+          cells: [...(several ? [one.cell] : []), [figure(p.x)], [figure(p.y)], ...(chart.bubble ? [[figure(p.size)]] : [])],
         });
       }
     }

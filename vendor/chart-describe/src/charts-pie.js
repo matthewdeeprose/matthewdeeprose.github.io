@@ -1050,10 +1050,93 @@
     });
   }
 
+  // ---------------------------------------------------------------------
+  // Polar area chart builder
+  // ---------------------------------------------------------------------
+  //
+  // A polar area chart draws no whole: every segment has one angle and its value sets how far it reaches. So these words state no total,
+  // no share and no distribution, and keep the chart's own order.
+
+  /** One category as a sentence names it: the author's name in quotes, or the describer's own phrase for a blank one. */
+  function polarName(segment, opening) {
+    const { text } = modelCore();
+    const label = segmentLabel(segment, { opening });
+    return SEGMENT_NAMES.get(segment).unlabelled ? [label] : [text('"'), label, text('"')];
+  }
+
+  /** "A", "A" and "B", or "A", "B" and "C". The first name opens the sentence. */
+  function polarNames(group) {
+    const { text } = modelCore();
+    const runs = [];
+    group.forEach((segment, index) => {
+      if (index > 0) runs.push(text(index === group.length - 1 ? " and " : ", "));
+      runs.push(...polarName(segment, index === 0));
+    });
+    return runs;
+  }
+
+  /** The sentences naming the largest and smallest values, or the one saying every value is the same. */
+  function polarExtremes(segments) {
+    const { text } = modelCore();
+    const values = segments.map((segment) => segment.value);
+    const largest = values.reduce((most, value) => Math.max(most, value));
+    const smallest = values.reduce((least, value) => Math.min(least, value));
+    if (largest === smallest) return [text(`Every category has the same value, ${formatValue(largest)}.`)];
+    const sentence = (value, words) => {
+      const group = segments.filter((segment) => segment.value === value);
+      return [...polarNames(group), text(` ${group.length === 1 ? "has" : "have"} the ${words}, ${formatValue(value)}.`)];
+    };
+    return [...sentence(largest, "largest value"), text(" "), ...sentence(smallest, "smallest")];
+  }
+
+  /**
+   * The polar area chart's description as a model: the short sentence as runs, then Chart Construction, Key Insights and Data Table.
+   * @param {string} title - The chart title, or an empty string
+   * @param {Array<{name: string, value: number}>} segments - Two or more, each with a number, in the chart's own order
+   * @returns {Object} A DescriptionModel (see model.js)
+   */
+  function buildPolarModel(title, segments) {
+    const { text, author, term, strong, paragraph, list, item, section, table } = modelCore();
+
+    registerSegmentNames(segments);
+    const titled = hasTitle(title);
+    const opening = [
+      text("A polar area chart"),
+      ...(titled ? [text(' titled "'), term("title", [author(String(title))]), text('"')] : []),
+      text(` with ${countWord(segments.length)} ${categoryNoun(segments.length)}.`),
+    ];
+    const extremes = polarExtremes(segments);
+
+    return modelCore().description(
+      [...opening, text(" "), ...extremes],
+      [
+        section(
+          [paragraph(opening), paragraph([text("Every segment has the same angle. A segment reaches further from the centre when its value is larger.")])],
+          { heading: [text("Chart Construction")] }
+        ),
+        section([list([item([strong(extremes)])])], { heading: [text("Key Insights")] }),
+        section(
+          [
+            table({
+              caption: titled ? [text("Data table for: "), author(String(title))] : [text("Data table")],
+              columns: [[text("Category")], [text("Value")]],
+              rows: segments.map((segment) => ({
+                header: [segmentLabel(segment, { opening: true })],
+                cells: [[text(formatValue(segment.value))]],
+              })),
+            }),
+          ],
+          { heading: [text("Data Table")] }
+        ),
+      ]
+    );
+  }
+
   logInfo("Pie builder initialised successfully");
 
   const api = {
     buildPieModel,
+    buildPolarModel,
     PIE_TOTAL_OVERFLOW,
     CHART_WORDS,
   };
