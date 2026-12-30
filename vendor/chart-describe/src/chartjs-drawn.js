@@ -585,6 +585,8 @@
       out[id] = withoutDefaults(scale, sources, true);
       // `beginAtZero: false` is also Chart.js's general default, but where a chart type starts its axis at 0 it is the author's and moves the axis.
       if (scale.beginAtZero === false && overrides.some((set) => set && set.beginAtZero === true)) out[id] = { ...out[id], beginAtZero: false };
+      // The same for `offset: false` where a chart type pads its axis: without it a window reads as padded and is not.
+      if (scale.offset === false && overrides.some((set) => set && set.offset === true)) out[id] = { ...out[id], offset: false };
     }
     return out;
   }
@@ -1051,7 +1053,10 @@
     const found = [];
     // How many categories the axis laid out at its last update, against how many the words name: a name pushed with no update is not drawn
     // Asked whether or not the names are drawn: the slots are.
-    if (isFiniteNumber(scale.min) && isFiniteNumber(scale.max) && scale.max - scale.min + 1 !== claims.categoryNames.length) {
+    // Where the words say the picture shows only some of the names (categoryWindow), the axis lays out exactly those.
+    const shown = claims.model && claims.model.categoryWindow;
+    const asSaid = shown && scale.min === shown.from && scale.max === shown.to;
+    if (!asSaid && isFiniteNumber(scale.min) && isFiniteNumber(scale.max) && scale.max - scale.min + 1 !== claims.categoryNames.length) {
       found.push(difference(`the axis has ${scale.max - scale.min + 1} categories, and the words name ${claims.categoryNames.length}`));
     }
     if (scale.options.ticks && scale.options.ticks.display === false) return found;

@@ -132,6 +132,8 @@
   // The comma that closes the span clause (", from "A" to "B"") when the
   // sentence has no y-axis descriptor and so merges into one sentence.
   const MERGED_SPAN_CLOSE = ",";
+  // The most series the opening sentence names, where the y-axis title is only one of their names.
+  const SERIES_NAMED_IN_OPENING_MAX = 3;
   const ORIENTATIONS = Object.freeze({
     VERTICAL: "vertical",
     HORIZONTAL: "horizontal",
@@ -3089,6 +3091,49 @@
   }
 
   /**
+   * What the opening sentence says the chart shows, as the runs that sit inside
+   * the quotes of `showing "…"` (short tier) and `shows "…"` (Construction), or
+   * null where the opening says nothing. Both tiers ask here, so they cannot
+   * disagree.
+   *
+   * That is the y-axis title, or the series name that stands in for a missing
+   * one (`drawnSeriesName`). But a title that is only the name of one of
+   * several series (a tool that titles the axis after its first series) would
+   * say the chart shows that one series. Such a chart names its series
+   * instead, in the chart's order, when there are no more than
+   * SERIES_NAMED_IN_OPENING_MAX of them, each has a name and no two names are
+   * the same. Otherwise it says
+   * nothing, as a chart with no y-axis title does. A title and a name match
+   * whatever their letter case and the spaces around them. The axis sentence
+   * still gives the title.
+   *
+   * @param {Object} chart - The adapter's chart
+   * @param {string|null} standIn - What `drawnSeriesName` returned
+   * @returns {Array<Object>|null} The runs, without the outer quotes
+   */
+  function openingSubjectRuns(chart, standIn) {
+    const { text, author } = modelCore();
+    const title = chart.yAxis && chart.yAxis.title;
+    if (!title) return standIn !== null ? [author(standIn)] : null;
+
+    const series = chart.series || [];
+    const key = (value) => String(value).trim().toLowerCase();
+    const namesOneOfSeveral =
+      series.length > 1 && series.some((one) => one.name && key(one.name) === key(title));
+    if (!namesOneOfSeveral) return [author(title)];
+    if (series.length > SERIES_NAMED_IN_OPENING_MAX || !series.every((one) => one.name)) return null;
+    // Two series of one name would be named twice, which tells a reader nothing.
+    if (new Set(series.map((one) => key(one.name))).size !== series.length) return null;
+
+    // No comma before "and".
+    const runs = [author(series[0].name)];
+    series.slice(1).forEach((one, i) => {
+      runs.push(text(i === series.length - 2 ? '" and "' : '", "'), author(one.name));
+    });
+    return runs;
+  }
+
+  /**
    * The span clause of a declared band axis: `, from "FIRST" to "LAST"`. These
    * are the first and last DECLARED labels, verbatim and quoted, as author runs
    * inside describer quotes, so the renderer escapes them once. One category
@@ -3118,9 +3163,9 @@
   }
 
   /**
-   * The short tier's opening sentence as runs. The title, the y-axis title, the
-   * series name that stands in for a missing y-axis title, and the x-axis title
-   * are author runs inside describer quotes. Everything else is describer text.
+   * The short tier's opening sentence as runs. The title, what the chart is said
+   * to show (`openingSubjectRuns`) and the x-axis title are author runs inside
+   * describer quotes. Everything else is describer text.
    *
    * @param {Object} chart - The adapter's chart
    * @param {Object} [options] - `{ drawsSeriesName: boolean }`; see
@@ -3134,16 +3179,14 @@
     const typeWord = chartTypeWord(chart.series);
     const noun = axisNoun(chart);
     const count = pointCount(chart);
-    const standIn = drawnSeriesName(chart, options);
+    const subject = openingSubjectRuns(chart, drawnSeriesName(chart, options));
 
     const runs = [text(`A ${openingKind(chart, typeWord)} chart`)];
     if (chart.title) {
       runs.push(text(' titled "'), author(chart.title), text('"'));
     }
-    if (chart.yAxis && chart.yAxis.title) {
-      runs.push(text(' showing "'), author(chart.yAxis.title), text('"'));
-    } else if (standIn !== null) {
-      runs.push(text(' showing "'), author(standIn), text('"'));
+    if (subject !== null) {
+      runs.push(text(' showing "'), ...subject, text('"'));
     }
     if (typeWord === "combined") {
       runs.push(text(` with ${buildComposition(chart.series)}`));
@@ -3212,7 +3255,7 @@
     const typeWord = chartTypeWord(chart.series);
     const noun = axisNoun(chart);
     const count = pointCount(chart);
-    const standIn = drawnSeriesName(chart, options);
+    const subject = openingSubjectRuns(chart, drawnSeriesName(chart, options));
 
     // There is no `is drawn` fallback. The news that a chart is *drawn*
     // tells the reader nothing, and on its own it would be the weakest sentence
@@ -3222,20 +3265,16 @@
     // two thin sentences into one that says something.
     //
     // A series name that the picture draws stands in for the y-title. So it
-    // counts as a y-descriptor here, and the sentence does not merge.
-    const hasYDescriptor =
-      !!(chart.yAxis && chart.yAxis.title) || standIn !== null;
+    // counts as a y-descriptor here, and the sentence does not merge. A y-title
+    // that `openingSubjectRuns` leaves out is no y-descriptor, and it does.
+    const hasYDescriptor = subject !== null;
 
     const opening = [text(`This ${openingKind(chart, typeWord)} chart`)];
     if (chart.title) {
       opening.push(text(' titled "'), author(chart.title), text('"'));
     }
     if (hasYDescriptor) {
-      opening.push(
-        text(' shows "'),
-        author(standIn !== null ? standIn : chart.yAxis.title),
-        text('"')
-      );
+      opening.push(text(' shows "'), ...subject, text('"'));
     }
 
     // THE ONLY BRANCH THAT SPEAKS A POSITION COUNT is the band one. The
@@ -3356,6 +3395,10 @@
     const axisRuns = buildAxisSentenceRuns(chart);
     if (axisRuns !== null) paragraphs.push(paragraph(axisRuns));
 
+    // A set end of the value axis leaves values out of the picture. "y-axis" is the value axis here on a horizontal
+    // chart too. Mermaid sets no `cut`.
+    if (chart.yAxis && chart.yAxis.cut) paragraphs.push(paragraph(joinSentenceRuns(cutSentences(chart.yAxis))));
+
     // The categories follow the order of the data above, and the picture runs them the other way. "x-axis" is the
     // category axis here on a horizontal chart too, as in the sentences above. Mermaid sets no `reversed`.
     if (chart.xAxis && chart.xAxis.reversed) paragraphs.push(paragraph([text("The x-axis is reversed.")]));
@@ -3381,6 +3424,23 @@
       text(" to "),
       ...name(declaredCategories(chart).length - 1),
       text("."),
+    ];
+  }
+
+  /**
+   * What the picture leaves out past a set end of the value axis: the start first, then the end.
+   * @param {Object} yAxis - The adapter's value axis, with `cut`
+   * @returns {Array<Array<Object>>} One or two sentences as runs
+   */
+  function cutSentences(yAxis) {
+    const { text } = modelCore();
+    const sentence = (verb, side, value) => {
+      const number = formatAuthorValue(value);
+      return [text(`The y-axis ${verb} at ${number}, so the picture does not show values ${side} ${number}.`)];
+    };
+    return [
+      ...(yAxis.cut.start ? [sentence("starts", "under", yAxis.min)] : []),
+      ...(yAxis.cut.end ? [sentence("ends", "over", yAxis.max)] : []),
     ];
   }
 
@@ -3449,11 +3509,11 @@
       }
     }
 
-    // Say so when a value lies outside the declared y-axis range.
+    // Say so when a value lies outside the declared y-axis range, unless a later paragraph says which values the picture leaves out.
     const low = chart.yAxis ? Math.min(chart.yAxis.min, chart.yAxis.max) : NaN;
     const high = chart.yAxis ? Math.max(chart.yAxis.min, chart.yAxis.max) : NaN;
     const outside =
-      yClause && hasBounds(chart.yAxis) &&
+      yClause && hasBounds(chart.yAxis) && !chart.yAxis.cut &&
       chart.series.some((one) => one.values.some((value) => typeof value === "number" && (value < low || value > high)))
         ? [text(" Some values lie outside the y-axis range.")]
         : [];
