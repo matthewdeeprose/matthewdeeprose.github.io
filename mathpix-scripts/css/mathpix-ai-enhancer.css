@@ -798,6 +798,26 @@
   flex-basis: 100%;
 }
 
+/* LT-24: main.css pulls every summary 0.5em out sideways, to cover a padded box. An open panel
+   has that padding; a closed one here has none, so the row stuck out. No pull while closed, and
+   0.5em less padding keeps the words put. */
+.ai-review-panels > details:not([open]) > summary {
+  margin-inline: 0;
+  padding-inline: calc(1rem - 0.5em);
+}
+
+/* LT-24: on a narrow screen the short statistics ("No changes") wrap to the next line. */
+@media (max-width: 480px) {
+  .ai-review-panels > .ai-enhancement-stats > summary {
+    flex-wrap: wrap;
+  }
+
+  .ai-review-panels .stats-summary-label {
+    flex: 1 1 0;
+    min-width: min-content;
+  }
+}
+
 /* Individual Column */
 .ai-comparison-column {
   display: flex;

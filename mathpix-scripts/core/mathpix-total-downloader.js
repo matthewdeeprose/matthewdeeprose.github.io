@@ -3709,9 +3709,11 @@ ${fileList}
    * Never throws.
    *
    * @param {JSZip} zip - The archive under construction
+   * @param {string} [copy] - Which copy of the settings (MathPixContextManager.COPIES);
+   *   the session's when omitted
    * @returns {void}
    */
-  addContextToArchive(zip) {
+  addContextToArchive(zip, copy) {
     try {
       if (!window.MathPixContextManager) {
         logWarn(
@@ -3719,7 +3721,7 @@ ${fileList}
         );
         return;
       }
-      const context = window.MathPixContextManager.getContext();
+      const context = window.MathPixContextManager.getContext(copy);
       zip
         .folder("metadata")
         .file("context.json", JSON.stringify(context, null, 2));
@@ -3878,7 +3880,11 @@ ${fileList}
       // Stage 8 (Q2): snapshot the document context at the save click —
       // written immediately after folder creation, before any awaited or
       // conditional step, so a document-boundary reset cannot race the save.
-      this.addContextToArchive(zip);
+      // LT-25: a Convert mode archive carries the Convert document's settings.
+      this.addContextToArchive(
+        zip,
+        sessionStores ? undefined : window.MathPixContextManager?.COPIES?.CONVERT,
+      );
 
       // LT-11: these four are the open Resume session's; a Convert mode archive leaves them out.
       if (sessionStores) {

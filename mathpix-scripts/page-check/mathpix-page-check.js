@@ -278,6 +278,43 @@
     byId(IDS.SHOW_HEADING)?.scrollIntoView({ block: "start", behavior: "instant" });
   }
 
+  /** The trial view's heading: where focus() itself would put it (the middle, only when out of view), but at once. */
+  function headingIntoView() {
+    const heading = byId(IDS.SHOW_HEADING);
+    if (!heading) return;
+    const { top, bottom } = heading.getBoundingClientRect();
+    if (top < 0 || bottom > window.innerHeight) heading.scrollIntoView({ block: "center", behavior: "instant" });
+  }
+
+  /*
+   * LT-21: drawing takes time, and the page moves the window again when it ends. It does that only for a person who
+   * has done nothing: no wheel, touch, press or key, the window still where the page last put it, and focus still
+   * where it was. The last two catch a dragged scroll bar and a screen reader, which send no event; the events catch
+   * a push against the end of a short page, which moves nothing. It cannot see reading that sends no event and moves
+   * neither. A resize or zoom that moves the window counts as the person's.
+   */
+  const INPUT_EVENTS = ["wheel", "touchstart", "pointerdown", "keydown"];
+  const MODIFIER_KEYS = new Set(["Control", "Shift", "Alt", "Meta"]); // alone, they stop speech and move nothing
+  const LISTEN = { capture: true, passive: true };
+
+  const leftAt = () => ({ y: window.scrollY, focus: document.activeElement });
+
+  function watchReader(shown) {
+    shown.onInput = (event) => {
+      if (!MODIFIER_KEYS.has(event.key)) shown.acted = true;
+    };
+    for (const type of INPUT_EVENTS) window.addEventListener(type, shown.onInput, LISTEN);
+  }
+
+  function unwatchReader(shown) {
+    if (!shown?.onInput) return;
+    for (const type of INPUT_EVENTS) window.removeEventListener(type, shown.onInput, LISTEN);
+    shown.onInput = null;
+  }
+
+  const readerMoved = (shown) =>
+    shown.acted || (!!shown.left && (Math.abs(window.scrollY - shown.left.y) > 1 || document.activeElement !== shown.left.focus));
+
   /** LT-7: make the cloned trial templates into the simple tab: rename it and take the picture questions out. */
   function simplify(tabFragment, panelFragment) {
     const tab = tabFragment.querySelector(`#${IDS.TAB}`);
@@ -1474,6 +1511,7 @@
     const boxes = [...(byId(IDS.BOXES)?.querySelectorAll(`.${BOX_SHOWN_CLASS}, .${SHOWN_LABEL_CLASS}`) || [])];
     if (!boxes.length) return;
     shown.scrollPending = false;
+    if (readerMoved(shown)) return; // LT-21
     const rects = boxes.map((b) => b.getBoundingClientRect());
     const top = Math.min(...rects.map((r) => r.top));
     const bottom = Math.max(...rects.map((r) => r.bottom));
@@ -1486,6 +1524,7 @@
     const over = Math.max(...after.map((r) => r.bottom)) - view;
     const room = Math.min(...after.map((r) => r.top));
     if (over > 0 && room > 0) window.scrollBy({ top: Math.min(over, room), behavior: "instant" });
+    shown.left = leftAt(); // LT-21: this move was the page's own
   }
 
   /**
@@ -1567,19 +1606,25 @@
       }
       setSimpleIntroHidden(state.noPage);
       const drawing = render();
+      const mine = state.shown;
       if (options?.focus !== false) {
         // LT-16b: the heading goes to the top of the window, so the view fits under it. Again once the page is drawn,
         // for a page that was too short to scroll that far at once.
         const toTop = isSimple();
-        heading?.focus(toTop ? { preventScroll: true } : undefined);
-        if (toTop) {
-          headingToTop();
-          const mine = state.shown;
-          drawing.then(() => window.MathPixLineFix?.whenPreviewed?.()).then(() => {
-            if (state.shown === mine) headingToTop();
-          });
-        }
+        heading?.focus({ preventScroll: true });
+        if (toTop) headingToTop();
+        else headingIntoView();
       }
+      // LT-21: read after the page's own move and before the drawing can end; the listeners go when it has.
+      mine.left = leftAt();
+      watchReader(mine);
+      const again = options?.focus !== false && isSimple();
+      drawing
+        .then(() => window.MathPixLineFix?.whenPreviewed?.())
+        .then(() => {
+          if (again && state.shown === mine && !readerMoved(mine)) headingToTop();
+        })
+        .finally(() => unwatchReader(mine));
       return { shown: true, pages: pages.slice(), count: found.size };
     } catch (e) {
       logWarn("showLines failed", e);
@@ -1590,6 +1635,7 @@
   /** Drop the kept ids, the rings and the label, and hide the heading and the back button. Never throws. */
   function clearShown() {
     try {
+      unwatchReader(state.shown); // LT-21: another line, or none
       state.shown = null;
       removeRing();
       window.MathPixLineFix?.close?.();

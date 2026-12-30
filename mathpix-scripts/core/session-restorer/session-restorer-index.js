@@ -79,6 +79,35 @@
 
   window.MathPixSessionRestorer = MathPixSessionRestorer;
   window.getMathPixSessionRestorer = getMathPixSessionRestorer;
+  // LT-25: asks whether a session is held, without creating the restorer.
+  window.hasHeldResumeSession = () => !!sessionRestorerInstance?.restoredSession;
+
+  // LT-25: a hand-over carries the Convert document's settings. A held session
+  // with the same file name would put its unsaved typing over them on restore,
+  // so the stored copy's file name is forgotten just before that restore.
+  // (The key is the restorer's MIRROR_SOURCE_KEY.)
+  const { bridgeUploadResultToResume, extractAndRestoreContext } =
+    MathPixSessionRestorer.prototype;
+
+  MathPixSessionRestorer.prototype.bridgeUploadResultToResume = async function (...args) {
+    this._handingOver = true;
+    try {
+      return await bridgeUploadResultToResume.apply(this, args);
+    } finally {
+      this._handingOver = false;
+    }
+  };
+
+  MathPixSessionRestorer.prototype.extractAndRestoreContext = function (...args) {
+    if (this._handingOver) {
+      try {
+        localStorage.removeItem("mathpix-context-current-source");
+      } catch (error) {
+        window._SRShared?.logWarn?.("Could not forget the stored settings' file name:", error);
+      }
+    }
+    return extractAndRestoreContext.apply(this, args);
+  };
 
   // ============================================================================
   // GLOBAL FUNCTIONS FOR HTML ONCLICK HANDLERS

@@ -4,11 +4,15 @@
  * @description
  * Stage 7 document-level context state for the MathPix alt-text workflow.
  *
- * Holds the single authoritative "document context" object (subject area,
- * topic, audience level, document type, etc.) that the Context tab in both
- * upload mode and resume mode reads from and writes to. The manager owns the
- * truth; the DOM forms are a view (Q3 invariant). The two forms are the entry
- * and exit points of one lifecycle, never two concurrent documents.
+ * Holds the "document context" (subject area, topic, audience level, document
+ * type, etc.) in two named copies: "session" for the Resume session and
+ * "convert" for the document in Convert mode. The manager owns the truth; each
+ * DOM form is a view of its own copy (Q3 invariant). A caller that names no
+ * copy gets the session's.
+ *
+ * LT-25: this replaces Stage 7's "never two concurrent documents", because a
+ * person can hold a session and convert another file at the same time, and one
+ * shared copy blanked one document's settings and saved them into the other's.
  *
  * This parcel (Parcel 2) provides the schema + state core ONLY. Form wiring,
  * markup population and event listeners arrive in a later parcel inside this
@@ -20,8 +24,10 @@
  *  - `audienceLevel.options` is seeded synchronously with AUDIENCE_FALLBACK at
  *    definition, then replaced by the config projection if the startup read
  *    yields at least one usable {value, label} pair (Q1 widened trigger).
- *  - "Empty" and "absent" are the same thing — a blank context (Q4). `reset()`
- *    is the single definition of blank.
+ *  - "Empty" and "absent" are the same thing — a blank context (Q4).
+ *    `buildBlankContext()` is the single definition of blank.
+ *  - Only the session's copy is mirrored to the browser and marks the session
+ *    as unsaved.
  *
  * @see mathpix-scripts/docs/alt-text/stage-7-planning-decisions.md (Q1, Q3, Q4)
  * @see mathpix-scripts/docs/alt-text/stage-7-implementation-plan.md (§ 3, Parcel 2)
@@ -182,8 +188,17 @@ const MathPixContextManager = (function () {
   ];
 
   // ---------------------------------------------------------------------------
-  // Canonical state — one context object, initialised from schema defaults
+  // Canonical state — two named copies, initialised from schema defaults
   // ---------------------------------------------------------------------------
+
+  /** The two copies of the settings, and the only place they are named. */
+  const COPIES = Object.freeze({ SESSION: "session", CONVERT: "convert" });
+
+  /** The two hand-written Context form roots, each a view of its own copy. */
+  const FORM_ROOTS = Object.freeze([
+    Object.freeze({ id: "resume-context-form", copy: COPIES.SESSION }),
+    Object.freeze({ id: "context-form", copy: COPIES.CONVERT }),
+  ]);
 
   /**
    * Build a blank context (every field at its schema `defaultValue`). This is
@@ -198,8 +213,11 @@ const MathPixContextManager = (function () {
     return blank;
   }
 
-  /** @type {Object<string, string>} The authoritative document context. */
-  let context = buildBlankContext();
+  /** @type {Object<string, Object<string, string>>} One context per copy. */
+  const contexts = {
+    [COPIES.SESSION]: buildBlankContext(),
+    [COPIES.CONVERT]: buildBlankContext(),
+  };
 
   /** Lookup of recognised schema keys for quick membership tests. */
   const KNOWN_KEYS = new Set(SCHEMA.map((field) => field.key));
@@ -314,16 +332,31 @@ const MathPixContextManager = (function () {
   // ---------------------------------------------------------------------------
 
   /**
-   * Returns a deep clone of the current context (all 8 keys, string values).
-   * Callers cannot mutate canonical state through the returned object.
-   * @returns {Object<string, string>}
+   * True when `copy` names one of the two copies; otherwise WARN, so a misspelt
+   * name is never silently read or written as the session's.
+   * @param {string} copy
+   * @param {string} caller
+   * @returns {boolean}
    */
-  function getContext() {
-    return deepClone(context);
+  function isKnownCopy(copy, caller) {
+    if (Object.values(COPIES).includes(copy)) return true;
+    logWarn(`${caller} refused: unknown copy "${copy}".`);
+    return false;
   }
 
   /**
-   * Lenient merge into the current context. Never throws.
+   * Returns a deep clone of one copy (all 8 keys, string values).
+   * Callers cannot mutate canonical state through the returned object.
+   * @param {string} [copy] - One of COPIES; the session's when omitted.
+   * @returns {?Object<string, string>} null for an unknown copy name
+   */
+  function getContext(copy = COPIES.SESSION) {
+    if (!isKnownCopy(copy, "getContext")) return null;
+    return deepClone(contexts[copy]);
+  }
+
+  /**
+   * Lenient merge into the session's copy. Never throws.
    *  - If `partial` is not a plain object → WARN and no-op.
    *  - For each RECOGNISED schema key present: apply if the value is a string;
    *    skip non-string values with a WARN.
@@ -355,7 +388,7 @@ const MathPixContextManager = (function () {
         );
         continue;
       }
-      context[key] = value;
+      contexts[COPIES.SESSION][key] = value;
     }
 
     // View-update contract (§ 3): setContext re-populates all wired form roots
@@ -369,15 +402,19 @@ const MathPixContextManager = (function () {
    * stored as a String.
    * @param {string} key
    * @param {*} value
+   * @param {string} [copy] - One of COPIES; the session's when omitted.
    * @returns {void}
    */
-  function updateField(key, value) {
-    stateWrittenSinceLoad = true;
+  function updateField(key, value, copy = COPIES.SESSION) {
+    if (!isKnownCopy(copy, "updateField")) return;
+    // The latch guards the stored copy, which is the session's alone.
+    if (copy === COPIES.SESSION) stateWrittenSinceLoad = true;
     if (!KNOWN_KEYS.has(key)) {
       logWarn(`updateField ignored: unrecognised key "${key}".`);
       return;
     }
-    context[key] = String(value);
+    contexts[copy][key] = String(value);
+    if (copy !== COPIES.SESSION) return;
     scheduleMirrorWrite();
 
     // Stage 9 (Q4): signal a user-edit so the resume restorer can mark context
@@ -388,18 +425,21 @@ const MathPixContextManager = (function () {
   }
 
   /**
-   * Resets every field to its schema `defaultValue` — the single definition of
-   * a blank context (Q4: empty and absent are the same thing).
+   * Resets one copy to the blank context (Q4: empty and absent are the same
+   * thing). Resetting the session's also deletes its stored copy.
+   * @param {string} [copy] - One of COPIES; the session's when omitted.
    * @returns {void}
    */
-  function reset() {
-    stateWrittenSinceLoad = true;
-    context = buildBlankContext();
-    logDebug("Context reset to blank.");
+  function reset(copy = COPIES.SESSION) {
+    if (!isKnownCopy(copy, "reset")) return;
+    if (copy === COPIES.SESSION) stateWrittenSinceLoad = true;
+    contexts[copy] = buildBlankContext();
+    logDebug(`Context reset to blank (${copy}).`);
 
     // View-update contract (§ 3): reset re-populates all wired form roots from
     // the now-blank state. No-ops before wiring has initialised.
     repopulateAllRoots();
+    if (copy !== COPIES.SESSION) return;
 
     // Stage 9 (Q2/Q5): cancel any pending mirror write FIRST, then delete the
     // key so a blanked context cannot resurrect on reload.
@@ -410,6 +450,17 @@ const MathPixContextManager = (function () {
     } catch (error) {
       logError("Context mirror clear failed.", error);
     }
+  }
+
+  /**
+   * The document boundary in Convert mode. The new document starts blank; the
+   * session's copy goes blank too only when no session is held (LT-25: a held
+   * session is another document, and keeps its settings).
+   * @returns {void}
+   */
+  function resetForNewDocument() {
+    reset(COPIES.CONVERT);
+    if (!window.hasHeldResumeSession?.()) reset(COPIES.SESSION);
   }
 
   /**
@@ -437,12 +488,10 @@ const MathPixContextManager = (function () {
   //      value from the current context. Runs at init and again on every
   //      setContext/reset (the § 3 view-update contract).
   //   3. INPUT WIRING — an "input" listener per control routing typing into
-  //      updateField. NO DOM write-back on this path (no echo loop fighting the
-  //      caret); updateField therefore never triggers a values fill.
+  //      updateField for the form's own copy. NO DOM write-back on this path
+  //      (no echo loop fighting the caret); updateField therefore never
+  //      triggers a values fill.
   // ---------------------------------------------------------------------------
-
-  /** The two hand-written Context form roots, in lifecycle order. */
-  const FORM_ROOT_IDS = ["resume-context-form", "context-form"];
 
   /**
    * True once init has wired the present form roots. Gates the setContext/reset
@@ -561,7 +610,7 @@ const MathPixContextManager = (function () {
       if (typeof value !== "string") {
         continue;
       }
-      context[key] = value;
+      contexts[COPIES.SESSION][key] = value;
     }
     logInfo("Context hydrated from localStorage.");
   }
@@ -596,32 +645,34 @@ const MathPixContextManager = (function () {
   }
 
   /**
-   * VALUES FILL — set every schema-keyed control in `root` to the current
-   * context value. Covers text, select and textarea uniformly; a select whose
-   * context value is "" lands on the hand-written empty option.
+   * VALUES FILL — set every schema-keyed control in `root` to its copy's
+   * value. Covers text, select and textarea uniformly; a select whose value is
+   * "" lands on the hand-written empty option.
    * @param {Element} root
+   * @param {string} copy - One of COPIES
    * @returns {void}
    */
-  function populateValues(root) {
+  function populateValues(root, copy) {
     for (const field of SCHEMA) {
       const control = root.querySelector(`[data-context-key="${field.key}"]`);
       if (!control) continue;
-      control.value = context[field.key];
+      control.value = contexts[copy][field.key];
     }
   }
 
   /**
    * INPUT WIRING — one "input" listener per schema-keyed control in `root`,
-   * routing each edit into updateField. No DOM write-back here.
+   * routing each edit into updateField for that form's copy. No DOM write-back.
    * @param {Element} root
+   * @param {string} copy - One of COPIES
    * @returns {void}
    */
-  function bindInputs(root) {
+  function bindInputs(root, copy) {
     const controls = root.querySelectorAll("[data-context-key]");
     for (const control of controls) {
       const key = control.dataset.contextKey;
       control.addEventListener("input", function () {
-        updateField(key, control.value);
+        updateField(key, control.value, copy);
       });
     }
   }
@@ -633,10 +684,10 @@ const MathPixContextManager = (function () {
    */
   function repopulateAllRoots() {
     if (!wiringInitialised) return;
-    for (const rootId of FORM_ROOT_IDS) {
-      const root = document.getElementById(rootId);
+    for (const { id, copy } of FORM_ROOTS) {
+      const root = document.getElementById(id);
       if (!root) continue;
-      populateValues(root);
+      populateValues(root, copy);
     }
   }
 
@@ -656,16 +707,16 @@ const MathPixContextManager = (function () {
     // restore or boundary that landed during the awaited fetch wins.
     hydrateFromStorage();
 
-    for (const rootId of FORM_ROOT_IDS) {
-      const root = document.getElementById(rootId);
+    for (const { id, copy } of FORM_ROOTS) {
+      const root = document.getElementById(id);
       if (!root) {
-        logDebug(`Form root "#${rootId}" absent; skipping wiring for it.`);
+        logDebug(`Form root "#${id}" absent; skipping wiring for it.`);
         continue;
       }
       fillAudienceOptions(root);
-      populateValues(root);
-      bindInputs(root);
-      logInfo(`Context form "#${rootId}" wired.`);
+      populateValues(root, copy);
+      bindInputs(root, copy);
+      logInfo(`Context form "#${id}" wired.`);
     }
     wiringInitialised = true;
   }
@@ -690,7 +741,9 @@ const MathPixContextManager = (function () {
     setContext,
     updateField,
     reset,
+    resetForNewDocument,
     getSchema,
+    COPIES,
     // Deep-frozen. Sole consumer is the runStage7Tests drift-guard (a later
     // parcel), which compares it against the projected config list.
     AUDIENCE_FALLBACK,

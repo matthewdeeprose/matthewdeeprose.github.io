@@ -1429,8 +1429,10 @@
    */
   function findAddedStructuralMarks(originalMMD, enhancedMMD, uncertainty) {
     const known = new Set(structuralMarksOf(String(originalMMD || "")).map((m) => m.key));
+    // LT-24: a note below a blank line now names its line in the box, but still skips no line here, so the
+    // warnings a correction raises are the same as before.
     const uncertain = new Set(
-      (uncertainty || []).map((a) => String(a.contextLine || "").trim()),
+      (uncertainty || []).map((a) => (a.blankAbove ? "" : String(a.contextLine || "").trim())),
     );
     const added = [];
     const lines = String(enhancedMMD || "").split("\n");
@@ -5963,11 +5965,41 @@ Native is recommended for mathematics documents. Mistral OCR suits scanned docum
       // text with every note lifted out) that the note is about. A note at the
       // end of a line is about its own kept line; a note on its own line is
       // about the nearest non-blank line above it, or line 1 when none.
-      const aboveLine = () => {
+      const aboveIndex = () => {
         for (let k = cleanedLines.length - 1; k >= 0; k--) {
-          if (cleanedLines[k].trim() !== "") return k + 1;
+          if (cleanedLines[k].trim() !== "") return k;
         }
-        return 1;
+        return -1;
+      };
+      const aboveLine = () => Math.max(aboveIndex(), 0) + 1;
+
+      // LT-22: is there a note between own-line note i and the line of text above it (blank lines aside)?
+      const followsNote = (i) => {
+        for (let j = i - 1; j >= 0; j--) {
+          if (lineEndNote.test(lines[j])) return true;
+          if (lines[j].trim() !== "") return false;
+        }
+        return false;
+      };
+
+      // What an own-line note is about: what the box shows and what the store quotes. The raw line above, unless
+      // that would be another note or (LT-24) a blank line; then the kept line its lineNumber points to.
+      const above = (i) => {
+        const afterNote = followsNote(i);
+        const afterBlank = !afterNote && i > 0 && lines[i - 1].trim() === "";
+        const source = afterNote || afterBlank ? cleanedLines : lines;
+        const index = afterNote || afterBlank ? aboveIndex() : i - 1;
+        // NS-4c: what the notes store quotes.
+        let quoteLine = index >= 0 ? betterQuoteLine(source, index) : undefined;
+        // LT-24: under the end of a maths block, the quote read up from the blank line is already right.
+        if (afterBlank && index >= 0 && isDelimiterOnlyLine(source[index])) {
+          quoteLine = betterQuoteLine(lines, i - 1).trim() || quoteLine;
+        }
+        return {
+          contextLine: index >= 0 ? source[index] : "(start of document)",
+          quoteLine,
+          ...(afterBlank ? { blankAbove: true } : {}),
+        };
       };
 
       // LT-17: an own-line note with no line of the text above it is marked, so that the notes store quotes the
@@ -5980,9 +6012,7 @@ Native is recommended for mathematics documents. Mistral OCR suits scanned docum
           metadata.push({
             lineNumber: aboveLine(),
             comment: match[1].trim(),
-            contextLine: i > 0 ? lines[i - 1] : "(start of document)",
-            // NS-4c: what the notes store quotes (contextLine is unchanged).
-            quoteLine: i > 0 ? betterQuoteLine(lines, i - 1) : undefined,
+            ...above(i),
             ...atStart(),
           });
           // Do not include this line in the cleaned output
@@ -6009,17 +6039,9 @@ Native is recommended for mathematics documents. Mistral OCR suits scanned docum
           metadata.push({
             lineNumber: ownLine ? aboveLine() : cleanedLines.length + 1,
             comment: note,
-            contextLine: ownLine
-              ? i > 0
-                ? lines[i - 1]
-                : "(start of document)"
-              : kept,
-            quoteLine: ownLine
-              ? i > 0
-                ? betterQuoteLine(lines, i - 1)
-                : undefined
-              : betterQuoteLine([...lines.slice(0, i), kept], i),
-            ...(ownLine ? atStart() : {}),
+            ...(ownLine
+              ? { ...above(i), ...atStart() }
+              : { contextLine: kept, quoteLine: betterQuoteLine([...lines.slice(0, i), kept], i) }),
           });
         }
         if (!ownLine) {
@@ -6495,9 +6517,10 @@ Native is recommended for mathematics documents. Mistral OCR suits scanned docum
      */
     buildUncertaintyHTML() {
       const annotations = this.uncertaintyMetadata || [];
+      const slipsHTML = this.buildSlipPanelHTML(); // LT-22: beside the notes, and without them
 
       if (annotations.length === 0) {
-        return "";
+        return slipsHTML;
       }
 
       const itemsHTML = annotations
@@ -6536,6 +6559,52 @@ Native is recommended for mathematics documents. Mistral OCR suits scanned docum
             ${itemsHTML}
           </ol>
           ${keptHTML}
+        </details>
+      ${slipsHTML}`;
+    }
+
+    /**
+     * LT-22: the possible slips of a Convert mode correction, which the Notes
+     * panel never receives (LT-11), so the results are the only place to read
+     * them. "" in Resume mode and when there are none. Silent.
+     *
+     * @returns {string}
+     */
+    buildSlipPanelHTML() {
+      if (!this._keepOutOfSession) return "";
+      const staged = (this._stagedNotes && this._stagedNotes.entries) || [];
+      const slips = staged.filter((entry) => entry.kind === "slip");
+      if (slips.length === 0) return "";
+
+      const store = window.MathPixNotesStore;
+      const itemsHTML = slips
+        .map((slip, index) => {
+          // The Notes list's own rule: no label when the words already open "Possible slip:".
+          const label = store && typeof store.kindLabel === "function" ? store.kindLabel(slip.kind, slip.words) : "";
+          const labelHTML = label ? `<span class="ai-uncertainty-kind">${this.escapeHtml(label)}</span> ` : "";
+          return `
+          <li class="ai-uncertainty-item">
+            <span class="ai-uncertainty-index" aria-hidden="true">${index + 1}</span>
+            <div class="ai-uncertainty-detail">
+              ${labelHTML}<code class="ai-uncertainty-context">${this.escapeHtml(String(slip.quote || ""))}</code>
+              <span class="ai-uncertainty-comment">${this.escapeHtml(String(slip.words || ""))}</span>
+            </div>
+          </li>`;
+        })
+        .join("");
+
+      // LT-24: the title says the count, as the notes panel beside it does; the badge is hidden from readers.
+      const countText = slips.length === 1 ? "1 possible slip" : `${slips.length} possible slips`;
+      return `
+        <details class="ai-uncertainty-panel ai-slips-panel">
+          <summary>
+            <span class="ai-uncertainty-badge" aria-hidden="true">${slips.length}</span>
+            <span class="ai-uncertainty-label">${countText}</span>
+          </summary>
+          <ol class="ai-uncertainty-list" aria-label="Possible slips">
+            ${itemsHTML}
+          </ol>
+          <p class="ai-uncertainty-kept">These are shown only here. Copy any you want to keep before you close this box.</p>
         </details>
       `;
     }

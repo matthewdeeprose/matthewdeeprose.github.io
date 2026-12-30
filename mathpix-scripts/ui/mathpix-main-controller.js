@@ -1204,9 +1204,10 @@ class MathPixController {
     logDebug("[Controller] ✓ Debug panel cleared");
 
     // Stage 8 (Q4): document boundary — the context dies where the document
-    // dies. Guarded like the surrounding clears; never throws.
+    // dies (LT-25: the Convert document's; a held Resume session keeps its
+    // own). Guarded like the surrounding clears; never throws.
     if (window.MathPixContextManager) {
-      window.MathPixContextManager.reset();
+      window.MathPixContextManager.resetForNewDocument();
       logDebug("[Controller] ✓ Document context cleared");
     } else {
       logWarn(
