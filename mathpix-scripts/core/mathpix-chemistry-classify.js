@@ -433,6 +433,14 @@
           const word = "cyclic " + result.kind;
           return { name: word, shortName: word, shorthand: null, atoms, attachmentVertexId: result.ringCId, flanking: result.flanking };
         }
+        // Phase 17-F54 (KD-54): two lactam carbonyls on one ring nitrogen are one group, a cyclic imide, which owns both.
+        const imidePartner = _ringImidePartner(result, adjacency);
+        if (imidePartner && !claimed.has(imidePartner.ringCId)) {
+          return {
+            name: "cyclic imide", shortName: "cyclic imide", shorthand: "–CO–N–CO–",
+            atoms: [result.ringCId, result.oId, imidePartner.ringCId, imidePartner.oId], attachmentVertexId: result.ringCId, flanking: result.flanking,
+          };
+        }
         return {
           name: "lactam", shortName: "lactam", shorthand: "cyclic amide",
           atoms, attachmentVertexId: result.ringCId, flanking: result.flanking,
@@ -445,6 +453,17 @@
       refine: function (matchAtoms, ctx) {
         for (const id of matchAtoms) {
           const rec = _chainUreaGroup(ctx.vertices.find((x) => x.id === id), ctx.adjacency, ctx.claimed);
+          if (rec) return rec;
+        }
+        return null;
+      },
+    },
+    // Phase 17-F164 (KD-164): an imide outside a ring. Above the hydrazide and amide rows: the amide row would say "a secondary amide" of one
+    // C=O and leave the other as "one oxygen atom".
+    { id: "chain-imide", smarts: "[CX3;!R](=[OX1])[NX3;!R][CX3;!R](=[OX1])", name: null, shortName: null, shorthand: null,
+      refine: function (matchAtoms, ctx) {
+        for (const id of matchAtoms) {
+          const rec = _chainImideGroup(ctx.vertices.find((x) => x.id === id), ctx.adjacency, ctx.claimed);
           if (rec) return rec;
         }
         return null;
@@ -522,6 +541,17 @@
     // sulfonyl or silyl isocyanate take no word, and an isothiocyanate, a cyanate and a carbodiimide never match.
     { id: "isocyanate", smarts: "[NX2;$([N]-[#6])]=[CX2]=[OX1]", name: "isocyanate", shortName: "isocyanate", shorthand: "–NCO" },
     { id: "aldehyde", smarts: "[CX3H1]=O",      name: "aldehyde",        shortName: "aldehyde", shorthand: "–CHO" },
+    // Phase 17-F147 (KD-147, the owner's ruling of 28 December 2026): a silyl ether, C–O–Si with three plain alkyl groups on the
+    // silicon. "trimethylsilyl ether" when all three are methyl, "silyl ether" otherwise.
+    { id: "silyl-ether", smarts: "[SiX4;!R][OX2;!R][#6]", name: null, shortName: null, shorthand: null,
+      refine: function (matchAtoms, ctx) {
+        for (const id of matchAtoms) {
+          const rec = _silylEtherGroup(ctx.vertices.find((x) => x.id === id), ctx.adjacency, ctx.claimed);
+          if (rec) return rec;
+        }
+        return null;
+      },
+    },
     { id: "hydroxyl", smarts: "[OX2H1]",        name: "hydroxyl",        shortName: "hydroxyl", shorthand: "–OH" },
     // --- batch 4 (Phase 17-2d): the O-bridge family, class (b) — SMARTS +
     //     refine (live since Phase 17-3b: analyseStructure calls runCatalogue). methoxy then acyclic ether, inserted immediately
@@ -1198,8 +1228,42 @@
     const nitrogens = singles.filter(n => el(n.vertex) === "N");
     const carbons = singles.filter(n => el(n.vertex) === "C");
     if (oxygens.length === 0) return undefined;
-    // A one-connected oxygen is an S-OH or an S-O-: the sulfur keeps today's path.
-    if (oxygens.some(n => (adjacency.get(n.vertex.id) || []).length === 1)) return undefined;
+    // A one-connected oxygen is an S-OH or an S-O-.
+    const acidOxygens = oxygens.filter(n => (adjacency.get(n.vertex.id) || []).length === 1);
+    if (acidOxygens.length) {
+      // Phase 17-F99 (KD-99): a sulfur with no carbon and no nitrogen on it, one S-OH or S-O- and one oxygen that leads to a carbon is a
+      // sulfate monoester: one group, "hydrogen sulfate", that owns the sulfur, both =O, the ester oxygen and the acid oxygen. It used to be
+      // called a sulfonic acid (which has a carbon on the sulfur), with its other oxygen left over as a hydroxyl or a loose atom.
+      const esterOxygens = oxygens.filter(n => (adjacency.get(n.vertex.id) || []).length === 2 && (adjacency.get(n.vertex.id) || []).some(m => el(m.vertex) === "C"));
+      if (carbons.length === 0 && nitrogens.length === 0 && acidOxygens.length === 1 && esterOxygens.length === 1 && oxygens.length === 2) {
+        return {
+          name: "hydrogen sulfate",
+          shortName: "hydrogen sulfate",
+          shorthand: "–OSO₃H",
+          atoms: [sVertex.id, ...doubleOs.map(d => d.vertex.id), esterOxygens[0].vertex.id, acidOxygens[0].vertex.id],
+        };
+      }
+      // Phase 17-F167 (KD-167): a sulfur with no carbon on it, one S-OH or S-O- and one nitrogen that leads to a carbon is a sulfamic acid on
+      // carbon: one group, "sulfamic acid", that owns the sulfur, both =O, the nitrogen and the acid oxygen. It used to be "a sulfonamide, plus a
+      // hydroxyl group" or "an amine, and a sulfonic acid", by the order the sulfur's neighbours came in. An acyl nitrogen (an amide's) and a
+      // nitrogen with a double bond keep today's path, and so does sulfamic acid itself (no carbon on the nitrogen).
+      const isAcylCarbon = c => (adjacency.get(c.id) || []).some(m => m.edge.bondType === "=" && el(m.vertex) !== "C");
+      const sulfamicNs = nitrogens.filter(n => _isSulfonylPartner(n.vertex, adjacency) &&
+        (adjacency.get(n.vertex.id) || []).some(m => el(m.vertex) === "C") &&
+        !(adjacency.get(n.vertex.id) || []).some(m => el(m.vertex) === "C" && isAcylCarbon(m.vertex)) &&
+        (adjacency.get(n.vertex.id) || []).every(m => m.vertex.id === sVertex.id || el(m.vertex) === "C"));
+      if (carbons.length === 0 && oxygens.length === 1 && acidOxygens.length === 1 && nitrogens.length === 1 && sulfamicNs.length === 1) {
+        const nitrogen = sulfamicNs[0].vertex;
+        return {
+          name: "sulfamic acid",
+          shortName: "sulfamic acid",
+          shorthand: (adjacency.get(nitrogen.id) || []).length === 2 ? "–NHSO₃H" : null,
+          atoms: [sVertex.id, ...doubleOs.map(d => d.vertex.id), nitrogen.id, acidOxygens[0].vertex.id],
+        };
+      }
+      // Any other sulfur with an S-OH or an S-O- keeps today's path.
+      return undefined;
+    }
     const kind = oxygens.length >= 2 ? "sulfate ester" : nitrogens.length ? "sulfamate" : carbons.length ? "sulfonate ester" : null;
     if (kind === null) return null;
     const sulfurRings = (sVertex.value && sVertex.value.rings) || [];
@@ -1311,6 +1375,13 @@
   function _amideWords(nVertex, cVertex, adjacency) {
     const all = adjacency.get(nVertex.id) || [];
     const others = all.filter((n) => n.vertex.id !== cVertex.id);
+    // Phase 17-F166 (KD-166): C(=O)–N=C with the nitrogen outside a ring, uncharged and double bonded to a carbon whose other bonds are
+    // single bonds to carbon (or hydrogen) is an N-acyl imine. It used to be "a secondary amide", which has an N–H; this nitrogen has none.
+    // An N-acyl amidine, imidate or imidoyl halide, an acyl isocyanate and a cumulated C=N=C keep the word they had.
+    if (others.length === 1 && others[0].edge.bondType === "=" && _nnElement(others[0].vertex) === "C" && !_nnInRing(nVertex) && _nnCharge(nVertex) === 0 && _nnCharge(others[0].vertex) === 0) {
+      const rest = (adjacency.get(others[0].vertex.id) || []).filter((m) => m.vertex.id !== nVertex.id);
+      if (rest.every((m) => m.edge.bondType === "-" && _nnElement(m.vertex) === "C")) return { name: "N-acyl imine", shortName: "N-acyl imine", shorthand: null };
+    }
     const name = others.length === 0 ? "amide" : others.length === 1 ? "secondary amide" : "tertiary amide";
     const charge = (nVertex.value && nVertex.value._rdkit && nVertex.value._rdkit.formalCharge) || 0;
     const h = nVertex.value?.bracket?.hcount ?? (3 - all.length);
@@ -1322,6 +1393,39 @@
   // Phase 17-F50 (KD-50): N–C(=O)–O with the carbon outside a ring is one group: "a carbamate group" when the single-bonded
   // oxygen carries a carbon, "a carbamic acid group" when it carries a hydrogen. A nitrogen that another group needs (it is bonded
   // to a second carbonyl carbon or to a sulfur that carries a double-bonded oxygen), a claimed nitrogen and a ring nitrogen are not claimed.
+  // Phase 17-F147 (KD-147): a silicon outside a ring that carries exactly one oxygen, itself bonded to a carbon, and three carbon
+  // branches made only of carbons joined by single bonds, none in a ring. The group owns the oxygen, the silicon and those carbons.
+  // Anything else on the silicon (a second oxygen, a halogen, a phenyl ring, a hydrogen) is not this group.
+  function _silylEtherGroup(siVertex, adjacency, claimed) {
+    if (!siVertex || claimed.has(siVertex.id) || _nnElement(siVertex) !== "Si" || _nnInRing(siVertex) || _nnCharge(siVertex) !== 0) return null;
+    const nbs = adjacency.get(siVertex.id) || [];
+    if (nbs.length !== 4 || !nbs.every((n) => n.edge.bondType === "-")) return null;
+    const oxygens = nbs.filter((n) => _nnElement(n.vertex) === "O");
+    const carbons = nbs.filter((n) => _nnElement(n.vertex) === "C");
+    if (oxygens.length !== 1 || carbons.length !== 3) return null;
+    const oV = oxygens[0].vertex;
+    if (claimed.has(oV.id) || _nnInRing(oV) || _nnCharge(oV) !== 0) return null;
+    const oOthers = (adjacency.get(oV.id) || []).filter((m) => m.vertex.id !== siVertex.id);
+    if (oOthers.length !== 1 || _nnElement(oOthers[0].vertex) !== "C" || oOthers[0].edge.bondType !== "-") return null;
+    // A silyl ester (the carbon carries a double-bonded oxygen, sulfur or nitrogen) is not a silyl ether.
+    if (!_nnInRing(oOthers[0].vertex) && (adjacency.get(oOthers[0].vertex.id) || []).some((m) => m.edge.bondType === "=" && _nnElement(m.vertex) !== "C")) return null;
+    const owned = [];
+    let allMethyl = true;
+    for (const c of carbons) {
+      const seen = new Set([siVertex.id, c.vertex.id]);
+      const queue = [c.vertex];
+      while (queue.length) {
+        const v = queue.shift();
+        if (_nnElement(v) !== "C" || _nnInRing(v) || claimed.has(v.id) || !_nnAllSingle(v, adjacency)) return null;
+        owned.push(v.id);
+        for (const n of adjacency.get(v.id) || []) if (!seen.has(n.vertex.id)) { seen.add(n.vertex.id); queue.push(n.vertex); }
+      }
+      if (seen.size !== 2) allMethyl = false;
+    }
+    const word = allMethyl ? "trimethylsilyl ether" : "silyl ether";
+    return { name: word, shortName: word, shorthand: null, atoms: [oV.id, siVertex.id, ...owned] };
+  }
+
   function _chainCarbamateGroup(cVertex, adjacency, claimed) {
     if (!cVertex || claimed.has(cVertex.id) || _nnElement(cVertex) !== "C" || _nnInRing(cVertex) || _nnCharge(cVertex) !== 0) return null;
     const nbs = adjacency.get(cVertex.id) || [];
@@ -1369,6 +1473,38 @@
   const _nnIsSulfonylS = (v, adjacency) => _nnElement(v) === "S" && (adjacency.get(v.id) || []).filter((n) => n.edge.bondType === "=" && _nnElement(n.vertex) === "O").length >= 2;
   const _nnIsNitrosoN = (v, adjacency) => _nnElement(v) === "N" && (adjacency.get(v.id) || []).some((n) => n.edge.bondType === "=" && _nnElement(n.vertex) === "O");
   const _nnPlainN = (v, adjacency, claimed) => _nnElement(v) === "N" && !claimed.has(v.id) && !_nnInRing(v) && _nnCharge(v) === 0 && _nnAllSingle(v, adjacency);
+
+  // Phase 17-F164 (KD-164): one nitrogen outside a ring between two C=O carbons outside a ring is one group, "imide", which owns both
+  // carbons, both oxygens and the nitrogen. Each carbonyl carbon carries a carbon or a hydrogen on its other side, so an acyl urea, an
+  // N-acyl carbamate and an acyl halide keep today's path. The nitrogen carries a hydrogen or one more carbon, and that carbon has no
+  // double-bonded oxygen or sulfur (three C=O on one nitrogen keep today's path). The formula is said only when it is exactly true.
+  function _chainImideGroup(cVertex, adjacency, claimed) {
+    const acyl = (v) => {
+      if (!v || claimed.has(v.id) || _nnElement(v) !== "C" || _nnInRing(v) || _nnCharge(v) !== 0) return null;
+      const nbs = adjacency.get(v.id) || [];
+      const dbl = nbs.filter((n) => n.edge.bondType === "=");
+      const ns = nbs.filter((n) => _nnElement(n.vertex) === "N");
+      const rest = nbs.filter((n) => !dbl.includes(n) && !ns.includes(n));
+      if (dbl.length !== 1 || _nnElement(dbl[0].vertex) !== "O" || claimed.has(dbl[0].vertex.id) || _nnCharge(dbl[0].vertex) !== 0) return null;
+      if (ns.length !== 1 || ns[0].edge.bondType !== "-") return null;
+      if (rest.length > 1 || rest.some((n) => _nnElement(n.vertex) !== "C" || n.edge.bondType !== "-")) return null;
+      return { oxygen: dbl[0].vertex, nitrogen: ns[0].vertex };
+    };
+    const first = acyl(cVertex);
+    if (!first || !_nnPlainN(first.nitrogen, adjacency, claimed)) return null;
+    const nAdj = adjacency.get(first.nitrogen.id) || [];
+    const others = nAdj.filter((m) => m.vertex.id !== cVertex.id);
+    const acyls = others.filter((m) => _nnIsCarbonylC(m.vertex, adjacency));
+    if (acyls.length !== 1) return null;
+    const second = acyl(acyls[0].vertex);
+    if (!second) return null;
+    const third = others.filter((m) => m !== acyls[0]);
+    const thioCarbon = (v) => (adjacency.get(v.id) || []).some((k) => k.edge.bondType === "=" && _nnElement(k.vertex) === "S");
+    if (third.length > 1 || third.some((m) => _nnElement(m.vertex) !== "C" || thioCarbon(m.vertex))) return null;
+    const hydrogens = _nnHydrogens(first.nitrogen, adjacency);
+    const shorthand = nAdj.length === 2 && hydrogens === 1 ? "–CO–NH–CO–" : nAdj.length === 3 && hydrogens === 0 ? "–CO–NR–CO–" : null;
+    return { name: "imide", shortName: "imide", shorthand, atoms: [cVertex.id, first.oxygen.id, first.nitrogen.id, acyls[0].vertex.id, second.oxygen.id] };
+  }
 
   function _hydrazideGroup(cVertex, adjacency, claimed) {
     if (!cVertex || claimed.has(cVertex.id) || _nnElement(cVertex) !== "C" || _nnInRing(cVertex)) return null;
@@ -1554,7 +1690,10 @@
     let kind = null;
     if (totalNCount === 2) {
       kind = "urea";
-    } else if (amideNCount === 1 && nonNCount === 1) {
+    } else if (totalNCount === 1 && nonNCount === 1) {
+      // Phase 17-F163 (KD-163): one ring nitrogen of either kind beside the carbonyl. A ring nitrogen that carries no hydrogen (a ring
+      // =N–, as in pyrimidin-4(1H)-one) used to give kind null, and the plain amide row then called the group "a secondary amide",
+      // which gave that nitrogen a hydrogen. It now takes the word its N–H tautomer has.
       // Phase 17-F108 (KD-108): the other ring atom decides the word. A ring oxygen beside the carbonyl makes a cyclic
       // carbamate (2-oxazolidinone was called "a lactam"), a ring sulfur a cyclic thiocarbamate; a ring carbon makes a
       // lactam, and so does any other element, as before.
@@ -1563,6 +1702,22 @@
     }
 
     return { kind, ringCId: v.id, oId: oVertex.id, flanking };
+  }
+
+  // Phase 17-F54 (KD-54): a ring imide is one nitrogen between two ring C=O. Given one lactam carbonyl, this returns the other
+  // lactam carbonyl on the same ring nitrogen, or null. Uracil and barbituric acid are untouched: there the second carbonyl on
+  // the nitrogen is a urea carbon (two ring nitrogens beside it), not a lactam. A nitrogen with more than one such partner is left alone.
+  function _ringImidePartner(result, adjacency) {
+    if (!result || result.kind !== "lactam") return null;
+    const nFlank = (result.flanking || []).find(f => f.element === "N" && f.classification === "amide-type");
+    if (!nFlank) return null;
+    const partners = [];
+    for (const n of (adjacency.get(nFlank.vertexId) || [])) {
+      if (n.vertex.id === result.ringCId) continue;
+      const other = _classifyRingInternalCarbonyl(n.vertex, adjacency);
+      if (other && other.kind === "lactam" && (other.flanking || []).some(f => f.vertexId === nFlank.vertexId && f.classification === "amide-type")) partners.push(other);
+    }
+    return partners.length === 1 ? partners[0] : null;
   }
 
   /**
@@ -1720,6 +1875,19 @@
           attachmentVertexId: result.ringCId,
           flanking: result.flanking,
         });
+      } else if (result.kind === "lactam" && _ringImidePartner(result, adjacency) && !claimed.has(_ringImidePartner(result, adjacency).ringCId)) {
+        // Phase 17-F54 (KD-54), mirrored for the legacy pass.
+        const imidePartner = _ringImidePartner(result, adjacency);
+        claimed.add(imidePartner.ringCId);
+        claimed.add(imidePartner.oId);
+        groups.push({
+          name: "cyclic imide",
+          shortName: "cyclic imide",
+          shorthand: "–CO–N–CO–",
+          atoms: atoms.concat([imidePartner.ringCId, imidePartner.oId]),
+          attachmentVertexId: result.ringCId,
+          flanking: result.flanking,
+        });
       } else if (result.kind === "lactam") {
         groups.push({
           name: "lactam",
@@ -1730,6 +1898,14 @@
           flanking: result.flanking,
         });
       }
+    }
+
+    // Phase 17-F164 (KD-164): the imide outside a ring, mirrored for the legacy pass.
+    for (const v of vertices) {
+      const rec = _chainImideGroup(v, adjacency, claimed);
+      if (!rec) continue;
+      rec.atoms.forEach(a => claimed.add(a));
+      groups.push({ ...rec, attachmentVertexId: findRingAttachment(rec.atoms) });
     }
 
     // Phase 17-F142 (KD-142): hydrazide, mirrored for the legacy pass.
@@ -2998,6 +3174,27 @@
     return null;
   }
 
+  // Phase 17-F49 (KD-49): where a named six-ring's carbonyls sit. For each ring carbon with a C=O outside the ring, the number of
+  // ring bonds to the nearest ring nitrogen and whether that carbon sits between two ring nitrogens; and the ring nitrogens with no
+  // double bond in the ring (the ones that carry a hydrogen or a substituent). Read from the bonds, never from the member order.
+  function _ringCarbonylPlacement(ring, graphData, adjacency) {
+    const ids = ring.memberVertexIds;
+    const ringSet = new Set(ids);
+    const elementOf = (id) => { const v = graphData.graph.vertices.find((x) => x.id === id); return (v && v.value && v.value.element) || "C"; };
+    const ringNext = (id) => (adjacency.get(id) || []).filter((n) => ringSet.has(n.vertex.id));
+    const nitrogens = ids.filter((id) => elementOf(id) === "N");
+    const saturated = nitrogens.filter((id) => !ringNext(id).some((n) => n.edge.bondType === "="));
+    const carbonyls = ids.filter((id) => elementOf(id) === "C" &&
+      (adjacency.get(id) || []).some((n) => !ringSet.has(n.vertex.id) && n.edge.bondType === "=" && elementOf(n.vertex.id) === "O"));
+    const beside = (id) => ringNext(id).map((n) => n.vertex.id).filter((x) => nitrogens.includes(x));
+    const opposite = (id) => {
+      // the ring atom three bonds away on a six-ring: not the atom, not a neighbour, not a neighbour's neighbour
+      const near = new Set([id]);
+      for (const a of ringNext(id)) { near.add(a.vertex.id); for (const b of ringNext(a.vertex.id)) near.add(b.vertex.id); }
+      return ids.filter((x) => !near.has(x));
+    };
+    return { nitrogens, saturated, carbonyls, beside, opposite };
+  }
   /**
    * Phase 10-4 (CT-4d-named, G8-revised): identify an aromatic-pyrimidine
    * ring bearing exocyclic carbonyls — the uracil / thymine / cytosine
@@ -3041,8 +3238,16 @@
     if (!ring.heteroatoms.every(h => h === "N")) return null;
     if (ring.type !== "pyrimidine") return null; // Phase 17-F82 (KD-82): a pyridazine or pyrazine ring is not a pyrimidinone
     const count = _countExocyclicCarbonyls(ring, graphData, adjacency);
-    if (count === 2) return "pyrimidine-2,4-dione";
-    if (count === 1) return "pyrimidin-2(1H)-one";
+    if (count !== 1 && count !== 2) return null;
+    // Phase 17-F49 (KD-49): the name is read from where the carbonyls sit, not from how many there are.
+    const place = _ringCarbonylPlacement(ring, graphData, adjacency);
+    if (place.carbonyls.length !== count || place.nitrogens.length !== 2) return null;
+    const between = place.carbonyls.filter((c) => place.beside(c).length === 2);
+    const besideOne = place.carbonyls.filter((c) => place.beside(c).length === 1);
+    if (count === 2) return (between.length === 1 && besideOne.length === 1) ? "pyrimidine-2,4-dione" : null;
+    if (place.saturated.length !== 1) return null; // the indicated hydrogen needs exactly one nitrogen to sit on
+    if (between.length === 1) return "pyrimidin-2(1H)-one";
+    if (besideOne.length === 1) return place.beside(besideOne[0])[0] === place.saturated[0] ? "pyrimidin-4(3H)-one" : "pyrimidin-4(1H)-one";
     return null;
   }
 
@@ -3073,7 +3278,12 @@
     if (!ring.heteroatoms || ring.heteroatoms.length !== 1) return null;
     if (ring.heteroatoms[0] !== "N") return null;
     const count = _countExocyclicCarbonyls(ring, graphData, adjacency);
-    if (count === 1) return "pyridin-2(1H)-one";
+    if (count !== 1) return null;
+    // Phase 17-F49 (KD-49): 2-pyridone and 4-pyridone are different molecules; the name is read from where the carbonyl sits.
+    const place = _ringCarbonylPlacement(ring, graphData, adjacency);
+    if (place.carbonyls.length !== 1 || place.nitrogens.length !== 1 || place.saturated.length !== 1) return null;
+    if (place.beside(place.carbonyls[0]).length === 1) return "pyridin-2(1H)-one";
+    if (place.opposite(place.carbonyls[0]).includes(place.nitrogens[0])) return "pyridin-4(1H)-one";
     return null;
   }
 

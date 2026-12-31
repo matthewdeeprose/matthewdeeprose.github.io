@@ -1500,6 +1500,25 @@ window.LatexPdfUtils = (function () {
     return countPhrase(count, "picture has", "pictures have") + " no alt text.";
   }
 
+  /**
+   * 4.80: the notes to show for the service's `pictureFonts`: the faulty pictures first, then any that could not be
+   * looked at. `before` and `after` stand round one name; with several, `before` leads a list of `names`.
+   */
+  function pictureFontNotes(found) {
+    const words = window.LatexPdfConfig.PICTURE_FONT_WORDS;
+    return ["faulty", "unchecked"]
+      .map(function (kind) {
+        const names = ((found && found[kind]) || []).filter(function (name) {
+          return typeof name === "string" && name !== "";
+        });
+        if (!names.length) return null;
+        const w = words[kind];
+        const one = names.length === 1;
+        return { kind: kind, names: names, before: one ? w.one[0] : w.many, after: one ? w.one[1] : "", advice: one ? w.adviceOne : w.adviceMany };
+      })
+      .filter(Boolean);
+  }
+
   // ── Bytes and base64 ──────────────────────────────────────────────────────
 
   /** Base64 of an ArrayBuffer or Uint8Array, in chunks so a big file cannot overflow the call stack. */
@@ -1628,6 +1647,7 @@ window.LatexPdfUtils = (function () {
     findingsWithoutCards: findingsWithoutCards,
     pickStopCard: pickStopCard,
     noAltSentence: noAltSentence,
+    pictureFontNotes: pictureFontNotes,
     figureRows: figureRows,
     latexNotes: latexNotes,
     bytesToBase64: bytesToBase64,

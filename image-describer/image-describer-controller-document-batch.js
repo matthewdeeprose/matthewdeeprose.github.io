@@ -84,9 +84,44 @@
   const ID = Object.freeze({
     BLOCK: "imgdesc-batch-block",
     SUMMARY: "imgdesc-batch-summary",
+    COST: "imgdesc-batch-cost",
+    COPIES_ROW: "imgdesc-batch-copies-row",
+    COPIES: "imgdesc-batch-copies",
+    CONTEXT_ROW: "imgdesc-batch-context-row",
+    CONTEXT: "imgdesc-batch-context",
+    CONTEXT_OPTION: "imgdesc-batch-context-option",
+    WRITE_CONTEXT: "imgdesc-batch-write-context",
+    HAS_CONTEXT: "imgdesc-batch-has-context",
+    CONTEXT_LEAD: "imgdesc-doc-context-lead",
     BUTTON: "imgdesc-batch-button",
     INCLUDE: "imgdesc-batch-include-existing",
     FINISH: "imgdesc-batch-finish",
+  });
+
+  /** OA-22w: the one button in the document bar that does both parts. */
+  const FIX_ID = Object.freeze({
+    BLOCK: "imgdesc-fix-describe",
+    PART1: "imgdesc-fix-describe-part1",
+    PART2: "imgdesc-fix-describe-part2",
+    COST: "imgdesc-fix-describe-cost",
+    BUTTON: "imgdesc-fix-describe-button",
+    CHECKS: "imgdesc-checks",
+  });
+  const FIX_CONFIRM_TITLE = "Fix and describe";
+  /** OA-46: the five text fields. Words in any of them mean context has been given. The audience list does not count. */
+  const CONTEXT_TEXT_IDS = Object.freeze(["imgdesc-subject", "imgdesc-topic", "imgdesc-objective", "imgdesc-module", "imgdesc-context"]);
+  /** The context row of the progress window. */
+  const CONTEXT_ROW_LABEL = "Document context";
+  const CONTEXT_WORDS = Object.freeze({ WAITING: "Waiting", WRITING: "Writing", WRITTEN: "Written", NOTHING: "Nothing found", NOT_WRITTEN: "Not written" });
+  const CONTEXT_STATE = Object.freeze({ WAITING: "waiting", WRITING: "writing", WRITTEN: "written", NOTHING: "nothing", NOT_WRITTEN: "not-written" });
+  /** How writing the context ended, as the document controller reports it. */
+  const CONTEXT_RESULT = Object.freeze({ WRITTEN: "written", NOTHING: "nothing", UNREADABLE: "unreadable", NO_MODEL: "no-model", FAILED: "failed", STOPPED: "stopped" });
+  /** The two answers of each question. The words are the button's own name and "Cancel". */
+  const ANSWER = Object.freeze({ FIX: "Fix and describe", ALL: "Describe all", CANCEL: "Cancel" });
+  /** The two groups under the "Fix and describe" question; the words match the links in the document bar. */
+  const GROUP = Object.freeze({
+    ONE: Object.freeze({ icon: "wrench", head: "Part 1: Fix the document" }),
+    TWO: Object.freeze({ icon: "aiSparkle", head: "Part 2: Describe the pictures" }),
   });
 
   /** The entry sources that mean a picture already has work from this session. */
@@ -120,6 +155,10 @@
     copied: "duplicate",
     failed: "error",
     "not-sent": "minusCircle",
+    writing: "refresh",
+    written: "checkCircle",
+    nothing: "minusCircle",
+    "not-written": "error",
   });
   /** The longest the run waits for the window to say it has closed (the close animation is 200 ms). */
   const WINDOW_CLOSE_LIMIT_MS = 1000;
@@ -141,6 +180,16 @@
     NOT_CHECKED: "Each description is marked not checked yet.",
     CHECK_BEFORE_SAVE: "They are marked not checked yet. Check each one before you save.",
     CHECK_BEFORE_SAVE_ONE: "It is marked not checked yet. Check it before you save.",
+    FIX_LOCAL: "Fix and describe needs a cloud model to describe the pictures. Choose one with Change model, then try again. To fix the document only, use Fix all in Part 1.",
+    NO_PRICE: "The price is not known.",
+    NOTHING_CHANGES: "Nothing in the document changes until you save.",
+    CONTEXT_ROW: "Writes the context from the document first.",
+    CONTEXT_FIRST: "The context is written first, and you can undo it.",
+    LINK_LEAD: "Describing every picture the same way?",
+    LINK_LEAD_WRITING: "Want to add your own context?",
+    CONTEXT_WRITTEN: "The context was written from the document.",
+    CONTEXT_NOTHING: "No context was found in the document.",
+    CONTEXT_FAILED: "The context could not be written, so the pictures were described without it.",
   });
   /**
    * The two lines the shared OpenRouter client says through the shared announcer on every NON-streaming request, which is
@@ -169,10 +218,65 @@
     return `$${usd.toFixed(COST_DECIMALS)}`;
   }
 
+  const requestsWords = (n) => (n === 0 ? "no requests" : `${n} ${plural(n, "request", "requests")}`);
+
+  /** Sentence case with a full stop: a Part 1 clause standing on its own row. */
+  const sentence = (s) => `${s.charAt(0).toUpperCase()}${s.slice(1)}.`;
+
+  /** Writes text only when it changed, so an unchanged row is not touched. */
+  function setText(node, text) {
+    if (node && node.textContent !== text) node.textContent = text;
+  }
+
+  /** The bold figure and what follows it in a "Cost:" row. Empty strings clear the row. */
+  function writeCost(id, figure, tail) {
+    const row = byId(id);
+    if (!row) return;
+    setText(row.querySelector('[data-role="figure"]'), figure);
+    setText(row.querySelector('[data-role="tail"]'), tail);
+  }
+
+  /** A plain list of lines under a question. */
+  function makeList(lines) {
+    const list = make("ul", { class: "imgdesc-confirm-list" });
+    for (const line of lines) list.appendChild(make("li", {}, line));
+    return list;
+  }
+
+  /** One group under the "Fix and describe" question: an icon, its heading and its lines. */
+  function makeGroup(group, lines) {
+    const item = make("li", {});
+    const head = make("span", { class: "imgdesc-confirm-head" });
+    head.appendChild(make("span", { "aria-hidden": "true", "data-icon": group.icon }));
+    head.appendChild(make("span", {}, group.head));
+    item.appendChild(head);
+    item.appendChild(makeList(lines));
+    return item;
+  }
+
   /** "5", "5 and 7", "5, 7 and 9". */
   function joinNumbers(numbers) {
     if (numbers.length < 2) return numbers.join("");
     return `${numbers.slice(0, -1).join(", ")} and ${numbers[numbers.length - 1]}`;
+  }
+
+  /** "A", "A and B", "A, B, and C". */
+  function joinClauses(clauses) {
+    if (clauses.length < 3) return clauses.join(" and ");
+    return `${clauses.slice(0, -1).join(", ")}, and ${clauses[clauses.length - 1]}`;
+  }
+
+  /** Part 1's clauses for what a press would change, in the sentence before it ("chooses …") or in the question ("… will use"). */
+  function partOneClauses(fix, inQuestion) {
+    const clauses = [];
+    const colours = (n) => `${n} ${plural(n, "colour pair", "colour pairs")}`;
+    if (fix.pairs > 0) clauses.push(inQuestion ? `${colours(fix.pairs)} will use the nearest passing colour` : `chooses the nearest passing colour for ${colours(fix.pairs)}`);
+    if (fix.kept > 0) {
+      const chosen = `the ${fix.kept} ${plural(fix.kept, "colour", "colours")} you chose`;
+      clauses.push(inQuestion ? `${chosen} ${plural(fix.kept, "is", "are")} kept` : `keeps ${chosen}`);
+    }
+    if (fix.headings > 0) clauses.push(inQuestion ? "the empty heading fix will be ticked" : "ticks the empty heading fix");
+    return clauses;
   }
 
   function sleep(ms) {
@@ -194,11 +298,11 @@
   }
 
   /** One row, "Waiting". The hidden comma keeps the label and the status apart when read. */
-  function makeRow(pic) {
-    const row = make("li", { class: "imgdesc-batch-row", "data-status": ROW_STATE.WAITING, "data-key": pic.key });
+  function makeRow(key, label) {
+    const row = make("li", { class: "imgdesc-batch-row", "data-status": ROW_STATE.WAITING, "data-key": key });
     row.appendChild(make("span", { class: "imgdesc-batch-icon", "aria-hidden": "true", "data-icon": ROW_ICONS.waiting }));
     const words = make("span", { class: "imgdesc-batch-words" });
-    words.appendChild(make("span", { class: "imgdesc-batch-label" }, rowLabel(pic)));
+    words.appendChild(make("span", { class: "imgdesc-batch-label" }, label));
     words.appendChild(make("span", { class: "visually-hidden" }, ", "));
     words.appendChild(make("span", { class: "imgdesc-batch-status" }, ROW_WORDS.WAITING));
     row.appendChild(words);
@@ -217,7 +321,7 @@
    * Builds the window's body. Nothing in it is a live region and no description points at text that changes.
    * @returns {{ body: HTMLElement, count: HTMLElement, stop: HTMLElement, list: HTMLElement, rows: Map<string, HTMLElement> }}
    */
-  function buildWindowBody(plan, onStop) {
+  function buildWindowBody(plan, onStop, { writeContext = false } = {}) {
     const body = make("div", { class: "imgdesc-batch-window" });
     const count = make("p", { class: "imgdesc-batch-count" });
     const stop = make("button", { type: "button", class: "secondary-button imgdesc-batch-stop" }, STOP_LABEL.IDLE);
@@ -226,8 +330,14 @@
     const box = make("div", { class: "imgdesc-batch-scroll", role: "region", "aria-label": "Pictures", tabindex: "0" });
     const list = make("ol", { class: "imgdesc-batch-list" });
     const rows = new Map();
+    // OA-46: the context comes first, in its own row. It is not a picture, so the count of pictures done leaves it out.
+    let contextRow = null;
+    if (writeContext) {
+      contextRow = makeRow("context", CONTEXT_ROW_LABEL);
+      list.appendChild(contextRow);
+    }
     for (const item of plan.items) {
-      const row = makeRow(item.pic);
+      const row = makeRow(item.pic.key, rowLabel(item.pic));
       rows.set(item.pic.key, row);
       list.appendChild(row);
     }
@@ -235,17 +345,7 @@
     body.appendChild(count);
     body.appendChild(stop);
     body.appendChild(box);
-    // Tab wraps between the window's two stops here, because the shared trap takes the modal's hidden dismiss button for
-    // the last control: Tab from the list left the window, and Shift+Tab from Stop did nothing.
-    body.addEventListener("keydown", (event) => {
-      if (event.key !== "Tab") return;
-      const next = event.shiftKey && event.target === stop ? box : !event.shiftKey && event.target === box ? stop : null;
-      if (!next) return;
-      event.preventDefault();
-      event.stopPropagation();
-      next.focus();
-    });
-    return { body, count, stop, box, rows };
+    return { body, count, stop, box, rows, contextRow };
   }
 
   // ============================================================================
@@ -306,29 +406,71 @@
       return { usd: breakdown.calculatedCosts.totalCostUSD * requests, model: name };
     },
 
+    /** OA-46: whether any of the five text fields holds words, so the person, an earlier press or a saved file gave context. */
+    _docBatchContextGiven() {
+      return CONTEXT_TEXT_IDS.some((id) => {
+        const node = byId(id);
+        return !!node && node.value.trim() !== "";
+      });
+    },
+
+    /** OA-46: the context is written first when the box is ticked, no context has been given and something will be sent. */
+    _docBatchWillWriteContext(plan) {
+      const tickBox = byId(ID.WRITE_CONTEXT);
+      return !!tickBox && tickBox.checked && plan.requests > 0 && !this._docBatchContextGiven();
+    },
+
+    /**
+     * The cost, for both rows and both questions: the bold figure and what follows it.
+     * @returns {{ figure: string, tail: string }}
+     */
+    _docBatchCostParts(plan) {
+      if (!plan.requests) return { figure: requestsWords(0), tail: "." };
+      const writes = this._docBatchWillWriteContext(plan);
+      const figure = requestsWords(plan.requests + (writes ? 1 : 0));
+      const price = this._docBatchPrice(plan.requests);
+      const context = writes ? this._docContextPrice() : null;
+      if (!price || (writes && !context)) return { figure, tail: `. ${WORDS.NO_PRICE}` };
+      const usd = price.usd + (context ? context.usd : 0);
+      const about = context && context.upTo ? "up to about" : "about";
+      return { figure: `${figure}, ${about} ${formatMoney(usd)}`, tail: price.model ? ` with ${price.model}.` : "." };
+    },
+
+    /** "2 repeat an earlier picture and are copied.", or "" when nothing repeats. */
+    _docBatchCopiesText(plan) {
+      if (!plan.copies) return "";
+      return `${plan.copies} ${plural(plan.copies, "repeats", "repeat")} an earlier picture and ${plural(plan.copies, "is", "are")} copied.`;
+    },
+
+    /** The words beside "Describe all": the first sentence, the cost figure and the copies line. */
     _docBatchSummaryText(plan) {
       const n = plan.items.length;
       const include = !!(byId(ID.INCLUDE) && byId(ID.INCLUDE).checked);
       const lead = include ? `${pictures(n)} will be described.` : `${pictures(n)} ${plural(n, "has", "have")} no alt text.`;
-      const copies = plan.copies
-        ? ` (${plan.copies} ${plural(plan.copies, "repeats", "repeat")} an earlier picture and ${plural(plan.copies, "is", "are")} copied)`
-        : "";
-      const them = plural(n, "it", "them");
-      if (plan.requests === 0) return `${lead} Describing ${them} sends no requests${copies}.`;
-      const price = this._docBatchPrice(plan.requests);
-      const cost = price ? `, about ${formatMoney(price.usd)}${price.model ? ` with ${price.model}` : ""}` : "";
-      return `${lead} Describing ${them} sends ${plan.requests} ${plural(plan.requests, "request", "requests")}${copies}${cost}.`;
+      return { lead, ...this._docBatchCostParts(plan), copies: this._docBatchCopiesText(plan) };
     },
 
+    /** The question itself, short: it is what a screen reader reads when the box opens. */
     _docBatchConfirmText(plan) {
-      const n = plan.items.length;
-      const copies = plan.copies
-        ? ` (${plan.copies} ${plural(plan.copies, "repeats", "repeat")} an earlier picture and ${plural(plan.copies, "is", "are")} copied)`
-        : "";
-      const price = plan.requests ? this._docBatchPrice(plan.requests) : null;
-      const cost = price ? `, about ${formatMoney(price.usd)}${price.model ? ` with ${price.model}` : ""}` : "";
-      const sends = plan.requests === 0 ? "This sends no requests" : `This sends ${plan.requests} ${plural(plan.requests, "request", "requests")}`;
-      return `Describe ${pictures(n)}? ${sends}${copies}${cost}. ${WORDS.SKIPPED} ${WORDS.NOT_CHECKED}`;
+      return `Describe ${pictures(plan.items.length)}? ${this._docBatchSendsText(plan)}`;
+    },
+
+    /** "This sends …": shared by both questions. With the context written first it says what is sent. */
+    _docBatchSendsText(plan) {
+      const cost = this._docBatchCostParts(plan);
+      if (!this._docBatchWillWriteContext(plan)) return `This sends ${cost.figure}${cost.tail}`;
+      return `This sends the document's text and ${pictures(plan.requests)} in ${cost.figure}${cost.tail}`;
+    },
+
+    /** The rest of the "Describe all" question, as a list read by arrowing. */
+    _docBatchConfirmDetails(plan) {
+      return makeList(this._docBatchDetailLines(plan));
+    },
+
+    /** The lines about the pictures, in order, for either question. */
+    _docBatchDetailLines(plan) {
+      const context = this._docBatchWillWriteContext(plan) ? WORDS.CONTEXT_FIRST : "";
+      return [context, this._docBatchCopiesText(plan), WORDS.SKIPPED, WORDS.NOT_CHECKED].filter(Boolean);
     },
 
     /** Binds the block's own controls once. Safe to call again. */
@@ -344,6 +486,23 @@
       if (include && !include._docBatchBound) {
         include._docBatchBound = true;
         include.addEventListener("change", () => this._docBatchRefresh());
+      }
+      const tickBox = byId(ID.WRITE_CONTEXT);
+      if (tickBox && !tickBox._docBatchBound) {
+        tickBox._docBatchBound = true;
+        tickBox.addEventListener("change", () => this._docBatchRefresh());
+      }
+      for (const id of CONTEXT_TEXT_IDS) {
+        const field = byId(id);
+        if (!field || field._docBatchBound) continue;
+        field._docBatchBound = true;
+        field.addEventListener("input", () => this._docBatchContextChanged());
+        field.addEventListener("change", () => this._docBatchContextChanged());
+      }
+      const fixButton = byId(FIX_ID.BUTTON);
+      if (fixButton && !fixButton._docBatchBound) {
+        fixButton._docBatchBound = true;
+        fixButton.addEventListener("click", () => this.fixAndDescribe());
       }
       const selector = this.elements && this.elements.modelSelector;
       if (selector && !selector._docBatchBound) {
@@ -361,11 +520,13 @@
       const block = byId(ID.BLOCK);
       if (!block) return;
       this._docBatchBind();
+      this._docFixDescribeRefresh();
       const d = this._doc;
       const finish = byId(ID.FINISH);
       if (!d) {
         this._docBatchSetRunning(false);
         block.hidden = true;
+        this._docBatchWriteContextWords(null);
         if (finish) {
           finish.hidden = true;
           finish.textContent = "";
@@ -380,10 +541,137 @@
       }
       const plan = this._docBatchPlan();
       block.hidden = plan.items.length === 0;
-      if (plan.items.length === 0) return;
-      const summary = byId(ID.SUMMARY);
+      if (plan.items.length === 0) {
+        this._docBatchWriteContextWords(null);
+        return;
+      }
+      this._docBatchWriteRows(plan);
+    },
+
+    /** The words beside "Describe all". A hidden copies row is emptied, so nothing hidden describes the button. */
+    _docBatchWriteRows(plan) {
       const text = this._docBatchSummaryText(plan);
-      if (summary && summary.textContent !== text) summary.textContent = text;
+      setText(byId(ID.SUMMARY), text.lead);
+      writeCost(ID.COST, text.figure, text.tail);
+      this._docBatchWriteContextWords(plan);
+      setText(byId(ID.COPIES), text.copies);
+      const copiesRow = byId(ID.COPIES_ROW);
+      if (copiesRow) copiesRow.hidden = !text.copies;
+    },
+
+    /**
+     * OA-46: the context row, the tick box or the line that replaces it, and the words above the block. plan null puts the
+     * words above back to the usual ones.
+     */
+    _docBatchWriteContextWords(plan) {
+      const writes = !!plan && this._docBatchWillWriteContext(plan);
+      setText(byId(ID.CONTEXT_LEAD), writes ? WORDS.LINK_LEAD_WRITING : WORDS.LINK_LEAD);
+      setText(byId(ID.CONTEXT), writes ? WORDS.CONTEXT_ROW : "");
+      const row = byId(ID.CONTEXT_ROW);
+      if (row) row.hidden = !writes;
+      const given = this._docBatchContextGiven();
+      const option = byId(ID.CONTEXT_OPTION);
+      if (option) option.hidden = given;
+      const has = byId(ID.HAS_CONTEXT);
+      if (has) has.hidden = !given;
+    },
+
+    /** OA-46: a context field changed. The words and prices follow it; the last run's finish line is left alone. */
+    _docBatchContextChanged() {
+      if (!this._doc || this._docBatch || this._docBatchStarting || this._docBatchFinishing) return;
+      this._docFixDescribeRefresh();
+      const block = byId(ID.BLOCK);
+      if (block && !block.hidden) this._docBatchWriteRows(this._docBatchPlan());
+    },
+
+    /** What a press of Fix all would change, from the checks panel. All zeros when the panel has nothing to say. */
+    _docFixPlan() {
+      const panel = window.ImageDescriberChecksPanel;
+      const root = byId(FIX_ID.CHECKS);
+      return panel && root && typeof panel.fixPlan === "function" ? panel.fixPlan(root) : { pairs: 0, kept: 0, headings: 0 };
+    },
+
+    /** The rows beside "Fix and describe": what each part would do, and what it would cost. */
+    _docFixDescribeSentence(plan, fix) {
+      return {
+        part1: `Part 1: ${joinClauses(partOneClauses(fix, false))}.`,
+        part2: `Part 2: ${this._docBatchWillWriteContext(plan) ? "writes the context from the document, then describes" : "describes"} ${pictures(plan.items.length)}.`,
+        ...this._docBatchCostParts(plan),
+      };
+    },
+
+    /** The one question, short: what it chooses and describes, then what it sends. */
+    _docFixDescribeQuestion(plan, fix) {
+      return `Choose Part 1's fixes and describe ${pictures(plan.items.length)}? ${this._docBatchSendsText(plan)}`;
+    },
+
+    /** The rest of the "Fix and describe" question: a list of two groups. */
+    _docFixDescribeDetails(plan, fix) {
+      const groups = make("ul", { class: "imgdesc-confirm-groups", role: "list" });
+      groups.appendChild(makeGroup(GROUP.ONE, [...partOneClauses(fix, true).map(sentence), WORDS.NOTHING_CHANGES]));
+      groups.appendChild(makeGroup(GROUP.TWO, this._docBatchDetailLines(plan)));
+      window.IconLibrary?.populateIcons?.(groups);
+      return groups;
+    },
+
+    /**
+     * Shows the bar's button only when a press would change something in Part 1 AND Describe all has a picture. While a run is
+     * starting, going or finishing it is left alone, so it cannot vanish from under the focus.
+     */
+    _docFixDescribeRefresh() {
+      const block = byId(FIX_ID.BLOCK);
+      if (!block) return;
+      if (!this._doc) {
+        block.hidden = true;
+        return;
+      }
+      if (this._docBatch || this._docBatchStarting || this._docBatchFinishing) return;
+      const plan = this._docBatchPlan();
+      const fix = this._docFixPlan();
+      const show = plan.items.length > 0 && (fix.pairs > 0 || fix.headings > 0);
+      block.hidden = !show;
+      if (!show) return;
+      const text = this._docFixDescribeSentence(plan, fix);
+      setText(byId(FIX_ID.PART1), text.part1);
+      setText(byId(FIX_ID.PART2), text.part2);
+      writeCost(FIX_ID.COST, text.figure, text.tail);
+    },
+
+    /** The press of "Fix and describe": the same checks and one question, then Part 1's choices and Describe all's own run. */
+    async fixAndDescribe() {
+      const d = this._doc;
+      if (!d || this._docBatch || this._docBatchStarting) return false;
+      const button = byId(FIX_ID.BUTTON);
+      const panel = window.ImageDescriberChecksPanel;
+      const plan = this._docBatchPlan();
+      const fix = this._docFixPlan();
+      if (plan.items.length === 0 || !(fix.pairs > 0 || fix.headings > 0)) return false;
+
+      let lead = "";
+      this._docBatchStarting = true;
+      try {
+        const route = await this._docContextRoute();
+        if (this._doc !== d) return false;
+        if (route.route !== ROUTE_CLOUD) {
+          notify("notifyWarning", WORDS.FIX_LOCAL, { duration: 0 });
+          return false;
+        }
+
+        const ok = await window.safeConfirm(this._docFixDescribeQuestion(plan, fix), FIX_CONFIRM_TITLE, { returnFocusTo: () => button, details: this._docFixDescribeDetails(plan, fix), confirmText: ANSWER.FIX, cancelText: ANSWER.CANCEL });
+        if (!ok) {
+          setTimeout(() => {
+            if (button && this._doc === d && document.activeElement !== button) button.focus();
+          }, MODAL_CLOSE_SETTLE_MS);
+          return false;
+        }
+        if (this._doc !== d) return false;
+        // Not announced: the finish line says it, once, with what the descriptions did.
+        lead = panel.fixAll(byId(FIX_ID.CHECKS), { announce: false });
+      } finally {
+        this._docBatchStarting = false;
+      }
+
+      return this._docBatchRun(d, plan, { lead });
     },
 
     /** The shared form values of the page, with this one picture's own document notes and no analysis. */
@@ -438,7 +726,7 @@
           return false;
         }
 
-        const ok = await window.safeConfirm(this._docBatchConfirmText(plan), CONFIRM_TITLE, { returnFocusTo: () => button });
+        const ok = await window.safeConfirm(this._docBatchConfirmText(plan), CONFIRM_TITLE, { returnFocusTo: () => button, details: this._docBatchConfirmDetails(plan), confirmText: ANSWER.ALL, cancelText: ANSWER.CANCEL });
         if (!ok) {
           // The box puts focus back on the button; this is the backstop for a box that does not.
           setTimeout(() => {
@@ -489,11 +777,16 @@
       if (!button) return;
       if (running) button.setAttribute("aria-busy", "true");
       else button.removeAttribute("aria-busy");
+      // OA-22w: a run started from the bar's button marks that button too.
+      const fixButton = byId(FIX_ID.BUTTON);
+      if (!fixButton) return;
+      if (running && this._docBatch && this._docBatch.lead) fixButton.setAttribute("aria-busy", "true");
+      else fixButton.removeAttribute("aria-busy");
     },
 
     /** Opens the progress window over the page. Returns nothing; the window is kept on the run. */
     _docBatchOpenWindow(run, plan) {
-      const view = buildWindowBody(plan, () => this._docBatchStop());
+      const view = buildWindowBody(plan, () => this._docBatchStop(), { writeContext: run.writeContext });
       let closed;
       view.closed = new Promise((resolve) => {
         closed = resolve;
@@ -524,7 +817,10 @@
 
     /** One row's status word, its data-status and its icon; a changed icon is repopulated. */
     _docBatchSetRow(run, key, state, words) {
-      const row = run.view && run.view.rows.get(key);
+      this._docBatchPaintRow(run, run.view && run.view.rows.get(key), state, words);
+    },
+
+    _docBatchPaintRow(run, row, state, words) {
       if (!row) return;
       row.dataset.status = state;
       const status = row.querySelector(".imgdesc-batch-status");
@@ -564,6 +860,48 @@
       return Promise.race([view.closed, sleep(WINDOW_CLOSE_LIMIT_MS)]);
     },
 
+    /**
+     * OA-46: writes the context before the first picture, silently. A key or credit problem ends the run here; any other
+     * failure leaves the pictures to be described without it.
+     */
+    async _docBatchWriteContext(d, run) {
+      // OA-47: the "Write context from document" button's writing, started before or during the run, is waited for; nothing is sent twice.
+      const pending = run.buttonWrite || (d.contextBusy ? d.contextPending : null);
+      if (d.contextBusy && !pending) return;
+      const row = run.view && run.view.contextRow;
+      const paint = (state, words) => this._docBatchPaintRow(run, row, state, words);
+      paint(CONTEXT_STATE.WRITING, CONTEXT_WORDS.WRITING);
+      let result;
+      try {
+        result = pending ? await this._docBatchAwaitWrite(pending, run.abort.signal) : await this._docContextWrite(d, { signal: run.abort.signal, keepFilled: true });
+      } catch (error) {
+        logError("The context could not be written:", error);
+        result = { outcome: CONTEXT_RESULT.FAILED, error };
+      }
+      if (this._doc !== d || run.closed) return;
+      if (run.stopRequested || result.outcome === CONTEXT_RESULT.STOPPED) {
+        paint(CONTEXT_STATE.NOT_WRITTEN, CONTEXT_WORDS.NOT_WRITTEN);
+        return;
+      }
+      run.contextOutcome = result.outcome;
+      if (result.outcome === CONTEXT_RESULT.WRITTEN) paint(CONTEXT_STATE.WRITTEN, CONTEXT_WORDS.WRITTEN);
+      else if (result.outcome === CONTEXT_RESULT.NOTHING) paint(CONTEXT_STATE.NOTHING, CONTEXT_WORDS.NOTHING);
+      else {
+        paint(CONTEXT_STATE.NOT_WRITTEN, CONTEXT_WORDS.NOT_WRITTEN);
+        if (result.error && this._docBatchClassify(result.error) === "key-or-credit") run.ending = ENDING.KEY_OR_CREDIT;
+      }
+    },
+
+    /** OA-47: the button's writing, or "stopped" at once when the run is stopped. The writing itself is left to finish. */
+    _docBatchAwaitWrite(pending, signal) {
+      return new Promise((resolve, reject) => {
+        const stopped = () => resolve({ outcome: CONTEXT_RESULT.STOPPED });
+        if (signal.aborted) return stopped();
+        signal.addEventListener("abort", stopped, { once: true });
+        pending.then(resolve, reject).finally(() => signal.removeEventListener("abort", stopped));
+      });
+    },
+
     /** Stores a repeat from the picture it repeats. Returns false when that picture was never stored. */
     _docBatchCopy(item) {
       const d = this._doc;
@@ -574,8 +912,9 @@
     },
 
     /** The run itself. Resolves true once it has ended and said so. */
-    async _docBatchRun(d, plan) {
+    async _docBatchRun(d, plan, { lead = "" } = {}) {
       const run = {
+        lead, // OA-22w: Part 1's sentence, when the bar's button started the run
         stopRequested: false,
         closed: false,
         abort: new AbortController(),
@@ -585,6 +924,11 @@
         failed: [],
         failuresInRow: 0,
         ending: ENDING.DONE,
+        // OA-46: whether the context is written first, settled here from the fields as they are now, and how it ended.
+        writeContext: this._docBatchWillWriteContext(plan),
+        contextOutcome: null,
+        // OA-47: the button's writing, if it is going now. It may end before the run reaches its own context step.
+        buttonWrite: d.contextBusy ? d.contextPending : null,
       };
       this._docBatch = run;
       this._docBatchSetRunning(true);
@@ -593,10 +937,12 @@
         // The box has closed and focus is back on the button after about this long; open the window then, and start.
         // Opening the window is what tells the person the run has begun: nothing is announced.
         await sleep(MODAL_CLOSE_SETTLE_MS);
-        const button = byId(ID.BUTTON);
+        const button = byId(run.lead ? FIX_ID.BUTTON : ID.BUTTON);
         if (button && this._doc === d && document.activeElement !== button) button.focus();
         if (this._doc === d && !run.closed) this._docBatchOpenWindow(run, plan);
-        await this._docBatchRunItems(d, plan, run);
+        if (run.writeContext && this._doc === d && !run.closed) await this._docBatchWriteContext(d, run);
+        if (run.ending === ENDING.KEY_OR_CREDIT) this._docBatchMarkNotSent(run);
+        else await this._docBatchRunItems(d, plan, run);
 
         if (run.closed || this._doc !== d) return false;
         if (run.stopRequested && run.ending === ENDING.DONE) run.ending = ENDING.STOPPED;
@@ -607,6 +953,7 @@
         await this._docBatchCloseWindow(run);
         this._docBatchSetRunning(false);
         if (this._docBatch === run) this._docBatch = null;
+        this._docFixDescribeRefresh();
       }
     },
 
@@ -780,6 +1127,12 @@
       if (run.ending === ENDING.STOPPED) parts.push(`Stopped after ${stored} of ${plan.items.length}.`);
       if (run.ending === ENDING.FAILED_IN_A_ROW) parts.push(`Stopped because ${MAX_FAILURES_IN_ROW} pictures in a row failed.`);
       if (run.ending === ENDING.KEY_OR_CREDIT) parts.push("Stopped: there is a problem with your sign-in, your key or your credit, so no more were sent.");
+      // OA-46: how the context went, straight before "Described". A key or credit problem stops before any picture, so
+      // "described without it" would not be true, nor when no picture was described at all.
+      if (run.contextOutcome === CONTEXT_RESULT.WRITTEN) parts.unshift(WORDS.CONTEXT_WRITTEN);
+      else if (run.contextOutcome === CONTEXT_RESULT.NOTHING) parts.unshift(WORDS.CONTEXT_NOTHING);
+      else if (run.contextOutcome && run.ending !== ENDING.KEY_OR_CREDIT && stored > 0) parts.unshift(WORDS.CONTEXT_FAILED);
+      if (run.lead) parts.unshift(run.lead);
       return parts.join(" ");
     },
 
@@ -802,10 +1155,21 @@
         const summary = byId(ID.SUMMARY);
         if (summary) summary.textContent = "";
         await this._docBatchCloseWindow(run);
+        this._docBatchEmptyCost();
         logInfo("Describe all ended:", run.ending, { sent: run.sent, copied: run.copied, failed: run.failed });
       } finally {
         this._docBatchFinishing = false;
       }
+    },
+
+    /** No stale cost or copies line is left while the block is hidden after a run. */
+    _docBatchEmptyCost() {
+      writeCost(ID.COST, "", "");
+      writeCost(FIX_ID.COST, "", "");
+      this._docBatchWriteContextWords(null);
+      setText(byId(ID.COPIES), "");
+      const copiesRow = byId(ID.COPIES_ROW);
+      if (copiesRow) copiesRow.hidden = true;
     },
 
     /** A plain snapshot for the tests and the listen sheet. */
@@ -854,6 +1218,9 @@
         // The tick box belongs to the document: the next one opens with it unticked.
         const include = byId(ID.INCLUDE);
         if (include) include.checked = false;
+        // OA-46: the context tick box starts ticked for each document.
+        const tickBox = byId(ID.WRITE_CONTEXT);
+        if (tickBox) tickBox.checked = true;
         this._docBatchRefresh();
         return out;
       };

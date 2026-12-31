@@ -144,8 +144,15 @@
     DECORATIVE: "Decorative",
   });
 
+  // OA-22w: where a person fixes what this page cannot.
+  const APP_NAME = Object.freeze({ docx: "Word", pptx: "PowerPoint" });
   const WORDS = Object.freeze({
-    SAVE_REFUSED: "This file could not be saved, so nothing was downloaded. Your work is still here.",
+    BAR_CHECKS_FAILED: "The checks could not run.",
+    BAR_NO_PROBLEMS: "No problems found.",
+    BAR_NOT_SAVED: "Not saved yet.",
+    BAR_SAVED: "Saved.",
+    BAR_CHANGES_NOT_SAVED: "Changes not saved yet.",
+    SAVE_REFUSED:"This file could not be saved, so nothing was downloaded. Your work is still here.",
     SAVE_APPENDIX_UNSAFE:
       "Your alt text was saved, but the long descriptions could not be added. The file has a section that this tool cannot replace safely. Open it in Word, remove the Long descriptions section, and save here again.",
     // OA-6a, ruling 40: a deck names PowerPoint and its slides, not Word and a section.
@@ -155,9 +162,50 @@
     FIX_COULD_NOT: "The empty headings could not be fixed, so they were left as they were. Everything else was saved.",
     // OA-20: the colour fix refused (its own read-back, or a choice the file no longer holds); the file was saved without it.
     COLOUR_FIX_COULD_NOT: "The text colours could not be changed, so they were left as they were. Everything else was saved.",
+    // OA-48: the typed title could not be written; the file was saved without it.
+    TITLE_COULD_NOT: "The title could not be added, so it was left as it was. Everything else was saved.",
+    // OA-49: the same, for the chosen language.
+    LANGUAGE_COULD_NOT: "The language could not be set, so it was left as it was. Everything else was saved.",
     RELOAD_FOUND: "Your earlier work was found in this file and restored.",
     RELOAD_UNREADABLE: "Your earlier work in this file could not be read, so it has opened as a fresh file.",
+    // OA-47: the two short lists at Save.
+    // OA-49: a colon, so the Save button's description does not run a heading into the next words.
+    HEAD_WRITE: "Saving will write:",
+    HEAD_WROTE: "In the saved file",
+    HEAD_TODO: "Still to do:",
+    WRITE_NOTHING: "Saving will write nothing new to the pictures.",
+    CARRY_ON: "To carry on another day, open the saved file, not the one you started with.",
+    LIST_COPIED: "List copied.",
+    LIST_NOT_COPIED: "The list could not be copied. The problems are listed under Part 1.",
   });
+
+  /** OA-47: the containers inside #imgdesc-doc-save-summary, in reading order. An empty one has no words. */
+  const SAVE_PARTS = Object.freeze({
+    SAVED: "imgdesc-doc-saved",
+    WRITE: "imgdesc-doc-write",
+    WROTE: "imgdesc-doc-wrote",
+    TODO: "imgdesc-doc-todo",
+    IN_APP: "imgdesc-doc-inapp",
+    CARRY: "imgdesc-doc-carry",
+  });
+  const SAVE_TIME_FORMAT = Object.freeze({ hour: "2-digit", minute: "2-digit" });
+
+  /** OA-48: the icon beside each fact in the two lists (names in icon-library.js). The words carry the meaning. */
+  const FACT_ICON = Object.freeze({
+    ALT: "pencil",
+    LONG: "document",
+    DECORATIVE: "eyeOff",
+    HEADINGS: "hash",
+    COLOUR: "pieHalf",
+    TITLE: "tag",
+    LANGUAGE: "translate",
+    UNCHECKED: "eye",
+    NO_ALT: "missingAlt",
+    OWN_ALT: "eye",
+    OPEN_FIX: "wrench",
+  });
+  /** One fact: its icon and its words, as plain and bold pieces. */
+  const fact = (icon, ...pieces) => ({ icon, pieces });
 
   // ============================================================================
   // SMALL HELPERS
@@ -472,11 +520,14 @@
     /** What a save would write, counted from the cards as they are now. */
     _docSavePlan() {
       const d = this._doc;
-      const plan = { alt: [], long: [], decorative: 0, none: 0 };
+      const plan = { alt: [], long: [], decorative: 0, decorativeKeys: [], none: 0 };
       for (const pic of d.pictures) {
         const e = d.entries.get(pic.key);
         if (e.decorative) {
-          if (!pic.decorative) plan.decorative += 1;
+          if (!pic.decorative) {
+            plan.decorative += 1;
+            plan.decorativeKeys.push(pic.key);
+          }
           continue;
         }
         if (this._docStatusOf(pic, e) === STATUS.NONE) plan.none += 1;
@@ -486,28 +537,209 @@
       return plan;
     },
 
-    _docSaveSummaryText() {
+    /**
+     * OA-47: what Part 3 says, as data: items of plain and bold pieces. A fact that is 0 has no item.
+     * @returns {{ write: Array, wrote: Array, todo: Array, saved: object|null, inApp: object|null }}
+     */
+    _docSaveModel() {
+      const d = this._doc;
       const plan = this._docSavePlan();
       const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
-      const parts = [];
-      if (plan.alt.length) parts.push(`alt text on ${plural(plan.alt.length, "picture", "pictures")}`);
-      const where = PLACE_WORDS[this._docPlaceChosen()] || LONG_DESCRIPTIONS_PLACE[this._doc.kind];
-      if (plan.long.length) parts.push(`${plural(plan.long.length, "long description", "long descriptions")} ${where}`);
-      if (plan.decorative) parts.push(`${plural(plan.decorative, "picture", "pictures")} marked decorative`);
-      const head = parts.length ? `Saving will write: ${parts.join(", ")}.` : "Saving will write nothing new to the pictures.";
-      // OA-22u: descriptions nobody has opened yet are still written; the summary only says how many.
-      const unchecked = this._doc.pictures.filter((p) => this._docStatusOf(p, this._doc.entries.get(p.key)) === STATUS.UNCHECKED).length;
-      const uncheckedLine = unchecked ? ` ${unchecked} ${unchecked === 1 ? "description has" : "descriptions have"} not been checked yet.` : "";
-      const tail = plan.none ? ` ${plural(plan.none, "picture still has", "pictures still have")} no alt text.` : "";
-      // OA-14: the checks screen's tick box, when it is shown and ticked.
+      const b = (text) => ({ b: text });
       const panel = window.ImageDescriberChecksPanel;
-      const empties = panel && this._doc.kind === KIND.DOCX ? panel.fixCount(byId("imgdesc-checks")) : 0;
-      const fixLine = empties ? ` ${plural(empties, "empty heading", "empty headings")} will lose the heading style.` : "";
-      // OA-20: the colour boxes' choices, counted by the panel (the same numbers as its own sentence).
+      const root = byId("imgdesc-checks");
+      const pictures = d.pictures.map((p) => ({ status: this._docStatusOf(p, d.entries.get(p.key)), kept: d.entries.get(p.key).kept }));
+
+      const facts = this._docSaveFacts(plan);
+      const write = this._docSaveItems(facts, false);
+
+      // OA-22u: descriptions nobody has opened yet are still written; the list only says how many.
+      const unchecked = pictures.filter((p) => p.status === STATUS.UNCHECKED).length;
+      const uncheckedLine = unchecked ? fact(FACT_ICON.UNCHECKED, b(plural(unchecked, "description", "descriptions")), ` ${unchecked === 1 ? "has" : "have"} not been checked yet.`) : null;
+      const noneLine = plan.none ? fact(FACT_ICON.NO_ALT, b(plural(plan.none, "picture", "pictures")), ` ${plan.none === 1 ? "still has" : "still have"} no alt text.`) : null;
+      const own = pictures.filter((p) => p.status === STATUS.HAS && !p.kept).length;
+      const ownLine = own ? fact(FACT_ICON.OWN_ALT, b(plural(own, "picture", "pictures")), ` ${own === 1 ? "has its" : "have their"} own alt text, which you have not checked.`) : null;
+      const s = panel && typeof panel.summary === "function" ? panel.summary(root) : null;
+      const open = s && s.phase === "done" ? s.fixes - s.chosen : 0;
+      const openLine = open ? fact(FACT_ICON.OPEN_FIX, b(plural(open, "fix", "fixes")), ` in Part 1 ${open === 1 ? "is" : "are"} not chosen.`) : null;
+      const todo = [uncheckedLine, noneLine, ownLine, openLine].filter(Boolean);
+
+      // OA-49: the lists follow the bar, except that a save whose only unsaved work is an answer it could not write still says what it saved.
+      const onlyUnwritten = !!d.unwritten && d.unwritten === this._docSavedState();
+      const saved = d.savedFacts && (this._docPartThreeParts()[0] === WORDS.BAR_SAVED || onlyUnwritten) ? d.savedFacts : null;
+      const problems = saved && panel && typeof panel.ownProblems === "function" ? panel.ownProblems(root) : [];
+      return {
+        write: saved ? [] : write,
+        wrote: saved ? this._docSaveItems(saved, true) : [],
+        todo,
+        saved: saved ? { time: saved.time, name: saved.name, companionName: saved.companionName } : null,
+        inApp: problems.length ? { app: APP_NAME[d.kind], problems } : null,
+      };
+    },
+
+    /** The numbers a save would write now (OA-14, OA-20 and OA-21: the checks screen's choices, as the panel counts them). */
+    _docSaveFacts(plan) {
+      const d = this._doc;
+      const panel = window.ImageDescriberChecksPanel;
+      const empties = panel && d.kind === KIND.DOCX ? panel.fixCount(byId("imgdesc-checks")) : 0;
       // OA-21: a deck's colour boxes are counted the same way (a deck has no heading fix, so `empties` above stays Word only).
       const painted = panel && typeof panel.colourCount === "function" ? panel.colourCount(byId("imgdesc-checks")) : { colours: 0, places: 0 };
-      const colourLine = painted.colours ? ` ${plural(painted.places, "piece of text", "pieces of text")} will get a new colour.` : "";
-      return head + uncheckedLine + tail + fixLine + colourLine;
+      return {
+        alt: plan.alt.length,
+        long: plan.long.length,
+        decorative: plan.decorative,
+        headings: empties,
+        colours: painted.colours ? painted.places : 0,
+        title: this._docTitleAnswer(),
+        language: this._docLanguageAnswer(),
+        placeWords: PLACE_WORDS[this._docPlaceChosen()] || LONG_DESCRIPTIONS_PLACE[d.kind],
+      };
+    },
+
+    /** OA-48: the accepted title in Part 1, or "". */
+    _docTitleAnswer() {
+      const panel = window.ImageDescriberChecksPanel;
+      return panel && typeof panel.titleAnswer === "function" ? panel.titleAnswer(byId("imgdesc-checks")) : "";
+    },
+
+    /** OA-49: the chosen language's code in Part 1, or "". */
+    _docLanguageAnswer() {
+      const panel = window.ImageDescriberChecksPanel;
+      return panel && typeof panel.languageAnswer === "function" ? panel.languageAnswer(byId("imgdesc-checks")) : "";
+    },
+
+    /** The same facts as list items, in the future tense or, after a save, the past. */
+    _docSaveItems(facts, past) {
+      const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+      const b = (text) => ({ b: text });
+      const altLine = facts.alt ? fact(FACT_ICON.ALT, "Alt text on ", b(plural(facts.alt, "picture", "pictures")), ".") : null;
+      const longLine = facts.long ? fact(FACT_ICON.LONG, b(plural(facts.long, "long description", "long descriptions")), ` ${facts.placeWords}.`) : null;
+      const decorativeLine = facts.decorative ? fact(FACT_ICON.DECORATIVE, b(plural(facts.decorative, "picture", "pictures")), " marked decorative.") : null;
+      const headings = b(plural(facts.headings, "empty heading", "empty headings"));
+      const headingLine = facts.headings ? fact(FACT_ICON.HEADINGS, headings, past ? " fixed." : ` ${facts.headings === 1 ? "loses" : "lose"} the heading style.`) : null;
+      const text = b(plural(facts.colours, "piece of text", "pieces of text"));
+      const colourLine = facts.colours ? (past ? fact(FACT_ICON.COLOUR, text, " given a new colour.") : fact(FACT_ICON.COLOUR, "A new colour on ", text, ".")) : null;
+      // OA-48: the same words before and after a save.
+      const titleLine = facts.title ? fact(FACT_ICON.TITLE, "The title ", b(facts.title), ".") : null;
+      // OA-49: by the name the list shows.
+      const languageLine = facts.language ? fact(FACT_ICON.LANGUAGE, "The language ", b(window.ImageDescriberChecksPanel.languageName(facts.language)), ".") : null;
+      return [altLine, longLine, decorativeLine, headingLine, colourLine, titleLine, languageLine].filter(Boolean);
+    },
+
+    /** OA-47: writes the lists, only when they say something new, so a focused "Copy the list" button keeps its focus. */
+    _docRefreshSaveSummary() {
+      const wrap = byId("imgdesc-doc-save-summary");
+      if (!wrap) return;
+      if (!this._doc) return this._docClearSaveSummary();
+      const model = this._docSaveModel();
+      const key = JSON.stringify(model);
+      if (wrap.dataset.key === key) return;
+      this._docClearSaveSummary();
+      wrap.dataset.key = key;
+
+      const add = (parent, tag, text, className) => {
+        const node = parent.appendChild(document.createElement(tag));
+        if (text) node.textContent = text;
+        if (className) node.className = className;
+        return node;
+      };
+      const list = (parent, items) => {
+        const ul = add(parent, "ul", "", "imgdesc-doc-save-list");
+        ul.setAttribute("role", "list");
+        items.forEach(({ icon, pieces }) => {
+          const li = add(ul, "li");
+          if (icon) {
+            const mark = add(li, "span");
+            mark.setAttribute("aria-hidden", "true");
+            mark.setAttribute("data-icon", icon);
+          }
+          // The words sit in one box of their own, so a long one wraps under itself and not under the icon.
+          const words = add(li, "span");
+          pieces.forEach((piece) => words.appendChild(typeof piece === "string" ? document.createTextNode(piece) : Object.assign(document.createElement("b"), { textContent: piece.b })));
+        });
+        if (window.IconLibrary && typeof window.IconLibrary.populateIcons === "function") window.IconLibrary.populateIcons(ul);
+      };
+      const part = (id) => byId(id);
+      const headed = (id, level, heading, items) => {
+        if (!items.length) return;
+        add(part(id), level, heading, "imgdesc-doc-save-head");
+        list(part(id), items);
+      };
+
+      if (model.saved) {
+        const line = add(part(SAVE_PARTS.SAVED), "p", "", "imgdesc-doc-saved-line");
+        const icon = add(line, "span");
+        icon.setAttribute("aria-hidden", "true");
+        icon.setAttribute("data-icon", "check");
+        const names = model.saved.companionName ? `${model.saved.name} and ${model.saved.companionName}` : model.saved.name;
+        const words = add(line, "span");
+        add(words, "b", `Saved at ${model.saved.time}`);
+        words.appendChild(document.createTextNode(` as ${names}. Look in your Downloads folder.`));
+        if (window.IconLibrary && typeof window.IconLibrary.populateIcons === "function") window.IconLibrary.populateIcons(line);
+        headed(SAVE_PARTS.WROTE, "h3", WORDS.HEAD_WROTE, model.wrote);
+        add(part(SAVE_PARTS.CARRY), "p", WORDS.CARRY_ON);
+      } else if (model.write.length && this._docSaveWritesPictures(model.write)) {
+        headed(SAVE_PARTS.WRITE, "h3", WORDS.HEAD_WRITE, model.write);
+      } else {
+        add(part(SAVE_PARTS.WRITE), "p", WORDS.WRITE_NOTHING);
+        if (model.write.length) list(part(SAVE_PARTS.WRITE), model.write);
+      }
+      headed(SAVE_PARTS.TODO, "h3", WORDS.HEAD_TODO, model.todo);
+      if (model.inApp) this._docWriteInApp(model, add, list);
+    },
+
+    /** True when a list has a fact about the pictures; Part 1's heading and colour fixes alone are not. */
+    _docSaveWritesPictures() {
+      const plan = this._docSavePlan();
+      return plan.alt.length > 0 || plan.long.length > 0 || plan.decorative > 0;
+    },
+
+    /** OA-47: under "Still to do", the problems only the person can fix in the file's own program, with a button that copies them. */
+    _docWriteInApp(model, add, list) {
+      const box = byId(SAVE_PARTS.IN_APP);
+      if (!box) return;
+      if (!model.todo.length) add(box, "h3", WORDS.HEAD_TODO, "imgdesc-doc-save-head");
+      add(box, "h4", `In ${model.inApp.app}`, "imgdesc-doc-save-subhead");
+      const types = (window.ImageDescriberChecksPanel && window.ImageDescriberChecksPanel.types) || {};
+      list(
+        box,
+        model.inApp.problems.map((p) => {
+          const icon = types[p.ruleId] ? types[p.ruleId].icon : "";
+          // OA-48: a problem about the whole file has no places to count.
+          return p.whole ? fact(icon, { b: p.title }, ".") : fact(icon, `${p.title}: `, { b: `${p.count} ${p.count === 1 ? "place" : "places"}` }, ".");
+        }),
+      );
+      const button = add(add(box, "p"), "button", `Copy the list for ${model.inApp.app}`);
+      button.type = "button";
+      button.id = "imgdesc-doc-copy-list";
+      button.addEventListener("click", () => this._docCopyList());
+    },
+
+    /** The file's name, then one line per problem with its places as Part 1 shows them. One toast, and nothing else speaks. */
+    async _docCopyList() {
+      const d = this._doc;
+      const panel = window.ImageDescriberChecksPanel;
+      if (!d || !d.savedFacts || !panel) return false;
+      const lines = panel.ownProblems(byId("imgdesc-checks")).map((p) => (p.places.length ? `${p.title}: ${p.places.join("; ")}` : p.title));
+      try {
+        await navigator.clipboard.writeText([d.savedFacts.name, ...lines].join("\n"));
+      } catch (e) {
+        logWarn("The list could not be copied:", e && e.message);
+        notify("notifyError", WORDS.LIST_NOT_COPIED);
+        return false;
+      }
+      notify("notifySuccess", WORDS.LIST_COPIED);
+      return true;
+    },
+
+    _docClearSaveSummary() {
+      const wrap = byId("imgdesc-doc-save-summary");
+      if (!wrap) return;
+      delete wrap.dataset.key;
+      for (const id of Object.values(SAVE_PARTS)) {
+        const node = byId(id);
+        if (node) node.textContent = "";
+      }
     },
 
     /**
@@ -546,12 +778,27 @@
       }
     },
 
+    /**
+     * OA-48, OA-49: writes one typed or chosen answer into the file as it now stands. null on any failure, so a save is
+     * never lost to it. One answer a call: given two, a throw on the second would lose the first.
+     */
+    async _docAddAnswer(bytes, date, answer) {
+      try {
+        const OF = window.OfficeFiles;
+        const pkg = await OF.open(bytes);
+        const out = await OF.answerFixes.apply(pkg, answer, { date });
+        return (out && out.bytes) || null;
+      } catch (e) {
+        logWarn("An answer could not be written:", Object.keys(answer)[0], e && e.code, e && e.message);
+        return null;
+      }
+    },
+
     /** Shows the Save button and its summary for a Word file or a deck, hides them with no document, and keeps the line current. */
     _docRefreshSave() {
       const d = this._doc;
       const save = byId("imgdesc-doc-save");
       const area = byId("imgdesc-doc-save-area");
-      const summary = byId("imgdesc-doc-save-summary");
       const link = byId("imgdesc-doc-link");
       const open = !!d;
       if (save) {
@@ -568,7 +815,106 @@
       // No link under a deck's pictures (ruling 14), so the tick box is not offered.
       if (link && link.parentElement) link.parentElement.hidden = open && d.kind === KIND.PPTX;
       this._docRefreshPlace(open ? this._docSavePlan() : null);
-      if (summary) summary.textContent = open ? this._docSaveSummaryText() : "";
+      this._docRefreshBar();
+    },
+
+    // ------------------------------------------------------------------------
+    // OA-22w: how far Parts 1 and 3 have got, after their links in the bar
+    // ------------------------------------------------------------------------
+
+    /** Writes one state line, its first sentence bold, and only when the words change. Never a live region. */
+    _docWriteState(node, first, rest) {
+      if (!node) return;
+      const words = [first, rest].filter(Boolean).join(" ");
+      if (node.textContent === words) return;
+      node.textContent = "";
+      if (first) node.appendChild(document.createElement("strong")).textContent = first;
+      if (rest) node.appendChild(document.createTextNode(first ? ` ${rest}` : rest));
+    },
+
+    /** Part 1's words, from the panel's numbers. Nothing while the checks run. */
+    _docPartOneParts() {
+      const panel = window.ImageDescriberChecksPanel;
+      const d = this._doc;
+      if (!d || !panel || typeof panel.summary !== "function") return ["", ""];
+      const s = panel.summary(byId("imgdesc-checks"));
+      if (s.phase === "failed") return [WORDS.BAR_CHECKS_FAILED, ""];
+      if (s.phase !== "done") return ["", ""];
+      if (!s.problems) return [WORDS.BAR_NO_PROBLEMS, ""];
+      const first = `${s.problems} ${s.problems === 1 ? "problem" : "problems"}.`;
+      if (!s.fixes) return [first, `Fix ${s.problems === 1 ? "it" : "them"} in ${APP_NAME[d.kind]}.`];
+      if (!s.chosen) return [first, "No fix chosen yet."];
+      return [first, `${s.chosen} of ${s.fixes} ${s.fixes === 1 ? "fix" : "fixes"} chosen.`];
+    },
+
+    /** Everything Part 3's next save would take from Part 1 and the save controls, for comparing with the last save. */
+    _docSaveSignature() {
+      const panel = window.ImageDescriberChecksPanel;
+      const root = byId("imgdesc-checks");
+      const link = byId("imgdesc-doc-link");
+      return JSON.stringify({
+        heading: !!(panel && root && panel.fixWanted(root)),
+        colours: panel && root && typeof panel.colourChoices === "function" ? panel.colourChoices(root) : [],
+        language: this._docLanguageAnswer(),
+        title: this._docTitleAnswer(),
+        link: this._doc && this._doc.kind === KIND.DOCX && link ? link.checked : null,
+        place: this._docPlaceChosen(),
+      });
+    },
+
+    /** OA-49: everything a save takes from the page, the pictures' work included, for telling whether anything changed since a save. */
+    _docSavedState() {
+      return JSON.stringify([this._docSaveSignature(), this._docRecordData()]);
+    },
+
+    // ------------------------------------------------------------------------
+    // OA-49: the Save button's description, off while a save rewrites it
+    // ------------------------------------------------------------------------
+
+    /** A description that changes under focus is read again after "Saved", naming the file twice. */
+    _docHoldDescription(button) {
+      if (!button) return;
+      this._docDropDescriptionWait(button);
+      const value = button.getAttribute("aria-describedby");
+      if (value !== null) this._docHeldDescription = value;
+      button.removeAttribute("aria-describedby");
+    },
+
+    _docDropDescriptionWait(button) {
+      if (button && this._docDescriptionBlur) button.removeEventListener("blur", this._docDescriptionBlur);
+      this._docDescriptionBlur = null;
+    },
+
+    _docReturnDescription(button) {
+      this._docDropDescriptionWait(button);
+      if (button && this._docHeldDescription) button.setAttribute("aria-describedby", this._docHeldDescription);
+      this._docHeldDescription = null;
+    },
+
+    /** After a save: back at once when it failed or focus is elsewhere, and otherwise when focus leaves. */
+    _docDescriptionAfterSave(button, saved) {
+      if (!button) return;
+      if (!saved || document.activeElement !== button) {
+        this._docReturnDescription(button);
+        return;
+      }
+      this._docDescriptionBlur = () => this._docReturnDescription(button);
+      button.addEventListener("blur", this._docDescriptionBlur);
+    },
+
+    /** Part 3's words. d.unsaved, the close question and the leave-page warning are not touched by this. */
+    _docPartThreeParts() {
+      const d = this._doc;
+      if (!d) return ["", ""];
+      if (!d.savedSignature) return [WORDS.BAR_NOT_SAVED, ""];
+      const changed = d.unsaved || d.savedSignature !== this._docSaveSignature();
+      return [changed ? WORDS.BAR_CHANGES_NOT_SAVED : WORDS.BAR_SAVED, ""];
+    },
+
+    _docRefreshBar() {
+      this._docWriteState(byId("imgdesc-doc-part1-state"), ...this._docPartOneParts());
+      this._docWriteState(byId("imgdesc-doc-part3-state"), ...this._docPartThreeParts());
+      this._docRefreshSaveSummary(); // OA-47: the lists follow the same test as the bar
     },
 
     _docSavedName(fileName) {
@@ -689,6 +1035,28 @@
       setTimeout(() => URL.revokeObjectURL(url), DOWNLOAD_REVOKE_DELAY_MS);
     },
 
+    /** OA-47: the save as it really went: a picture that could not be written, and a description that was not added, are not counted. */
+    _docSavedFacts(result, plan, planned, { date, name, companionName, place, headingsFixed, languageAdded, coloursFixed, titleAdded }) {
+      const skipped = new Set((result.skipped || []).map((x) => x.key));
+      let long = 0;
+      if (place === PLACE.DOCUMENT) long = result.companion ? result.companion.counts.longDescriptions : 0;
+      else if (place === PLACE.NOTES) long = result.notes ? result.notes.entries : 0;
+      else if (result.appendix && result.appendix.ok) long = result.appendix.counts.entries;
+      return {
+        time: date.toLocaleTimeString("en-GB", SAVE_TIME_FORMAT),
+        name,
+        companionName,
+        alt: plan.alt.filter((k) => !skipped.has(k)).length,
+        long,
+        decorative: plan.decorativeKeys.filter((k) => !skipped.has(k)).length,
+        headings: headingsFixed,
+        colours: coloursFixed,
+        title: titleAdded,
+        language: languageAdded,
+        placeWords: planned.placeWords,
+      };
+    },
+
     /** "Save Word file". Word only; the same save as saveDocumentFile. */
     saveWordFile() {
       return this._doc && this._doc.kind === KIND.DOCX ? this.saveDocumentFile() : Promise.resolve(false);
@@ -732,6 +1100,8 @@
       const text = byId("imgdesc-doc-save-warning-text");
       if (box) box.hidden = true;
       if (text) text.textContent = "";
+      // OA-49: with no document, a held description goes back to the Save button.
+      if (!this._doc) this._docReturnDescription(byId("imgdesc-doc-save"));
     },
 
     /** "Save Word file" or "Save PowerPoint file". The original is never changed: a new file named -described downloads. */
@@ -743,6 +1113,8 @@
       setBusy(button, true);
       this._docClearSaveWarning();
       this._docDropCompanion();
+      this._docHoldDescription(button); // OA-49: off before anything it points at changes
+      let downloaded = false;
       try {
         const OF = window.OfficeFiles;
         this._docQueueEdits();
@@ -770,6 +1142,12 @@
           registry: { data: this._docRecordData() },
         };
         this._docLastWriteOptions = options;
+        const signature = this._docSaveSignature(); // OA-22w: what this save holds, taken before anything waits
+        const stateTaken = this._docSavedState(); // OA-49: for a save that leaves an answer unwritten
+        const plan = this._docSavePlan(); // OA-47: the same, for the "In the saved file" list
+        const planned = this._docSaveFacts(plan);
+        const title = planned.title; // OA-48: the title this press saves, whatever is typed while it writes
+        const language = planned.language; // OA-49: the same for the language
         let result;
         try {
           result = await OF.write(d.pkg, options);
@@ -787,12 +1165,15 @@
         // empty headings lose their style in a second pass. Any failure downloads the file as written: a save is never lost to the fix.
         let download = result.bytes;
         let fixedLine = "";
+        let headingsFixed = 0; // OA-47: what the two fixes really did
+        let coloursFixed = 0;
         const panel = window.ImageDescriberChecksPanel;
         if (d.kind === KIND.DOCX && panel && panel.fixWanted(byId("imgdesc-checks"))) {
           const fix = await this._docFixEmptyHeadings(result.bytes, options.date);
           if (this._doc !== d) return false;
           if (fix.bytes) {
             download = fix.bytes;
+            headingsFixed = fix.fixed;
             fixedLine = ` ${fix.fixed} empty ${fix.fixed === 1 ? "heading" : "headings"} fixed.`;
             // OA-14b: the same sentence the checks screen showed, with the real reasons.
             const left = panel.keptLine(fix.kept);
@@ -812,11 +1193,40 @@
           if (this._doc !== d) return false;
           if (recoloured.bytes) {
             download = recoloured.bytes;
+            coloursFixed = recoloured.fixed;
             fixedLine += ` ${recoloured.fixed} ${recoloured.fixed === 1 ? "piece" : "pieces"} of text recoloured.`;
             if (d.kind === KIND.PPTX && recoloured.kept.length) warnings.push(`${recoloured.kept.length} ${recoloured.kept.length === 1 ? "link" : "links"} with faint text ${recoloured.kept.length === 1 ? "was" : "were"} left as ${recoloured.kept.length === 1 ? "it was" : "they were"}. Change the link colour in PowerPoint.`);
             else if (recoloured.kept.length) warnings.push(`${recoloured.kept.length} ${recoloured.kept.length === 1 ? "piece" : "pieces"} of faint text in a tracked change or a field ${recoloured.kept.length === 1 ? "was" : "were"} left as ${recoloured.kept.length === 1 ? "it was" : "they were"}.`);
           } else {
             warnings.push(WORDS.COLOUR_FIX_COULD_NOT);
+          }
+        }
+
+        // OA-48: the typed title, last of all, on the bytes the other fixes left. A failure downloads the file as it stood.
+        let titleAdded = "";
+        if (title) {
+          const titled = await this._docAddAnswer(download, options.date, { title });
+          if (this._doc !== d) return false;
+          if (titled) {
+            download = titled;
+            titleAdded = title;
+            fixedLine += " Title added.";
+          } else {
+            warnings.push(WORDS.TITLE_COULD_NOT);
+          }
+        }
+
+        // OA-49: the chosen language after it, in a call of its own, so that either can fail and the other is still saved.
+        let languageAdded = "";
+        if (language) {
+          const marked = await this._docAddAnswer(download, options.date, { language });
+          if (this._doc !== d) return false;
+          if (marked) {
+            download = marked;
+            languageAdded = language;
+            fixedLine += " Language set.";
+          } else {
+            warnings.push(WORDS.LANGUAGE_COULD_NOT);
           }
         }
 
@@ -826,7 +1236,14 @@
         const companion = result.companion || null;
         const companionName = companion ? this._docDeckName(d.fileName) + COMPANION_SUFFIX : "";
         if (companion) this._docDownload(companion.bytes, companionName, SAVED_MIME.docx);
-        d.unsaved = false;
+        // OA-48: a title changed while the file was being written is still not in any file.
+        // OA-49: nor is a language changed then, nor an answer this save could not write.
+        const unwritten = (!!title && !titleAdded) || (!!language && !languageAdded);
+        d.unwritten = unwritten ? stateTaken : null;
+        d.unsaved = this._docTitleAnswer() !== title || this._docLanguageAnswer() !== language || unwritten;
+        d.savedSignature = signature;
+        d.savedFacts = this._docSavedFacts(result, plan, planned, { date: options.date, name, companionName, place: appendix.place, headingsFixed, languageAdded, coloursFixed, titleAdded });
+        this._docRefreshBar();
         notify("notifySuccess", companion ? `Saved ${name} and ${companionName}.${fixedLine}` : `Saved ${name}.${fixedLine}`);
         // Kept for "download again", unless slides were chosen while the file was being written.
         const again = byId(PLACE_ID.AGAIN);
@@ -847,10 +1264,12 @@
         }
         warnings.push(...this._docPlaceWarnings(result));
         this._docShowSaveWarning(warnings);
+        downloaded = true;
         return true;
       } finally {
         d.saving = false;
         setBusy(button, false);
+        this._docDescriptionAfterSave(button, downloaded);
       }
     },
   };
@@ -868,6 +1287,9 @@
     }
     const again = byId(PLACE_ID.AGAIN);
     if (again) again.addEventListener("click", () => window.ImageDescriberController.downloadCompanionAgain());
+    // OA-22w: the link tick box changes what a save writes, so Part 3's state follows it.
+    const link = byId("imgdesc-doc-link");
+    if (link) link.addEventListener("change", () => window.ImageDescriberController._docRefreshSave());
     logInfo("Document save and reload methods loaded");
   } else {
     logError("ImageDescriberController not found — document save methods not loaded");

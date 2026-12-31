@@ -91,7 +91,27 @@ window.LatexPdfConfig = (function () {
     TEXT_FILE_EXTENSIONS: Object.freeze([".bib", ".bbl", ".bst", ".tex", ".sty", ".cls", ".clo", ".cfg", ".def", ".pgf"]),
   });
 
+  /**
+   * 4.80: what the result says about the person's PDF pictures (`pictureFonts` in the reply). "one" is the words
+   * before and after the file's name; "many" leads a list of names. It says "picture file" because, with
+   * `page=2`, the fault can be on a page of the file that the paper does not show.
+   */
+  const PICTURE_FONT_WORDS = Object.freeze({
+    faulty: Object.freeze({
+      one: Object.freeze(["The picture file ", " has a font problem."]),
+      many: "These picture files have font problems:",
+      adviceOne: "Export it again with its fonts included, or as a PNG.",
+      adviceMany: "Export each one again with its fonts included, or as a PNG.",
+    }),
+    unchecked: Object.freeze({
+      one: Object.freeze(["We could not check the picture file ", " for font problems."]),
+      many: "We could not check these picture files for font problems:",
+      adviceOne: "",
+      adviceMany: "",
+    }),
+  });
+
   logDebug("Config loaded", CONFIG);
 
-  return { CONFIG: CONFIG };
+  return { CONFIG: CONFIG, PICTURE_FONT_WORDS: PICTURE_FONT_WORDS };
 })();

@@ -348,6 +348,19 @@
   const PART_THEME = "word/theme/theme1.xml";
   const PART_SETTINGS = "word/settings.xml";
   const BEHIND_DOC_ON = Object.freeze(["1", "true", "on"]);
+
+  /**
+   * Whether an old-style (VML) shape's style puts it behind the text (OA-39). Word writes a negative z-index for behind, a positive one
+   * for in front, and no position at all for in the line. A place that cannot be read counts as behind: no style, a z-index that is not
+   * a number, or a floating shape that states none.
+   */
+  function vmlStyleIsBehind(style) {
+    if (!style) return true;
+    const z = /(?:^|;)\s*z-index\s*:([^;]*)/i.exec(style);
+    if (!z) return /(?:^|;)\s*position\s*:\s*absolute\b/i.test(style);
+    const order = z[1].trim() === "" ? NaN : Number(z[1]);
+    return !Number.isFinite(order) || order < 0;
+  }
   /** The WCAG relative-luminance constants (sRGB). */
   const SRGB = Object.freeze({ MAX: 255, LINEAR_CUT: 0.03928, LINEAR_DIV: 12.92, OFFSET: 0.055, SCALE: 1.055, GAMMA: 2.4, R: 0.2126, G: 0.7152, B: 0.0722, FLARE: 0.05 });
   const THEME_COLOUR_NAMES = Object.freeze(["dk1", "lt1", "dk2", "lt2", "accent1", "accent2", "accent3", "accent4", "accent5", "accent6", "hlink", "folHlink"]);
@@ -440,12 +453,17 @@
       return v && HEX_COLOUR.test(v) ? { hex: v.toUpperCase() } : { unknown: CONTRAST_REASON.PAGE_COLOUR };
     })();
     const behindDoc = (part) => descendants(part, NS.WP, "anchor").some((a) => !inFallback(a) && BEHIND_DOC_ON.includes((attr(a, "behindDoc") || "").toLowerCase()));
-    const shapeInside = (part) => ["pict", "object"].some((l) => descendants(part, NS.W, l).some((e) => !inFallback(e)));
-    const bodyBehind = behindDoc(dom) || shapeInside(dom);
+    // A holder with no old-style shape is unreadable unless it holds a drawing, whose own anchor behindDoc() has already read.
+    const holderBehind = (holder) => {
+      const shapes = children(holder, NS.V, null).filter((e) => e.localName !== "shapetype");
+      return shapes.length ? shapes.some((e) => vmlStyleIsBehind(attr(e, "style"))) : !descendants(holder, NS.W, "drawing").length;
+    };
+    const shapeBehind = (part) => ["pict", "object"].some((l) => descendants(part, NS.W, l).some((e) => !inFallback(e) && holderBehind(e)));
+    const bodyBehind = behindDoc(dom) || shapeBehind(dom);
     let watermark = false;
     for (const name of partNames.filter((n) => HEADER_PART.test(n))) {
       const part = await reader.xml(name);
-      if (part && (behindDoc(part) || shapeInside(part))) watermark = true;
+      if (part && (behindDoc(part) || shapeBehind(part))) watermark = true;
     }
 
     function themed(base, tint, shade) {

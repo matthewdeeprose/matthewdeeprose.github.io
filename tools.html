@@ -15891,12 +15891,21 @@ Science,91</pre
           <!-- OA-2: document bar. Hidden until a Word or PowerPoint file is open. -->
           <div id="imgdesc-doc-bar" class="imgdesc-doc-bar" hidden>
             <h2 id="imgdesc-doc-bar-heading" tabindex="-1"></h2>
-            <p id="imgdesc-doc-bar-summary" class="imgdesc-doc-bar-summary"></p>
-            <!-- OA-22s: one jump to each part. The link text carries "Part N:", so the list's own numbers are switched off in image-describer.css. Plain links, not a live region. -->
+            <!-- OA-22s: one jump to each part. The link text carries "Part N:", so the list's own numbers are switched off in image-describer.css. -->
+            <!-- OA-22w: how far each part has got, as plain text after its link, never a live region. Part 2's is the summary line, moved here (same id). The controller writes them. -->
             <ol id="imgdesc-doc-parts" class="imgdesc-doc-parts" role="list">
-              <li id="imgdesc-doc-parts-item-1"><a href="#imgdesc-checks-heading">Part 1: Fix the document</a></li>
-              <li><a href="#imgdesc-doc-list-heading">Part 2: Describe the pictures</a></li>
-              <li><a href="#imgdesc-doc-part3-heading">Part 3: Save</a></li>
+              <li id="imgdesc-doc-parts-item-1">
+                <a href="#imgdesc-checks-heading">Part 1: Fix the document</a>
+                <span id="imgdesc-doc-part1-state" class="imgdesc-doc-state"></span>
+              </li>
+              <li>
+                <a href="#imgdesc-doc-list-heading">Part 2: Describe the pictures</a>
+                <p id="imgdesc-doc-bar-summary" class="imgdesc-doc-bar-summary imgdesc-doc-state"></p>
+              </li>
+              <li>
+                <a href="#imgdesc-doc-part3-heading">Part 3: Save</a>
+                <span id="imgdesc-doc-part3-state" class="imgdesc-doc-state"></span>
+              </li>
             </ol>
             <h3 id="imgdesc-doc-bar-picture" class="imgdesc-doc-bar-picture" tabindex="-1" hidden></h3>
             <!-- OA-4d: plain lines about the earlier work found in the file. Not live regions. -->
@@ -15905,6 +15914,18 @@ Science,91</pre
               <p id="imgdesc-doc-reload-rebuild" hidden>
                 The long descriptions section is rebuilt each time you save; edits made to it in Word are not kept.
               </p>
+            </div>
+            <!-- OA-22w: both parts in one press. Shown only when Part 1 has a choice to set and Part 2 has a picture to describe. The sentence is the button's description; nothing here is a live region. -->
+            <div id="imgdesc-fix-describe" class="imgdesc-fix-describe" hidden>
+              <ul id="imgdesc-fix-describe-rows" class="imgdesc-fact-rows" role="list">
+                <li><span aria-hidden="true" data-icon="wrench"></span><span id="imgdesc-fix-describe-part1"></span></li>
+                <li><span aria-hidden="true" data-icon="aiSparkle"></span><span id="imgdesc-fix-describe-part2"></span></li>
+                <li><span aria-hidden="true" data-icon="coins"></span><span id="imgdesc-fix-describe-cost">Cost: <b data-role="figure"></b><span data-role="tail"></span></span></li>
+                <li><span aria-hidden="true" data-icon="infoCircle"></span><span id="imgdesc-fix-describe-ask">It asks first. It does not save.</span></li>
+              </ul>
+              <button type="button" id="imgdesc-fix-describe-button" aria-describedby="imgdesc-fix-describe-cost imgdesc-fix-describe-ask">
+                Fix and describe
+              </button>
             </div>
             <div class="imgdesc-button-group imgdesc-doc-bar-actions">
               <button type="button" id="imgdesc-doc-back" hidden>
@@ -15929,26 +15950,38 @@ Science,91</pre
               <div id="imgdesc-doc-list" class="imgdesc-doc-list-section" hidden>
                 <h2 id="imgdesc-doc-list-heading" tabindex="-1">Part 2: Describe the pictures</h2>
                 <!-- OA-15: the page order is Pictures, then Add Context, so one plain link lets a keyboard or screen-reader user skip the cards. Not a live region. -->
-                <p class="imgdesc-doc-context-link">Describing every picture the same way? <a href="#imgdesc-context-heading">Go to Add Context</a> first.</p>
+                <p class="imgdesc-doc-context-link"><span id="imgdesc-doc-context-lead">Describing every picture the same way?</span> <a href="#imgdesc-context-heading">Go to Add Context</a> first.</p>
                 <!-- OA-22vb: Describe all. Hidden until the script finds at least one picture to describe. No live region: speech comes from the shared announcer and a focus move. -->
                 <div id="imgdesc-batch-block" class="imgdesc-batch-block" hidden>
                   <p id="imgdesc-batch-summary" class="imgdesc-batch-summary"></p>
-                  <button type="button" id="imgdesc-batch-button" class="imgdesc-batch-button" aria-describedby="imgdesc-batch-summary">Describe all</button>
+                  <p id="imgdesc-batch-context-option" class="imgdesc-batch-option">
+                    <input type="checkbox" id="imgdesc-batch-write-context" checked />
+                    <label for="imgdesc-batch-write-context">Write context from the document first</label>
+                  </p>
+                  <p id="imgdesc-batch-has-context" class="imgdesc-batch-option" hidden>Uses the context you have added.</p>
                   <p class="imgdesc-batch-option">
                     <input type="checkbox" id="imgdesc-batch-include-existing" />
                     <label for="imgdesc-batch-include-existing">Also describe pictures that already have alt text</label>
                   </p>
+                  <ul id="imgdesc-batch-rows" class="imgdesc-fact-rows" role="list">
+                    <li id="imgdesc-batch-context-row" hidden><span aria-hidden="true" data-icon="pencil"></span><span id="imgdesc-batch-context"></span></li>
+                    <li><span aria-hidden="true" data-icon="coins"></span><span id="imgdesc-batch-cost">Cost: <b data-role="figure"></b><span data-role="tail"></span></span></li>
+                    <li id="imgdesc-batch-copies-row" hidden><span aria-hidden="true" data-icon="duplicate"></span><span id="imgdesc-batch-copies"></span></li>
+                  </ul>
+                  <button type="button" id="imgdesc-batch-button" class="imgdesc-batch-button" aria-describedby="imgdesc-batch-summary imgdesc-batch-context imgdesc-batch-cost imgdesc-batch-copies">Describe all</button>
                 </div>
                 <p id="imgdesc-batch-finish" class="imgdesc-batch-finish" tabindex="-1" hidden></p>
                 <div
                   id="imgdesc-doc-filter"
                   class="imgdesc-doc-filter"
                   role="group"
-                  aria-label="Show pictures"
+                  aria-labelledby="imgdesc-doc-filter-label"
                 >
-                  <button type="button" data-doc-filter="all" aria-pressed="true">All</button>
-                  <button type="button" data-doc-filter="todo" aria-pressed="false">To do</button>
-                  <button type="button" data-doc-filter="done" aria-pressed="false">Done</button>
+                  <span id="imgdesc-doc-filter-label">Show:</span>
+                  <button type="button" data-doc-filter="all" aria-pressed="true">All <span data-count></span></button>
+                  <button type="button" data-doc-filter="describe" aria-pressed="false">To describe <span data-count></span></button>
+                  <button type="button" data-doc-filter="check" aria-pressed="false">To check <span data-count></span></button>
+                  <button type="button" data-doc-filter="done" aria-pressed="false">Done <span data-count></span></button>
                 </div>
                 <p id="imgdesc-doc-list-empty" class="imgdesc-doc-empty" hidden></p>
                 <ul id="imgdesc-doc-cards" class="imgdesc-doc-grid"></ul>
@@ -15961,6 +15994,7 @@ Science,91</pre
                   <summary id="imgdesc-doc-gone-summary"></summary>
                   <div id="imgdesc-doc-gone-body"></div>
                 </details>
+                <p class="imgdesc-doc-finished">Finished with the pictures? <a href="#imgdesc-doc-part3-heading">Go to Part 3: Save</a></p>
                 <div id="imgdesc-batch-output" hidden></div>
               </div>
               <!-- Section 1: Image Upload -->
@@ -18104,7 +18138,15 @@ Science,91</pre
           <section id="imgdesc-doc-part3" class="imgdesc-doc-part3" aria-labelledby="imgdesc-doc-part3-heading" hidden>
             <h2 id="imgdesc-doc-part3-heading" tabindex="-1">Part 3: Save</h2>
             <div id="imgdesc-doc-save-area" class="imgdesc-doc-save-area" hidden>
-              <p id="imgdesc-doc-save-summary" class="imgdesc-doc-save-summary"></p>
+              <!-- OA-47: two short lists, filled by the save controller. Empty containers have no words. Not a live region. -->
+              <div id="imgdesc-doc-save-summary" class="imgdesc-doc-save-summary">
+                <div id="imgdesc-doc-saved"></div>
+                <div id="imgdesc-doc-write"></div>
+                <div id="imgdesc-doc-wrote"></div>
+                <div id="imgdesc-doc-todo"></div>
+                <div id="imgdesc-doc-inapp"></div>
+                <div id="imgdesc-doc-carry"></div>
+              </div>
               <p class="imgdesc-doc-link-option">
                 <input type="checkbox" id="imgdesc-doc-link" checked />
                 <label for="imgdesc-doc-link">Add a link under each picture to its long description</label>
@@ -18130,7 +18172,7 @@ Science,91</pre
             </div>
             <div class="imgdesc-button-group imgdesc-doc-bar-actions">
               <!-- The label reads "Save PowerPoint file" for a deck (set by the controller). -->
-              <button type="button" id="imgdesc-doc-save" aria-describedby="imgdesc-doc-save-summary" hidden>
+              <button type="button" id="imgdesc-doc-save" aria-describedby="imgdesc-doc-saved imgdesc-doc-write imgdesc-doc-todo" hidden>
                 <span aria-hidden="true" data-icon="disk"></span> Save Word file
               </button>
               <!-- OA-25b: shown after a save that made a Word document, in case the browser stopped the second download. -->

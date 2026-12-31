@@ -112,6 +112,7 @@
   align-items: center;
   gap: 0.5rem;
   justify-content: flex-start;
+  text-align: start;
 }
 
 /* ==============================================
@@ -3778,6 +3779,7 @@
 /* OA-22s: the numbered list of the three parts and Part 3 (Save) show in the list view only. Outside a document neither is ever
    shown, because the controller keeps them hidden. */
 .imgdesc-doc-mode:not([data-doc-view="LIST"]) #imgdesc-doc-parts,
+.imgdesc-doc-mode:not([data-doc-view="LIST"]) #imgdesc-fix-describe,
 .imgdesc-doc-mode:not([data-doc-view="LIST"]) #imgdesc-doc-part3 {
   display: none !important;
 }
@@ -3819,9 +3821,17 @@
 }
 
 /* OA-22vb: "Describe all" in Part 2. The block and the finish line only ever show when the script un-hides them. */
+/* OA-47: the block has its own quiet box, so it reads apart from the list below. A border, so it stays under forced colours. */
 .imgdesc-batch-block {
   margin: 0 0 1rem;
+  padding: 0.75rem 1rem;
+  border: 1px solid var(--imgdesc-rule);
+  border-radius: 6px;
   text-align: start;
+}
+
+.imgdesc-batch-block > :last-child {
+  margin-block-end: 0;
 }
 
 .imgdesc-batch-block[hidden],
@@ -3841,6 +3851,10 @@
   display: flex;
   align-items: flex-start;
   gap: 0.5rem;
+}
+
+.imgdesc-batch-option[hidden] {
+  display: none;
 }
 
 .imgdesc-batch-finish {
@@ -3978,24 +3992,48 @@
   overflow-wrap: break-word;
 }
 
+/* OA-44: the two group headings, then the problem titles a step below. The icon sits before the words and the words wrap beside it. */
 .imgdesc-checks h3 {
+  display: flex;
+  flex-wrap: nowrap; /* the icon stays beside the group heading */
+  align-items: center;
+  gap: 0.5rem;
   font-size: 1.5rem;
   overflow-wrap: break-word;
 }
 
+.imgdesc-checks h3 > span[aria-hidden="true"] {
+  display: inline-flex;
+  flex: none;
+}
+
+.imgdesc-checks h4 {
+  font-size: 1.25rem;
+  overflow-wrap: break-word;
+}
+
 .imgdesc-checks p {
-  margin: 0.25rem 0;
+  margin: 0.5rem 0;
   overflow-wrap: anywhere;
 }
 
 .imgdesc-checks-problem {
-  margin-block: 1rem;
-  padding-inline-start: 0.75rem;
+  margin-block: 1.5rem;
+  padding-inline-start: 1rem;
   border-inline-start: 3px solid currentColor;
 }
 
-.imgdesc-checks-problem h3 {
-  margin: 0 0 0.25rem;
+.imgdesc-checks-problem h4 {
+  margin: 0 0 0.5rem;
+}
+
+/* OA-44: the list of places folds away, closed. */
+.imgdesc-checks-fold {
+  margin-block: 0.5rem;
+}
+
+.imgdesc-checks-fold summary {
+  cursor: pointer;
 }
 
 .imgdesc-checks p.imgdesc-checks-fix {
@@ -4014,10 +4052,92 @@
   min-width: 0;
 }
 
+/* OA-48, OA-49: a missing title or language, asked for in place. The mark says where it stands in an icon and words; it
+   is not a control. Everything is start-aligned, so nothing that wraps is centred. */
+.imgdesc-question {
+  margin-block-start: 0.75rem;
+  text-align: start;
+}
+
+.imgdesc-checks p.imgdesc-question-mark {
+  display: flex;
+  margin: 0 0 0.75rem;
+}
+
+.imgdesc-question-mark > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.2rem 0.6rem;
+  border: 0.125rem solid currentColor;
+  border-radius: 0.25rem;
+  background: var(--imgdesc-todo-bg);
+  color: var(--imgdesc-todo-fg);
+}
+
+.imgdesc-question-mark[data-state="answered"] > span {
+  background: var(--imgdesc-done-bg);
+  color: var(--imgdesc-done-fg);
+}
+
+.imgdesc-question-mark span[aria-hidden="true"] {
+  display: inline-flex;
+}
+
+.imgdesc-question-mark svg {
+  width: 1rem;
+  height: 1rem;
+  flex: none;
+}
+
+.imgdesc-title-suggestion,
+.imgdesc-title-error {
+  overflow-wrap: anywhere;
+}
+
+.imgdesc-checks p.imgdesc-question-field {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0.25rem;
+  margin-block: 0.75rem 0.25rem;
+}
+
+.imgdesc-title-field input.imgdesc-title-input {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 40rem;
+  font-size: 1rem;
+}
+
+.imgdesc-question-field select.imgdesc-language-select {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 40rem;
+  min-height: 2rem;
+  font-size: 1rem;
+  text-align: start;
+}
+
+/* A shape cue as well as the words: a refused field has a thick start edge. The theme sheets set every field's edges with
+   !important, so this one has to as well. */
+.imgdesc-title-field input.imgdesc-title-input[aria-invalid="true"] {
+  border-inline-start: 0.5rem solid var(--imgdesc-todo-fg) !important;
+}
+
+/* Under a contrast theme the theme sheets leave this field only a change of edge colour on focus, so it gets a ring. */
+@media (forced-colors: active) {
+  .imgdesc-title-field input.imgdesc-title-input:focus-visible,
+  .imgdesc-question-field select.imgdesc-language-select:focus-visible {
+    outline: 0.2rem solid Highlight !important;
+    outline-offset: 0.15rem;
+  }
+}
+
 /* OA-15: the places a problem names. Plain lines, start-aligned, wrapping; the preview is
    indented and set apart by a thin rule, never by colour alone. */
 .imgdesc-checks-places {
-  margin: 0.25rem 0;
+  margin: 0.5rem 0;
   padding-inline-start: 1.25rem;
   text-align: start;
 }
@@ -4068,16 +4188,84 @@
 
 .imgdesc-colour-pair {
   margin: 0;
-  padding: 0.5rem 0.75rem;
+  padding: 1rem;
   border: 1px solid currentColor;
   min-width: 0;
   text-align: start;
 }
 
+/* OA-44: at 320 and the like, side room costs words per line, so the inside of each box drops a step. */
+@media (max-width: 480px) {
+  .imgdesc-checks-problem {
+    margin-block: 1rem;
+    padding-inline-start: 0.5rem;
+  }
+
+  .imgdesc-checks-places {
+    padding-inline-start: 1rem;
+  }
+
+  .imgdesc-colour-pair {
+    padding: 0.5rem;
+  }
+}
+
+/* OA-44: a plain bold heading in the page's text colour. The theme sheets and main.css give every legend a fill, a border and a
+   small size; these put them back. */
 .imgdesc-colour-pair legend {
   padding-inline: 0.25rem;
-  font-weight: 600;
+  padding-block: 0;
+  background: transparent;
+  border: 0;
+  color: inherit;
+  font-size: 1rem;
+  font-weight: 700;
   overflow-wrap: anywhere;
+}
+
+/* OA-44: the small square before each colour code. Its own colour is set by the script; the edge is the text colour, so a
+   near-white square still shows. forced-color-adjust keeps the square's colour under a contrast theme. */
+.imgdesc-swatch-code {
+  white-space: nowrap;
+}
+
+.imgdesc-swatch {
+  display: inline-block;
+  width: 0.85em;
+  height: 0.85em;
+  margin-inline-end: 0.3em;
+  border: 1px solid currentColor;
+  forced-color-adjust: none;
+  vertical-align: -0.05em;
+}
+
+/* OA-44: the type label, an outlined pill on its own line above the problem's title. Not a control: no fill, a 1px edge in the
+   text colour, ordinary weight. */
+.imgdesc-checks p.imgdesc-checks-type {
+  display: flex;
+  margin: 0 0 0.5rem;
+}
+
+.imgdesc-checks-type > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  padding: 0.125rem 0.625rem;
+  border: 1px solid currentColor;
+  border-radius: 999px;
+  font-size: 0.875rem;
+  font-weight: 400;
+  line-height: 1.3;
+}
+
+.imgdesc-checks-type span[aria-hidden="true"] {
+  display: inline-flex;
+}
+
+.imgdesc-checks-type svg {
+  width: 1rem;
+  height: 1rem;
+  flex: none;
 }
 
 /* OA-21c: the note and choices slots contain their lines' margins, so a slot's height is the whole of what it holds and the line-up
@@ -4118,33 +4306,11 @@
   overflow-wrap: anywhere;
 }
 
-/* OA-22xb: Part 1 on a wide screen (1024 px and up only; 320 wide, 200% zoom at 1280 and anything narrower are unchanged). A gap
-   from the side edges, and where a problem has both a list of places and a colour fix, the two sit side by side: places in column 1,
-   the fix in column 2. Placement is by grid-column only, so DOM order, reading order and Tab order do not change (SC 1.3.2, 2.4.3).
-   A browser without :has() skips the grid rules and keeps today's single column. */
+/* OA-22xb: Part 1 on a wide screen (1024 px and up only). A gap from the side edges. OA-44 took out the two-column rule that put
+   the places beside the colour boxes: the places are folded away now, so the boxes use the full width. */
 @media (min-width: 64rem) {
   #imgdesc-checks {
     padding-inline: 1.5rem;
-  }
-
-  #imgdesc-checks .imgdesc-checks-problem:has(.imgdesc-colour-fix) {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-    column-gap: 2rem;
-    align-items: start;
-  }
-
-  #imgdesc-checks .imgdesc-checks-problem:has(.imgdesc-colour-fix) > * {
-    grid-column: 1 / -1;
-  }
-
-  #imgdesc-checks .imgdesc-checks-problem:has(.imgdesc-colour-fix):has(.imgdesc-checks-places) > .imgdesc-checks-places {
-    grid-column: 1;
-  }
-
-  #imgdesc-checks .imgdesc-checks-problem:has(.imgdesc-colour-fix):has(.imgdesc-checks-places) > .imgdesc-colour-fix {
-    grid-column: 2;
-    margin-block-start: 0.25rem;
   }
 
   #imgdesc-checks .imgdesc-colour-grid {
@@ -4159,8 +4325,19 @@
 .imgdesc-doc-filter {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: 0.5rem;
   margin-block-end: 1rem;
+  text-align: start;
+}
+
+/* OA-47: "Show:" on its own line, so the four numbered buttons fit one row beside the preview column. */
+#imgdesc-doc-filter-label {
+  flex-basis: 100%;
+}
+
+.imgdesc-doc-filter button {
+  margin: 0;
 }
 
 .imgdesc-doc-grid {
@@ -4367,6 +4544,67 @@
   overflow-wrap: anywhere;
 }
 
+/* OA-47: the two short lists at Save. Everything is start-aligned, and a long name wraps. */
+.imgdesc-doc-save-summary .imgdesc-doc-save-head {
+  margin: 0.75rem 0 0.25rem;
+  font-size: 1rem;
+  text-align: start;
+}
+
+.imgdesc-doc-save-summary .imgdesc-doc-save-subhead {
+  margin: 0.5rem 0 0.25rem;
+  font-size: 0.95rem;
+  text-align: start;
+}
+
+.imgdesc-doc-save-summary p,
+.imgdesc-doc-save-summary ul {
+  margin: 0 0 0.5rem;
+  text-align: start;
+}
+
+/* OA-48: one fact a row, an icon then its words (the pattern of .imgdesc-fact-rows). The words wrap under themselves. */
+.imgdesc-doc-save-summary ul {
+  display: grid;
+  gap: 0.5rem;
+  padding: 0;
+  list-style: none;
+}
+
+.imgdesc-doc-save-summary li {
+  display: grid;
+  grid-template-columns: 1.25rem minmax(0, 1fr);
+  column-gap: 0.5rem;
+  align-items: start;
+  margin: 0;
+  max-width: none;
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+
+.imgdesc-doc-save-summary li > [data-icon] {
+  display: inline-flex;
+  padding-block-start: 0.1em;
+}
+
+.imgdesc-doc-save-summary li > [data-icon] svg {
+  display: block;
+  width: 1.25rem;
+  height: 1.25rem;
+}
+
+.imgdesc-doc-saved-line {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.5rem;
+}
+
+.imgdesc-doc-finished {
+  margin: 0.75rem 0 0;
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+
 /* OA-6g: the save warning. Text, icon and the start edge all use the page's own text colour, so contrast is the page's and the
    border survives forced colours. Start-aligned so a long sentence wraps. */
 .imgdesc-doc-save-warning {
@@ -4553,6 +4791,7 @@
 /* OA-22xa: Fix all (id is the document panel's checks root, #imgdesc-checks, plus -fix-all, so no other host of the panel is reached) and Describe all (not while running, when it reads "Stop describing"). */
 #imgdesc-checks-fix-all:not(:disabled):not(:where(:hover, :focus-visible)),
 #imgdesc-batch-button:not(:disabled):not([aria-busy="true"]):not(:where(:hover, :focus-visible)),
+#imgdesc-fix-describe-button:not(:disabled):not([aria-busy="true"]):not(:where(:hover, :focus-visible)),
 #image-describe-app:not(.imgdesc-doc-mode) .imgdesc-output-section:has(.imgdesc-status-success) #imgdesc-copy:not(:disabled):not(:where(:hover, :focus-visible)) {
   background: var(--imgdesc-primary-bg);
   color: var(--imgdesc-primary-fg);
@@ -4564,7 +4803,8 @@
 #imgdesc-doc-save,
 .imgdesc-doc-editor [data-act="save"],
 #imgdesc-checks-fix-all,
-#imgdesc-batch-button:not([aria-busy="true"]) {
+#imgdesc-batch-button:not([aria-busy="true"]),
+#imgdesc-fix-describe-button:not([aria-busy="true"]) {
   font-weight: 700;
 }
 
@@ -4576,6 +4816,7 @@
   .imgdesc-doc-editor [data-act="save"],
   #imgdesc-checks-fix-all:not(:disabled),
   #imgdesc-batch-button:not(:disabled):not([aria-busy="true"]),
+  #imgdesc-fix-describe-button:not(:disabled):not([aria-busy="true"]),
   #image-describe-app:not(.imgdesc-doc-mode) .imgdesc-output-section:has(.imgdesc-status-success) #imgdesc-copy:not(:disabled) {
     border-width: 0.25rem;
   }
@@ -4600,6 +4841,178 @@
 @media (max-width: 480px) {
   #image-describe-app .imgdesc-doc-bar h3 {
     font-size: 1.125rem;
+  }
+}
+
+/* OA-22w: the bar says how far each part has got. Each state is plain text after its link, on the same line when it fits and
+   below it when not; rules between the parts. Nothing centred. */
+.imgdesc-doc-bar {
+  padding: 1rem;
+}
+
+.imgdesc-doc-parts li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  column-gap: 1rem;
+  padding-block: 0.35rem;
+  border-block-start: 0.0625rem solid var(--imgdesc-rule);
+}
+
+.imgdesc-doc-parts li[hidden] {
+  display: none;
+}
+
+.imgdesc-doc-state {
+  font-size: 1rem;
+  font-weight: 400;
+}
+
+.imgdesc-doc-bar-summary.imgdesc-doc-state {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 400;
+}
+
+/* Close document is a small quiet button; hover and focus keep the theme's treatment. */
+.imgdesc-doc-bar-actions #imgdesc-doc-close {
+  width: auto;
+  min-height: 2rem;
+  padding: 0.25rem 0.75rem;
+  border-width: 0.0625rem;
+  font-size: 1rem;
+  font-weight: 400;
+}
+
+#imgdesc-doc-close:not(:where(:hover, :focus-visible)) {
+  background: transparent;
+}
+
+/* OA-22w: the bar's one button that does both parts, with its sentence above it. Start-aligned, so a long sentence wraps. */
+.imgdesc-fix-describe {
+  margin-block: 0.75rem;
+  text-align: start;
+}
+
+.imgdesc-fix-describe[hidden] {
+  display: none;
+}
+
+#imgdesc-fix-describe-button {
+  max-width: 100%;
+  text-align: start;
+}
+
+/* OA-46: one row for each fact beside "Fix and describe" and "Describe all": an icon, then the words. Nothing centred; no new colour. */
+.imgdesc-fact-rows {
+  list-style: none;
+  margin: 0 0 1rem;
+  padding: 0;
+  display: grid;
+  gap: 0.5rem;
+  text-align: start;
+}
+
+.imgdesc-fact-rows > li {
+  display: grid;
+  grid-template-columns: 1.25rem minmax(0, 1fr);
+  column-gap: 0.5rem;
+  align-items: start;
+  margin: 0;
+  padding: 0;
+  max-width: none;
+  font-size: 1rem;
+  font-weight: 400;
+  overflow-wrap: anywhere;
+}
+
+.imgdesc-fact-rows > li[hidden] {
+  display: none;
+}
+
+.imgdesc-fact-rows > li > [data-icon],
+.imgdesc-confirm-head > [data-icon] {
+  display: inline-flex;
+  padding-block-start: 0.1em;
+}
+
+.imgdesc-fact-rows > li > [data-icon] svg,
+.imgdesc-confirm-head > [data-icon] svg {
+  display: block;
+  width: 1.25rem;
+  height: 1.25rem;
+}
+
+.imgdesc-fact-rows b {
+  font-weight: 700;
+}
+
+/* OA-46: the list under each question: two groups for "Fix and describe", one plain list for "Describe all". */
+.imgdesc-confirm-groups {
+  list-style: none;
+  margin: 1rem 0;
+  padding: 0;
+  display: grid;
+  gap: 1rem;
+  text-align: start;
+}
+
+.imgdesc-confirm-groups > li {
+  margin: 0;
+  padding: 0;
+  max-width: none;
+}
+
+.imgdesc-confirm-head {
+  display: grid;
+  grid-template-columns: 1.25rem minmax(0, 1fr);
+  column-gap: 0.5rem;
+  align-items: start;
+  margin: 0 0 0.5rem;
+  font-weight: 700;
+}
+
+.imgdesc-confirm-list {
+  list-style: disc;
+  margin: 1rem 0;
+  padding: 0;
+  padding-inline-start: 1.25rem;
+  display: grid;
+  gap: 0.5rem;
+  text-align: start;
+}
+
+.imgdesc-confirm-groups .imgdesc-confirm-list {
+  margin: 0;
+  padding-inline-start: 3rem;
+}
+
+.imgdesc-confirm-list > li {
+  margin: 0;
+  padding: 0;
+  max-width: none;
+  font-size: 1rem;
+  overflow-wrap: anywhere;
+}
+
+/* The three part headings are one size, with a rule above each. */
+#image-describe-app :is(#imgdesc-checks-heading, #imgdesc-doc-list-heading, #imgdesc-doc-part3-heading) {
+  padding-block-start: 0.75rem;
+  border-block-start: 0.125rem solid var(--imgdesc-rule);
+  font-size: clamp(1.25rem, 6vw, 1.75rem);
+}
+
+@media (min-width: 64rem) {
+  #imgdesc-doc-list,
+  #imgdesc-doc-part3 {
+    padding-inline-start: 1.5rem;
+  }
+}
+
+@media (max-width: 480px) {
+  .imgdesc-doc-bar {
+    padding: 0.75rem 0.5rem;
   }
 }
 

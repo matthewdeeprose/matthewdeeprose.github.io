@@ -127,7 +127,34 @@ window.LatexPdfResultUI = (function () {
     return summary;
   }
 
-  /** The failed checks. A PDF with tags shows them; a PDF with none has one cause, so they are folded away. */
+  /**
+   * 4.80: which of the person's PDF pictures have a font fault, or could not be looked at. It sits above the failed
+   * checks. It does not say the pictures are the only cause, because the paper's own text can have font faults too.
+   * Names go in as text. Nothing here speaks.
+   */
+  function renderPictureFonts(out, found) {
+    if (!out) return;
+    const notes = utils().pictureFontNotes(found);
+    if (!notes.length) return;
+    const box = ctx.el("div", { class: "latex-pdf-picture-fonts" });
+    notes.forEach(function (note) {
+      // One name stays a sentence; two or more are a list, with the advice said once.
+      if (note.names.length === 1) {
+        box.appendChild(ctx.el("p", {}, [note.before, ctx.el("strong", { text: note.names[0] }), note.after + (note.advice ? " " + note.advice : "")]));
+        return;
+      }
+      box.appendChild(ctx.el("p", { text: note.before }));
+      const ul = ctx.el("ul", { class: "latex-pdf-picture-names" });
+      note.names.forEach(function (name) {
+        ul.appendChild(ctx.el("li", {}, [ctx.iconSpan("image"), ctx.el("strong", { text: name })]));
+      });
+      box.appendChild(ul);
+      if (note.advice) box.appendChild(ctx.el("p", { text: note.advice }));
+    });
+    out.appendChild(box);
+  }
+
+  /** The failed checks. A PDF with tags shows them;a PDF with none has one cause, so they are folded away. */
   function renderFailedRules(out, v, untagged) {
     if (!out || !(v.failedRules || []).length) return;
     const ul = ctx.el("ul", { class: "latex-pdf-failed-rules" });
@@ -274,7 +301,9 @@ window.LatexPdfResultUI = (function () {
 
     // The outcome and the downloads come first; the failed checks sit straight under the outcome box.
     const summary = renderOutcome(body);
-    renderFailedRules(ctx.clear(ctx.IDS.FAILED), v, summary.untagged);
+    const failed = ctx.clear(ctx.IDS.FAILED);
+    renderPictureFonts(failed, body.pictureFonts);
+    renderFailedRules(failed, v, summary.untagged);
     const bib = ctx.bib();
     if (bib) bib.renderResult(body); // what BibTeX did: a failed step is still a built PDF that passed (5.4a, Finding 3)
     renderChecks(out, body);

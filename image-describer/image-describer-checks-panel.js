@@ -21,19 +21,29 @@
  *   ImageDescriberChecksPanel.colourChoices(root)   OA-20: the colour boxes' choices, ready for OfficeFiles.fixes.textColour ([] when none is chosen)
  *   ImageDescriberChecksPanel.colourCount(root)     OA-20: { colours, places } the boxes would change now
  *   ImageDescriberChecksPanel.colourSentence(counts) OA-20: the sentence under the boxes for { colours, places }
+ *   ImageDescriberChecksPanel.types          OA-44: the type label of each check id, { word, icon }
+ *   ImageDescriberChecksPanel.titleAnswer(root)   OA-48: the accepted title typed for a file with none, or ""
+ *   ImageDescriberChecksPanel.languageAnswer(root)   OA-49: the language chosen for a file with none, or ""
+ *   ImageDescriberChecksPanel.languageName(code)     OA-49: the name the list shows for a language code (the code itself when unnamed)
  *   ImageDescriberChecksPanel.clear(root)
  *
- * Nothing here speaks. The section is plain text reachable by heading, and
- * "Checking the file…" is not a live region.
+ * The section is plain text reachable by heading, and "Checking the file…" is
+ * not a live region. Two things are spoken, both through
+ * window.accessibilityHelpers: the sentence after "Fix all in Part 1", and
+ * (OA-48) a refused title, once.
  *
  * IIFE, window global, no ES module.
  *
  * OA-18 (17 December 2026): a listed empty heading the fix keeps carries "The fix leaves this one: it …" with the reason; the
  * Not judged line speaks of one piece of text in the singular.
  *
- * VERSION: 1.1.0
- * DATE: 17 December 2026
- * PHASE: OA-14, OA-18
+ * OA-44 (29 December 2026): the problems are two groups (what this page can fix, then what is fixed in Word or PowerPoint),
+ * with h4 titles under them; a list of places folds away; the line at the top counts places; each problem carries a type
+ * label; a colour box has a plain heading, and a swatch stands before every colour code.
+ *
+ * VERSION: 1.2.0
+ * DATE: 29 December 2026
+ * PHASE: OA-14, OA-18, OA-44
  * ═══════════════════════════════════════════════════════════════
  */
 
@@ -86,6 +96,8 @@
   // ============================================================================
 
   const KIND = Object.freeze({ DOCX: "docx", PPTX: "pptx" });
+  // OA-22w: how far one render has got, as summary() reports it.
+  const PHASE = Object.freeze({ RUNNING: "running", DONE: "done", FAILED: "failed" });
 
   /** The empty-heading check: the only one the page can fix, and only in a Word file. */
   const EMPTY_HEADING_ID = "W06";
@@ -220,7 +232,47 @@
     PLACES: "imgdesc-checks-places",
     PLACE: "imgdesc-checks-place",
     PREVIEW: "imgdesc-checks-preview",
+    GROUP: "imgdesc-checks-group",
+    FOLD: "imgdesc-checks-fold",
+    TYPE: "imgdesc-checks-type",
+    CODE: "imgdesc-swatch-code",
+    SWATCH: "imgdesc-swatch",
   });
+
+  /** OA-44: the headings type's icon. "hash" stands in until icon-library.js has "heading"; swap this one name then. */
+  const HEADINGS_ICON = "hash";
+
+  /** OA-44: each problem's type label, by check id (the words and icons Matthew ruled, OA-31). */
+  const labelType = (word, icon) => Object.freeze({ word, icon });
+  const HEADINGS_TYPE = labelType("Headings", HEADINGS_ICON);
+  const CONTRAST_TYPE = labelType("Colour contrast", "pieHalf");
+  const TABLES_TYPE = labelType("Tables", "tableHeader");
+  const SLIDE_TITLES_TYPE = labelType("Slide titles", "projector");
+  const LANGUAGE_TYPE = labelType("Language", "translate");
+  const TYPES = Object.freeze({
+    W01: labelType("Document title", "tag"),
+    P01: labelType("Presentation title", "tag"),
+    W02: LANGUAGE_TYPE,
+    P02: LANGUAGE_TYPE,
+    W04: HEADINGS_TYPE,
+    W05: HEADINGS_TYPE,
+    W06: HEADINGS_TYPE,
+    W09: TABLES_TYPE,
+    P10: TABLES_TYPE,
+    P03: SLIDE_TITLES_TYPE,
+    P04: SLIDE_TITLES_TYPE,
+    W16: CONTRAST_TYPE,
+    P13: CONTRAST_TYPE,
+  });
+
+  /** OA-44: Part 1's two groups. `icon` is a name in icon-library.js. */
+  const GROUP = Object.freeze({
+    FIX: { icon: "wrench", words: () => "This page can fix" },
+    OWN: { icon: "external", words: (app) => `Fix these in ${app}` },
+  });
+
+  /** OA-44: the program a person fixes the rest in, by kind of file. */
+  const appName = (kind) => (kind === KIND.PPTX ? "PowerPoint" : "Word");
 
   /** OA-20: the text-colour fix block, a box per pair of colours. Words are the panel's own; the colours and counts come from the fix's plan. */
   const COLOUR_WORDS = Object.freeze({
@@ -255,6 +307,7 @@
     NOTHING: "nothing needed changing",
   });
   const HEX_COLOUR = /^[0-9A-F]{6}$/;
+  const CODE_IN_TEXT = /(#[0-9A-F]{6})/; // OA-44: the codes the panel writes, kept by split() as their own parts
   const CONTRAST_WORD_ID = "W16";
   const CONTRAST_DECK_ID = "P13"; // OA-21: the deck's text-colour problem, which gets the same block
   const COLOUR_CLASS = Object.freeze({
@@ -280,6 +333,303 @@
   const states = new WeakMap();
 
   // ============================================================================
+  // OA-48: THE MISSING TITLE, ASKED FOR ON THE PAGE
+  // ============================================================================
+
+  const TITLE_IDS = Object.freeze(["W01", "P01"]);
+  /** A refusal is said after this, so it follows the focus move; a newer answer inside it cancels it. */
+  const TITLE_SAY_DELAY_MS = 200;
+  /** Where a question stands, for every question (OA-48, shared at OA-49). A language is never "Not accepted". */
+  const QUESTION_MARK = Object.freeze({
+    NEEDS: Object.freeze({ state: "needs", icon: "pencil", words: "Needs your answer" }),
+    ANSWERED: Object.freeze({ state: "answered", icon: "check", words: "Answered" }),
+    REFUSED: Object.freeze({ state: "refused", icon: "warning", words: "Not accepted" }),
+  });
+  const TITLE_WORDS = Object.freeze({
+    LABEL: "Title",
+    FROM_SLIDE_1: "Suggestion, from slide 1's title: ",
+    FROM_HEADING: "Suggestion, from the first heading: ",
+    USE: "Use this suggestion",
+    HINT_WORD: "Shown in the window's title bar and read first by screen readers. It does not appear on the page.",
+    HINT_DECK: "Shown in the window's title bar and read first by screen readers. It does not appear on a slide.",
+    BAD_CHARACTER: "The title has a character a file cannot hold. Type it again without it.",
+    SAID_LEAD: "Title not accepted. ",
+    CANNOT_SET: "This page cannot set the title in this file.",
+  });
+  const TITLE_CLASS = Object.freeze({
+    BOX: "imgdesc-question imgdesc-title-question",
+    MARK: "imgdesc-question-mark imgdesc-title-mark",
+    SUGGESTION: "imgdesc-title-suggestion",
+    FIELD: "imgdesc-question-field imgdesc-title-field",
+    INPUT: "imgdesc-title-input",
+    HINT: "imgdesc-title-hint",
+    ERROR: "imgdesc-title-error",
+    COUNT: "imgdesc-title-count",
+  });
+
+  // OA-49: a missing language, chosen from a list. The page never chooses one itself.
+  const LANGUAGE_IDS = Object.freeze(["W02", "P02"]);
+  const LANGUAGE_NAMES = Object.freeze({
+    "en-GB": "English (United Kingdom)",
+    "en-US": "English (United States)",
+    "cy-GB": "Welsh",
+    "fr-FR": "French",
+    "de-DE": "German",
+    "es-ES": "Spanish",
+    "it-IT": "Italian",
+    "pt-PT": "Portuguese (Portugal)",
+    "pl-PL": "Polish",
+    "el-GR": "Greek",
+    "ar-SA": "Arabic",
+    "zh-CN": "Chinese (Simplified)",
+    "ja-JP": "Japanese",
+  });
+  const LANGUAGE_WORDS = Object.freeze({
+    LABEL: "Language",
+    NONE: "No language chosen",
+    HINT_WORD: "Sets the language for the whole document, wherever none is set.",
+    HINT_DECK: "Sets the language for the words on the slides now. Notes, and words added later in PowerPoint, are not changed.",
+    NO_STYLES: "This page cannot set the language in this file, because the file has no list of styles to hold it.",
+    CANNOT_SET: "This page cannot set the language in this file.",
+  });
+  /** The module's `cannot` code for a Word file with no styles part. */
+  const NO_STYLES_PART = "NO_STYLES_PART";
+  const LANGUAGE_CLASS = Object.freeze({
+    BOX: "imgdesc-question imgdesc-language-question",
+    MARK: "imgdesc-question-mark imgdesc-language-mark",
+    FIELD: "imgdesc-question-field",
+    SELECT: "imgdesc-language-select",
+    HINT: "imgdesc-language-hint",
+  });
+
+  /** OA-48, OA-49: what a person typed or chose, by the open document's package, so drawing Part 1 again keeps it. A closed document's go with it. */
+  const remembered = new WeakMap();
+  const remember = (pkg, name, value) => remembered.set(pkg, { ...remembered.get(pkg), [name]: value });
+  const recalled = (pkg, name) => (remembered.get(pkg) || {})[name];
+
+  const defaultTitleWords = (typed, deck) =>
+    `“${typed}” is a name ${deck ? "PowerPoint" : "Word"} gives a file by itself, so it is not a title. Type a title that says what this ${deck ? "presentation" : "document"} is about.`;
+
+  /** OA-48, OA-49: asks the answer fixes, once, what they can do. null when the module is not there or fails. */
+  async function askThePlan(pkg) {
+    const fixes = window.OfficeFiles && window.OfficeFiles.answerFixes;
+    if (!fixes || typeof fixes.plan !== "function" || typeof fixes.check !== "function") return null;
+    try {
+      return (await fixes.plan(pkg)) || null;
+    } catch (e) {
+      logWarn("The answer fixes could not say what they would do:", e && e.message);
+      return null;
+    }
+  }
+
+  function showMark(el, mark) {
+    el.textContent = "";
+    el.setAttribute("data-state", mark.state);
+    const pill = make("span");
+    const icon = iconSpan(mark.icon);
+    if (icon) pill.appendChild(icon);
+    pill.appendChild(document.createTextNode(mark.words));
+    el.appendChild(pill);
+  }
+
+  /** Shows one reading of the field: the mark, the error and how the field describes itself. Announces nothing. */
+  function showTitle(title, mark, message) {
+    showMark(title.mark, mark);
+    title.error.textContent = message;
+    title.error.hidden = !message;
+    if (message) {
+      title.input.setAttribute("aria-invalid", "true");
+      title.input.setAttribute("aria-describedby", `${title.error.id} ${title.hint.id}`);
+    } else {
+      title.input.removeAttribute("aria-invalid");
+      title.input.setAttribute("aria-describedby", title.hint.id);
+    }
+  }
+
+  /** Says a refusal once, after a short delay. The same refused words read again say nothing; anything else cancels the wait. */
+  function sayTitleRefusal(title, raw, message) {
+    if (message && title.said === raw) return;
+    clearTimeout(title.timer);
+    title.said = message ? raw : null;
+    if (!message) return;
+    title.timer = setTimeout(() => {
+      const announcer = window.accessibilityHelpers;
+      if (title.input.isConnected && announcer && typeof announcer.announce === "function") announcer.announce(`${TITLE_WORDS.SAID_LEAD}${message}`, "polite");
+    }, TITLE_SAY_DELAY_MS);
+  }
+
+  /** How many questions the section asks, and how many have an accepted answer. */
+  function questionCounts(state) {
+    const asked = [state.title, state.language].filter(Boolean);
+    return { total: asked.length, answered: asked.filter((q) => q.accepted).length };
+  }
+
+  /** OA-49: takes a question's newly read answer ("" for none). Only a change moves the counts and tells the page. */
+  function settleAnswer(state, question, accepted, redrawn) {
+    if (accepted === question.accepted) return;
+    question.accepted = accepted;
+    refreshQuestionLine(state);
+    if (!redrawn && typeof question.onChange === "function") question.onChange();
+  }
+
+  /** The line under "Fix all". Plain text, not a live region. */
+  function refreshQuestionLine(state) {
+    const line = state.questionLine;
+    if (!line) return;
+    const { total, answered } = questionCounts(state);
+    line.textContent = "";
+    line.appendChild(make("strong", `${answered} of ${total}`));
+    let rest = ` ${total === 1 ? "question" : "questions"} answered.`;
+    if (answered < total) {
+      rest +=
+        total === 1
+          ? " Fix all does not answer it for you. If you leave it, it stays as it is when you save."
+          : " Fix all does not answer them for you. Any you leave stay as they are when you save.";
+    }
+    line.appendChild(document.createTextNode(rest));
+  }
+
+  /**
+   * Reads the field. A default name or a character a file cannot hold is refused; spaces only is no answer.
+   * @param {{ redrawn?: boolean }} options redrawn: true when the words are being put back after a render, which says and changes nothing
+   */
+  function readTitle(state, title, { redrawn = false } = {}) {
+    const raw = title.input.value;
+    const verdict = window.OfficeFiles.answerFixes.check(title.plan, { title: raw }).title;
+    const code = verdict ? verdict.code : null;
+    const message = !code ? "" : code === "ANSWER_IS_DEFAULT" ? defaultTitleWords(raw.trim(), title.deck) : TITLE_WORDS.BAD_CHARACTER;
+    const accepted = verdict && !code ? raw.trim() : "";
+    remember(title.pkg, "title", raw);
+    showTitle(title, message ? QUESTION_MARK.REFUSED : accepted ? QUESTION_MARK.ANSWERED : QUESTION_MARK.NEEDS, message);
+    if (redrawn) title.said = message ? raw : null;
+    else sayTitleRefusal(title, raw, message);
+    settleAnswer(state, title, accepted, redrawn);
+  }
+
+  /** The mark, the suggestion, the field, its hint and its error, in the order they are read. */
+  function buildTitleQuestion(root, state, asked, kind) {
+    const id = `${root.id || "imgdesc-checks"}-title`;
+    const deck = kind === KIND.PPTX;
+    const box = make("div", null, TITLE_CLASS.BOX);
+    const mark = make("p", null, TITLE_CLASS.MARK);
+    const input = document.createElement("input");
+    input.type = "text";
+    input.id = id;
+    input.className = TITLE_CLASS.INPUT;
+    input.autocomplete = "off";
+    const hint = make("p", deck ? TITLE_WORDS.HINT_DECK : TITLE_WORDS.HINT_WORD, TITLE_CLASS.HINT);
+    hint.id = `${id}-hint`;
+    const error = make("p", "", TITLE_CLASS.ERROR);
+    error.id = `${id}-error`;
+    const title = { input, mark, hint, error, plan: asked.plan, pkg: asked.pkg, deck, accepted: "", said: null, timer: null, onChange: asked.onChange };
+    state.title = title;
+
+    box.appendChild(mark);
+    const suggestion = asked.plan.title.suggestion;
+    if (suggestion) {
+      const line = make("p", asked.plan.title.from === "SLIDE_1" ? TITLE_WORDS.FROM_SLIDE_1 : TITLE_WORDS.FROM_HEADING, TITLE_CLASS.SUGGESTION);
+      line.appendChild(make("q", suggestion));
+      box.appendChild(line);
+      const use = make("button", TITLE_WORDS.USE);
+      use.type = "button";
+      use.addEventListener("click", () => {
+        input.value = suggestion;
+        input.focus();
+        readTitle(state, title);
+      });
+      const row = make("p");
+      row.appendChild(use);
+      box.appendChild(row);
+    }
+    const field = make("p", null, TITLE_CLASS.FIELD);
+    const label = make("label", TITLE_WORDS.LABEL);
+    label.htmlFor = id;
+    field.appendChild(label);
+    field.appendChild(input);
+    box.appendChild(field);
+    box.appendChild(hint);
+    box.appendChild(error);
+
+    showTitle(title, QUESTION_MARK.NEEDS, "");
+    input.addEventListener("change", () => readTitle(state, title));
+    // Enter reads the answer and stays where it is.
+    input.addEventListener("keydown", (event) => {
+      if (event.key !== "Enter") return;
+      event.preventDefault();
+      readTitle(state, title);
+    });
+
+    const typed = recalled(asked.pkg, "title");
+    if (typed) {
+      input.value = typed;
+      readTitle(state, title, { redrawn: true });
+    }
+    return box;
+  }
+
+  const languageName = (code) => LANGUAGE_NAMES[code] || code;
+
+  /** OA-49: reads the list. Nothing is announced: a list speaks for itself. */
+  function readLanguage(state, language, { redrawn = false } = {}) {
+    const chosen = language.select.value;
+    remember(language.pkg, "language", chosen);
+    showMark(language.mark, chosen ? QUESTION_MARK.ANSWERED : QUESTION_MARK.NEEDS);
+    settleAnswer(state, language, chosen, redrawn);
+  }
+
+  /** OA-49: the mark, the labelled list and its hint, in the order they are read. */
+  function buildLanguageQuestion(root, state, asked, kind) {
+    const id = `${root.id || "imgdesc-checks"}-language`;
+    const box = make("div", null, LANGUAGE_CLASS.BOX);
+    const mark = make("p", null, LANGUAGE_CLASS.MARK);
+    const select = document.createElement("select");
+    select.id = id;
+    select.className = LANGUAGE_CLASS.SELECT;
+    const hint = make("p", kind === KIND.PPTX ? LANGUAGE_WORDS.HINT_DECK : LANGUAGE_WORDS.HINT_WORD, LANGUAGE_CLASS.HINT);
+    hint.id = `${id}-hint`;
+    select.setAttribute("aria-describedby", hint.id);
+    const option = (value, words) => {
+      const el = make("option", words);
+      el.value = value;
+      return el;
+    };
+    select.appendChild(option("", LANGUAGE_WORDS.NONE));
+    for (const code of asked.plan.language.languages) {
+      if (!LANGUAGE_NAMES[code]) logWarn("No name for the language", code);
+      select.appendChild(option(code, languageName(code)));
+    }
+    select.value = "";
+    const language = { select, mark, pkg: asked.pkg, accepted: "", onChange: asked.onChange };
+    state.language = language;
+
+    const field = make("p", null, LANGUAGE_CLASS.FIELD);
+    const label = make("label", LANGUAGE_WORDS.LABEL);
+    label.htmlFor = id;
+    field.appendChild(label);
+    field.appendChild(select);
+    box.appendChild(mark);
+    box.appendChild(field);
+    box.appendChild(hint);
+
+    showMark(mark, QUESTION_MARK.NEEDS);
+    select.addEventListener("change", () => readLanguage(state, language));
+    const chosen = recalled(asked.pkg, "language");
+    if (chosen && asked.plan.language.languages.includes(chosen)) {
+      select.value = chosen;
+      readLanguage(state, language, { redrawn: true });
+    }
+    return box;
+  }
+
+  /** Forgets a render's questions, and any refusal still waiting to be said. */
+  function dropQuestions(state) {
+    if (state.title) clearTimeout(state.title.timer);
+    state.title = null;
+    state.language = null;
+    state.questionLine = null;
+  }
+
+  // ============================================================================
   // HELPERS
   // ============================================================================
 
@@ -292,10 +642,83 @@
     return el;
   }
 
+  /** OA-44: an aria-hidden icon, or null when the icon library gives nothing (the words are then shown alone). */
+  function iconSpan(name) {
+    const svg = typeof window.getIcon === "function" ? window.getIcon(name) : "";
+    if (!svg) return null;
+    const span = make("span");
+    span.setAttribute("aria-hidden", "true");
+    span.innerHTML = svg; // our own icon library, never words from the file
+    return span;
+  }
+
+  /**
+   * OA-44: writes `text` into `el` with a small square of the colour straight before each colour code. The square is an empty,
+   * aria-hidden span, so the element's text is `text` to the character; square and code stay on one line.
+   */
+  function withSwatches(el, text) {
+    el.textContent = "";
+    String(text)
+      .split(CODE_IN_TEXT)
+      .forEach((part, i) => {
+        if (i % 2 === 0) {
+          if (part) el.appendChild(document.createTextNode(part));
+          return;
+        }
+        const code = make("span", null, CLASS.CODE);
+        const swatch = make("span", null, CLASS.SWATCH);
+        swatch.setAttribute("aria-hidden", "true");
+        const hex = part.slice(1);
+        if (HEX_COLOUR.test(hex)) swatch.style.setProperty("background-color", `#${hex}`);
+        code.appendChild(swatch);
+        code.appendChild(document.createTextNode(part));
+        el.appendChild(code);
+      });
+    return el;
+  }
+
+  /** OA-44: the type label above a problem's title, or null for a check with no entry. Plain text and an icon, not a control. */
+  function typeLabel(ruleId) {
+    const type = TYPES[ruleId];
+    if (!type) {
+      logWarn("No type label for the check", ruleId);
+      return null;
+    }
+    const row = make("p", null, CLASS.TYPE);
+    const pill = make("span");
+    const icon = iconSpan(type.icon);
+    if (icon) pill.appendChild(icon);
+    pill.appendChild(document.createTextNode(type.word));
+    row.appendChild(pill);
+    return row;
+  }
+
+  /**
+   * OA-44: the line that counts places. Pure. `places` is every problem's count, `fixable` those this page can fix when it saves,
+   * `unsure` true when some text-colour text cannot be changed here, so `fixable` is an upper figure.
+   */
+  function countLine({ places, problems, fixable, unsure }, kind) {
+    if (!problems) return WORDS.NO_PROBLEMS;
+    const app = appName(kind);
+    const lead = places === 1 ? "1 place." : `${places} places in ${plural(problems, "problem", "problems")}.`;
+    if (!fixable) return `${lead} Fix ${places === 1 ? "it" : "them"} in ${app}.`;
+    if (places === 1) return `${lead} This page can fix it when you save.`;
+    if (fixable === places && !unsure) return `${lead} This page can fix them all when you save.`;
+    const line = `${lead} This page can fix ${unsure ? "up to " : ""}${fixable} of them when you save.`;
+    const rest = places - fixable;
+    return rest > 0 ? `${line} ${rest} ${rest === 1 ? "is" : "are"} for ${app}.` : line;
+  }
+
+  /** OA-44: the words on a problem's closed list of places. "first" when the problem has more places than the list holds. */
+  function foldWords(held, count) {
+    if (count > held) return `Show the first ${held} places`;
+    return held === 1 ? "Show the place" : `Show the ${held} places`;
+  }
+
   function stateFor(root) {
     let state = states.get(root);
     if (!state) {
-      state = { seq: 0, box: null, count: 0, colour: null };
+      state = { seq: 0, box: null, count: 0, colour: null, phase: null, problems: 0, title: null, language: null, questionLine: null };
       states.set(root, state);
     }
     return state;
@@ -385,7 +808,7 @@
   /** One Now / After saving sample: a caption that carries the meaning in words, and the text itself hidden from screen readers. */
   function buildSample(label, words, sampleText, fg, bg) {
     const box = make("div", null, COLOUR_CLASS.SAMPLE);
-    const caption = make("div", `${label}: ${words}`, COLOUR_CLASS.LINE);
+    const caption = withSwatches(make("div", null, COLOUR_CLASS.LINE), `${label}: ${words}`);
     const text = make("div", sampleText, COLOUR_CLASS.TEXT);
     text.setAttribute("aria-hidden", "true");
     paintSample(text, fg, bg);
@@ -405,12 +828,12 @@
     const hex = chosenHex(group);
     const pair = group.pair;
     if (hex === null) {
-      group.after.caption.textContent = `${COLOUR_WORDS.AFTER}: ${COLOUR_WORDS.NO_CHANGE}, #${pair.fg}${COLOUR_WORDS.LEGEND_ON}#${pair.bg}, ${ratioWords(pair.ratio)}`;
+      withSwatches(group.after.caption, `${COLOUR_WORDS.AFTER}: ${COLOUR_WORDS.NO_CHANGE}, #${pair.fg}${COLOUR_WORDS.LEGEND_ON}#${pair.bg}, ${ratioWords(pair.ratio)}`);
       paintSample(group.after.text, pair.fg, pair.bg);
       return;
     }
     const option = pair.options.find((o) => o.hex === hex);
-    group.after.caption.textContent = `${COLOUR_WORDS.AFTER}: #${hex}${COLOUR_WORDS.LEGEND_ON}#${pair.bg}, ${ratioWords(option ? option.ratio : 0)}`;
+    withSwatches(group.after.caption, `${COLOUR_WORDS.AFTER}: #${hex}${COLOUR_WORDS.LEGEND_ON}#${pair.bg}, ${ratioWords(option ? option.ratio : 0)}`);
     paintSample(group.after.text, hex, pair.bg);
   }
 
@@ -433,7 +856,7 @@
 
   /**
    * OA-22t: the one sentence a "Fix all in Part 1" press announces. Pure. A clause whose count is 0 is left out.
-   * @param {{ pairs: number, kept: number, headings: number }} counts pairs now on the nearest passing colour, pairs the person chose by hand, empty headings the ticked box covers
+   * @param {{ pairs: number, kept: number, headings: number, open?: number }} counts pairs now on the nearest passing colour, pairs the person chose by hand, empty headings the ticked box covers, and (OA-48) questions still to answer
    */
   function fixAllSentence(counts) {
     const c = counts || {};
@@ -441,10 +864,11 @@
     if (c.pairs > 0) clauses.push(`${plural(c.pairs, "colour pair now uses", "colour pairs now use")} the nearest passing colour`);
     if (c.kept > 0) clauses.push(`${plural(c.kept, "colour you chose is", "colours you chose are")} kept`);
     if (c.headings > 0) clauses.push(`${plural(c.headings, "empty heading will lose its", "empty headings will lose their")} heading style when you save`);
-    if (!clauses.length) return `${FIX_ALL_WORDS.LEAD}${FIX_ALL_WORDS.NOTHING}.`;
+    const open = c.open > 0 ? ` ${plural(c.open, "question still needs", "questions still need")} your answer.` : "";
+    if (!clauses.length) return `${FIX_ALL_WORDS.LEAD}${FIX_ALL_WORDS.NOTHING}.${open}`;
     const last = clauses.pop();
     const body = clauses.length ? `${clauses.join(", ")}, and ${last}` : last;
-    return `${FIX_ALL_WORDS.LEAD}${body}.`;
+    return `${FIX_ALL_WORDS.LEAD}${body}.${open}`;
   }
 
   /** OA-22t: true when the section holds a fix choice: a colour pair with radios, or the empty-heading tick box. */
@@ -459,7 +883,7 @@
    * Then the boxes, the sentence and the save summary refresh through the calls a radio and the tick box already use, and
    * the one sentence is announced. Focus stays where it is.
    */
-  function pressFixAll(root, refresh) {
+  function pressFixAll(root, refresh, { announce = true } = {}) {
     const state = states.get(root);
     if (!state) return "";
     const colour = state.colour;
@@ -492,10 +916,38 @@
       headings = state.count;
     }
     refresh(boxChanged);
-    const sentence = fixAllSentence({ pairs, kept, headings });
+    // OA-48: Fix all never answers a question; it says how many are still open.
+    const { total, answered } = questionCounts(state);
+    const sentence = fixAllSentence({ pairs, kept, headings, open: total - answered });
     const announcer = window.accessibilityHelpers;
-    if (announcer && typeof announcer.announce === "function") announcer.announce(sentence, "polite");
+    if (announce && announcer && typeof announcer.announce === "function") announcer.announce(sentence, "polite");
     return sentence;
+  }
+
+  /**
+   * OA-22w: what a press of Fix all would CHANGE, counted the way the sentence after it counts. pairs: pairs with radios still on
+   * "Leave it as it is"; kept: pairs the person chose by hand; headings: the empty headings an unticked box would add. Changes nothing.
+   */
+  function fixPlan(root) {
+    const state = root ? states.get(root) : null;
+    const plan = { pairs: 0, kept: 0, headings: 0 };
+    if (!state) return plan;
+    for (const group of state.colour ? state.colour.groups : []) {
+      if (!group.radios.length) continue;
+      if (chosenHex(group) === null) plan.pairs += group.radios.some((r) => r.hex !== null) ? 1 : 0;
+      else if (!group.auto) plan.kept += 1;
+    }
+    if (state.box && state.box.isConnected && !state.box.checked) plan.headings = state.count;
+    return plan;
+  }
+
+  /**
+   * OA-22w: Fix all for a page that speaks for itself. Does what the button does; { announce: false } leaves the sentence
+   * unspoken. Returns the sentence, or "" when the section holds no fix choice.
+   */
+  function fixAll(root, options) {
+    const state = root ? states.get(root) : null;
+    return state && state.fixAllRefresh ? pressFixAll(root, state.fixAllRefresh, options) : "";
   }
 
   /** OA-22t: the "Fix all in Part 1" button, or null when the section holds no fix choice. */
@@ -514,7 +966,7 @@
   function buildColourPair(rootId, colour, pair, index, notify, isDeck) {
     const set = make("fieldset", null, COLOUR_CLASS.PAIR);
     const pieces = plural(pair.runs, "piece of text", "pieces of text");
-    set.appendChild(make("legend", `#${pair.fg}${COLOUR_WORDS.LEGEND_ON}#${pair.bg}: ${pieces}`));
+    set.appendChild(withSwatches(make("legend"), `#${pair.fg}${COLOUR_WORDS.LEGEND_ON}#${pair.bg}: ${pieces}`));
     const group = { pair, radios: [], styleBox: null, after: null, auto: false };
 
     // OA-21c: three fixed slots in every box, so a small script can line each slot up across a row of boxes. An empty note slot has no text and no role.
@@ -554,7 +1006,7 @@
       input.name = name;
       input.id = `${name}-${group.radios.length}`;
       input.checked = checked;
-      const label = make("label", text);
+      const label = withSwatches(make("label"), text);
       label.htmlFor = input.id;
       row.appendChild(input);
       row.appendChild(label);
@@ -861,29 +1313,61 @@
 
   /** OA-16: one line per colour pair, built with textContent. */
   function colourLine(pair) {
-    return make("p", `Colours: #${pair.fg} on #${pair.bg}, ${pair.ratio.toFixed(2)} to 1 (needs ${pair.need} to 1), ${plural(pair.runs, "piece", "pieces")} of text.`);
+    return withSwatches(make("p"), `Colours: #${pair.fg} on #${pair.bg}, ${pair.ratio.toFixed(2)} to 1 (needs ${pair.need} to 1), ${plural(pair.runs, "piece", "pieces")} of text.`);
   }
 
-  function buildProblem(root, state, problem, kind, onFixChange, asked, headings, contrast, colourAsked, onColourChange) {
+  /**
+   * OA-44: besides the block, says what this page can do with the problem: `fixable` places it will change on save (0 sends the
+   * problem to the group the person fixes in Word or PowerPoint) and `unsure` when that figure is only an upper one.
+   */
+  function buildProblem(root, state, problem, kind, onFixChange, asked, headings, contrast, colourAsked, onColourChange, planAsked) {
     const block = make("div", null, CLASS.PROBLEM);
     block.setAttribute("data-rule", problem.ruleId);
-    block.appendChild(make("h3", problem.title));
-    block.appendChild(make("p", problem.found));
-    if (CONTRAST_IDS.includes(problem.ruleId) && Array.isArray(problem.pairs)) {
+    const label = typeLabel(problem.ruleId);
+    if (label) block.appendChild(label);
+    block.appendChild(make("h4", problem.title));
+    // OA-44: where the colour boxes are shown they list the pairs, so the "Colours:" lines go and the result line counts the pairs.
+    const isContrastProblem = problem.ruleId === CONTRAST_WORD_ID || problem.ruleId === CONTRAST_DECK_ID;
+    const boxesShown = isContrastProblem && !!colourAsked && colourAsked.ok && colourAsked.pairs.length > 0;
+    const found = boxesShown ? `${problem.found.replace(/\.$/, "")}, in ${plural(colourAsked.pairs.length, "pair", "pairs")} of colours.` : problem.found;
+    block.appendChild(make("p", found));
+    const where = Array.isArray(problem.where) ? problem.where : [];
+    const listed = where.length > 0 && !WHOLE_FILE_IDS.includes(problem.ruleId);
+    // OA-44: a list of places folds away, closed, straight after the result line. A "Where:" line stays in view.
+    if (listed && hasPlaces(problem, where)) {
+      const fold = make("details", null, CLASS.FOLD);
+      fold.appendChild(make("summary", foldWords(problem.places.length, problem.count)));
+      fold.appendChild(buildPlaces(problem.places, keptByParagraph(problem, kind, asked)));
+      block.appendChild(fold);
+    }
+    if (CONTRAST_IDS.includes(problem.ruleId) && Array.isArray(problem.pairs) && !boxesShown) {
       problem.pairs.slice(0, MAX_PAIRS_SHOWN).forEach((pair) => block.appendChild(colourLine(pair)));
     }
+    if (listed && !hasPlaces(problem, where)) block.appendChild(make("p", WORDS.WHERE + where.join(", ")));
 
-    const where = Array.isArray(problem.where) ? problem.where : [];
-    if (where.length && !WHOLE_FILE_IDS.includes(problem.ruleId)) {
-      if (hasPlaces(problem, where)) block.appendChild(buildPlaces(problem.places, keptByParagraph(problem, kind, asked)));
-      else block.appendChild(make("p", WORDS.WHERE + where.join(", ")));
+    // OA-48: a missing title the page can write is a question here, with no "How to fix" line.
+    if (TITLE_IDS.includes(problem.ruleId) && planAsked && planAsked.plan.title) {
+      if (!planAsked.plan.title.cannot) {
+        block.appendChild(buildTitleQuestion(root, state, planAsked, kind));
+        return { block, fixOffered: false, fixable: problem.count, unsure: false };
+      }
+      block.appendChild(make("p", TITLE_WORDS.CANNOT_SET));
+    }
+    // OA-49: the same for a missing language; where the page cannot write it, it says why, above "How to fix".
+    if (LANGUAGE_IDS.includes(problem.ruleId) && planAsked && planAsked.plan.language) {
+      const cannot = planAsked.plan.language.cannot;
+      if (!cannot) {
+        block.appendChild(buildLanguageQuestion(root, state, planAsked, kind));
+        return { block, fixOffered: false, fixable: problem.count, unsure: false };
+      }
+      block.appendChild(make("p", cannot === NO_STYLES_PART ? LANGUAGE_WORDS.NO_STYLES : LANGUAGE_WORDS.CANNOT_SET));
     }
 
     if (problem.ruleId === EMPTY_HEADING_ID) {
-      if (!fixesAvailable(kind) || !asked) return { block, fixOffered: false };
+      if (!fixesAvailable(kind) || !asked) return { block, fixOffered: false, fixable: 0, unsure: false };
       if (!asked.ok) {
         block.appendChild(make("p", WORDS.CANNOT_FIX));
-        return { block, fixOffered: false };
+        return { block, fixOffered: false, fixable: 0, unsure: false };
       }
       let fixOffered = false;
       // OA-14b: the box covers what the fix says it will do, not every empty heading the check found.
@@ -909,14 +1393,21 @@
       }
       const left = keptLine(asked.kept);
       if (left) block.appendChild(make("p", left));
-      return { block, fixOffered };
+      return { block, fixOffered, fixable: fixOffered ? asked.fixed : 0, unsure: false };
     }
 
     // OA-20: a Word file's faint text gets the colour-fix block, under the result and above "How to fix" (which still tells how to do it by hand).
     // OA-21: a deck's faint text gets the same block (no style tick box: the plan offers a deck no style), in the same place.
-    const isContrastProblem = problem.ruleId === CONTRAST_WORD_ID || problem.ruleId === CONTRAST_DECK_ID;
-    if (isContrastProblem && colourAsked && colourAsked.ok && colourAsked.pairs.length) {
+    let fixable = 0;
+    let unsure = false;
+    if (boxesShown) {
       block.appendChild(buildColourFix(root, state, colourAsked.pairs, onColourChange, kind === KIND.PPTX));
+      // OA-44: a box with a radio is a change this page can make; a box with none, or text kept as it is, makes the figure an upper one.
+      const groups = state.colour.groups;
+      if (groups.some((g) => g.radios.length > 0)) {
+        fixable = problem.count;
+        unsure = groups.some((g) => g.radios.length === 0 || g.pair.keptRuns > 0);
+      }
     }
 
     const how = HOW_TO_FIX[problem.ruleId];
@@ -925,7 +1416,19 @@
       const unjudged = notJudgedLine(contrast);
       if (unjudged) block.appendChild(make("p", unjudged));
     }
-    return { block, fixOffered: false };
+    return { block, fixOffered: false, fixable, unsure };
+  }
+
+  /** OA-44: one group of problems: an h3 with its icon, then the problems' blocks. */
+  function buildGroup(group, app, blocks) {
+    const node = make("div", null, CLASS.GROUP);
+    const title = make("h3");
+    const icon = iconSpan(group.icon);
+    if (icon) title.appendChild(icon);
+    title.appendChild(document.createTextNode(group.words(app)));
+    node.appendChild(title);
+    blocks.forEach((block) => node.appendChild(block));
+    return node;
   }
 
   function buildPassed(passedTitles) {
@@ -963,9 +1466,14 @@
     const seq = ++state.seq;
     state.box = null;
     state.count = 0;
+    state.phase = PHASE.RUNNING;
+    state.fixAllRefresh = null;
+    state.problems = 0;
+    state.own = [];
     dropColour(state);
+    dropQuestions(state);
 
-    const shown = { problems: [], passed: [], fixOffered: false, couldNotRun: false };
+    const shown ={ problems: [], passed: [], fixOffered: false, couldNotRun: false };
     const headingId = `${root.id || "imgdesc-checks"}-heading`;
     // OA-22s: a page may name the section (the document panel's "Part 1: Fix the document"); with no name it keeps its own words.
     const headingText = typeof opts.heading === "string" && opts.heading.trim() ? opts.heading : WORDS.HEADING;
@@ -995,6 +1503,7 @@
       dropRunning();
       root.appendChild(make("p", WORDS.COULD_NOT_RUN));
       shown.couldNotRun = true;
+      state.phase = PHASE.FAILED;
       return shown;
     }
     // A clear, or a newer render, has happened while the checks ran: this answer belongs to a file no longer shown.
@@ -1013,6 +1522,13 @@
       colourAsked = await askTheColourFix(pkg);
       if (state.seq !== seq) return shown;
     }
+    // OA-48, OA-49: for a file with no title or no language, ask whether this page can write one.
+    let planAsked = null;
+    if (result.problems.some((p) => TITLE_IDS.includes(p.ruleId) || LANGUAGE_IDS.includes(p.ruleId))) {
+      const plan = await askThePlan(pkg);
+      if (state.seq !== seq) return shown;
+      if (plan) planAsked = { plan, pkg, onChange: opts.onAnswerChange };
+    }
     // A colour change refreshes the save summary through the callback the controller already gives for the tick box.
     const colourCallback = typeof opts.onColourChange === "function" ? opts.onColourChange : opts.onFixChange;
     const onColourChange = () => {
@@ -1022,10 +1538,7 @@
     try {
       dropRunning();
       const problems = result.problems;
-      const summary = problems.length
-        ? `${plural(problems.length, "problem", "problems")} found by these checks.`
-        : WORDS.NO_PROBLEMS;
-      const summaryLine = make("p", summary, CLASS.SUMMARY);
+      const summaryLine = make("p", null, CLASS.SUMMARY); // OA-44: filled once the problems are built and what can be fixed is known
       root.appendChild(summaryLine);
       root.appendChild(make("p", SCOPE[kind] || SCOPE[KIND.DOCX]));
 
@@ -1036,20 +1549,42 @@
         if (unjudged) root.appendChild(make("p", unjudged));
       }
 
+      // OA-44: two groups, by what was built: a problem with a control this page can use, and the rest. Each keeps the checks' order.
+      const canFix = [];
+      const own = [];
+      const tally = { places: 0, problems: problems.length, fixable: 0, unsure: false };
       for (const problem of problems) {
-        const built = buildProblem(root, state, problem, kind, opts.onFixChange, asked, result.headings, result.contrast, colourAsked, onColourChange);
-        root.appendChild(built.block);
+        const built = buildProblem(root, state, problem, kind, opts.onFixChange, asked, result.headings, result.contrast, colourAsked, onColourChange, planAsked);
+        (built.fixable > 0 ? canFix : own).push(built.block);
+        if (!(built.fixable > 0)) state.own.push(ownEntry(problem));
+        tally.places += problem.count;
+        tally.fixable += built.fixable;
+        tally.unsure = tally.unsure || built.unsure;
         shown.problems.push(problem.ruleId);
         if (built.fixOffered) shown.fixOffered = true;
       }
+      summaryLine.textContent = countLine(tally, kind);
+      const app = appName(kind);
+      const fixGroup = canFix.length ? buildGroup(GROUP.FIX, app, canFix) : null;
+      if (fixGroup) root.appendChild(fixGroup);
+      if (own.length) root.appendChild(buildGroup(GROUP.OWN, app, own));
 
       // OA-22t: only a page that asks for it (the document panel) gets the button, and only when there is a choice to set.
       if (opts.fixAll === true) {
-        const fixAllButton = buildFixAll(root, state, (boxChanged) => {
+        const refreshAll = (boxChanged) => {
           if (boxChanged && typeof opts.onFixChange === "function") opts.onFixChange(true);
           onColourChange();
-        });
-        if (fixAllButton) root.insertBefore(fixAllButton, summaryLine.nextSibling);
+        };
+        const fixAllButton = buildFixAll(root, state, refreshAll);
+        // OA-44: straight under the "This page can fix" heading.
+        if (fixAllButton && fixGroup) fixGroup.insertBefore(fixAllButton, fixGroup.firstChild.nextSibling);
+        // OA-48: under the button, only when it is there, what it leaves for the person.
+        if (fixAllButton && fixGroup && questionCounts(state).total > 0) {
+          state.questionLine = make("p", null, TITLE_CLASS.COUNT);
+          fixGroup.insertBefore(state.questionLine, fixAllButton.nextSibling);
+          refreshQuestionLine(state);
+        }
+        state.fixAllRefresh = fixAllButton ? refreshAll : null;
       }
 
       const raised = new Set(problems.map((p) => p.ruleId));
@@ -1061,12 +1596,16 @@
         shown.passed = passed.map((c) => c.id);
         root.appendChild(buildPassed(passed.map((c) => c.title)));
       }
+      state.problems = problems.length;
+      state.phase = PHASE.DONE;
       logInfo("Checks shown:", shown);
     } catch (e) {
       logWarn("The checks could not be shown:", e && e.message);
+      state.phase = PHASE.FAILED;
       state.box = null;
       state.count = 0;
       dropColour(state);
+      dropQuestions(state);
       empty(root);
       root.appendChild(make("h2", headingText, CLASS.HEADING));
       root.appendChild(make("p", WORDS.COULD_NOT_RUN));
@@ -1086,6 +1625,68 @@
     return fixWanted(root) ? states.get(root).count : 0;
   }
 
+  /**
+   * OA-22w: how far Part 1 has got, in numbers, for the bar (which never reads the panel's markup).
+   * A "fix" is one colour pair with radio buttons, or the empty-heading tick box; "chosen" is a pair no longer on
+   * "Leave it as it is", or the box ticked. phase is null before any render, then "running", "done" or "failed".
+   */
+  function summary(root) {
+    const state = root ? states.get(root) : null;
+    if (!state || !state.phase) return { phase: null, problems: 0, fixes: 0, chosen: 0 };
+    let fixes = 0;
+    let chosen = 0;
+    for (const group of state.colour ? state.colour.groups : []) {
+      if (!group.radios.length) continue;
+      fixes += 1;
+      if (chosenHex(group) !== null) chosen += 1;
+    }
+    if (state.box && state.box.isConnected) {
+      fixes += 1;
+      if (state.box.checked) chosen += 1;
+    }
+    // OA-48: a title question is one more fix, chosen once it has an accepted answer.
+    const questions = questionCounts(state);
+    fixes += questions.total;
+    chosen += questions.answered;
+    return { phase: state.phase, problems: state.problems, fixes, chosen };
+  }
+
+  /** OA-48: the accepted title, or "" (not asked, not answered, or refused). The save writes it; this file writes nothing. */
+  function titleAnswer(root) {
+    const state = root ? states.get(root) : null;
+    return state && state.phase === PHASE.DONE && state.title ? state.title.accepted : "";
+  }
+
+  /** OA-49: the chosen language's code, or "" (not asked, or nothing chosen). The save writes it; this file writes nothing. */
+  function languageAnswer(root) {
+    const state = root ? states.get(root) : null;
+    return state && state.phase === PHASE.DONE && state.language ? state.language.accepted : "";
+  }
+
+  /** OA-47: a problem this page cannot fix, as the save list and the copied text give it: the panel's own name and places. */
+  function ownEntry(problem) {
+    const where = Array.isArray(problem.where) ? problem.where : [];
+    let places = [];
+    if (where.length && !WHOLE_FILE_IDS.includes(problem.ruleId)) {
+      places = hasPlaces(problem, where)
+        ? problem.places.map((place) => (NEAR_LINES[place.nearRole] || NEAR_LINES.none)(place.near))
+        : where.slice();
+      if (problem.count > places.length) places.push(`and ${problem.count - places.length} more`);
+    }
+    // OA-48: the check's id (for its type's icon), and whether it is about the whole file, which has no count of places.
+    return { ruleId: problem.ruleId, whole: WHOLE_FILE_IDS.includes(problem.ruleId), title: problem.title, count: problem.count, places };
+  }
+
+  /**
+   * OA-47: the problems shown under the "you fix" group, read only. Empty before a finished render and after a clear.
+   * @returns {Array<{ title: string, count: number, places: string[] }>}
+   */
+  function ownProblems(root) {
+    const state = root ? states.get(root) : null;
+    if (!state || state.phase !== PHASE.DONE) return [];
+    return (state.own || []).map((entry) => ({ ...entry, places: entry.places.slice() }));
+  }
+
   /** Empties and hides the section, and drops any render still waiting on its checks. */
   function clear(root) {
     if (!root) return;
@@ -1093,7 +1694,12 @@
     state.seq += 1;
     state.box = null;
     state.count = 0;
+    state.phase = null;
+    state.problems = 0;
+    state.own = [];
+    state.fixAllRefresh = null;
     dropColour(state);
+    dropQuestions(state);
     empty(root);
     root.hidden = true;
   }
@@ -1106,7 +1712,7 @@
       const state = states.get(root);
       return state && state.colour && state.colour.aligner ? state.colour.aligner.runs() : 0;
     };
-    window.ImageDescriberChecksPanel = Object.freeze({ render, fixWanted, fixCount, clear, keptLine, notJudgedLine, colourChoices, colourCount, colourSentence, colourAlignRuns, fixAllSentence });
+    window.ImageDescriberChecksPanel = Object.freeze({ render, fixWanted, fixCount, clear, keptLine, notJudgedLine, colourChoices, colourCount, colourSentence, colourAlignRuns, fixAllSentence, summary, fixPlan, fixAll, ownProblems, titleAnswer, languageAnswer, languageName, types: TYPES });
     logDebug("Checks panel loaded");
   }
 })();

@@ -1160,5 +1160,10 @@
     OF.parts = Object.freeze({ addContentTypeOverride, addRelationship, resolveTarget });
     /** OA-13: the private helpers office-fixes.js reuses, so the fix splices raw text the way a write does. Not part of the public API. */
     OF.writeKit = Object.freeze({ scanElements, scanAgainstDom, applyEdits, encodeUtf8, compressionOf, refuseOtherEncoding, UTF8_BOM, DEFAULT_COMPRESSION });
+    /**
+     * OA-41: the text helpers office-answer-fixes.js reuses, so it keeps no copies. There is no separate escaper for element text here:
+     * the attribute one escapes everything element text needs and more (a reference is valid in both), so it serves both names.
+     */
+    OF.textKit = Object.freeze({ hasIllegalXmlCharacter, escapeAttribute, escapeText: escapeAttribute });
   }
 })();

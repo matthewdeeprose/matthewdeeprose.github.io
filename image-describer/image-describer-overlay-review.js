@@ -527,12 +527,12 @@
       if (srcEl) {
         const SOURCE_LABELS = {
           "tesseract": "Tesseract",
-          "primary": "Primary",
+          "primary": "Detected",
           "preprocessed": "Preprocessed",
           "florence2": "Florence-2",
           "user": "User",
         };
-        srcEl.textContent = SOURCE_LABELS[entry.item.source] || entry.item.source || "Primary";
+        srcEl.textContent = SOURCE_LABELS[entry.item.source] || entry.item.source || "Detected";
         if (entry.suppressed) {
           srcEl.textContent += " (suppressed)";
         }

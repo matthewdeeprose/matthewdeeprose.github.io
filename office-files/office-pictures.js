@@ -7,7 +7,8 @@
  *
  * A picture is one USE of a picture (one card), identified by its part and its order among the live pictures in that part.
  * `others` holds what is counted and not listed as a card (owner's rulings 4 and 5, 6 December 2026): charts, SmartArt, drawn
- * shapes, a picture used as a shape or slide background fill, older-style (VML) pictures, and pictures on a slide layout or master.
+ * shapes, a picture used as a shape or slide background fill, older-style (VML) pictures, pictures on a slide layout or master, and
+ * embedded objects (OA-39: the object's own preview picture is never a card).
  * They are read only, grouped by kind and part, each group carrying the detail of its items.
  *
  * Requires office-package.js to be loaded first. Lifted from word-forms-read.js:789-821 (picture and alt reading) and
@@ -89,6 +90,7 @@
     FILL: "fill",
     LEGACY: "legacy",
     SLIDE_DESIGN: "slide-design",
+    OBJECT: "embedded-object",
   });
 
   const GRAPHIC_URI = Object.freeze({
@@ -97,6 +99,7 @@
     DIAGRAM: NS.DIAGRAM,
     WORD_SHAPE: NS.WPS,
     WORD_GROUP: NS.WPG,
+    OLE: "http://schemas.openxmlformats.org/presentationml/2006/ole",
   });
 
   const MIME_BY_EXTENSION = Object.freeze({
@@ -256,10 +259,33 @@
     });
   }
 
+  /**
+   * The copy a tracked move leaves at the old place. Word wraps every moved run in w:moveFrom, so the wrapper decides, run by run; the
+   * range markers only name the move. A range that is half in one part and half in another (a move from the body to a footnote, say)
+   * therefore still reads correctly: each part skips its own w:moveFrom wrappers and lists its own w:moveTo ones.
+   */
+  const movedFrom = (el) => hasAncestor(el, NS.W, "moveFrom");
+
+  /** An embedded object (w:object) is one item, so nothing inside it is read as a picture of its own. */
+  const inObject = (el) => hasAncestor(el, NS.W, "object");
+
+  /** Embedded objects: counted, never cards. The name and alt text come from the object's shape, else from its drawing. */
+  function readWordObjects(scan, partPath, where, root) {
+    for (const object of descendants(root, NS.W, "object")) {
+      if (inFallback(object) || movedFrom(object)) continue;
+      const shape = children(object, NS.V, null).find((e) => e.localName !== "shapetype") || null;
+      const drawn = shape ? null : propsOf(descendants(object, NS.WP, "docPr")[0] || null);
+      const fields = shape
+        ? { shapeId: attr(shape, "id"), name: attr(shape, "id") || "", alt: altOf(attr(shape, "alt") || "", attr(shape, "title") || "") }
+        : { ...drawn, alt: altOf(drawn.descr, drawn.title) };
+      addOther(scan, OTHER_KIND.OBJECT, partPath, where, fields);
+    }
+  }
+
   /** Older-style pictures (VML, w:pict with v:imagedata): counted, never cards. */
   function readWordLegacy(scan, partPath, where, root) {
     for (const pict of descendants(root, NS.W, "pict")) {
-      if (inFallback(pict) || !descendants(pict, NS.V, "imagedata").length) continue;
+      if (inFallback(pict) || inObject(pict) || movedFrom(pict) || !descendants(pict, NS.V, "imagedata").length) continue;
       const shape = descendants(pict, NS.V, "shape")[0] || null;
       addOther(scan, OTHER_KIND.LEGACY, partPath, where, { shapeId: attr(shape, "id"), name: attr(shape, "id") || "", alt: (attr(shape, "alt") || "").trim() });
     }
@@ -280,10 +306,11 @@
       const rels = await readRelationships(reader, part.path);
       const where = place(part.kind);
       for (const drawing of descendants(dom, NS.W, "drawing")) {
-        if (inFallback(drawing)) continue;
+        if (inFallback(drawing) || inObject(drawing) || movedFrom(drawing)) continue;
         readWordDrawing(scan, part.path, where, drawing, rels, hasPart);
       }
       readWordLegacy(scan, part.path, where, dom);
+      readWordObjects(scan, part.path, where, dom);
     }
   }
 
@@ -322,14 +349,22 @@
     });
   }
 
+  const frameUri = (frame) => attr(child(child(frame, NS.A, "graphic"), NS.A, "graphicData"), "uri");
+
+  /** A picture that only shows what an embedded object looks like. PowerPoint shows the frame's alt text, never this one's. */
+  const isObjectPicture = (pic) => hasAncestor(pic, NS.P, "oleObj");
+
+  function addFrame(scan, kind, partPath, where, frame) {
+    const fields = propsOf(child(child(frame, NS.P, "nvGraphicFramePr"), NS.P, "cNvPr"));
+    addOther(scan, kind, partPath, where, { ...fields, alt: altOf(fields.descr, fields.title) });
+  }
+
   function scanSlideShapes(scan, partPath, where, root) {
+    const kindByUri = { [GRAPHIC_URI.CHART]: OTHER_KIND.CHART, [GRAPHIC_URI.DIAGRAM]: OTHER_KIND.SMARTART, [GRAPHIC_URI.OLE]: OTHER_KIND.OBJECT };
     for (const frame of descendants(root, NS.P, "graphicFrame")) {
       if (inFallback(frame)) continue;
-      const uri = attr(child(child(frame, NS.A, "graphic"), NS.A, "graphicData"), "uri");
-      const kind = uri === GRAPHIC_URI.CHART ? OTHER_KIND.CHART : uri === GRAPHIC_URI.DIAGRAM ? OTHER_KIND.SMARTART : null;
-      if (!kind) continue;
-      const fields = propsOf(child(child(frame, NS.P, "nvGraphicFramePr"), NS.P, "cNvPr"));
-      addOther(scan, kind, partPath, where, { ...fields, alt: altOf(fields.descr, fields.title) });
+      const kind = kindByUri[frameUri(frame)];
+      if (kind) addFrame(scan, kind, partPath, where, frame);
     }
     for (const sp of descendants(root, NS.P, "sp")) {
       if (inFallback(sp)) continue;
@@ -361,7 +396,7 @@
       const show = attr(dom.documentElement, "show");
       const where = place(PLACE_KIND.SLIDE, i + 1, show !== null && HIDDEN_VALUES.includes(show.trim().toLowerCase()));
       for (const pic of descendants(dom, NS.P, "pic")) {
-        if (inFallback(pic)) continue;
+        if (inFallback(pic) || isObjectPicture(pic)) continue;
         readSlidePicture(scan, path, where, pic, rels, hasPart);
       }
       scanSlideShapes(scan, path, where, dom);
@@ -371,9 +406,13 @@
     for (const path of designs) {
       const dom = await reader.xml(path);
       for (const pic of descendants(dom, NS.P, "pic")) {
-        if (inFallback(pic)) continue;
+        if (inFallback(pic) || isObjectPicture(pic)) continue;
         const fields = propsOf(child(child(pic, NS.P, "nvPicPr"), NS.P, "cNvPr"));
         addOther(scan, OTHER_KIND.SLIDE_DESIGN, path, place(PLACE_KIND.DESIGN), { ...fields, alt: altOf(fields.descr, fields.title) });
+      }
+      // An object on a layout or master is counted as an object, or leaving its picture out above would make it vanish.
+      for (const frame of descendants(dom, NS.P, "graphicFrame")) {
+        if (!inFallback(frame) && frameUri(frame) === GRAPHIC_URI.OLE) addFrame(scan, OTHER_KIND.OBJECT, path, place(PLACE_KIND.DESIGN), frame);
       }
     }
   }
@@ -484,7 +523,7 @@
     const scan = newScan();
     const where = place(PLACE_KIND.BODY);
     for (const drawing of descendants(dom, NS.W, "drawing")) {
-      if (inFallback(drawing)) continue;
+      if (inFallback(drawing) || inObject(drawing) || movedFrom(drawing)) continue;
       readWordDrawing(scan, partPath, where, drawing, rels, hasPart);
     }
     return scan.raws.map((r) => ({
@@ -504,7 +543,7 @@
     const scan = newScan();
     const where = place(PLACE_KIND.SLIDE);
     for (const pic of descendants(dom, NS.P, "pic")) {
-      if (inFallback(pic)) continue;
+      if (inFallback(pic) || isObjectPicture(pic)) continue;
       readSlidePicture(scan, partPath, where, pic, rels, hasPart);
     }
     return scan.raws.map((r) => ({

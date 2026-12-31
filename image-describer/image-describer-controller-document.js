@@ -98,7 +98,8 @@
   const CARD_STATE = Object.freeze({ DONE: "done", TODO: "todo", DECORATIVE: "decorative" });
   const CARD_STATE_ICON = Object.freeze({ done: "check", todo: "warning", decorative: "eyeOff" });
 
-  const FILTER = Object.freeze({ ALL: "all", TODO: "todo", DONE: "done" });
+  // OA-47: "describe" is a picture with no alt text; "check" has alt text nobody has checked or kept. With "done" they add up to "all".
+  const FILTER = Object.freeze({ ALL: "all", DESCRIBE: "describe", CHECK: "check", DONE: "done" });
 
   /** The files loaded the first time a document is chosen, in this order. */
   const OFFICE_LOAD_ORDER = Object.freeze([
@@ -111,6 +112,8 @@
     // OA-14: the accessibility checks and the empty-heading fix (which needs the checks). Optional: if either is missing the checks screen says so or omits the tick box, and the rest works.
     { src: "office-files/office-checks.js", ready: () => !!(window.OfficeFiles && typeof window.OfficeFiles.checks === "function"), optional: true },
     { src: "office-files/office-fixes.js", ready: () => !!(window.OfficeFiles && window.OfficeFiles.fixes), optional: true },
+    // OA-48: the answers a person can give, the title first. After the fixes. Optional: without it the problem stays one to fix in Word or PowerPoint.
+    { src: "office-files/office-answer-fixes.js", ready: () => !!(window.OfficeFiles && window.OfficeFiles.answerFixes), optional: true },
     // OA-11: MathML to a Word equation, before the Word appendix that uses it. Optional: if it fails, maths stays the text the model wrote.
     { src: "office-files/office-omml.js", ready: () => !!(window.OfficeFiles && window.OfficeFiles.omml), optional: true },
     { src: "office-files/office-appendix-docx.js", ready: () => !!(window.OfficeFiles && window.OfficeFiles.appendixDocx) },
@@ -152,6 +155,16 @@
   const CONTEXT_SHRINK = 0.85;
   const CONTEXT_FIT_ROUNDS = 12;
   const CONTEXT_REPLY_TOKENS = 512;
+  /** OA-46: how writing the context may speak. The button speaks and shows its toast; Describe all's run does neither. */
+  const CONTEXT_SPEECH = Object.freeze({ SPOKEN: "spoken", SILENT: "silent" });
+  /** OA-46: how writing the context ended. */
+  const CONTEXT_OUTCOME = Object.freeze({ WRITTEN: "written", NOTHING: "nothing", UNREADABLE: "unreadable", NO_MODEL: "no-model", FAILED: "failed", STOPPED: "stopped", GONE: "gone" });
+  /** OA-46: the parts of the open package that hold its words, for the character count the price uses. */
+  const TEXT_PARTS = Object.freeze({
+    docx: /^word\/(document|footnotes|endnotes)\.xml$/,
+    pptx: /^ppt\/(slides|notesSlides)\/[^/]+\.xml$/,
+  });
+  const TOKENS_PER_PRICE_UNIT = 1000000;
   const FOUNDRY_MODEL_PREFIX = /^azure-(openai|responses)\//;
 
   const THUMBNAIL_MAX_WIDTH_PX = 160;
@@ -176,6 +189,7 @@
     fill: { one: "picture used as a shape fill", many: "pictures used as a shape fill" },
     legacy: { one: "older-style picture", many: "older-style pictures" },
     "slide-design": { one: "picture on a slide design", many: "pictures on a slide design" },
+    "embedded-object": { one: "embedded object", many: "embedded objects" },
   });
 
   const WORDS = Object.freeze({
@@ -186,7 +200,7 @@
     CUT_OFF: "The description was cut off",
     NO_ALT_SECTION:
       "This model did not write a separate alt text. Write one here, or describe the picture again with a cloud model.",
-    CLOSE_CONFIRM: "Close this document? Your descriptions have not been saved to a file.",
+    CLOSE_CONFIRM: "Close this document? Your changes have not been saved to a file.",
     READ_FAILED: "This picture could not be read from the file.",
     OPEN_FAILED: "This file could not be opened. Choose a Word (.docx) or PowerPoint (.pptx) file and try again.",
     NOT_A_DOCUMENT: "Choose a Word (.docx) or PowerPoint (.pptx) file.",
@@ -675,7 +689,9 @@
       if (!total) return `${d.fileName} opened. It has no pictures to describe.`;
       if (d.reload && d.reload.found) {
         const c = this._docCounts();
-        return `${d.fileName} opened. ${total} ${total === 1 ? "picture" : "pictures"}. Your earlier work was restored: ${c.done} done, ${c.todo} to do.`;
+        // OA-48: the bar's own words, with a part that is 0 left out.
+        const counts = [c.done ? `${c.done} done` : "", c.describe ? `${c.describe} to describe` : "", c.check ? `${c.check} to check` : ""].filter(Boolean).join(", ");
+        return `${d.fileName} opened. ${total} ${total === 1 ? "picture" : "pictures"}. Your earlier work was restored: ${counts}.`;
       }
       const withAlt = d.pictures.filter((p) => p.alt !== "").length;
       const decorative = d.pictures.filter((p) => p.alt === "" && p.decorative).length;
@@ -719,7 +735,7 @@
       const summary = byId("imgdesc-doc-bar-summary");
       if (summary) {
         summary.hidden = !isList;
-        summary.textContent = this._docSummaryText();
+        this._docWriteSummary(summary);
       }
 
       const pictureHeading = byId("imgdesc-doc-bar-picture");
@@ -781,18 +797,48 @@
       if (e && e.checked === false) e.checked = true;
     },
 
+    /** OA-47: the one group a picture belongs to besides "All". */
+    _docCardGroup(pic, e) {
+      if (this._docIsDone(pic, e)) return FILTER.DONE;
+      return this._docStatusOf(pic, e) === STATUS.NONE ? FILTER.DESCRIBE : FILTER.CHECK;
+    },
+
     _docCounts() {
       const d = this._doc;
       const total = d.pictures.length;
-      const done = d.pictures.filter((p) => this._docIsDone(p, d.entries.get(p.key))).length;
-      return { total, done, todo: total - done };
+      const groups = d.pictures.map((p) => this._docCardGroup(p, d.entries.get(p.key)));
+      const count = (group) => groups.filter((g) => g === group).length;
+      const done = count(FILTER.DONE);
+      return { total, done, todo: total - done, describe: count(FILTER.DESCRIBE), check: count(FILTER.CHECK) };
     },
 
-    _docSummaryText() {
+    /** OA-47: the number each filter button shows, as part of its visible words. Not a live region. */
+    _docWriteFilterCounts() {
       const c = this._docCounts();
-      const base = `${c.total} ${c.total === 1 ? "picture" : "pictures"}: ${c.done} done, ${c.todo} to do`;
-      const cut = this._doc.counts && this._doc.counts.cut ? `. Only the first ${c.total} are listed` : "";
-      return base + cut;
+      const numbers = { [FILTER.ALL]: c.total, [FILTER.DESCRIBE]: c.describe, [FILTER.CHECK]: c.check, [FILTER.DONE]: c.done };
+      document.querySelectorAll("#imgdesc-doc-filter button").forEach((b) => {
+        const node = b.querySelector("[data-count]");
+        const text = String(numbers[b.getAttribute("data-doc-filter")]);
+        if (node && node.textContent !== text) node.textContent = text;
+      });
+    },
+
+    /**
+     * OA-22w: Part 2's state in the bar, as [first sentence, rest]. "2 of 5 done." then, OA-47, "2 to describe, 1 to check.",
+     * with a 0 part left out; all done keeps only the first. A file with no pictures keeps the words it had before.
+     */
+    _docSummaryParts() {
+      const c = this._docCounts();
+      const cut = this._doc.counts && this._doc.counts.cut ? `Only the first ${c.total} are listed` : "";
+      if (!c.total) return ["", `0 pictures: 0 done, 0 to do${cut ? `. ${cut}` : ""}`];
+      const left = [c.describe ? `${c.describe} to describe` : "", c.check ? `${c.check} to check` : ""].filter(Boolean).join(", ");
+      const rest = [left ? `${left}.` : "", cut].filter(Boolean).join(" ");
+      return [`${c.done} of ${c.total} done.`, rest];
+    },
+
+    _docWriteSummary(node) {
+      const [first, rest] = this._docSummaryParts();
+      this._docWriteState(node, first, rest);
     },
 
     /** A plain snapshot for the tests and the listen sheet. */
@@ -980,7 +1026,18 @@
       if (!d || !panel || !root) return;
       // The tick box arrives after the list is shown, so the save summary is made again once the section is filled.
       panel
-        .render(root, d.pkg, { kind: d.kind, heading: PART_ONE_HEADING, fixAll: true, onFixChange: () => this._docRefreshSave() })
+        .render(root, d.pkg, {
+          kind: d.kind,
+          heading: PART_ONE_HEADING,
+          fixAll: true,
+          onFixChange: () => this._docRefreshSave(),
+          // OA-48: an accepted title, changed or cleared, is work that is not in any file yet.
+          onAnswerChange: () => {
+            if (this._doc !== d) return;
+            d.unsaved = true;
+            this._docRefreshSave();
+          },
+        })
         .then(() => {
           if (this._doc === d) this._docRefreshSave();
         })
@@ -1046,7 +1103,8 @@
       this._docFillCard(li, d.byKey.get(key), d.entries.get(key));
       this._docRefillDependents(key);
       const summary = byId("imgdesc-doc-bar-summary");
-      if (summary) summary.textContent = this._docSummaryText();
+      if (summary) this._docWriteSummary(summary);
+      this._docWriteFilterCounts();
       this._docRefreshSave();
     },
 
@@ -1071,8 +1129,7 @@
       let shown = 0;
       Array.from(cards.children).forEach((li) => {
         const key = li.getAttribute("data-key");
-        const done = this._docIsDone(d.byKey.get(key), d.entries.get(key));
-        const match = d.filter === FILTER.ALL || (d.filter === FILTER.DONE ? done : !done);
+        const match = d.filter === FILTER.ALL || this._docCardGroup(d.byKey.get(key), d.entries.get(key)) === d.filter;
         li.hidden = !(match || key === pinKey);
         if (!li.hidden) shown++;
       });
@@ -1080,6 +1137,7 @@
       document.querySelectorAll("#imgdesc-doc-filter button").forEach((b) => {
         b.setAttribute("aria-pressed", b.getAttribute("data-doc-filter") === d.filter ? "true" : "false");
       });
+      this._docWriteFilterCounts();
 
       const empty = byId("imgdesc-doc-list-empty");
       if (empty) {
@@ -1763,6 +1821,14 @@
       const r = await this._docContextRoute();
       if (this._doc !== d) return;
       d.contextRoute = r;
+      // OA-46: once a document, count its characters for the price of the extra request, then let the rows take the number.
+      if (d.textChars === undefined) {
+        d.textChars = null;
+        this._docContextCountText(d).then((n) => {
+          d.textChars = n;
+          if (this._doc === d && typeof this._docBatchRefresh === "function") this._docBatchRefresh();
+        });
+      }
       const route = byId("imgdesc-doc-context-route");
       if (route) {
         if (r.route === CONTEXT_ROUTE.CLOUD) route.textContent = `Sends the document's text to ${r.modelName}.`;
@@ -1787,6 +1853,58 @@
       return (at > maxChars * 0.5 ? head.slice(0, at) : head).trim();
     },
 
+    /**
+     * OA-46: how many characters of words the open file holds, counted from the package already in memory (the file is not
+     * read again). Only the number is kept, nothing is sent. Null when it cannot be counted; the price then uses the limit.
+     * @returns {Promise<number|null>}
+     */
+    async _docContextCountText(d) {
+      try {
+        const internals = window.OfficeFiles && window.OfficeFiles.internals;
+        const pattern = internals && d.pkg && TEXT_PARTS[d.pkg.kind];
+        if (!pattern) return null;
+        const state = internals.stateOf(d.pkg);
+        const reader = internals.createReader(state);
+        let total = 0;
+        for (const entry of state.zip.file(pattern)) {
+          const xml = await reader.xml(entry.name);
+          for (const node of xml.getElementsByTagName("*")) {
+            if (node.localName === "t") total += node.textContent.length;
+            else if (node.localName === "p") total += 1;
+          }
+        }
+        return total;
+      } catch (e) {
+        logWarn("The characters of the document could not be counted:", e && e.message);
+        return null;
+      }
+    },
+
+    /**
+     * OA-46: what the one extra request for the context would cost, on the model chosen: its characters at CHARS_PER_TOKEN
+     * plus the reply allowance. Never above the limit the press would use. upTo is true when the characters were not counted
+     * and the limit stands in. Null when the page has no price.
+     * @returns {{ usd: number, upTo: boolean }|null}
+     */
+    _docContextPrice() {
+      const breakdown = typeof this.getCostBreakdown === "function" ? this.getCostBreakdown() : null;
+      const ai = window.MathPixContextAI;
+      const manager = window.MathPixContextManager;
+      if (!breakdown || breakdown.error || !breakdown.pricing || !ai || !manager) return null;
+      const schema = manager.getSchema();
+      const modelId = typeof this.getSelectedModel === "function" ? this.getSelectedModel() : "";
+      const limit = this._docContextCloudLimit({ modelId, modelName: "" }, schema).chars;
+      const empty = ai.buildPrompt("", schema, { sourceKind: "office" });
+      const overhead = `${empty.systemPrompt}\n${empty.userPrompt}`.length;
+      const counted = this._doc ? this._doc.textChars : null;
+      const known = typeof counted === "number";
+      const tokens = ((known ? Math.min(counted, limit) : limit) + overhead) / CHARS_PER_TOKEN;
+      const usd =
+        (tokens * breakdown.pricing.inputCostPer1M_USD + CONTEXT_REPLY_TOKENS * breakdown.pricing.outputCostPer1M_USD) /
+        TOKENS_PER_PRICE_UNIT;
+      return { usd, upTo: !known };
+    },
+
     /** The document's text, read only on the press. */
     async _docContextReadText(file) {
       const reader = window.EmbedDocumentReader;
@@ -1795,14 +1913,24 @@
       return String((result && result.text) || "").trim();
     },
 
-    /** One text-only cloud call, on the model already chosen. Returns the reply text. */
-    async _docContextCloudCall(systemPrompt, userPrompt, modelId) {
+    /** One text-only cloud call, on the model already chosen. Returns the reply text. A signal, if given, cancels it. */
+    async _docContextCloudCall(systemPrompt, userPrompt, modelId, { signal } = {}) {
       const embed = this.getOrCreateLayoutFixEmbed({ mainEmbed: { max_tokens: CONTEXT_REPLY_TOKENS }, modelId });
+      const cancel = () => {
+        try {
+          if (embed.isStreaming && typeof embed.cancelStreaming === "function") embed.cancelStreaming("User cancelled");
+          else if (typeof embed.getAbortController === "function") embed.getAbortController()?.abort();
+        } catch (e) {
+          logWarn("The context request could not be cancelled:", e && e.message);
+        }
+      };
+      if (signal) signal.addEventListener("abort", cancel, { once: true });
       try {
         embed.systemPrompt = systemPrompt;
         const reply = await embed.sendRequest(userPrompt);
         return reply && typeof reply.text === "string" ? reply.text : typeof reply === "string" ? reply : "";
       } finally {
+        if (signal) signal.removeEventListener("abort", cancel);
         if (this.layoutFixEmbedInstance === embed) this.layoutFixEmbedInstance = null;
       }
     },
@@ -1897,8 +2025,12 @@
       node.dispatchEvent(new Event("change", { bubbles: true }));
     },
 
-    /** Applies the parsed MathPix fields to the six; a field left empty is left as it was. Returns how many changed. */
-    _docContextApply(parsed, schema) {
+    /**
+     * Applies the parsed MathPix fields to the six; a field left empty is left as it was. Returns how many changed.
+     * keepFilled (Describe all's run): a text field that holds words is not overwritten, and nor is an audience other than
+     * the list's first one, which is the value nobody chose.
+     */
+    _docContextApply(parsed, schema, { keepFilled = false } = {}) {
       const field = schema.find((s) => s && s.key === "documentType");
       const typeOption =
         parsed.documentType && field && Array.isArray(field.options)
@@ -1918,6 +2050,7 @@
         const node = byId(id);
         if (!node || !value) continue;
         if (node.tagName === "SELECT" && !Array.from(node.options).some((o) => o.value === value)) continue;
+        if (keepFilled && (node.tagName === "SELECT" ? node.selectedIndex > 0 : node.value.trim() !== "")) continue;
         this._docContextSet(node, value);
         changed += 1;
       }
@@ -1928,18 +2061,36 @@
     async writeContextFromDocument() {
       const d = this._doc;
       if (!d || d.contextBusy || d.view === VIEW.RESULT) return false;
+      // OA-47: kept while it runs, so a Describe all started meanwhile waits for this writing and does not ask twice.
+      const pending = this._docContextWrite(d, { speech: CONTEXT_SPEECH.SPOKEN });
+      d.contextPending = pending;
+      const result = await pending;
+      if (d.contextPending === pending) d.contextPending = null;
+      return result.outcome === CONTEXT_OUTCOME.WRITTEN;
+    },
+
+    /**
+     * OA-46: the writing itself, shared by the button and by Describe all's run. speech says whether it announces and shows
+     * toasts; keepFilled leaves filled fields alone; a signal cancels the request. Never throws.
+     * @returns {Promise<{ outcome: string, error?: Error }>}
+     */
+    async _docContextWrite(d, { speech = CONTEXT_SPEECH.SILENT, signal, keepFilled = false } = {}) {
+      const spoken = speech === CONTEXT_SPEECH.SPOKEN;
+      const stopped = () => !!(signal && signal.aborted);
       const button = byId("imgdesc-doc-context-write");
       d.contextBusy = true;
       setBusy(button, true);
-      this.announceStatus(WORDS.CONTEXT_WRITING);
+      if (spoken) {
+        this.announceStatus(WORDS.CONTEXT_WRITING);
+      }
       // A plain, non-live line so sighted people see that something is running; _docContextRefresh puts the route line back.
       const routeLine = byId("imgdesc-doc-context-route");
       if (routeLine) routeLine.textContent = WORDS.CONTEXT_BUSY_LINE;
       try {
         const r = await this._docContextRoute();
         if (r.route === CONTEXT_ROUTE.NONE) {
-          notify("notifyError", WORDS.CONTEXT_NO_MODEL);
-          return false;
+          if (spoken) notify("notifyError", WORDS.CONTEXT_NO_MODEL);
+          return { outcome: CONTEXT_OUTCOME.NO_MODEL };
         }
         const schema = window.MathPixContextManager.getSchema();
 
@@ -1948,29 +2099,32 @@
           full = await this._docContextReadText(d.file);
         } catch (e) {
           logWarn("The document text could not be read:", e && e.message);
-          notify("notifyError", WORDS.CONTEXT_READ_FAILED);
-          return false;
+          if (spoken) notify("notifyError", WORDS.CONTEXT_READ_FAILED);
+          return { outcome: CONTEXT_OUTCOME.UNREADABLE };
         }
-        if (this._doc !== d) return false;
+        if (this._doc !== d) return { outcome: CONTEXT_OUTCOME.GONE };
+        if (stopped()) return { outcome: CONTEXT_OUTCOME.STOPPED };
         if (!full) {
-          notify("notifyError", WORDS.CONTEXT_NOTHING);
-          return false;
+          if (spoken) notify("notifyError", WORDS.CONTEXT_NOTHING);
+          return { outcome: CONTEXT_OUTCOME.NOTHING };
         }
 
         const fit = await this._docContextFit(full, schema, r);
-        if (this._doc !== d) return false;
+        if (this._doc !== d) return { outcome: CONTEXT_OUTCOME.GONE };
+        if (stopped()) return { outcome: CONTEXT_OUTCOME.STOPPED };
         const reply =
           r.route === CONTEXT_ROUTE.CLOUD
-            ? await this._docContextCloudCall(fit.prompt.systemPrompt, fit.prompt.userPrompt, r.modelId)
+            ? await this._docContextCloudCall(fit.prompt.systemPrompt, fit.prompt.userPrompt, r.modelId, { signal })
             : await this._docContextLocalCall(fit.prompt.systemPrompt, fit.prompt.userPrompt, r.modelId);
-        if (this._doc !== d) return false;
+        if (this._doc !== d) return { outcome: CONTEXT_OUTCOME.GONE };
+        if (stopped()) return { outcome: CONTEXT_OUTCOME.STOPPED };
 
         const ai = window.MathPixContextAI;
         const parsed = ai.coerceSelects(ai.parseResponse(reply, schema), schema);
         const before = this._docContextSnapshot();
-        if (!this._docContextApply(parsed, schema)) {
-          notify("notifyError", WORDS.CONTEXT_NOTHING);
-          return false;
+        if (!this._docContextApply(parsed, schema, { keepFilled })) {
+          if (spoken) notify("notifyError", WORDS.CONTEXT_NOTHING);
+          return { outcome: CONTEXT_OUTCOME.NOTHING };
         }
 
         d.contextUndo = before;
@@ -1985,12 +2139,15 @@
             ? `Only the first part of the document was read (${fit.text.length.toLocaleString("en-GB")} of ${full.length.toLocaleString("en-GB")} characters).${own}`
             : "";
         }
-        notify("notifySuccess", WORDS.CONTEXT_DONE);
-        return true;
+        if (spoken) {
+          notify("notifySuccess", WORDS.CONTEXT_DONE);
+        }
+        return { outcome: CONTEXT_OUTCOME.WRITTEN };
       } catch (e) {
+        if (stopped()) return { outcome: CONTEXT_OUTCOME.STOPPED };
         logWarn("Context from the document failed:", e && e.message);
-        notify("notifyError", WORDS.CONTEXT_FAILED);
-        return false;
+        if (spoken) notify("notifyError", WORDS.CONTEXT_FAILED);
+        return { outcome: CONTEXT_OUTCOME.FAILED, error: e };
       } finally {
         d.contextBusy = false;
         setBusy(button, false);
@@ -2114,7 +2271,8 @@
         const node = byId(id);
         if (node) node.hidden = true;
       }
-      for (const id of ["imgdesc-doc-reload-line", "imgdesc-doc-save-summary", "imgdesc-doc-gone-body"]) {
+      if (typeof this._docClearSaveSummary === "function") this._docClearSaveSummary(); // OA-47: the lists, keeping their containers
+      for (const id of ["imgdesc-doc-reload-line", "imgdesc-doc-gone-body"]) {
         const node = byId(id);
         if (node) node.textContent = "";
       }

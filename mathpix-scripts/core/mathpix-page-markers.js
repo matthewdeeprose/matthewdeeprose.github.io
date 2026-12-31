@@ -1572,8 +1572,9 @@
    *
    * @param {{ originalLines:Array<string>, workLines:Array<string>, certain:Map<number,number>, handwrittenOnly:Set<number>, printed:Set<number> }} args
    *   `certain` is original line to working line, both 1-based; `handwrittenOnly` and `printed` hold original line numbers
-   * @returns {{ placed:Map<number,number>, movedPrinted:Array<number> }} `placed` is original line to working line;
-   *   `movedPrinted` holds working lines that read as a printed line moved there
+   * @returns {{ placed:Map<number,number>, movedPrinted:Array<number>, fixed:Map<number,number> }} `placed` is original
+   *   line to working line; `movedPrinted` holds working lines that read as a printed line moved there; `fixed` is the
+   *   lines the places were measured from (certainly found, or standing once in each text and in order)
    */
   function placeByNeighbours({ originalLines, workLines, certain, handwrittenOnly, printed }) {
     const placed = new Map();
@@ -1639,7 +1640,7 @@
         placed.set(originalLine, is[i]);
       });
     }
-    return { placed, movedPrinted };
+    return { placed, movedPrinted, fixed };
   }
 
   /**
@@ -1788,6 +1789,8 @@
       b.norm = answerNorm(workLines.slice(b.start - 1, b.end).join(" "));
     });
     const blockAt = (line) => blocks.find((b) => line >= b.start && line <= b.end);
+    // LT-33: a line's words with any `\begin{…}` or `\end{…}` taken out, so an environment's name is not read as words.
+    const wrappedNorm = (s) => answerNorm(String(s).replace(WRAPPER_PATTERN, " "));
     const flagOf = (ln) => (ln.is_printed && ln.is_handwritten ? "both" : ln.is_printed ? "printed" : ln.is_handwritten ? "handwritten" : null);
     // PF-6b: the same line, seen as the split needs it: on its own working line, and only when that line holds its own text.
     const carry = (block, f, line, sure) => {
@@ -1823,7 +1826,7 @@
       });
       const handwrittenOnly = new Set([...inkOn].filter(([, flags]) => flags.every((x) => x === "handwritten")).map(([n]) => n));
       const printed = new Set([...inkOn].filter(([, flags]) => flags.includes("printed")).map(([n]) => n));
-      const { placed, movedPrinted } = placeByNeighbours({ originalLines, workLines, certain, handwrittenOnly, printed });
+      const { placed, movedPrinted, fixed } = placeByNeighbours({ originalLines, workLines, certain, handwrittenOnly, printed });
       missed.forEach(({ f, originalLine }) => {
         const line = placed.get(originalLine);
         const block = line ? blockAt(line) : null;
@@ -1845,6 +1848,24 @@
         if (!block || block.lineInk.has(line)) return;
         block.flags.push("printed");
         block.lineInk.set(line, { flags: ["printed"], sure: false });
+      });
+      // LT-33: one handwritten MathPix line can cover a whole display, and its first line is often a bare
+      // `$$\begin{aligned}` that only its place can find. Where that fails, a later line of the SAME reading that was
+      // certainly found carries the ink, but only to a block with no ink yet whose every line reads as one of the
+      // reading's own: a typed or moved sentence inside it leaves the block unknown. Never a place to cut (not sure).
+      missed.forEach(({ f, originalLine }) => {
+        if (flagOf(f.ln) !== "handwritten" || placed.has(originalLine)) return;
+        const reading = String(f.ln.text_display || f.ln.text || "").trim();
+        const rows = reading.split("\n").length;
+        const own = originalLines.slice(originalLine - 1, originalLine - 1 + rows).map(wrappedNorm);
+        const isOwn = (s) => s === "" || own.some((o) => lineLikeness(s, o) >= MOVED_LINE_LIKENESS);
+        const readingNorm = wrappedNorm(reading);
+        own.forEach((key, i) => {
+          const line = i && key && readingNorm.includes(key) ? fixed.get(originalLine + i) : null;
+          const block = line ? blockAt(line) : null;
+          if (!block || block.flags.length) return;
+          if (workLines.slice(block.start - 1, block.end).every((s) => isOwn(wrappedNorm(s)))) carry(block, f, line, false);
+        });
       });
     }
     blocks.forEach((b) => {
