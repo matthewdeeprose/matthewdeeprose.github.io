@@ -3796,10 +3796,10 @@ ${fileList}
 
   /**
    * TB-4 — save the page-check answers as metadata/page-checks.json, beside the notes file. The text comes
-   * from MathPixPageCheck.savedText(): the answers when the trial is on and there is at least one, otherwise
-   * the file the restored ZIP carried, exactly as it was read; null when there is nothing, and then nothing
-   * is written, so a session without answers builds the same archive, entry for entry, as before. Never read
-   * by any export. Non-critical: a failure is logged and the archive is still made. Never throws.
+   * from MathPixPageCheck.savedText(): the file the restored ZIP carried, exactly as it was read; null when
+   * there is none, and then nothing is written, so a session without one builds the same archive, entry for
+   * entry, as before. Never read by any export. Non-critical: a failure is logged and the archive is still made.
+   * Never throws.
    *
    * @param {JSZip} zip - The archive under construction
    * @returns {void}

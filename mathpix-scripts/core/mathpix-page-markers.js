@@ -326,15 +326,34 @@
    * neighbour matches ("resolved-by-context"), else the same occurrence when the count
    * is unchanged ("resolved-by-occurrence"), else NO line: "ambiguous". A wrong place
    * is worse than none.
+   *
+   * LT-31: with `distrustJumps`, a line found past a later, longer line that is still to come is "out of order":
+   * it gets no line and does not move the search on. A removed short line is otherwise found again further down,
+   * and every line between is lost.
    */
-  function resolveAnchors(lines, pages) {
+  function resolveAnchors(lines, pages, { distrustJumps = false } = {}) {
     const norm = lines.map(lineKey);
     let from = 0;
-    return pages.map((p) => {
+    // The first later key long enough to trust, standing once from `from`, says where the reading really is.
+    const jumpsPast = (k, i) => {
+      for (let n = k + 1; n < pages.length; n++) {
+        const key = pages[n].anchor?.key;
+        if (!key || key.length < MIN_ANCHOR_LINE) continue;
+        const first = norm.findIndex((s, j) => j >= from && s.includes(key));
+        if (first < 0 || norm.some((s, j) => j > first && s.includes(key))) continue;
+        return first < i;
+      }
+      return false;
+    };
+    return pages.map((p, k) => {
       const a = p.anchor || {};
       if (a.key == null && !(a.pictures > 0)) return { page: p.page, line: null, candidates: 0, status: "no key" };
       const fail = (status, candidates = 0) => ({ page: p.page, line: null, candidates, status });
-      const ok = (i, candidates, status) => { from = i + 1; return { page: p.page, line: i + 1, candidates, status }; };
+      const ok = (i, candidates, status) => {
+        if (distrustJumps && jumpsPast(k, i)) return fail("out of order", candidates);
+        from = i + 1;
+        return { page: p.page, line: i + 1, candidates, status };
+      };
       const ctx = (i) => (a.before && neighbourKey(lines, i, -1) === a.before ? 1 : a.after && neighbourKey(lines, i, +1) === a.after ? 2 : 0);
       if (a.key == null) {
         const hits = [];
@@ -942,17 +961,120 @@
     return `<span data-page-furniture="marks" data-marks-kind="unknown" data-marks-text="${escapeAttr(box.words)}"></span>`;
   }
 
+  // ============================================================================
+  // THE LINE MATCHER (LT-30): which line of the text each MathPix line is
+  // ============================================================================
+
+  /** A `\begin{…}` or `\end{…}` with its arguments. Its NAME is not the reading's words, so the matcher reads past it. */
+  const WRAPPER_PATTERN = /\\(begin|end)\{[^}]*\}(\[[^\]]*\])?(\{[^}]*\})?/g;
+  /** A table's rules. Every table holds them, so they say nothing about which table this is. */
+  const TABLE_RULE_PATTERN = /\\hline|\\cline\{[^}]*\}/g;
+  /** A table's `\begin` or `\end` line: the one wrapper that may be looked for, and only when the cells hold too little. */
+  const TABLE_WRAPPER_PATTERN = /\\(begin|end)\{(tabular|tabularx|table)\*?\}/;
+  /** The shortest probe, in letters and digits, when command names have to be kept. */
+  const MATCH_MIN_NAMED_PROBE = 5;
+  /** Where a picture was cut from the page, as its address in the text says it. */
+  const PICTURE_PLACE_PATTERN = /top_left_y=(\d+)&top_left_x=(\d+)/;
+  /** A reading that is itself a picture, not words. */
+  const PICTURE_READING_PATTERN = /!\[|\\includegraphics|https?:\/\//;
+  /** A line that only opens display maths or an environment. A list, a figure and a table are not stepped back over. */
+  const BLOCK_OPENER_PATTERN =
+    /^\s*(\$\$|\\\[)?\s*(\\begin\{(?!itemize|enumerate|figure|table)[^}]*\}(\{[^}]*\})?)?\s*$/;
+  /** A line that itself starts display maths or an environment. */
+  const BLOCK_START_PATTERN = /^\s*(\$\$|\\\[|\\begin\{)/;
+  /** Two fits closer than this are equal, so the nearer place keeps it. */
+  const FIT_MARGIN = 1e-9;
+
+  /** Text with its command names KEPT (backslash and all), so `\therefore` is not the word "therefore". */
+  const namedLine = (s) =>
+    String(s ?? "")
+      .replace(TABLE_RULE_PATTERN, " ")
+      .toLowerCase()
+      .replace(/\\(?![a-z])|[^a-z0-9\\]/g, "");
+
+  const timesIn = (text, part) => text.split(part).length - 1;
+
   /**
-   * lines.json order flattened, with each line's page index. The matcher below is the
-   * one inside derivePageStarts, forward-only: a picture by its coordinate pair, a text
-   * line by an 18-character normalised prefix. Kept as its own copy so derivePageStarts
-   * returns exactly what it did; the PF-3 rows pin that the two agree on the fixtures.
+   * For each line, true when it only OPENS a block. A `$$` on its own line both opens and closes, so the count of
+   * `$$` above it says which: a closing one belongs to the block before and is never stepped back onto.
+   */
+  function findBlockOpeners(lines) {
+    let dollarsAbove = 0;
+    return lines.map((line) => {
+      const found = line.trim() === "" ? null : BLOCK_OPENER_PATTERN.exec(line);
+      const closesDisplay = !!found && found[1] === "$$" && dollarsAbove % 2 === 1;
+      dollarsAbove += timesIn(line, "$$");
+      return !!found && !closesDisplay;
+    });
+  }
+
+  /** The share (0 to 1) of a reading's letter pairs that stand in the `rows` lines of text from index `j`. */
+  function readingFit(readPairs, lines, j, rows) {
+    const there = letterPairs(alnumOnly(lines.slice(j, j + rows).join("\n").replace(WRAPPER_PATTERN, " ")));
+    let shared = 0;
+    let total = 0;
+    readPairs.forEach((n, pair) => {
+      shared += Math.min(n, there.get(pair) || 0);
+      total += n;
+    });
+    return total ? shared / total : 0;
+  }
+
+  /**
+   * What to look for in the text for one reading, or null when it holds too little to look for. The first part with
+   * enough words once command names are removed; else the first with enough once they are kept. A table whose cells
+   * are too short for either ("A & B") is looked for by its own wrapper line, and the whole reading picks which table.
+   */
+  function probeFor(reading) {
+    const clean = reading.replace(WRAPPER_PATTERN, " ");
+    const parts = clean.split("\n").map((s) => s.trim()).filter(Boolean);
+    // `above` is the rows of the reading too short to look for, which stand over the one looked for.
+    // `keys` says which set of the text's lines the probe is compared with.
+    const found = (keys, at, key) => ({
+      rows: parts.length,
+      whole: alnumOnly(clean),
+      keys,
+      probe: key(parts[at]).slice(0, MATCH_PROBE_LENGTH),
+      above: parts.slice(0, at).map(namedLine).filter(Boolean),
+    });
+
+    const plain = parts.findIndex((s) => normLine(s).length >= MATCH_MIN_PROBE);
+    if (plain >= 0) return found("plain", plain, normLine);
+
+    const named = parts.findIndex((s) => namedLine(s).replace(/\\/g, "").length >= MATCH_MIN_NAMED_PROBE);
+    if (named >= 0) return found("named", named, namedLine);
+
+    const raw = reading.split("\n").map((s) => s.trim()).filter(Boolean);
+    const wrapper = raw.find((s) => TABLE_WRAPPER_PATTERN.test(s));
+    if (!wrapper) return null;
+    return {
+      rows: raw.length,
+      whole: alnumOnly(clean),
+      keys: "wrapper",
+      probe: normLine(wrapper).slice(0, MATCH_PROBE_LENGTH),
+      above: [],
+    };
+  }
+
+  /**
+   * lines.json order flattened, with each line's page index, and the text line (1-based) each content line is.
+   * Forward only. A picture is matched by its place on the page, or not at all. Words are looked for past the
+   * wrappers, and among the places at or after the cursor that begin alike, the one the whole reading fits best
+   * wins (the nearest of equals). The line returned is the one a block OPENS on.
+   *
+   * `derivePageStarts` has its own, older copy of the matcher and is deliberately left alone (LT-30), so that
+   * page starts stay exactly as they were.
    */
   function matchContentLines(linesData, originalLines) {
-    const norm = originalLines.map(normLine);
-    const imgRe = /top_left_y=(\d+)&top_left_x=(\d+)/;
-    const imgAt = originalLines.map((s) => {
-      const m = imgRe.exec(s);
+    const bare = originalLines.map((l) => l.replace(WRAPPER_PATTERN, " "));
+    const plainKeys = bare.map(normLine);
+    const namedKeys = bare.map(namedLine);
+    const keySets = { plain: plainKeys, named: namedKeys, wrapper: originalLines.map(normLine) };
+    const isOpener = findBlockOpeners(originalLines);
+    // A line holding only table rules: part of the table round it, with nothing to be found by.
+    const isRule = originalLines.map((s) => s.trim() !== "" && s.replace(TABLE_RULE_PATTERN, "").trim() === "");
+    const pictures = originalLines.map((s) => {
+      const m = PICTURE_PLACE_PATTERN.exec(s);
       return m ? { y: Number(m[1]), x: Number(m[2]) } : null;
     });
     const flat = [];
@@ -960,39 +1082,77 @@
       (pg.lines || []).forEach((ln) => flat.push({ ln, pageIndex })),
     );
     const matched = new Map();
+    // How many times each whole reading has already taken each text line: words that stand there once are taken once.
+    const taken = new Map();
     let cursor = 0;
+
     flat.forEach((f, fi) => {
       const ln = f.ln;
       if (!ln.conversion_output) return;
+      const reading = String(ln.text_display || ln.text || "");
+
+      // A picture. A chemistry or table reading of a diagram is words, and goes on to the text search.
       if ((ln.type === "diagram" || ln.type === "chart") && ln.region) {
-        for (let j = cursor; j < originalLines.length; j++) {
-          const im = imgAt[j];
+        const here = [];
+        pictures.forEach((p, j) => {
           if (
-            im &&
-            Math.abs(im.y - ln.region.top_left_y) <= COORD_TOLERANCE &&
-            Math.abs(im.x - ln.region.top_left_x) <= COORD_TOLERANCE
-          ) {
-            matched.set(fi, j + 1);
-            cursor = j + 1;
-            return;
-          }
-        }
-      }
-      const disp = ln.text_display || ln.text || "";
-      const first =
-        String(disp)
-          .split("\n")
-          .map((s) => s.trim())
-          .find((s) => normLine(s).length >= MATCH_MIN_PROBE) || disp;
-      const probe = normLine(first).slice(0, MATCH_PROBE_LENGTH);
-      if (probe.length < MATCH_MIN_PROBE) return;
-      for (let j = cursor; j < originalLines.length; j++) {
-        if (norm[j].includes(probe)) {
+            p &&
+            Math.abs(p.y - ln.region.top_left_y) <= COORD_TOLERANCE &&
+            Math.abs(p.x - ln.region.top_left_x) <= COORD_TOLERANCE
+          ) here.push(j);
+        });
+        if (here.length || PICTURE_READING_PATTERN.test(reading)) {
+          const j = here.find((i) => i >= cursor);
+          if (j === undefined) return;
           matched.set(fi, j + 1);
-          cursor = j;
+          cursor = j + 1;
           return;
         }
       }
+
+      const sought = probeFor(reading);
+      if (!sought) return;
+      const keys = keySets[sought.keys];
+      const takenKey = (j) => `${j} ${sought.whole}`;
+      const holding = [];
+      for (let j = cursor; j < originalLines.length; j++) {
+        if (keys[j].includes(sought.probe)) holding.push(j);
+      }
+      if (!holding.length) return;
+      // The same words twice (an equation, a printed note on two pages): the second takes the next place they
+      // stand. With no other place left, it shares the one already taken.
+      const free = holding.filter((j) => (taken.get(takenKey(j)) || 0) < timesIn(keys[j], sought.probe));
+      const places = free.length ? free : holding;
+
+      let best = places[0];
+      if (places.length > 1) {
+        const readPairs = letterPairs(sought.whole);
+        let bestFit = -1;
+        places.forEach((j) => {
+          const fit = readingFit(readPairs, originalLines, j, sought.rows);
+          if (fit > bestFit + FIT_MARGIN) {
+            bestFit = fit;
+            best = j;
+          }
+        });
+      }
+      taken.set(takenKey(best), (taken.get(takenKey(best)) || 0) + 1);
+      cursor = best;
+
+      // Back to where the reading starts: over its own short rows and any table rules, then over the lines that open
+      // the block. The short rows count only where they are a block's first rows, so `\title{` alone is never the line.
+      let top = best;
+      const overRules = () => {
+        while (top > 0 && isRule[top - 1]) top--;
+      };
+      overRules();
+      for (let i = sought.above.length - 1; i >= 0 && top > 0 && namedKeys[top - 1] === sought.above[i]; i--) {
+        top--;
+        overRules();
+      }
+      let opens = (top > 0 && isOpener[top - 1]) || BLOCK_START_PATTERN.test(originalLines[top]) ? top : best;
+      while (opens > 0 && isOpener[opens - 1]) opens--;
+      matched.set(fi, opens + 1);
     });
     return { flat, matched };
   }
@@ -1616,7 +1776,8 @@
     const originalLines = toLf(originalMMD).split("\n");
     const { flat, matched } = matchContentLines(linesData, originalLines);
     const distinct = [...new Set(matched.values())].sort((a, b) => a - b);
-    const resolved = resolveAnchors(workLines, distinct.map((n) => ({ page: n, anchor: makeKey(originalLines, n) })));
+    // LT-31: a line found out of order is not trusted here; PF-14's place step below may still give it its place.
+    const resolved = resolveAnchors(workLines, distinct.map((n) => ({ page: n, anchor: makeKey(originalLines, n) })), { distrustJumps: true });
     const workingFor = new Map(resolved.map((r) => [r.page, r]));
 
     const blocks = splitContentBlocks(workLines);
@@ -1667,6 +1828,15 @@
         const line = placed.get(originalLine);
         const block = line ? blockAt(line) : null;
         if (block) carry(block, f, line, true);
+      });
+      // LT-31: a printed line distrusted as out of order may have been moved: every line that reads as it is treated
+      // as printed. A short key found inside some other, longer line does not read as it, and marks nothing.
+      missed.forEach(({ f, originalLine }) => {
+        if (!f.ln.is_printed || workingFor.get(originalLine)?.status !== "out of order") return;
+        const was = answerNorm(originalLines[originalLine - 1]);
+        workLines.forEach((s, i) => {
+          if (lineLikeness(answerNorm(s), was) >= MOVED_LINE_LIKENESS) movedPrinted.push(i + 1);
+        });
       });
       // A printed line moved into handwriting and corrected there: its block is not all the student's, and is never cut.
       movedPrinted.forEach((line) => {

@@ -843,21 +843,19 @@
   };
 
   /**
-   * TB-4: restore the page-check answers from the session ZIP's metadata/page-checks.json.
+   * TB-4: carry the session ZIP's metadata/page-checks.json (the answers of a trial TB-9 removed).
    *
-   * ABSENT entry → nothing is held and nothing is said (every older ZIP restores as before). PRESENT with
-   * the trial switch OFF → the file is kept as raw text, not read, not shown and not warned about, and the
-   * total downloader writes it back unchanged. PRESENT with the switch ON → read; a file that cannot be read
-   * keeps its raw text too (so a save does not lose it) and raises ONE warning toast (duration 0); the
-   * session still loads. Never throws.
+   * ABSENT entry → nothing is held. PRESENT → the file is kept as raw text, not read, not shown and not warned
+   * about, whatever it holds, and the total downloader writes it back unchanged. Nothing is said either way.
+   * Never throws.
    *
-   * @returns {Promise<{branch: "skipped"|"absent"|"carried"|"held"|"refused"}>}
+   * @returns {Promise<{branch: "skipped"|"absent"|"carried"}>}
    */
   proto.extractAndRestorePageChecks = async function () {
     try {
       const pageCheck = window.MathPixPageCheck;
       const zip = this.restoredSession?.zip;
-      if (!pageCheck || typeof pageCheck.restoreSaved !== "function" || !zip) {
+      if (!pageCheck || typeof pageCheck.carryRaw !== "function" || !zip) {
         return { branch: "skipped" };
       }
 
@@ -866,37 +864,16 @@
       const file = zip.file(pageCheck.SAVED_PATH);
       if (!file) return { branch: "absent" };
 
-      const raw = await file.async("text");
-      // LT-7: the answers belong to the trial's picture questions, so the simple tab carries the file unread.
-      if (!pageCheck.isTrialOn()) {
-        pageCheck.carryRaw(raw);
-        return { branch: "carried" };
-      }
-
-      let result;
-      try {
-        result = pageCheck.restoreSaved(JSON.parse(raw));
-      } catch (readError) {
-        result = { ok: false, reason: `unreadable (${readError.message})` };
-      }
-      if (result.ok) return { branch: "held" };
-
-      pageCheck.carryRaw(raw);
-      logWarn(`${pageCheck.SAVED_PATH} present but not loaded: ${result.reason}`);
-      const line = "This session's saved page-check answers could not be loaded, so they have been left out.";
-      this.lastPageChecksRestoreLine = line;
-      if (this._restoreQuiet !== true && typeof window.notifyWarning === "function") {
-        window.notifyWarning(line, { duration: 0 });
-      }
-      return { branch: "refused" };
+      pageCheck.carryRaw(await file.async("text"));
+      return { branch: "carried" };
     } catch (error) {
-      logWarn("Saved page-check answers restore failed (non-fatal):", error);
+      logWarn("Saved page-checks file could not be carried (non-fatal):", error);
       return { branch: "skipped" };
     }
   };
 
   /**
-   * LT-2c-2, LT-7: are line ties wanted (Show on page or the trial)? Read at call time, never cached.
+   * LT-2c-2, LT-7: are line ties wanted (is Show on page on)? Read at call time, never cached.
    * @returns {boolean}
    * @private
    */
@@ -909,7 +886,7 @@
    * LT-2c-2: restore the stored line ties from the session ZIP's metadata/line-ties.json.
    *
    * Whatever an earlier restore held or carried is gone first. ABSENT entry: nothing is held and nothing is said
-   * (every older ZIP restores as before). PRESENT with the trial switch OFF: the file is kept as raw text, not
+   * (every older ZIP restores as before). PRESENT with Show on page OFF: the file is kept as raw text, not
    * read, and the total downloader writes it back unchanged. PRESENT with the switch ON: read; a file that cannot
    * be read keeps its raw text too (so a save does not lose it) and leaves ONE console warning. Nothing is shown
    * or spoken, because nobody can see a tie yet (LT-3). The session still loads. Never throws.
@@ -1159,9 +1136,8 @@
       this.lastNotesRestoreLine = null;
       await MathPixSessionRestorer.prototype.extractAndRestoreNotes.call(this);
 
-      // TB-4: the page-check answers saved with the session, if any. Non-fatal. Through the prototype
-      // for the same reason as the steps above.
-      this.lastPageChecksRestoreLine = null;
+      // TB-4: a saved page-checks file, if any, is held to be written back. Non-fatal, nothing shown or
+      // spoken. Through the prototype for the same reason as the steps above.
       await MathPixSessionRestorer.prototype.extractAndRestorePageChecks.call(this);
 
       // LT-2c-2: the stored line ties saved with the session, if any. Non-fatal, nothing shown or spoken. Through

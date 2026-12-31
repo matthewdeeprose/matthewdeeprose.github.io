@@ -160,10 +160,10 @@
     return window.MathPixPageCheck?.isOn?.() === true;
   }
 
-  /** Can the "Original page" tab be used: the switch, the simple tab, and a page picture with its line data. */
+  /** Can the "Original page" tab be used: the switch, the tab in the page, and a page picture with its line data. */
   function tabUsable() {
     try {
-      if (!switchOn() || byId(IDS.panel)?.dataset.pageCheckMode !== "simple") return false;
+      if (!switchOn() || !byId(IDS.panel)) return false;
       const data = window.getMathPixSessionRestorer?.()?.restoredSession?.confidenceData;
       return Boolean(data && data.pdfBlob && Array.isArray(data.linesData?.pages));
     } catch (e) {

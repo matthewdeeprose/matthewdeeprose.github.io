@@ -343,7 +343,7 @@
   };
 
   /**
-   * TB-1: stamp the page-check trial's tab and panel (only while the trial switch is on), cache them and
+   * TB-1: stamp the "Original page" tab and panel (only while "Show on page" is on), cache them and
    * wire their click and keydown, once. Idempotent and cheap with the switch off. It is called from
    * switchTab, NOT from cacheElements: the restorer initialises about 0.8 s into a page load but
    * MATHPIX_CONFIG (the switch) arrives about 4 s in, when MathPix mode is first chosen (MEASURED, TB-1),
@@ -411,7 +411,7 @@
       tabContext: document.getElementById("resume-tab-context"), // Stage 7
       tabQuiz: document.getElementById("resume-tab-quiz"), // QZ-7 (Resume-only)
       tabAi: document.getElementById("resume-tab-ai"), // S6-3a (Resume-only)
-      tabPageCheck: document.getElementById("resume-tab-page-check"), // TB-1 (Resume-only, trial; null while the switch is off)
+      tabPageCheck: document.getElementById("resume-tab-page-check"), // TB-1 (Resume-only; null while the switch is off)
       panelMmd: document.getElementById("resume-panel-mmd"),
       panelConfidence: document.getElementById("resume-panel-confidence"),
       panelAnalysis: document.getElementById("resume-panel-analysis"),
@@ -632,7 +632,7 @@
         this.switchTab("ai"),
       );
     }
-    // TB-1: the page-check trial tab is wired by registerPageCheckTab (called from switchTab).
+    // TB-1: the "Original page" tab is wired by registerPageCheckTab (called from switchTab).
 
     // Stage 7 equalisation: a scoped keydown handler on each resume tab button
     // so arrows ACTIVATE (automatic-activation model), matching the upload

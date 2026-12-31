@@ -12,8 +12,8 @@
  *
  * NOTHING HERE IS SHOWN OR SPOKEN. No toast, no announcement, no live region, no
  * new element. The only output is the console at WARN. Keeping the ties is
- * behind "Show on page" (on by default since LT-10) or the page-check trial:
- * with both off, `record` holds nothing and a ties file a ZIP already carries is kept as raw text, unread,
+ * behind "Show on page" (on by default since LT-10):
+ * with it off, `record` holds nothing and a ties file a ZIP already carries is kept as raw text, unread,
  * to be written back unchanged.
  *
  * THE LIST BELONGS TO THE OPEN SESSION, bound as the notes store binds its list:

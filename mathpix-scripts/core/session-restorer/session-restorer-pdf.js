@@ -746,10 +746,10 @@
   proto.switchTab = function (tab) {
     logDebug("Switching tab to:", tab);
 
-    // TB-1: stamp, cache and wire the page-check trial tab if the switch is on (see registerPageCheckTab).
+    // TB-1: stamp, cache and wire the "Original page" tab if the switch is on (see registerPageCheckTab).
     this.registerPageCheckTab?.();
 
-    // TB-1: the page-check trial tab. When the trial switch is off, or the tab is not in the page,
+    // TB-1: the "Original page" tab. When the switch is off, or the tab is not in the page,
     // go to MMD instead, with one warning. This covers _lastResumeTab (memory only, read by the
     // mode switcher) naming a tab that is gone.
     if (
@@ -760,7 +760,7 @@
         document.getElementById("resume-panel-page-check")
       )
     ) {
-      logWarn("switchTab: the page check trial is off or absent; showing MMD instead");
+      logWarn("switchTab: the Original page tab is off or absent; showing MMD instead");
       return this.switchTab("mmd");
     }
 
@@ -833,7 +833,7 @@
         tab: liveEl(this.elements.tabAi, "resume-tab-ai"),
         panel: liveEl(this.elements.panelAi, "resume-panel-ai"),
       },
-      // TB-1: page-check trial tab. Resume-only, only in the page while the trial switch is on
+      // TB-1: the "Original page" tab. Resume-only, only in the page while the switch is on
       // (live lookups, so a tab stamped after the cache is still found). The fall-back above
       // keeps this entry from being reached with the switch off.
       pageCheck: {

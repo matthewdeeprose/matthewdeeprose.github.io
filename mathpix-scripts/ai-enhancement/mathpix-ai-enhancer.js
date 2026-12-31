@@ -6225,7 +6225,7 @@ Native is recommended for mathematics documents. Mistral OCR suits scanned docum
     }
 
     // ==========================================================================
-    // LT-2b: LINE TIES, behind "Show on page" (on by default since LT-10) or the page-check trial
+    // LT-2b: LINE TIES, behind "Show on page" (on by default since LT-10)
     // ==========================================================================
     // With the switch on, the request carries part markers (MathPixLineTies) on a
     // COPY of the text; the reply's markers are read and stripped straight after
@@ -6243,7 +6243,7 @@ Native is recommended for mathematics documents. Mistral OCR suits scanned docum
       return !!provider && provider.mode !== "resume";
     }
 
-    /** LT-2b, LT-7: are line ties wanted (Show on page or the trial)? Read at call time, never cached. */
+    /** LT-2b, LT-7: are line ties wanted (Show on page)? Read at call time, never cached. */
     lineTiesTrialOn() {
       const cfg = window.MATHPIX_CONFIG && window.MATHPIX_CONFIG.MMD_PREVIEW;
       return !!cfg && typeof cfg.isShowOnPageOn === "function" && cfg.isShowOnPageOn() === true;
@@ -6315,7 +6315,7 @@ Native is recommended for mathematics documents. Mistral OCR suits scanned docum
     /**
      * LT-2d: empty the embed's hidden output box once a MARKED reply has been taken. The embed renders the raw
      * reply there, part markers and all, and nothing reads it back (the reply comes from the embed's return
-     * value). Called only on a marked run, so with the trial switch off the box is left exactly as today.
+     * value). Called only on a marked run, so with the switch off the box is left exactly as today.
      */
     emptyEmbedBox() {
       const box = document.getElementById("ai-enhance-embed-container");
@@ -7842,7 +7842,7 @@ Native is recommended for mathematics documents. Mistral OCR suits scanned docum
         // Yield — CRITICAL: let "Enhancing..." render before the API call
         await new Promise((r) => setTimeout(r, 0));
 
-        // LT-2b: with the trial switch on, the prompt carries part markers on a
+        // LT-2b: with the switch on, the prompt carries part markers on a
         // copy of the text; this.originalMMD is never marked. Switch off: the
         // same buildUserPrompt call as before.
         const userPrompt = this.buildRequestPrompt(
@@ -7955,7 +7955,7 @@ Native is recommended for mathematics documents. Mistral OCR suits scanned docum
 
         // LT-2b: read the line ties on the reply and strip every part marker
         // BEFORE any check, so the length check, the guards, the note clean-up
-        // and every later step see exactly the text they see without the trial.
+        // and every later step see exactly the text they see without line ties.
         // Without a marked request this returns the reply untouched.
         replyMMD = this.takeLineTiesFromReply(replyMMD);
 

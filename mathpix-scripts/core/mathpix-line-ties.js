@@ -2,7 +2,7 @@
  * @fileoverview MathPix line ties: part markers that tie a MathPix line to the text an AI correction returns
  * @module MathPixLineTies
  * @version 1.2.0 (LT-1: pure functions. LT-2b: the reader sets an AI note aside, and mapLineTies carries ties onto
- *   the final text. Called only by the AI correction, and only with "Show on page" or the page-check trial on.
+ *   the final text. Called only by the AI correction, and only with "Show on page" on.
  *   LT-2c-1: the stored form of ties as pure rules: markOfText, toStored, cleanStored, resolveStored. Called by nothing.
  *   LT-13a: retieStored and pickStored keep a link through an edit (called by the line-tie store).
  *   LT-9: one description of a marker for reader, strip and map, however the AI writes it.
@@ -102,9 +102,12 @@
   /** A picture line: the marker would sit on an image, never on words. */
   const PICTURE = /!\[[^\]]*\]\([^)]*\)|\\includegraphics|blob:/i;
 
-  /** Environments that hold text, not maths. A comment at the end of a line inside one of these is safe. */
+  /**
+   * Environments that hold text, not maths. A comment at the end of a line inside one of these is safe.
+   * LT-30: a figure is one of them, so a figure and the equation under it are not one block.
+   */
   const TEXT_ENVIRONMENTS =
-    "itemize|enumerate|description|center|quote|flushleft|flushright|document";
+    "itemize|enumerate|description|center|quote|flushleft|flushright|document|figure\\*?";
   const MATHS_BEGIN_SOURCE = `\\\\begin\\{(?!(?:${TEXT_ENVIRONMENTS})\\})`;
   const MATHS_END_SOURCE = `\\\\end\\{(?!(?:${TEXT_ENVIRONMENTS})\\})`;
 

@@ -11,8 +11,7 @@
  * page kept). Cancel puts the box back to what the document holds.
  *
  * The page check owns the tab and calls in: open() when lines are shown, drawCut() after each page draw, refresh()
- * when the tab is shown again, close() when the shown lines are cleared. Nothing here runs in the page-check trial's
- * own tab.
+ * when the tab is shown again, close() when the shown lines are cleared.
  *
  * The preview is a SECOND INSTANCE of the Text tab's own renderer (MathPixMMDPreview), so the main preview's state is
  * untouched. There is no second renderer here.

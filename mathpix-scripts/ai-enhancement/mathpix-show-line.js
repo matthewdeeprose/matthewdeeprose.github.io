@@ -78,7 +78,8 @@
   const WORDS = Object.freeze({
     button: "Show this line on page",
     back: "Back to your text",
-    noTie: "This line has no link to the page. Lines added or changed after the correction have none.",
+    noTie:
+      "This line has no link to the page. This can happen when a line was added or changed after the correction, or when its place on the page is not certain.",
   });
 
   const IDS = Object.freeze({

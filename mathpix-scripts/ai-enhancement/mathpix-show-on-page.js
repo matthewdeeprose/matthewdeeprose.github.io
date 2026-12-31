@@ -5,12 +5,12 @@
  * @since LT-3b
  *
  * A note on the Resume tab points at a line of the typed text. When that line is tied to the handwriting
- * (the line ties the AI correction keeps), this module says which handwriting lines, and opens the "Check this
+ * (the line ties the AI correction keeps), this module says which handwriting lines, and opens the "Original
  * page" tab on them (MathPixPageCheck.showLines, LT-3a). "Back to the note" returns to the tab and the text view the
  * person came from and puts focus on the button they pressed.
  *
- * BEHIND THE SHOW ON PAGE SWITCH (LT-7; on by default since LT-10, and on while the page-check trial is on). With both off,
- * tieForNote answers null, so the note card draws no button, and nothing here is ever called.
+ * BEHIND THE SHOW ON PAGE SWITCH (LT-7; on by default since LT-10). With it off, tieForNote answers null, so the
+ * note card draws no button, and nothing here is ever called.
  *
  * LT-7 shares two parts with "Show this line on page" (mathpix-show-line.js): tieForLine, the tie lookup, and
  * openOnLines, the route to the page. That button's toast lives there: this module still says nothing.
@@ -80,7 +80,7 @@
   /** Why a press did nothing. */
   const REASONS = Object.freeze({
     noTie: "This note's line is not tied to the handwriting.",
-    noTab: "The Check this page tab is not available.",
+    noTab: "The Original page tab is not available.",
     failed: "The page could not be shown.",
   });
 
@@ -226,15 +226,15 @@
   }
 
   /**
-   * LT-13b: the 1-based line of an open note that is still in the text but has no link to the page, for the simple
-   * "Original page" tab only; else null. The trial's own tab has nothing to fix a line with.
+   * LT-13b: the 1-based line of an open note that is still in the text but has no link to the page, while the
+   * "Original page" tab is in the page; else null.
    */
   function lineWithNoTie(note) {
     try {
       const notes = window.MathPixNotesStore;
       if (!switchOn() || !note || note.stale || typeof note.quote !== "string" || note.quote.trim() === "") return null;
       const panel = byId(window.MathPixPageCheck?.IDS?.PANEL || "");
-      if (panel?.dataset.pageCheckMode !== "simple") return null;
+      if (!panel) return null;
       const text = editorText();
       const found = typeof text === "string" ? notes.findQuoteLine(text, note.quote, note.line) : null;
       return found ? found.index + TIE_LINE_BASE : null;
