@@ -1739,7 +1739,13 @@ class MathPixPDFHandler extends MathPixBaseModule {
       );
     } catch (error) {
       logError("PDF processing failed", error);
-      this.showNotification(`PDF processing failed: ${error.message}`, "error");
+      // MS-2: the upload step already opens its message with these words.
+      this.showNotification(
+        error.message.startsWith("PDF processing failed")
+          ? error.message
+          : `PDF processing failed: ${error.message}`,
+        "error",
+      );
       this.hidePDFProgressInterface();
     }
   }
@@ -1929,6 +1935,17 @@ class MathPixPDFHandler extends MathPixBaseModule {
     // Then show the enhanced progress system
     this.showEnhancedProgress();
 
+    // MS-2: the pressed button has just been hidden, so focus would fall to
+    // the body. The progress area has no Cancel button; its heading takes it.
+    const heading = document.querySelector(
+      "#pdf-progress-enhanced .progress-title",
+    );
+    if (heading) {
+      heading.setAttribute("tabindex", "-1");
+      // showEnhancedProgress does its own scroll.
+      heading.focus({ preventScroll: true });
+    }
+
     logDebug("Enhanced PDF progress interface initialized and shown");
   }
 
@@ -1942,6 +1959,9 @@ class MathPixPDFHandler extends MathPixBaseModule {
    */
   hidePDFProgressInterface() {
     const optionsContainer = document.getElementById("mathpix-pdf-options");
+    const progressHadFocus = !!document
+      .getElementById("pdf-progress-enhanced")
+      ?.contains(document.activeElement);
 
     // Hide enhanced progress system (Phase 3.1)
     this.hideEnhancedProgress();
@@ -1949,6 +1969,12 @@ class MathPixPDFHandler extends MathPixBaseModule {
     // Show options container
     if (optionsContainer) {
       optionsContainer.style.display = "block";
+    }
+
+    // MS-2: a failed run gives focus back to the button that started it,
+    // unless the person has moved somewhere else while waiting.
+    if (progressHadFocus) {
+      document.getElementById("mathpix-pdf-process-btn")?.focus();
     }
 
     logDebug("Enhanced PDF progress interface hidden");
@@ -2654,6 +2680,25 @@ class MathPixPDFHandler extends MathPixBaseModule {
   }
 
   /**
+   * @method focusPDFResultsHeading
+   * @description Moves focus to the results heading, unless the person has
+   * moved somewhere else on the page.
+   * @returns {void}
+   * @private
+   */
+  focusPDFResultsHeading() {
+    const heading = document.getElementById("mathpix-doc-proc-results");
+    const active = document.activeElement;
+    const ours =
+      active === document.body ||
+      !!active?.closest("#mathpix-pdf-results, #pdf-progress-enhanced");
+    if (!heading || !ours) return;
+
+    heading.setAttribute("tabindex", "-1");
+    heading.focus();
+  }
+
+  /**
    * @method displayPDFResults
    * @description Displays PDF processing results using the new result renderer with syntax highlighting
    *
@@ -2710,6 +2755,10 @@ class MathPixPDFHandler extends MathPixBaseModule {
         // This is needed because the result renderer creates dynamic buttons,
         // but the MMD panel has static buttons that need handlers
         this.setupResultsInterface();
+
+        // MS-2: the renderer leaves focus on the MMD tab, half way down the
+        // result. Start at the result's heading instead.
+        this.focusPDFResultsHeading();
       } else {
         // Fallback to old method if result renderer unavailable
         logWarn("PDF result renderer not available, using fallback method");

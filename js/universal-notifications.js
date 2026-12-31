@@ -358,6 +358,13 @@ const UniversalNotifications = (function () {
       // Trigger show animation using existing GB class
       requestAnimationFrame(() => {
         toast.classList.add("gb-toast-show");
+
+        // MS-2: a message too tall for the window scrolls inside it, so the
+        // keyboard needs a way in. A message that fits gains no Tab stop.
+        const words = toast.querySelector(".gb-toast-content");
+        if (words && words.scrollHeight > words.clientHeight + 1) {
+          words.tabIndex = 0;
+        }
       });
 
       // Announce through the app's PERMANENT announcer region, not from the

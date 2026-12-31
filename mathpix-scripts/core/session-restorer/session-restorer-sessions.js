@@ -1905,7 +1905,14 @@ if (context.eagerDiff) {
       switchBtn.className =
         "resume-btn resume-btn-secondary resume-switch-version-btn";
       switchBtn.innerHTML = `${getIcon("refresh")} Switch Version`;
-      switchBtn.title = "Switch to a different saved version";
+
+      // MS-2: the same words as a description, not a title. Hidden, so it is
+      // read with the button and not again as a line of its own.
+      const hint = document.createElement("span");
+      hint.id = "resume-switch-version-hint";
+      hint.hidden = true;
+      hint.textContent = "Switch to a different saved version";
+      switchBtn.setAttribute("aria-describedby", hint.id);
 
       switchBtn.addEventListener("click", () => this.reshowSessionSelector());
 
@@ -1915,6 +1922,7 @@ if (context.eagerDiff) {
       } else {
         container.insertBefore(switchBtn, container.firstChild);
       }
+      switchBtn.after(hint);
 
       logDebug("Switch version button created");
     }

@@ -909,6 +909,20 @@ fieldset.gb-image-field textarea {
   overflow-wrap: break-word;
   word-break: break-word;
 }
+/* MS-2: a message is never taller than the window; its words scroll, and the
+   close button stays in view. The allowance is the container's offset from the
+   top (see the narrow rules below) plus the toast's own padding and a gap.
+   css/universal-notifications.css carries the same rules. */
+.gb-toast-content {
+  max-height: calc(100vh - min(110px, 25vh) - 4rem);
+  max-height: calc(100dvh - min(110px, 25vh) - 4rem);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.gb-toast-content:focus-visible {
+  outline: 0.2rem solid currentColor;
+  outline-offset: 0.15rem;
+}
 .gb-toast-close {
   background: none;
   cursor: pointer;

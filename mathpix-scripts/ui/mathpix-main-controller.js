@@ -800,7 +800,13 @@ class MathPixController {
         error: error.message,
       });
 
-      this.showNotification(`PDF processing failed: ${error.message}`, "error");
+      // MS-2: the upload step already opens its message with these words.
+      this.showNotification(
+        error.message.startsWith("PDF processing failed")
+          ? error.message
+          : `PDF processing failed: ${error.message}`,
+        "error",
+      );
 
       return false;
     }

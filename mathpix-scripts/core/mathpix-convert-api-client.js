@@ -1025,6 +1025,7 @@ class MathPixConvertAPIClient {
    * @param {Function} [callbacks.onFormatComplete] - Called when a format completes: (format, blob) => void
    * @param {Function} [callbacks.onComplete] - Called when all done: (results) => void
    * @param {Function} [callbacks.onError] - Called on errors: (error) => void
+   * @param {string} [callbacks.documentName] - The document's name as the page shows it (WX-1: Word title)
    * @returns {Promise<Map<string, Blob>>} - Map of format key to Blob
    *
    * @example
@@ -1073,6 +1074,15 @@ class MathPixConvertAPIClient {
             const restyled = await this._restyleDocxBlob(blob, mmd);
             blob = restyled.blob;
             docxOutcome = restyled.outcome;
+
+            // WX-1: give the file a title. Silent, and returns the same blob
+            // if anything about the step fails.
+            if (window.MathPixDocxFinish) {
+              blob = await window.MathPixDocxFinish.finish(blob, {
+                mmd,
+                documentName: callbacks.documentName,
+              });
+            }
           }
           results.set(format, blob);
 

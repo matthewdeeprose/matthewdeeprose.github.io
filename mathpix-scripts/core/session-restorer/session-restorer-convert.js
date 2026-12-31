@@ -789,6 +789,7 @@
     this._docxHeadingsFailed = false; // HW-1b
     this._docxAltFailed = false; // UT-7
     this._htmlAltFailed = false; // UT-8
+    this._pptxAltFailed = false; // PW-2
     this._accessiblePdfOutcome = null; // AP-B2
     this._accessiblePdfBuildSent = false; // AP-B2
     // Parcel O-04: this run's token; an abandoned run finds it out of date.
@@ -919,6 +920,10 @@
     const htmlAltClause = this._htmlAltFailed
       ? " HTML alt text could not be set."
       : "";
+    // PW-2: and one for PowerPoint, after the HTML clause, on the same line.
+    const pptxAltClause = this._pptxAltFailed
+      ? " PowerPoint alt text could not be set."
+      : "";
     // UT-9 (UT-D4): a proper singular and plural, never "format(s)", which a
     // screen reader speaks as "format s". Zero takes the plural.
     const readyCount = this.conversionResults.size;
@@ -927,7 +932,9 @@
     // reader may be unable to navigate or understand, so the line is an error.
     // An error toast stays until dismissed; a success or plain warning vanishes.
     // The appendix-copies clause alone is information and keeps its type.
-    const accessibilityLost = Boolean(headingsClause || altClause || htmlAltClause);
+    const accessibilityLost = Boolean(
+      headingsClause || altClause || htmlAltClause || pptxAltClause,
+    );
     // AP-B2: the Accessible tagged PDF adds its clause after the UT-8 clause, on this same line. A build that
     // gave a PDF, including one that failed the PDF/UA-2 check: a refusal or a failed build is in the failure
     // lines, and sets no result.
@@ -939,7 +946,7 @@
     else if (accessibleWarning) readyType = "warning";
     if (this.conversionResults.size > 0 && failureLines === "") {
       this._showRunLine(
-        `${readyLine}${copiesClause}${headingsClause}${altClause}${htmlAltClause}${accessibleClause}`,
+        `${readyLine}${copiesClause}${headingsClause}${altClause}${htmlAltClause}${pptxAltClause}${accessibleClause}`,
         readyType,
       );
     } else if (this.conversionResults.size > 0) {
@@ -947,7 +954,7 @@
       // person has to read which failed, so this is always an error: it stays
       // until dismissed and is announced straight away, as when all of them fail.
       this.showNotification(
-        `${readyLine}${copiesClause}${headingsClause}${altClause}${htmlAltClause}${accessibleClause} ${failureLines}`,
+        `${readyLine}${copiesClause}${headingsClause}${altClause}${htmlAltClause}${pptxAltClause}${accessibleClause} ${failureLines}`,
         "error",
       );
     } else if (failureLines !== "") {
@@ -1200,6 +1207,7 @@
 
     try {
       const results = await client.convertAndDownload(mmdContent, apiFormats, {
+        documentName: this.restoredSession?.source?.filename, // WX-1
         onStart: (conversionId) => {
           // Parcel O-04: abandoned before its id existed; stop it now.
           if (!isCurrentRun()) {
@@ -1282,7 +1290,7 @@
 
       // UT-7 (UT-D2 option 1): after the heading map, set every picture's alt
       // text from the registry. An abandoned run was returned from above.
-      await this._setConvertedAltText(altSourceMMD);
+      await this._setConvertedAltText(altSourceMMD, mmdContent);
     } catch (error) {
       logError("API conversion failed:", error);
       failAll(error.message);
@@ -1461,11 +1469,15 @@
    * sets `_docxAltFailed`, which the convert outcome line turns into one clause
    * (rule C10). UT-8 (UT-D3): an HTML mismatch sets `_htmlAltFailed`, one more
    * clause on the same line, after the Word clause. Never throws.
+   * PW-2: the PowerPoint file takes its descriptions (matched by picture bytes),
+   * slide titles and file title; `_pptxAltFailed` adds one more clause.
    * @param {string} sourceMMD - the conversion copy of the MMD, before embedding
+   * @param {string} [sentMMD] - the text posted to the converter (PowerPoint only)
    * @returns {Promise<void>}
    * @private
    */
-  proto._setConvertedAltText = async function (sourceMMD) {
+  proto._setConvertedAltText = async function (sourceMMD, sentMMD) {
+    const runToken = this._runToken;
     const altText = window.MathPixDocxAltText;
     if (!altText || typeof sourceMMD !== "string") return;
     try {
@@ -1496,10 +1508,31 @@
         this._htmlAltFailed = result.failed;
         logInfo(`Convert: HTML alt text ${result.reason} (${result.changed} set)`);
       }
+
+      const pptx = this.conversionResults.get("pptx");
+      if (pptx && typeof sentMMD === "string") {
+        if (!window.MathPixPptxMend) {
+          logWarn("Convert: PowerPoint step not loaded, file delivered as received");
+          this._pptxAltFailed = expected.alts.length > 0;
+          return;
+        }
+        const result = await window.MathPixPptxMend.mend(pptx, {
+          bodyMmd: sentMMD,
+          sourceMmd: sourceMMD,
+          expected,
+          documentName: this.restoredSession?.source?.filename,
+        });
+        // The step takes seconds: a run abandoned meanwhile (Parcel O-04) stores nothing.
+        if (this._runToken !== runToken) return;
+        this.conversionResults.set("pptx", result.blob);
+        this._pptxAltFailed = result.failed;
+        logInfo(`Convert: PowerPoint ${result.report.delivered}`);
+      }
     } catch (error) {
       logError("Convert: alt text pass failed, files delivered as received", error);
       if (this.conversionResults.has("docx")) this._docxAltFailed = true;
       if (this.conversionResults.has("html")) this._htmlAltFailed = true;
+      if (this.conversionResults.has("pptx")) this._pptxAltFailed = true;
     }
   };
 

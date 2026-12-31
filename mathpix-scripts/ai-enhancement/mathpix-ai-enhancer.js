@@ -6151,6 +6151,43 @@ Native is recommended for mathematics documents. Mistral OCR suits scanned docum
     }
 
     /**
+     * AC-2: a column of sums typed as several columns becomes one column
+     * (MathPixSumsColumnMend), behind MEND_SUMS_COLUMN. The same shape as
+     * applyUnitMend(): one note on the first changed line, no line added or
+     * removed, the marked reply mended the same way. Silent. A missing or
+     * throwing module leaves the correction exactly as it was.
+     */
+    applySumsColumnMend() {
+      if (!this.enhancedMMD) return;
+      try {
+        const cfg = window.MATHPIX_CONFIG && window.MATHPIX_CONFIG.MMD_PREVIEW;
+        if (!cfg || typeof cfg.isMendSumsColumnOn !== "function" || cfg.isMendSumsColumnOn() !== true) return;
+        const sumsMend = window.MathPixSumsColumnMend;
+        if (!sumsMend) return;
+
+        const result = sumsMend.mend(this.enhancedMMD);
+        if (result.changes.length === 0) return;
+
+        const run = this._lineTieRun;
+        const markedReply = run && run.markedReply ? sumsMend.mend(run.markedReply).text : null;
+        const lineNumber = result.changes[0].line;
+        const entry = {
+          lineNumber,
+          comment: sumsMend.composeNote(result.changes),
+          contextLine: result.text.split("\n")[lineNumber - 1].replace(/\r$/, ""),
+        };
+
+        // Everything that can throw is done; only now is anything changed.
+        this.enhancedMMD = result.text;
+        if (markedReply !== null) run.markedReply = markedReply;
+        this.uncertaintyMetadata = [...(this.uncertaintyMetadata || []), entry];
+        logInfo(`Sums columns: ${result.changes.length} made one column`);
+      } catch (error) {
+        logWarn("Could not mend a column of sums; the text is left as it was:", error);
+      }
+    }
+
+    /**
      * NS-1: stage this correction's notes for the notes store, one run id per
      * correction. Reads uncertaintyMetadata and changes nothing in it or in the
      * text. Never throws: a staging failure leaves no staged run, and the
@@ -8229,6 +8266,9 @@ Native is recommended for mathematics documents. Mistral OCR suits scanned docum
         // NC-3: units typed as maths letters are written as units, on the text
         // as the long-division rewrite left it. Adds no line.
         this.applyUnitMend();
+
+        // AC-2: a column of sums typed as several columns becomes one. Adds no line.
+        this.applySumsColumnMend();
 
         // NS-1: the notes of this correction are staged for the notes store,
         // beside uncertaintyMetadata (which is unchanged). They are recorded
@@ -10574,7 +10614,8 @@ Native is recommended for mathematics documents. Mistral OCR suits scanned docum
    */
   MathPixAIEnhancer.noteKindOf = function noteKindOf(comment) {
     return comment === LONGDIV_REWRITTEN_NOTE || comment === LONGDIV_REFUSED_NOTE ||
-      window.MathPixUnitMend?.isNote(comment) === true
+      window.MathPixUnitMend?.isNote(comment) === true ||
+      window.MathPixSumsColumnMend?.isNote(comment) === true
       ? "rewrite"
       : "ai-note";
   };

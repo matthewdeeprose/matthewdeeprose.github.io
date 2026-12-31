@@ -56,6 +56,10 @@
   const NEWLINE_TEXT = "\n";
   const MATHML_NS = "http://www.w3.org/1998/Math/MathML";
   const FAILED_CELLS = "⠿⠿⠿"; // three full cells stand in for an entry the engine could not translate
+  const FAILED_MARK = new RegExp(`(\u2800*${FAILED_CELLS}\u2800*)`); // captured, so split() keeps the mark
+  // A cell with dot 7 or 8 cannot be written to a BRF file. Nemeth uses one for a new row (matrices, cases, aligned),
+  // and liblouis uses them to spell out a character it has no sign for.
+  const EIGHT_DOT_CELL = /[\u2840-\u28FF]/;
   const NUMERIC_INDICATOR = "⠼";
   const DIGIT_CELLS = Object.freeze(["⠚", "⠁", "⠃", "⠉", "⠙", "⠑", "⠋", "⠛", "⠓", "⠊"]);
   const BULLET_CELLS = "⠸⠲"; // dots 456 then 256
@@ -288,6 +292,12 @@
     return { forms: forms.sort(), dropped };
   }
 
+  /**
+   * Whether an engine answer may go on a page. Decided here, once per expression or text run, so the braille file, the
+   * Unicode file and the proof all say the same thing.
+   */
+  const usable = (answer) => !!answer && answer.ok === true && !EIGHT_DOT_CELL.test(answer.braille);
+
   const formSignature = (forms) => forms.join(FORM_SEPARATOR);
   const textKey = (grade, s, signature = "") => `${GRADES[grade]}\u0000${signature}\u0000${s}`;
   const runKey = (s, signature) => `${signature}\u0000${s}`;
@@ -477,9 +487,9 @@
           const emphasis = formsOf(n.emphasis);
           const r = ctx.cache.text.get(textKey(ctx.grade, core, formSignature(emphasis.forms)));
           let braille = FAILED_CELLS;
-          if (r && r.ok) braille = r.braille;
+          if (usable(r)) braille = r.braille;
           else { ctx.stats.failedText += 1; ctx.warnings.push("Some text could not be converted to braille and is marked with full cells."); }
-          if (r && r.ok && emphasis.forms.length) ctx.stats.emphasisCarried += 1;
+          if (usable(r) && emphasis.forms.length) ctx.stats.emphasisCarried += 1;
           if (emphasis.dropped) { ctx.stats.emphasisDropped += 1; ctx.warnings.push(WARNING_EMPHASIS); }
           tokens.push({ kind: "text", braille, spaceBefore: leading || state.pendingSpace });
           state.pendingSpace = trailing;
@@ -495,7 +505,7 @@
           }
           const r = ctx.cache.math.get(mathKey(ctx.code, ml));
           let braille = FAILED_CELLS;
-          if (r && r.ok) braille = n.type === "math" ? r.braille : r.braille.replace(/^⠀+/, "");
+          if (usable(r)) braille = n.type === "math" ? r.braille : r.braille.replace(/^⠀+/, "");
           else { ctx.stats.failedMath += 1; ctx.warnings.push("Some maths could not be converted to braille and is marked with full cells."); }
           if (n.type === "math" && n.display) { tokens.push({ kind: "display", braille }); ctx.stats.mathDisplay += 1; state.pendingSpace = false; }
           else {
@@ -1018,8 +1028,13 @@
     const table = GRADES[pages.grade] || GRADES[DEFAULT_GRADE];
     const lineRuns = pages.map((page, p) => page.map((line, l) => runsOfLine(line, masks && masks[p] ? masks[p][l] : MASK.TEXT.repeat(line.length))));
 
+    // Marked text is kept out of back-translation: three full cells would read back as "forforfor". The odd-numbered parts
+    // of a split run are the marks, with any blank cells beside them.
+    const partsOf = (cells) => cells.split(FAILED_MARK);
     const spans = new Set();
-    lineRuns.forEach((page) => page.forEach((runs) => runs.forEach((run) => { if (run.cls === MASK.TEXT) spans.add(run.cells); })));
+    lineRuns.forEach((page) => page.forEach((runs) => runs.forEach((run) => {
+      if (run.cls === MASK.TEXT) partsOf(run.cells).forEach((part, i) => { if (i % 2 === 0 && part) spans.add(part); });
+    })));
     const spanList = [...spans];
     const back = spanList.length ? await eng.backTranslateText(spanList, { table, forms: true }) : [];
     const printOf = new Map(spanList.map((s, i) => [s, back[i] && back[i].ok ? back[i].braille.trim() : PROOF.textFailed]));
@@ -1034,7 +1049,14 @@
     }
 
     const render = (run) => {
-      if (run.cls === MASK.TEXT) return printOf.get(run.cells);
+      if (run.cls === MASK.TEXT) {
+        return partsOf(run.cells).map((part, i) => {
+          if (i % 2 === 0) return part ? printOf.get(part) : "";
+          const before = part.startsWith(BLANK) ? " " : "";
+          const after = part.endsWith(BLANK) ? " " : "";
+          return `${before}${PROOF.textFailed} ${FAILED_CELLS}${after}`;
+        }).join("");
+      }
       if (run.cls === MASK.MATHS) return `[maths: ${run.cells.length} cells, untranslated] ${run.cells}`;
       if (named.has(run.cells)) return named.get(run.cells);
       const n = decodePageNumber(run.cells);

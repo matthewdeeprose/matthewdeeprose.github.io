@@ -145,7 +145,19 @@
   // KEYBOARD EVENT HANDLER FOR ESCAPE KEY AND FOCUS MODE
   // ============================================================================
 
-  document.addEventListener("keydown", function (event) {
+  /** A box that owns the keyboard: a modal <dialog>, or a shown aria-modal box. */
+  const isModalBoxOpen = () =>
+    !!document.querySelector("dialog:modal") ||
+    Array.from(
+      document.querySelectorAll('[aria-modal="true"]:not(dialog)'),
+    ).some((box) => box.getClientRects().length > 0);
+
+  // On window, not document: every document-level handler (the universal
+  // modal, the maths menu) has then had its turn and marked the key handled.
+  window.addEventListener("keydown", function (event) {
+    // MS-2: an open box, or a key already handled, is not the editor's business.
+    if (event.defaultPrevented || isModalBoxOpen()) return;
+
     const restorer = sessionRestorerInstance;
     if (!restorer || !restorer.isInitialised) return;
 

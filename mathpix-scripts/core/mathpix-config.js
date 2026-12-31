@@ -923,6 +923,31 @@ const MATHPIX_CONFIG = {
       // NC-3: after a correction, code writes a unit typed as maths letters (3mm) as a unit, with one note.
       // ON by default. Per-browser override: localStorage["mathpix-mend-units"] = "on" | "off" (read at call time).
       MEND_UNITS: true,
+      // AC-2: after a correction, code makes a column of sums typed as several columns one column, with one note.
+      // ON by default. Per-browser override: localStorage["mathpix-mend-sums-column"] = "on" | "off" (read at call time).
+      MEND_SUMS_COLUMN: true,
+    },
+
+    /** AC-2: storage key for the sums-column mend override. */
+    MEND_SUMS_COLUMN_STORAGE: Object.freeze({
+      FLAG: "mathpix-mend-sums-column",
+    }),
+
+    /**
+     * AC-2: is a column of sums made one column after a correction? The override in localStorage ("on" or "off")
+     * wins over the config default; any other value falls back to the config. Read at call time, never cached.
+     * @returns {boolean}
+     */
+    isMendSumsColumnOn() {
+      let override = null;
+      try {
+        override = window.localStorage?.getItem(this.MEND_SUMS_COLUMN_STORAGE.FLAG);
+      } catch (e) {
+        override = null;
+      }
+      if (override === "off") return false;
+      if (override === "on") return true;
+      return this.FEATURES.MEND_SUMS_COLUMN === true;
     },
 
     /** NC-3: storage key for the unit mend override. */

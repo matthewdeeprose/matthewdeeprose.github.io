@@ -1,5 +1,5 @@
 /**
- * @fileoverview MMD free structure checks — six mechanical checks on MathPix Markdown.
+ * @fileoverview MMD free structure checks — eight mechanical checks on MathPix Markdown.
  * @module MathPixMMDChecks
  * @version 1.0.0
  * @since MathPix AI lane, parcel M-2
@@ -43,6 +43,13 @@
  *    matrix, on its opening line. A matrix after one that holds determinants, a
  *    2x2 inverse and a matrix wrapped in bars never fire. It never changes text:
  *    the page's working is reproduced as shown.
+ *
+ * 7. PICTURE_BEFORE_NUMBER — a picture straight after a page break, heading or
+ *    title and straight before a question number, so it is read with the
+ *    question before (AC-2).
+ *
+ * 8. NOTE_AS_FACTOR — words set under a term (\underset{\text...}) straight
+ *    after a fraction, read as a factor (AC-2).
  */
 (function () {
   "use strict";
@@ -99,6 +106,8 @@
     STRAY_QUOTE: "4-stray-quote",
     UNBALANCED: "5-unbalanced",
     COLLAPSED_COFACTOR: "6-collapsed-cofactor",
+    PICTURE_BEFORE_NUMBER: "7-picture-before-number",
+    NOTE_AS_FACTOR: "8-note-as-factor",
   });
 
   const EXCERPT_LENGTH = 120;
@@ -640,11 +649,105 @@
   }
 
   // ==========================================================================
+  // CHECK 7 — PICTURE ABOVE ITS QUESTION NUMBER
+  // ==========================================================================
+
+  const QUESTION_LINE = /^(?:\\item\[\(?\d+\)?\]|\(\d+\))/;
+  const PICTURE_LINE = /^!\[[^\]]*\]\(/;
+  // Lines that travel with a picture and do not separate it from a number.
+  const CARRIER_LINE =
+    /^(?:\s*|\\begin\{itemize\}|\\item\[\]|Optional:.*|OPTIONAL.*)$/i;
+  const TYPED_METHOD_LINE = /^Cross method, typed:/;
+  const ARRAY_BLOCK_START = /^\$\$\\begin\{array\}/;
+  const ARRAY_BLOCK_END = /\\end\{array\}\$\$/;
+  // A page break, a heading, or a title line in capitals.
+  const FRESH_START = /^\\pagebreak|^\\section\*|^[A-Z0-9 /\-–]+$/;
+
+  /** The index of the line a picture stands before, past the lines that travel with it. */
+  function lineAfterPicture(codeLines, pictureIndex) {
+    const isCarrier = (line) =>
+      CARRIER_LINE.test(line) || TYPED_METHOD_LINE.test(line);
+    let below = pictureIndex + 1;
+    while (below < codeLines.length && isCarrier(codeLines[below])) below++;
+    if (!ARRAY_BLOCK_START.test(codeLines[below] || "")) return below;
+
+    // A typed version of the picture's working sits between the two.
+    while (below < codeLines.length && !ARRAY_BLOCK_END.test(codeLines[below])) {
+      below++;
+    }
+    below++;
+    while (below < codeLines.length && CARRIER_LINE.test(codeLines[below])) below++;
+    return below;
+  }
+
+  function checkPictureBeforeNumber(code, lines) {
+    const findings = [];
+    const codeLines = code.split("\n").map((line) => line.replace(/\r$/, ""));
+
+    codeLines.forEach((line, index) => {
+      if (!PICTURE_LINE.test(line)) return;
+      const below = lineAfterPicture(codeLines, index);
+      if (!QUESTION_LINE.test(codeLines[below] || "")) return;
+
+      let above = index - 1;
+      while (above >= 0 && CARRIER_LINE.test(codeLines[above])) above--;
+      if (above >= 0 && !FRESH_START.test(codeLines[above])) return;
+
+      findings.push(
+        makeFinding(
+          CHECKS.PICTURE_BEFORE_NUMBER,
+          "picture-above-its-question",
+          lines,
+          index + 1,
+          "This picture stands above a question number, so it is read with the question before. Does it belong to the question below it?",
+        ),
+      );
+    });
+    return findings;
+  }
+
+  // ==========================================================================
+  // CHECK 8 — WORDS UNDER A TERM AFTER A FRACTION
+  // ==========================================================================
+
+  const FRACTION_COMMAND = /\\[dt]?frac(?![A-Za-z])/g;
+  const WORDS_UNDER_A_TERM = /^\s*\\underset\s*\{\s*\\text/;
+
+  /** The index just past the braced group that starts at or after `from`, or -1. */
+  function pastGroup(code, from) {
+    const open = from + /^\s*/.exec(code.slice(from))[0].length;
+    if (code[open] !== "{") return -1;
+    const close = matchGroup(code, open);
+    return close === -1 ? -1 : close + 1;
+  }
+
+  function checkNoteAsFactor(code, lines) {
+    const findings = [];
+    for (const m of code.matchAll(FRACTION_COMMAND)) {
+      const top = pastGroup(code, m.index + m[0].length);
+      const end = top === -1 ? -1 : pastGroup(code, top);
+      if (end === -1) continue;
+      const words = WORDS_UNDER_A_TERM.exec(code.slice(end));
+      if (!words) continue;
+      findings.push(
+        makeFinding(
+          CHECKS.NOTE_AS_FACTOR,
+          "words-under-a-term",
+          lines,
+          lineAt(code, end + words[0].indexOf("\\")),
+          "These words sit under a term straight after a fraction, so they read as something multiplied. Is it a note, or part of the maths?",
+        ),
+      );
+    }
+    return findings;
+  }
+
+  // ==========================================================================
   // PUBLIC API
   // ==========================================================================
 
   /**
-   * Run all six checks.
+   * Run all eight checks.
    * @param {string} mmd - MathPix Markdown text
    * @returns {Array<{check: string, rule: string, line: number, text: string, message: string}>}
    */
@@ -660,6 +763,8 @@
       ...checkStrayQuote(code, lines),
       ...checkUnbalanced(code, lines),
       ...checkCollapsedCofactor(code, lines),
+      ...checkPictureBeforeNumber(code, lines),
+      ...checkNoteAsFactor(code, lines),
     ];
     logDebug(`checkMMD: ${findings.length} finding(s)`);
     return findings;

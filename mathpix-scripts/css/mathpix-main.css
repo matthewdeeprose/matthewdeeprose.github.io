@@ -4933,6 +4933,40 @@ input#custom-height {
   padding: 0.5rem;
   flex-shrink: 0;
   order: 2; /* Move controls below PDF preview */
+
+  /* MS-2: at large text the row was cut off by the box, out of a mouse's
+     reach. It wraps instead (WCAG 1.4.4). */
+  flex-wrap: wrap;
+  gap: 0.25rem;
+}
+
+/* MS-2: the two groups wrap too, and no control is wider than the box. */
+.mmd-pdf-controls .mmd-pdf-navigation,
+.mmd-pdf-controls .mmd-pdf-zoom {
+  flex-wrap: wrap;
+  max-width: 100%;
+}
+
+.mmd-pdf-controls :is(.mmd-pdf-navigation, .mmd-pdf-zoom) > * {
+  min-width: 0;
+  max-width: 100%;
+}
+
+/* MS-2b: the wrapped rows can be taller than the pane, so in Compare the pane
+   scrolls rather than hiding them. The doubled class outranks the pane rules
+   above that set overflow: hidden. */
+.mmd-content-area.mmd-content-area[data-current-view="pdf_split"]
+  .mmd-pdf-container {
+  overflow-y: auto;
+}
+
+/* MS-2b: the saved-session panel was capped in fixed pixels, so at large text
+   its toolbars left the Compare panes only 200px. 37.5rem is 600px at the
+   default text size, so nothing changes there. */
+@media (min-width: 769px) {
+  #resume-panel-mmd:has(#resume-mmd-content-area[data-current-view="pdf_split"]) {
+    max-height: max(600px, 70vh, 37.5rem);
+  }
 }
 
 .mmd-pdf-scroll-container {

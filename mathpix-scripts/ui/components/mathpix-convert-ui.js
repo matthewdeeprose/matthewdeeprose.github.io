@@ -211,6 +211,9 @@ class MathPixConvertUI {
      */
     this.baseFilename = "document";
 
+    /** @type {string} The source's own name, unsanitised, for the Word title (WX-1) */
+    this.documentName = "";
+
     logDebug("MathPixConvertUI instance created");
   }
 
@@ -501,6 +504,8 @@ class MathPixConvertUI {
    */
   setBaseFilename(filename) {
     if (filename && typeof filename === "string") {
+      this.documentName = filename;
+
       // Remove file extension (everything after last dot)
       let baseName = filename.replace(/\.[^/.]+$/, "");
 
@@ -582,6 +587,7 @@ class MathPixConvertUI {
         mmdContent,
         selectedFormats,
         {
+          documentName: this.documentName, // WX-1
           onStart: (conversionId) => {
             // Parcel O-04: abandoned before its id existed; stop it now.
             if (!isCurrentRun()) {

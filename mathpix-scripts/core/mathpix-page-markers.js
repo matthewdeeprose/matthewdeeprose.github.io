@@ -1795,6 +1795,7 @@
     // PF-6b: the same line, seen as the split needs it: on its own working line, and only when that line holds its own text.
     const carry = (block, f, line, sure) => {
       if (block.firstPage === null) block.firstPage = f.pageIndex + 1;
+      (block.readings || (block.readings = new Set())).add(f);
       const flag = flagOf(f.ln);
       if (flag) block.flags.push(flag);
       const ink = block.lineInk.get(line) || { flags: [], sure: true };
@@ -1868,6 +1869,35 @@
         });
       });
     }
+    // LT-34: a correction may split one handwritten display, leaving a half with no ink. A display right beside one
+    // that holds a handwritten reading takes its ink, only when the lines of both, in order, each read as a different
+    // line of that reading: a typed or repeated line in either half leaves it unknown. Never a place to cut (not sure).
+    const contentOf = (b) => workLines.slice(b.start - 1, b.end).map(wrappedNorm).filter(Boolean);
+    const isDisplay = (b) => !!b && workLines[b.start - 1].trim().startsWith("$$");
+    const readInOrder = (lines, rows) => {
+      let at = 0;
+      return lines.every((s) => {
+        while (at < rows.length && lineLikeness(s, rows[at]) < MOVED_LINE_LIKENESS) at++;
+        return at++ < rows.length;
+      });
+    };
+    // Listed before any ink is given, so a half that takes ink is never itself grown from.
+    const holders = blocks.flatMap((b, k) => (isDisplay(b) ? [...(b.readings || [])].map((f) => ({ k, f })) : []));
+    holders.forEach(({ k, f }) => {
+      if (flagOf(f.ln) !== "handwritten") return;
+      const rows = String(f.ln.text_display || f.ln.text || "").split("\n").map(wrappedNorm).filter(Boolean);
+      let low = k;
+      let high = k;
+      const takes = (j) => {
+        const half = blocks[j];
+        if (!isDisplay(half) || half.flags.length || !contentOf(half).length) return false;
+        if (!readInOrder(blocks.slice(Math.min(low, j), Math.max(high, j) + 1).flatMap(contentOf), rows)) return false;
+        carry(half, f, half.start, false);
+        return true;
+      };
+      while (takes(high + 1)) high++;
+      while (takes(low - 1)) low--;
+    });
     blocks.forEach((b) => {
       b.cls = b.other ? BLOCK_CLASS.OTHER : classOfFlags(b.flags);
       // PF-10: MathPix reads a whole handwritten table as ONE line flagged both (printed and handwritten), so the table

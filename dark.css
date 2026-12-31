@@ -718,10 +718,11 @@
   background-color: #00131d;
 }
 
+/* MS-2: #d5007f was 3.21 to 1 on the dark code ground (WCAG 1.4.3). */
 .diff-removed {
-  color: #d5007f;
-  background-color: #fff8f8;
-  text-decoration-color: #d5007f;
+  color: #ff8ac4;
+  background-color: #00131d;
+  text-decoration-color: #ff8ac4;
 }
 
 .diff-added {
@@ -951,13 +952,15 @@
 
 /* High contrast mode */
 @media (prefers-contrast: more) {
+  /* MS-2: the pale ground and dark red words of the light theme are not
+     readable here, where the text sits on the dark code ground. */
   .diff-removed {
-    background-color: #ffd0d0;
-    border-left-color: #cc0000;
+    background-color: #00131d;
+    border-left-color: #ff8ac4;
   }
 
   .diff-removed .diff-line-content {
-    color: #660000;
+    color: #ffd0d0;
   }
 
   .diff-added {

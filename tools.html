@@ -25143,6 +25143,8 @@ Science,91</pre
     <script src="mathpix-scripts/core/session-restorer/session-restorer-index.js?v=8.2"></script>
     <script src="mathpix-scripts/core/session-restorer/session-restorer-docx-headings.js?v=1.0"></script>
     <script src="mathpix-scripts/core/session-restorer/session-restorer-docx-alt.js?v=1.0"></script>
+    <script src="mathpix-scripts/core/mathpix-docx-finish.js?v=1.0"></script>
+    <script src="mathpix-scripts/core/session-restorer/session-restorer-pptx-mend.js?v=1.0"></script>
     <script
       type="application/dev-test"
       data-module="true"
@@ -25192,6 +25194,8 @@ Science,91</pre
     <script src="mathpix-scripts/ai-enhancement/mathpix-line-tie-store.js"></script>
     <!-- NC-3: a unit typed as maths letters is written as a unit (window.MathPixUnitMend). Pure functions; the AI correction reaches it at call time. -->
     <script src="mathpix-scripts/core/mathpix-unit-mend.js"></script>
+    <!-- AC-2: a column of sums typed as several columns becomes one column (window.MathPixSumsColumnMend). Pure functions; the AI correction reaches it at call time. -->
+    <script src="mathpix-scripts/core/mathpix-sums-column-mend.js"></script>
     <script src="mathpix-scripts/core/mathpix-alt-text-integrator.js"></script>
     <!-- Parcel EA-4: shared model-capability module — the ONE home for isModelPdfCapable, isModelVisionCapable, isModelProviderAvailable, PROVIDER_GROUPS, the two refusal sentences and the 27-entry KNOWN_VISION_MODELS list (window.MathPixModelCapability). MUST load before its consumers: mathpix-context-ai.js (the delegating facade), alt-text-cloud-adapter.js and image-describer-controller-model.js all reach it at call time, and mathpix-ai-enhancer.js and mathpix-ai-multipass.js reach it through the facade. -->
     <script src="mathpix-scripts/core/mathpix-model-capability.js"></script>

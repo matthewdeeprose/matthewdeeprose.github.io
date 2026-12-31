@@ -139,6 +139,9 @@ class MathPixConvertMode {
     /** @type {string} Base filename for downloads */
     this.filename = "converted-document";
 
+    /** @type {string} The file's own name, unsanitised, for the Word title (WX-1) */
+    this.documentName = "";
+
     /** @type {File|null} Currently selected file */
     this.selectedFile = null;
 
@@ -738,6 +741,7 @@ class MathPixConvertMode {
     try {
       const content = await this.readFileContent(file);
       this.filename = this.sanitiseFilename(file.name);
+      this.documentName = file.name;
 
       // Push current state to undo before loading file
       if (this.currentMMDContent) {
@@ -892,6 +896,7 @@ class MathPixConvertMode {
 
     this.selectedFile = file;
     this.filename = this.sanitiseFilename(file.name);
+    this.documentName = file.name;
 
     // Show file info
     if (this.elements.fileInfo) {
@@ -955,9 +960,11 @@ class MathPixConvertMode {
       if (isPasteMode) {
         this.currentMMDContent = this.elements.textarea?.value?.trim() || "";
         this.filename = "pasted-content";
+        this.documentName = "";
       } else if (this.selectedFile) {
         this.currentMMDContent = await this.readFileContent(this.selectedFile);
         this.filename = this.sanitiseFilename(this.selectedFile.name);
+        this.documentName = this.selectedFile.name;
       } else {
         this.showNotification("No content to load", "error");
         return false;
@@ -1483,6 +1490,7 @@ class MathPixConvertMode {
     // Reset state
     this.currentMMDContent = "";
     this.filename = "converted-document";
+    this.documentName = "";
     this.selectedFile = null;
     this.isConverting = false;
     this.completedDownloads = new Map();
@@ -2087,6 +2095,7 @@ class MathPixConvertMode {
         this.currentMMDContent,
         apiFormats, // Pass array of formats
         {
+          documentName: this.documentName, // WX-1: as the page shows it
           onStart: (conversionId) => {
             logDebug("Conversion started:", conversionId);
             // Parcel O-04: abandoned before its id existed; stop it now.
@@ -2912,6 +2921,7 @@ class MathPixConvertMode {
       // Update state
       this.currentMMDContent = content;
       this.filename = this.sanitiseFilename(file.name);
+      this.documentName = file.name;
 
       // Parcel 10e: a new file's content must not sit beside the previous
       // document's downloads.
