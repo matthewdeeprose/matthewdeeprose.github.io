@@ -288,8 +288,9 @@ window.LatexPdfUI = (function () {
   }
 
   function toastError(message) {
-    if (typeof window.notifyError === "function") window.notifyError(message);
-    else logError(message);
+    if (typeof window.notifyError === "function") return window.notifyError(message);
+    logError(message);
+    return null;
   }
 
   function toastWarning(message) {
@@ -617,6 +618,7 @@ window.LatexPdfUI = (function () {
     if (window.LatexPdfDraftsUI) window.LatexPdfDraftsUI.reset();
     if (window.LatexPdfFixesUI) window.LatexPdfFixesUI.reset();
     state.check = null;
+    ["pictures", "stop"].forEach(function (key) { resultUI().closeToast(key); }); // 2.17: a new file makes both untrue
     state.build = null;
     state.pdfBlob = null;
     state.refs = [];
@@ -1014,47 +1016,17 @@ window.LatexPdfUI = (function () {
   }
 
   // ── What your file needs ──────────────────────────────────────────────────
-  /** The sizes of the work after a check: pictures to add, pictures to describe, things to fix in the file. */
+  /** The counts are taken in latex-pdf-summary-ui.js, which draws them (2.18). */
   function needsCounts(body) {
-    const cardLines = [];
-    let noAlt = 0;
-    state.refs.forEach(function (ref, refIndex) {
-      if (!isDescribable(ref)) return;
-      cardLines.push(ref.line);
-      if (!altEntry(refIndex).confirmed) noAlt += 1; // alt text kept from an earlier check (D-66) is already written
-    });
-    const placed = computeAssignments();
-    const listed = utils().listedFindings(utils().findingsWithoutCards(body, state.beamer), cardLines);
-    const stale = byId(IDS.STALE);
-    return {
-      pictures: placed.wanting.length + placed.ambiguous.length, // kept pictures (D-66) are already added
-      noAlt: noAlt,
-      fixes: listed.length,
-      groups: utils().groupCounts(listed), // 2.12: counted by what happens
-      stopReady: readyStops(listed),
-      decide: state.conv ? state.conv.left.filter(function (item) { return item.rule !== utils().ALT_RULE; }).length : 0, // 2.12: left by the slides converter
-      built: state.phase === PHASE.BUILT && Boolean(stale) && stale.hidden, // a current PDF needs no "Next" line
-      tagged: Boolean(tagging()) && tagging().willBeTagged(), // 2.13: the "Next" words name the button as it is
-      convert: state.beamer, // beamer slides: the next thing to do is to convert them (6.6b)
-      // 4.18: the bibliography, for the needs list only. checkAnnouncement does not read these, so what is spoken
-      // is unchanged; the bibliography sentence stays the one bib().needsSentence() adds.
-      bibFiles: bib() ? bib().missingCount() : 0,
-      biber: bib() ? bib().needsBiber() : false,
-      deckTexFiles: files() ? files().deckTexNames().length : 0, // 6.18c: .tex files a converted deck still names; the announcement is not "ready to build" while any remain
-      otherFiles: files() ? files().missingCount() : 0, // B2c: the needs list; the check's announcement carries files().needsSentence(), and for a beamer deck (6.17) reads this count to put Convert after it
-    };
+    return summary().needsCounts(body);
   }
 
-  /** How many things that can stop the build have a ready-made change the person has not made yet (2.12). */
-  function readyStops(findings) {
-    if (!window.LatexPdfFixesUI || !window.LatexPdfFixes) return 0;
+  /** The keys of the fixes the copy holds. */
+  function madeFixKeys() {
     const fixes = effectiveCopy().fixes;
-    const made = ((fixes && fixes.applied) || []).map(function (a) {
+    return ((fixes && fixes.applied) || []).map(function (a) {
       return a.key;
     });
-    return findings.filter(function (f) {
-      return f.edit && !f.file && utils().groupOf(f) === "stop" && made.indexOf(window.LatexPdfFixes.editKey(f.edit)) === -1;
-    }).length;
   }
 
   /** "What your file needs" (latex-pdf-summary-ui.js draws it, 2.12). Called again whenever the person's work changes it. */
@@ -1113,11 +1085,7 @@ window.LatexPdfUI = (function () {
       setText(IDS.FINDINGS_SUMMARY, "");
       return;
     }
-    const total = cards.reduce(function (sum, card) {
-      return sum + card.items.length;
-    }, 0);
-    if (tagging()) setText(IDS.FINDINGS_SUMMARY, tagging().findingsSummary(cards, total));
-    cardIds.clear();
+    cardIds.clear(); // step 3's first line is drawn with the counts, in latex-pdf-summary-ui.js (2.18)
     summary().appendCards(list, cards, buildRuleCard);
     if (window.LatexPdfFixesUI) window.LatexPdfFixesUI.refresh(); // 4.28: the fix-all button, once every item is in place
   }
@@ -1367,13 +1335,10 @@ window.LatexPdfUI = (function () {
     // to the first missing picture's Choose file button. A picture the page could not list, or one with
     // several files that fit, still goes to the service, which stays the authority.
     if (assign.wanting.length > 0) {
-      toastWarning(
-        utils().missingPicturesMessage(
-          assign.wanting.map(function (refIndex) {
-            return state.refs[refIndex].target;
-          }),
-        ),
-      );
+      const targets = assign.wanting.map(function (refIndex) {
+        return state.refs[refIndex].target;
+      });
+      resultUI().holdToast("pictures", toastWarning(utils().missingPicturesMessage(targets)));
       const choose = byId("latex-pdf-ref-input-" + assign.wanting[0]);
       if (choose) choose.focus();
       return;
@@ -1410,10 +1375,12 @@ window.LatexPdfUI = (function () {
     const myRun = ++state.runId;
     state.busyAnnounced = false;
     show(IDS.BUILD_ERROR, false);
+    resultUI().closeToast("stop"); // 2.17: the last stop's message is out of date once a build starts
     // The projector PDF is built beside the handout, so the handout's result stays on screen while it builds.
     if (!slides) show(IDS.RESULT, false);
     const priorPhase = state.phase;
     state.phase = PHASE.BUILDING;
+    if (!slides) refreshNeeds(); // 2.17: the "Next" words about the last PDF go when its result does
     const cfg = window.LatexPdfConfig.CONFIG;
     // 2.13: the start and end sentences say "tagged" when the copy sent is.
     const pdfWords = state.sentTagged && !slides ? "tagged PDF" : "PDF";
@@ -1499,6 +1466,7 @@ window.LatexPdfUI = (function () {
         state.working = false;
         setBusyButtons(false);
         if (progress()) progress().end(); // also after a throw, so Stop the build never outlives its build
+        refreshNeeds(); // 2.17: after a failed or stopped rebuild the "Next" words say what is true now
       }
     }
   }
@@ -1662,7 +1630,8 @@ window.LatexPdfUI = (function () {
   function showFailure(result, phase) {
     const info = describe(result, phase);
     if (!info) return;
-    toastError(info.message);
+    const toastId = toastError(info.message);
+    if (info.latex && phase === "build") resultUI().holdToast("stop", toastId);
     if (phase === "convert") {
       showConvertBox(info.message); // the slides panel's own problem box (6.6b)
       return;
@@ -1856,7 +1825,7 @@ window.LatexPdfUI = (function () {
 
   // latex-pdf-summary-ui.js (2.12) is given this page's state and helpers once, here.
   if (summary()) {
-    summary().init({ state: state, IDS: IDS, byId: byId, el: el, show: show, setText: setText, utils: utils });
+    summary().init({ state: state, IDS: IDS, PHASE: PHASE, byId: byId, el: el, show: show, setText: setText, utils: utils, isDescribable: isDescribable, altEntry: altEntry, computeAssignments: computeAssignments, madeFixKeys: madeFixKeys, tagging: tagging, bib: bib, files: files });
   } else {
     logError("latex-pdf-summary-ui.js did not load");
   }
@@ -1878,6 +1847,7 @@ window.LatexPdfUI = (function () {
       buildFlow: buildFlow, // 6.18: Convert and build PDF goes on into the build
       computeAssignments: computeAssignments,
       updateLimitsAndBuild: updateLimitsAndBuild,
+      madeFixKeys: madeFixKeys, isDescribable: isDescribable, altEntry: altEntry, // 2.18: "Left for you to decide"
       show: show,
       setText: setText,
       setFileName: setFileName,
@@ -1952,12 +1922,7 @@ window.LatexPdfUI = (function () {
           })
           .filter(Boolean);
       },
-      appliedFixKeys: function () {
-        const fixes = effectiveCopy().fixes;
-        return ((fixes && fixes.applied) || []).map(function (a) {
-          return a.key;
-        });
-      },
+      appliedFixKeys: madeFixKeys,
       buildAgain: buildAgain,
       buildWithoutTags: buildWithoutTags,
       buildName: buildName,
@@ -1974,6 +1939,7 @@ window.LatexPdfUI = (function () {
       show: show,
       setText: setText,
       plural: plural,
+      el: el, // 2.18: the note under the download is a list
       saveBlob: saveBlob,
       sourceToBuild: function () {
         return effectiveCopy().source;

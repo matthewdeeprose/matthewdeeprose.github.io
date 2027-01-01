@@ -81,7 +81,7 @@
     PANEL_TEMPLATE: "page-check-panel-template",
     TAB: "resume-tab-page-check",
     PANEL: "resume-panel-page-check",
-    AFTER_TAB: "resume-tab-ai",
+    AFTER_TAB: "resume-tab-mmd",
     AFTER_PANEL: "resume-panel-ai",
     MESSAGE: "resume-page-check-message",
     VIEWER: "resume-page-check-viewer",
@@ -202,7 +202,7 @@
     shown.acted || (!!shown.left && (Math.abs(window.scrollY - shown.left.y) > 1 || document.activeElement !== shown.left.focus));
 
   /**
-   * Put the tab after the AI tab and the panel after the AI panel, once. Does nothing when the switch is off,
+   * Put the tab second, after the Text tab (MS-3), and the panel after the AI panel, once. Does nothing when the switch is off,
    * when either template or either anchor is missing, or when the tab is already stamped.
    * @returns {boolean} true when the tab and the panel are in the page after the call
    */

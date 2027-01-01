@@ -98,6 +98,7 @@ function logDebug(message, ...args) {
 import MathPixBaseModule from "../../core/mathpix-base-module.js";
 import MATHPIX_CONFIG from "../../core/mathpix-config.js";
 import MathPixImageTransformer from "../../core/mathpix-image-transformer.js";
+import { reportMissingAccount } from "./mathpix-pdf-failure.js";
 
 // Static cost notice in tools.html that describes "Process with MathPix"
 const IMAGE_COST_NOTICE_ID = "mathpix-image-cost-notice";
@@ -277,10 +278,8 @@ class MathPixFileHandler extends MathPixBaseModule {
         !this.controller.apiClient.appId ||
         !this.controller.apiClient.apiKey
       ) {
-        this.showNotification(
-          "Please configure your MathPix API credentials first.",
-          "error",
-        );
+        // MS-5: the picture stays; the notice on the screen says what is missing.
+        reportMissingAccount(this.controller.apiClient);
         return false;
       }
 

@@ -1327,7 +1327,7 @@ if (context.eagerDiff) {
 
     // Build banner content
     const totalVersions = (sessions?.length || 0) + zipEdits.length + 1;
-    const titleText = isReshow ? "Switch Version" : "Unsaved Edits Found";
+    const titleText = isReshow ? "Other versions" : "Unsaved Edits Found";
     const messageText = isReshow
       ? `You can switch between ${totalVersions} available version${
           totalVersions > 1 ? "s" : ""
@@ -1454,20 +1454,19 @@ if (context.eagerDiff) {
       (<time datetime="${isoDateTime}">${this.escapeHtml(
         dateStr,
       )} at ${this.escapeHtml(timeStr)}</time>) 
-      was automatically loaded. Browser storage is temporary — download a ZIP 
-      to save your work permanently.
+      was automatically loaded. Browser storage is temporary — save your work as a ZIP to keep it.
     </p>
     
     <div class="resume-auto-restored-actions">
       <button type="button" 
               id="resume-auto-restored-download-btn" 
               class="resume-btn resume-btn-primary">
-        ${getIcon("box")} Download ZIP
+        ${getIcon("box")} Save my work (ZIP)
       </button>
       <button type="button" 
               id="resume-auto-restored-switch-btn" 
               class="resume-btn resume-btn-secondary">
-        ${getIcon("refresh")} Switch Version
+        ${getIcon("refresh")} Other versions
       </button>
       <button type="button" 
               id="resume-auto-restored-dismiss-btn" 
@@ -1606,7 +1605,7 @@ if (context.eagerDiff) {
     // Belt-and-braces: explicit screen reader announcement on first show
     if (!wasAlreadyShowing) {
       this.announceToScreenReader(
-        "Warning: You have made changes to images. Download an updated ZIP to make your changes safe across sessions.",
+        "Warning: You have made changes to images. Save your work as a ZIP to keep the changes.",
       );
     }
     logDebug("Image save warning shown");
@@ -1654,6 +1653,7 @@ if (context.eagerDiff) {
     this._setManageImagesBusy?.({ busy: true });
     try {
       await this._loadArchiveOriginal(options);
+      this._afterLoadZipOriginal?.(); // MS-3
     } finally {
       this._setManageImagesBusy?.({ busy: false });
     }
@@ -1904,7 +1904,7 @@ if (context.eagerDiff) {
       switchBtn.id = "resume-switch-version-btn";
       switchBtn.className =
         "resume-btn resume-btn-secondary resume-switch-version-btn";
-      switchBtn.innerHTML = `${getIcon("refresh")} Switch Version`;
+      switchBtn.innerHTML = `${getIcon("refresh")} Other versions`;
 
       // MS-2: the same words as a description, not a title. Hidden, so it is
       // read with the button and not again as a line of its own.
@@ -1974,7 +1974,7 @@ if (context.eagerDiff) {
       downloadBtn.id = "resume-download-updated-btn";
       downloadBtn.className =
         "resume-btn resume-btn-primary resume-download-updated-btn";
-      downloadBtn.innerHTML = `${getIcon("download")} Download Updated ZIP`;
+      downloadBtn.innerHTML = `${getIcon("download")} Save my work (ZIP)`;
 
       downloadBtn.addEventListener("click", () =>
         this.triggerUpdatedZIPDownload(),

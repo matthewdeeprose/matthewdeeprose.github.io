@@ -874,16 +874,16 @@
    * @private
    */
   proto.handleResumeTabKeydown = function (event) {
-    // Source-order list of the five resume tabs; any may be absent from the DOM.
+    // The resume tabs in the order they are on screen (MS-3); any may be absent from the DOM.
     const orderedTabs = [
       { name: "mmd", element: this.elements.tabMmd },
-      { name: "confidence", element: this.elements.tabConfidence },
-      { name: "analysis", element: this.elements.tabAnalysis },
-      { name: "chemistry", element: this.elements.tabChemistry },
+      { name: "pageCheck", element: this.elements.tabPageCheck }, // TB-1
+      { name: "ai", element: this.elements.tabAi },
       { name: "context", element: this.elements.tabContext },
       { name: "quiz", element: this.elements.tabQuiz },
-      { name: "ai", element: this.elements.tabAi },
-      { name: "pageCheck", element: this.elements.tabPageCheck }, // TB-1
+      { name: "chemistry", element: this.elements.tabChemistry },
+      { name: "confidence", element: this.elements.tabConfidence },
+      { name: "analysis", element: this.elements.tabAnalysis },
     ].filter((t) => t.element);
 
     // Restrict to VISIBLE tabs, mirroring handleTabKeydown's getComputedStyle

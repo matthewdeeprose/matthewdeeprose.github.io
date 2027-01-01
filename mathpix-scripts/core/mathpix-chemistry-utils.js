@@ -304,12 +304,24 @@ const MathPixChemistryUtils = (function () {
    * The formula layer sits between the first and second `/` in an InChI
    * string, after the version prefix (e.g. `1S`).
    *
+   * A salt or mixture writes one part per component, separated by dots,
+   * and a part can carry a leading multiplier (`2C2H4O2.Ca`). InChI writes
+   * each part as the neutral molecule and records protons added or removed
+   * in a `/p` layer (`/p-1`). The parts are summed, the `/p` layer is
+   * applied to hydrogen, and `raw` is written in Hill order (carbon, then
+   * hydrogen, then the rest by symbol; with no carbon, all by symbol).
+   * The formula counts atoms only: an ion's charge is not shown.
+   *
    * @param {string|null} inchiString - Full InChI string
    * @returns {{ raw: string, elements: Object<string, number> }|null} Parsed formula or null
    *
    * @example
    * parseInChIFormula('InChI=1S/C2H6O/c1-2-3/h3H,2H2,1H3');
    * // → { raw: 'C2H6O', elements: { C: 2, H: 6, O: 1 } }
+   *
+   * @example
+   * parseInChIFormula('InChI=1S/ClH.Na/h1H;/q;+1/p-1');
+   * // → { raw: 'ClNa', elements: { Cl: 1, Na: 1 } }
    */
   function parseInChIFormula(inchiString) {
     if (!inchiString || typeof inchiString !== "string") {
@@ -323,29 +335,50 @@ const MathPixChemistryUtils = (function () {
       return null;
     }
 
-    const formulaRaw = parts[1];
-    if (!formulaRaw || !/^[A-Z]/.test(formulaRaw)) {
-      logWarn("Invalid InChI formula layer", { formulaRaw });
+    const formulaLayer = parts[1];
+    if (!formulaLayer || !/^[A-Z0-9]/.test(formulaLayer)) {
+      logWarn("Invalid InChI formula layer", { formulaRaw: formulaLayer });
       return null;
     }
 
-    // Parse element symbols and counts
+    // Sum every dot-separated part, each with its leading multiplier
     const elements = {};
-    let elMatch;
-    const elRegex = /([A-Z][a-z]?)(\d*)/g;
+    formulaLayer.split(".").forEach((piece) => {
+      const pieceMatch = /^(\d*)(.*)$/.exec(piece);
+      const times = pieceMatch[1] ? parseInt(pieceMatch[1], 10) : 1;
+      const elRegex = /([A-Z][a-z]?)(\d*)/g;
+      let elMatch;
 
-    while ((elMatch = elRegex.exec(formulaRaw)) !== null) {
-      const symbol = elMatch[1];
-      const count = elMatch[2] ? parseInt(elMatch[2], 10) : 1;
-      if (symbol) {
-        elements[symbol] = count;
+      while ((elMatch = elRegex.exec(pieceMatch[2])) !== null) {
+        const symbol = elMatch[1];
+        const count = elMatch[2] ? parseInt(elMatch[2], 10) : 1;
+        elements[symbol] = (elements[symbol] || 0) + times * count;
       }
+    });
+
+    // The /p layer: protons added to (+) or removed from (-) the parts above
+    const protonLayer = parts.slice(2).find((layer) => /^p[+-]\d+$/.test(layer));
+    if (protonLayer) {
+      elements.H = (elements.H || 0) + parseInt(protonLayer.slice(1), 10);
+    }
+    if (elements.H === 0) {
+      delete elements.H;
     }
 
-    if (Object.keys(elements).length === 0) {
-      logWarn("No elements parsed from formula", { formulaRaw });
+    const symbols = Object.keys(elements);
+    if (symbols.length === 0 || symbols.some((s) => elements[s] < 0)) {
+      logWarn("No elements parsed from formula", { formulaRaw: formulaLayer });
       return null;
     }
+
+    // Hill order: carbon, hydrogen, then the rest by symbol; no carbon, all by symbol
+    const hasCarbon = symbols.indexOf("C") !== -1;
+    const lead = hasCarbon ? ["C", "H"].filter((s) => s in elements) : [];
+    const rest = symbols.filter((s) => lead.indexOf(s) === -1).sort();
+    const formulaRaw = lead
+      .concat(rest)
+      .map((s) => s + (elements[s] > 1 ? elements[s] : ""))
+      .join("");
 
     logDebug("InChI formula parsed", { raw: formulaRaw, elements });
 

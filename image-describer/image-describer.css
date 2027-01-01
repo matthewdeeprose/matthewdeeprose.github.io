@@ -4350,6 +4350,94 @@
   padding: 0;
 }
 
+/* OA-51: "One at a time". The block under the filter: Previous, the line, Next to do, side by side where they fit. */
+.imgdesc-doc-stepper {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 1rem;
+  margin-block-end: 1rem;
+  padding-block: 0.5rem;
+  border-block: 0.0625rem solid var(--imgdesc-rule);
+  text-align: start;
+}
+
+.imgdesc-doc-stepper[hidden],
+.imgdesc-doc-stepper [hidden] {
+  display: none;
+}
+
+.imgdesc-doc-stepper button {
+  margin: 0;
+  min-height: 24px;
+  text-align: start;
+}
+
+.imgdesc-doc-stepper #imgdesc-doc-prev [data-icon] {
+  margin-inline-end: 0.4rem;
+}
+
+.imgdesc-doc-stepper #imgdesc-doc-next [data-icon] {
+  margin-inline-start: 0.4rem;
+}
+
+.imgdesc-doc-where {
+  flex: 1 1 10rem;
+  margin: 0;
+}
+
+/* One card across the whole list, so the list's width is the card's width and the container query below asks the card. */
+.imgdesc-doc-grid.imgdesc-doc-one {
+  grid-template-columns: minmax(0, 1fr);
+  container: imgdesc-one-card / inline-size;
+}
+
+.imgdesc-doc-one .imgdesc-doc-thumb {
+  height: min(320px, 70vw);
+}
+
+.imgdesc-doc-one .imgdesc-doc-thumb img {
+  max-height: min(320px, 100%);
+}
+
+/* 34rem (544px): the card is 566px wide beside the preview column at 1280. */
+@container imgdesc-one-card (min-width: 34rem) {
+  /* Each selector carries .imgdesc-doc-one so it outranks the card's base rules further down this file. */
+  .imgdesc-doc-one .imgdesc-doc-card {
+    flex-direction: row;
+    align-items: stretch;
+  }
+
+  .imgdesc-doc-one .imgdesc-doc-card .imgdesc-doc-thumb {
+    flex: 0 0 45%;
+    box-sizing: border-box;
+    height: auto;
+    min-height: 320px;
+    align-items: flex-start;
+    border-block-end: 0;
+    border-inline-end: 1px solid currentColor;
+  }
+
+  .imgdesc-doc-one .imgdesc-doc-card .imgdesc-doc-thumb img {
+    max-height: 304px;
+  }
+
+  .imgdesc-doc-one .imgdesc-doc-card .imgdesc-doc-body {
+    flex: 1 1 0;
+  }
+}
+
+@media (max-width: 480px) {
+  .imgdesc-doc-stepper {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .imgdesc-doc-where {
+    flex-basis: auto;
+  }
+}
+
 .imgdesc-doc-card {
   display: flex;
   flex-direction: column;
@@ -4366,7 +4454,7 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  height: 180px;
+  height: 120px;
   padding: 0.5rem;
   overflow: hidden;
 }
@@ -4542,6 +4630,52 @@
   margin: 0.5rem 0 0;
   text-align: start;
   overflow-wrap: anywhere;
+}
+
+/* OA-52: the line about a described copy. The icon sits beside the words, and they wrap under themselves. */
+.imgdesc-doc-reload-copy {
+  display: grid;
+  grid-template-columns: 1.25rem minmax(0, 1fr);
+  column-gap: 0.5rem;
+  align-items: start;
+  margin-block: 0.5rem 1rem;
+}
+
+.imgdesc-doc-reload-copy[hidden] {
+  display: none;
+}
+
+.imgdesc-doc-reload-copy > [data-icon] {
+  display: inline-flex;
+  padding-block-start: 0.1em;
+}
+
+.imgdesc-doc-reload-copy > [data-icon] svg {
+  display: block;
+  width: 1.25rem;
+  height: 1.25rem;
+}
+
+.imgdesc-doc-reload .imgdesc-doc-reload-copy p {
+  margin: 0;
+}
+
+.imgdesc-doc-reload-copy ul {
+  display: grid;
+  gap: 0.5rem;
+  margin: 0.5rem 0 0;
+  padding-inline-start: 1.25rem;
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+
+.imgdesc-doc-reload-copy li {
+  margin: 0;
+  max-width: none;
+}
+
+.imgdesc-doc-reload-copy b {
+  font-weight: 700;
 }
 
 /* OA-47: the two short lists at Save. Everything is start-aligned, and a long name wraps. */
@@ -4788,6 +4922,8 @@
 #imgdesc-doc-use:not(:where(:hover, :focus-visible)),
 #imgdesc-doc-save:not(:disabled):not(:where(:hover, :focus-visible)),
 .imgdesc-doc-editor [data-act="save"]:not(:where(:hover, :focus-visible)),
+.imgdesc-doc-actions button[data-main]:not(:where(:hover, :focus-visible)),
+#imgdesc-doc-next[data-main]:not(:where(:hover, :focus-visible)),
 /* OA-22xa: Fix all (id is the document panel's checks root, #imgdesc-checks, plus -fix-all, so no other host of the panel is reached) and Describe all (not while running, when it reads "Stop describing"). */
 #imgdesc-checks-fix-all:not(:disabled):not(:where(:hover, :focus-visible)),
 #imgdesc-batch-button:not(:disabled):not([aria-busy="true"]):not(:where(:hover, :focus-visible)),
@@ -4802,6 +4938,8 @@
 #imgdesc-doc-use,
 #imgdesc-doc-save,
 .imgdesc-doc-editor [data-act="save"],
+.imgdesc-doc-actions button[data-main],
+#imgdesc-doc-next[data-main],
 #imgdesc-checks-fix-all,
 #imgdesc-batch-button:not([aria-busy="true"]),
 #imgdesc-fix-describe-button:not([aria-busy="true"]) {
@@ -4814,6 +4952,8 @@
   #imgdesc-doc-use,
   #imgdesc-doc-save:not(:disabled),
   .imgdesc-doc-editor [data-act="save"],
+  .imgdesc-doc-actions button[data-main],
+  #imgdesc-doc-next[data-main],
   #imgdesc-checks-fix-all:not(:disabled),
   #imgdesc-batch-button:not(:disabled):not([aria-busy="true"]),
   #imgdesc-fix-describe-button:not(:disabled):not([aria-busy="true"]),
@@ -5065,15 +5205,28 @@
   margin-block: 0;
 }
 
-.imgdesc-doc-actions {
-  flex-direction: column;
-  align-items: stretch;
+/* OA-50: the other buttons are smaller and sit side by side where two fit; each takes what is left of its line. At 480px and
+   below the rule above gives each the full width. */
+.imgdesc-doc-actions button {
+  flex: 1 1 auto;
+  box-sizing: border-box;
+  /* OA-51: main.css gives every button a 0.5rem margin above and below, which added to the row's gap and made rows 24px apart. */
+  margin: 0;
+  min-height: 24px;
 }
 
-.imgdesc-doc-actions button {
-  width: 100%;
-  box-sizing: border-box;
-  margin-inline: 0;
+.imgdesc-doc-actions button:not([data-main]) {
+  padding-inline: 0.5rem;
+  font-size: 1rem;
+}
+
+/* The card's one main button keeps today's size and takes a line of its own. It is filled by M3 above, as Save is. */
+.imgdesc-doc-actions button[data-main] {
+  flex-basis: 100%;
+}
+
+.imgdesc-doc-actions button [data-icon] {
+  margin-inline-end: 0.4rem;
 }
 
 /* Save is the one filled main button only while the card list is showing. In the picture and result views the step is Generate

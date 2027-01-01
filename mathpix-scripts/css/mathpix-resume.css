@@ -388,6 +388,18 @@ body.resume-focus-mode .resume-storage-dashboard {
   word-break: break-word;
 }
 
+/* MS-3: whether a ZIP holds this version, on its own row under the name and badge */
+.resume-file-save-line {
+  flex-basis: 100%;
+  margin: 0;
+  font-size: 0.9rem;
+  min-width: 0;
+}
+
+.resume-file-save-line[hidden] {
+  display: none;
+}
+
 .resume-source-name {
   font-weight: 600;
   font-size: 0.95rem;

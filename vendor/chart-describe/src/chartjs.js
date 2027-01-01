@@ -296,6 +296,28 @@
     scale && typeof scale[key] === "number" ? scale[key] : null;
 
   /**
+   * The lower and higher numbers of a chart of floating bars, or null. It is one where every dataset is a bar series and every row, one
+   * for each label, is a pair of two finite numbers, in either order.
+   * @param {Object} config - A Chart.js config
+   * @param {Array<Object>} datasets - `config.data.datasets`
+   * @param {Array|undefined} labels - The category names
+   * @param {Function} dataList - chartjs-read.js dataList
+   * @returns {Array<{low: number[], high: number[]}>|null} One entry for each dataset
+   */
+  function floatingRows(config, datasets, labels, dataList) {
+    if (!labels || !labels.length || !datasets.length) return null;
+    const pairs = [];
+    for (const dataset of datasets) {
+      if (!dataset || (dataset.type || config.type) !== "bar") return null;
+      const rows = Array.from(dataList(dataset) ?? []);
+      if (rows.length !== labels.length) return null;
+      if (!rows.every((row) => Array.isArray(row) && row.length === 2 && row.every((v) => typeof v === "number" && Number.isFinite(v)))) return null;
+      pairs.push({ low: rows.map(([a, b]) => Math.min(a, b)), high: rows.map(([a, b]) => Math.max(a, b)) });
+    }
+    return pairs;
+  }
+
+  /**
    * Read a Chart.js config into a ChartModel. Two rules matter here.
    * valueAxis.min and valueAxis.max hold ONLY numeric bounds that the author
    * set (scales.<value>.min and .max, never suggestedMin or beginAtZero). And
@@ -315,11 +337,13 @@
     const data = config.data || {};
     const labels = categoryNames(config.type, data, domainScale, horizontal);
     const datasets = data.datasets || [];
+    // Floating bars: every bar's row is a pair of numbers. Then each series holds the higher number, and the lower one beside it.
+    const floating = floatingRows(config, datasets, labels, dataList);
 
     const series = datasets.map((ds, datasetIndex) => {
       const rows = dataList(ds) ?? [];
       const first = rows.find((d) => d !== null);
-      const isPoints = first !== undefined && typeof first === "object";
+      const isPoints = floating === null && first !== undefined && typeof first === "object";
       return {
         key: null,
         name: orNull(ds.label),
@@ -331,7 +355,10 @@
         // reads as the null that an explicit `undefined` already reads as.
         values: isPoints
           ? null
-          : Array.from(rows, (d) => (d === undefined ? null : d)),
+          : floating !== null
+            ? floating[datasetIndex].high
+            : Array.from(rows, (d) => (d === undefined ? null : d)),
+        ...(floating !== null ? { low: floating[datasetIndex].low } : {}),
         points: isPoints
           ? rows.filter((p) => p !== null && p !== undefined).map((p) => ({
               x: p.x,
@@ -401,6 +428,8 @@
       series,
       presentation: emptyPresentation(),
     };
+    // Set only for floating bar charts, for the same reason.
+    if (floating !== null) model.floatingBars = true;
     // Set only for the stacked charts that are described, so every other model is as it was.
     const piled = family === "cartesian" ? cartesianCore().stackedBarsOf(model, config) : null;
     if (piled !== null) model.stackedBars = piled;
@@ -411,6 +440,13 @@
     // Set only where a window on the category axis hides categories, and the picture shows exactly the rest.
     const windowed = family === "cartesian" ? cartesianCore().categoryWindow(config, horizontal, domainAxis && domainAxis.labels) : null;
     if (windowed !== null) model.categoryWindow = windowed;
+    // Set only for the two-axis charts that are described. The words then speak for neither axis's title or ends, as for a chart with
+    // one untitled value axis.
+    const twoAxes = family === "cartesian" ? cartesianCore().twoValueAxesOf(model, config, GB_DECLARED.PLACEHOLDER_VALUE_TITLE) : null;
+    if (twoAxes !== null) {
+      model.twoValueAxes = twoAxes;
+      model.valueAxis = format === null ? null : { title: null, min: null, max: null, scaleMax: null, scaleMaxSource: null, format };
+    }
     // Set only where a set end of the value axis leaves values out of the picture and the words can say so.
     const cut = family === "cartesian" ? cartesianCore().valueAxisCut(model, config) : null;
     if (cut !== null) model.valueCut = cut;
@@ -432,6 +468,7 @@
       orientation: model.orientation,
       ...(model.stackedBars ? { stacked: model.stackedBars } : {}),
       ...(model.stackedLines ? { stacked: model.stackedLines } : {}),
+      ...(model.twoValueAxes ? { twoValueAxes: model.twoValueAxes } : {}),
       xAxis: { kind: AXIS_KIND_BAND, title: d.title, categories: d.labels, ...(model.categoryAxisReversed ? { reversed: true } : {}), ...(model.categoryWindow ? { shown: model.categoryWindow } : {}) },
       yAxis:
         model.valueAxis === null
@@ -446,6 +483,7 @@
         kind: r.kind,
         name: r.name ?? "",
         values: r.values,
+        ...(r.low ? { low: r.low } : {}),
       })),
     };
   }
@@ -660,9 +698,7 @@
     for (const id of AXIS_TITLE_IDS) {
       const scale = scales[id];
       if (!isOptionObject(scale)) continue;
-      const axisTitle = readCore().readAxisTitle(scale, id);
-      const axisTitleSize = isOptionObject(scale.title) ? readFontSize(scale.title.font) : readFontSize(undefined);
-      if (axisTitle.unseen || (axisTitle.text !== undefined && cutByLayout(axisSideOf(scale, id), axisTitleSize))) notes.push({ kind: "title-not-seen", title: id });
+      if (axisTitleIsLaidOff(scale, id, isPie ? undefined : layoutPadding)) notes.push({ kind: "title-not-seen", title: id });
     }
     if (pixelRatioIsBelowFloor(options)) notes.push({ kind: "chart-too-small", blurred: true });
     if (!isPie) for (const index of datasetsWithClipTooLarge(config)) notes.push({ kind: "series-not-seen", series: index });
@@ -683,6 +719,39 @@
   /** The edge an axis is laid out on: its `position`, or Chart.js's own (the x axis at the bottom, the y axis at the left). */
   function axisSideOf(scale, id) {
     return PADDING_SIDES.includes(scale.position) ? scale.position : id === "x" ? "bottom" : "left";
+  }
+
+  /** Is an axis title laid off the canvas, by its own negative padding or by the layout's? */
+  function axisTitleIsLaidOff(scale, id, layoutPadding) {
+    const { readAxisTitle, readFontSize, isOptionObject } = readCore();
+    const title = readAxisTitle(scale, id);
+    const size = isOptionObject(scale.title) ? readFontSize(scale.title.font) : readFontSize(undefined);
+    return !!(title.unseen || (title.text !== undefined && layoutPaddingCutsAt(layoutPadding, axisSideOf(scale, id), size)));
+  }
+
+  /**
+   * The sides of a two-axis chart whose quoted value axis title is laid off the canvas. describe(config) asks this of the scale ids `x` and
+   * `y` only, so the drawn call asks it of each side here.
+   * @param {Object} model - from toModel(config)
+   * @param {Object} config - the same Chart.js config
+   * @returns {string[]} "left", "right", both or neither
+   */
+  function sidesWithTitleLaidOff(model, config) {
+    const axes = model.twoValueAxes;
+    if (!axes) return [];
+    const options = optionsOf(config);
+    const layoutPadding = readCore().isOptionObject(options.layout) ? options.layout.padding : undefined;
+    const scales = readCore().readScales(options);
+    // A scale with no `position` of its own is the left one.
+    return VALUE_AXIS_SIDES.filter((side) => axes[side].title !== null && axisTitleIsLaidOff({ ...scales[axes[side].id], position: side }, axes[side].id, layoutPadding));
+  }
+
+  const VALUE_AXIS_SIDES = Object.freeze(["left", "right"]);
+
+  /** Which side of a two-axis chart the value axis with this scale id is on: "left", "right", or null. */
+  function valueAxisSideOf(claims, id) {
+    const axes = claims.model && claims.model.twoValueAxes;
+    return (axes && VALUE_AXIS_SIDES.find((side) => axes[side].id === id)) || null;
   }
 
   /**
@@ -816,7 +885,9 @@
    */
   function classifyModel(model, config) {
     const read = { notes: [] };
-    const verdict = classifyChecks(model, config, read);
+    let verdict = classifyChecks(model, config, read);
+    // A floating bar chart that anything below the floating bar rules refuses keeps the answer it has for its pairs.
+    if (read.floating && !verdict.supported) verdict = unsupported(REASONS.RANGE_DATA);
     return { verdict, drawn: read.drawn, notes: read.notes };
   }
 
@@ -873,6 +944,11 @@
     }
     if (model.domainAxis && model.domainAxis.kind === AXIS_KIND_TIME) {
       return unsupported(REASONS.TIME_SCALE);
+    }
+    // Floating bars are described only where the words can say all of what the picture shows of them.
+    if (model.floatingBars) {
+      if (!cartesianCore().floatingBarsAllowed(model, config)) return unsupported(REASONS.RANGE_DATA);
+      read.floating = true;
     }
     if (!model.domainAxis || model.domainAxis.labels === null) {
       return unsupported(REASONS.MISSING_LABELS);
@@ -936,6 +1012,9 @@
     // What the picture shows less of for the shared options (a title laid off the canvas, a ratio under the floor, a clip too large) comes after
     // the family's own notes.
     if (reason === null) read.notes.push(...pictureNotes);
+    // A value axis title laid off the canvas is named by its scale id, which tells a reader nothing where there are two, so it is refused.
+    const axes = model.twoValueAxes;
+    if (reason === null && axes && read.notes.some((note) => note.kind === "title-not-seen" && axes.ids.includes(note.title))) reason = REASONS.MULTIPLE_VALUE_AXES;
     return reason === null ? SUPPORTED : unsupported(reason);
   }
 
@@ -991,6 +1070,8 @@
   function titleWordsOf(claims, id) {
     if (id === "chart") return claims.title;
     if (claims.family === "scatter") return (id === "x" ? claims.shape.xAxis : claims.shape.yAxis).title;
+    const side = valueAxisSideOf(claims, id);
+    if (side !== null) return claims.model.twoValueAxes[side].title;
     const horizontal = claims.model.orientation === "horizontal";
     return (id === "x") === horizontal ? claims.valueTitle : claims.domainTitle;
   }
@@ -1062,8 +1143,13 @@
         return "The picture does not show the legend.";
       case "legend-keys-alike":
         return "The picture's legend gives the series keys that look the same, so it does not show which is which.";
-      case "title-not-seen":
-        return warning.title === "chart" ? `The picture does not show the title "${String(titleWordsOf(claims, "chart"))}" clearly.` : `The picture does not show the ${warning.title}-axis title "${String(titleWordsOf(claims, warning.title))}" clearly.`;
+      case "title-not-seen": {
+        if (warning.title === "chart") return `The picture does not show the title "${String(titleWordsOf(claims, "chart"))}" clearly.`;
+        // Where there are two value axes, a scale id tells a reader nothing, so the axis is named by its side.
+        const side = valueAxisSideOf(claims, warning.title);
+        const named = side === null ? `${warning.title}-axis` : `${side}-hand axis`;
+        return `The picture does not show the ${named} title "${String(titleWordsOf(claims, warning.title))}" clearly.`;
+      }
       case "title-part-seen":
         return `The picture shows less than half of the ${warning.axis}-axis title.`;
       case "page-paint":
@@ -1179,6 +1265,115 @@
   }
 
   // ---------------------------------------------------------------------
+  // A series the settings start switched off
+  // ---------------------------------------------------------------------
+
+  const isPlainObject = (value) => value !== null && typeof value === "object" && !Array.isArray(value) && !ArrayBuffer.isView(value);
+
+  /**
+   * The config with every dataset's own `hidden` taken out, or null where no dataset has one to take out. Only what describe reads is
+   * carried over, and a dataset is copied with its getters kept as getters, as the drawn call does (chartjs-drawn.js dataWithoutHidden).
+   */
+  function withEverySeriesOn(config) {
+    const data = config.data;
+    const hasHidden = (dataset) => isPlainObject(dataset) && Object.prototype.hasOwnProperty.call(dataset, "hidden");
+    if (!isPlainObject(data) || !Array.isArray(data.datasets) || !data.datasets.some(hasHidden)) return null;
+    const datasets = data.datasets.map((dataset) => {
+      if (!hasHidden(dataset)) return dataset;
+      // The prototype is kept: a dataset made from a class may hold its label or data there.
+      const own = Object.getOwnPropertyDescriptors(dataset);
+      delete own.hidden;
+      return Object.create(Object.getPrototypeOf(dataset), own);
+    });
+    return { type: config.type, data: { ...data, datasets }, options: config.options, plugins: config.plugins };
+  }
+
+  /** Would a series show anything if it were on? A series of gaps would not, nor would a bar series of zeros, which draws no bar. */
+  function hasSomethingToShow(series) {
+    const given = (v) => v !== null && v !== undefined;
+    if (series.points !== null) return series.points.some((p) => given(p.x) && given(p.y));
+    const values = series.values.filter(given);
+    return values.length > 0 && !(series.kind === "bar" && values.every((v) => v === 0));
+  }
+
+  /**
+   * Does a point of a switched-off series lie on another point? The words would then say that the picture draws one on top of the
+   * other, and it draws only one. Points share a spot when their x and y are the same numbers, as charts-points.js keys them.
+   * @param {Object} shape - the points shape of the chart with every series on
+   * @param {number[]} off - the indexes of the switched-off series
+   * @returns {boolean}
+   */
+  function sharedSpotHoldsAnOffPoint(shape, off) {
+    const spots = new Map();
+    shape.series.forEach((series, index) => {
+      for (const { x, y } of series.points) {
+        if (x === null || x === undefined || y === null || y === undefined) continue;
+        const key = `${x}|${y}`;
+        const spot = spots.get(key) ?? { count: 0, off: false };
+        spots.set(key, { count: spot.count + 1, off: spot.off || off.includes(index) });
+      }
+    });
+    return [...spots.values()].some((spot) => spot.count > 1 && spot.off);
+  }
+
+  // The warnings whose `other` is a second series. In the rest, `other` is a category or an axis.
+  const PAIRED_SERIES_WARNINGS = Object.freeze(["series-same-place", "bars-behind"]);
+
+  /** Does a warning speak of any of these series, alone, in a pair or in a group of one colour? */
+  function warningSpeaksOf(warning, indexes) {
+    const named = [warning.series];
+    if (PAIRED_SERIES_WARNINGS.includes(warning.kind)) named.push(warning.other);
+    // A group of series in one colour lists them all; a pie's group lists segments and has no `series`.
+    if (warning.kind === "same-colour" && warning.series !== undefined) named.push(...warning.members);
+    return named.some((index) => indexes.includes(index));
+  }
+
+  /** The config holding only the series that show: every switched-off dataset taken out. */
+  function withShownSeriesOnly(config, off) {
+    const datasets = config.data.datasets.filter((_, index) => !off.includes(index));
+    return { type: config.type, data: { ...config.data, datasets }, options: config.options, plugins: config.plugins };
+  }
+
+  /**
+   * Is the chart holding only the series that show described, with exactly these warning sentences (order not counted)? A switched-off
+   * series can cause a warning about a series that shows, by covering it, or take one away.
+   * @param {Object} config - the config as written
+   * @param {number[]} off - the indexes of the switched-off series
+   * @param {Object[]} warnings - the warnings of the chart with every series on
+   * @returns {boolean}
+   */
+  function shownSeriesWarnTheSame(config, off, warnings) {
+    const shown = describe(withShownSeriesOnly(config, off));
+    if (!shown.supported) return false;
+    const theirs = new Set((shown.warnings ?? []).map((warning) => warning.sentence));
+    const ours = new Set(warnings.map((warning) => warning.sentence));
+    return ours.size === theirs.size && [...ours].every((sentence) => theirs.has(sentence));
+  }
+
+  /**
+   * How a config that starts some of its series switched off is read: as the chart with every series on, and a warning for each that is off.
+   * A chart refused with every series on keeps that refusal. Null where the chart stays refused as `hidden-series`: every series off, a
+   * stacked chart (its sentences speak of the whole bar, which the picture no longer shows), or a `hidden` that cannot be taken out.
+   * describe() also keeps it refused where the words with every series on would be untrue of the picture: a shared spot holds a
+   * switched-off point, a warning speaks of a switched-off series, or the warnings are not those of the series that show on their own.
+   * @param {Object} config - A Chart.js config
+   * @param {Object} model - from toModel(config)
+   * @returns {Object|null}
+   */
+  function readSwitchedOff(config, model) {
+    if (!model.series.some((series) => series.shown)) return null;
+    const on = withEverySeriesOn(config);
+    if (on === null) return null;
+    const onModel = toModel(on);
+    if (onModel.series.some((series) => !series.shown)) return null;
+    const classified = classifyModel(onModel, on);
+    if (classified.verdict.supported && onModel.family === "cartesian" && cartesianCore().stackIsAsked(onModel, on)) return null;
+    const off = model.series.flatMap((series, i) => (series.shown ? [] : [i]));
+    const switchedOff = off.filter((i) => hasSomethingToShow(onModel.series[i])).map((i) => ({ kind: "series-switched-off", series: i }));
+    return { config: on, model: onModel, off, switchedOff, ...classified };
+  }
+
+  // ---------------------------------------------------------------------
   // Public describe()
   // ---------------------------------------------------------------------
 
@@ -1194,14 +1389,18 @@
       if (!config || typeof config !== "object" || !config.data) {
         return unsupported(REASONS.NO_CONFIG);
       }
-      const model = toModel(config);
-      const { verdict, drawn, notes } = classifyModel(model, config);
+      const written = toModel(config);
+      let reading = { config, model: written, off: [], switchedOff: [], ...classifyModel(written, config) };
+      if (reading.verdict.reason === REASONS.HIDDEN_SERIES) reading = readSwitchedOff(config, written) ?? reading;
+      // From here `described` is the config the words are made from: the one given, or it with every series on.
+      const { config: described, model, verdict, drawn, notes, off, switchedOff } = reading;
       if (!verdict.supported) return verdict;
       readingConfig = false;
       // A polar area chart is never a ring: Chart.js draws it no hole for a `cutout`.
-      const polar = config.type === "polarArea";
-      const pieOptions = model.family === "proportion" && config.type !== TYPE_SCATTER && !polar ? proportionCore().pieOptionsFor(config, drawn) : undefined;
-      const pointsShape = isPointsType(config.type) ? pointsCore().toPointsShape(model, config) : null;
+      const polar = described.type === "polarArea";
+      const pieOptions = model.family === "proportion" && described.type !== TYPE_SCATTER && !polar ? proportionCore().pieOptionsFor(described, drawn) : undefined;
+      const pointsShape = isPointsType(described.type) ? pointsCore().toPointsShape(model, described) : null;
+      if (pointsShape !== null && off.length && sharedSpotHoldsAnOffPoint(pointsShape, off)) return unsupported(REASONS.HIDDEN_SERIES);
       const tiers =
         pointsShape !== null
           ? pointsCore().composePoints(pointsShape)
@@ -1210,12 +1409,14 @@
           : model.family === "proportion"
             ? composePie(model.title ?? "", toPieSegmentsShape(model), pieOptions)
             : model.family === "radial"
-              ? radialCore().composeRadar(model, config)
+              ? radialCore().composeRadar(model, described)
               : composeXychart(toXychartShape(model), {
-                  drawsSeriesName: readCore().readLegend(config).drawsName,
+                  drawsSeriesName: readCore().readLegend(described).drawsName,
                 });
+      // What the picture shows less of, then each series switched off: the order the drawn call gives them in.
+      const warnings = [...notes, ...switchedOff];
       // A chart with nothing the picture shows less of keeps the result it always had, byte for byte.
-      if (notes.length === 0) return { supported: true, ...tiers };
+      if (warnings.length === 0 && off.length === 0) return { supported: true, ...tiers };
       const claims = {
         family: model.family,
         ring: !!(pieOptions && pieOptions.chartWord === "doughnut"),
@@ -1230,7 +1431,15 @@
       };
       // A scatter chart's axis titles come from its own shape, as the drawn call reads them (titleWordsOf).
       if (pointsShape !== null) Object.assign(claims, { family: "scatter", shape: pointsShape });
-      return withWarnings(tiers, notes, claims);
+      if (off.length) {
+        // What the chart with every series on is warned of: none of it may speak of a series the picture does not draw, and it must
+        // be what the series that show are warned of on their own.
+        const twinWarnings = withWarnings(tiers, notes, claims).warnings;
+        if (twinWarnings.some((warning) => warningSpeaksOf(warning, off))) return unsupported(REASONS.HIDDEN_SERIES);
+        if (!shownSeriesWarnTheSame(config, off, twinWarnings)) return unsupported(REASONS.HIDDEN_SERIES);
+        if (warnings.length === 0) return { supported: true, ...tiers };
+      }
+      return withWarnings(tiers, warnings, claims);
     } catch (err) {
       logWarn("describe failed", err);
       // A builder that sums in its own order can overflow where the adapter's check, in the order
@@ -1277,6 +1486,7 @@
     composePie,
     toXychartShape,
     toPieSegmentsShape,
+    sidesWithTitleLaidOff,
     setLogLevel: function (level) {
       if (typeof level === "number" && level >= 0 && level <= 3) {
         currentLogLevel = level;

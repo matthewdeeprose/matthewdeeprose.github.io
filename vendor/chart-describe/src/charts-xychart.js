@@ -2826,6 +2826,9 @@
         return [text(`The chart's series do not all have values for the same ${axisNoun(chart).plural}.`)];
       }
 
+      // Series read against two value axes are not compared: there is then no takeaway.
+      if (chart.twoValueAxes) return [];
+
       // Means count as equal when they differ by no more than a relative gap of 1e-14, so that sums which differ
       // only by floating-point noise are equal and means that differ at the thirteenth figure are not.
       // Two series of finite values are compared exactly (sumA x countB against sumB x countA, as big integers), never as two doubles.
@@ -3435,11 +3438,17 @@
     // The sentences are joined by one describer space.
     const paragraphs = [paragraph(joinSentenceRuns(sentences))];
 
+    // How to read a floating bar. Mermaid draws none.
+    if (isFloating(chart)) paragraphs.push(paragraph([text("Each bar runs from its lower value to its higher value.")]));
+
     // The words and figures cover every category, and the picture does not. Mermaid sets no `shown`.
     if (chart.xAxis && chart.xAxis.shown) paragraphs.push(paragraph(windowSentenceRuns(chart)));
 
     const axisRuns = buildAxisSentenceRuns(chart);
     if (axisRuns !== null) paragraphs.push(paragraph(axisRuns));
+
+    // Which series is read against which of two value axes. Mermaid sets no `twoValueAxes`.
+    if (chart.twoValueAxes) paragraphs.push(paragraph(twoValueAxesRuns(chart)));
 
     // A set end of the value axis leaves values out of the picture. "y-axis" is the value axis here on a horizontal
     // chart too. Mermaid sets no `cut`.
@@ -3450,6 +3459,66 @@
     if (chart.xAxis && chart.xAxis.reversed) paragraphs.push(paragraph([text("The x-axis is reversed.")]));
 
     return paragraphs;
+  }
+
+  /**
+   * Are these floating bars, each series holding a lower number beside its higher one? The Chart.js adapter gives `low`.
+   * @param {Object} chart - The adapter's chart
+   * @returns {boolean}
+   */
+  function isFloating(chart) {
+    return chart.series.length > 0 && chart.series.every((one) => Array.isArray(one.low));
+  }
+
+  /**
+   * How far each series of floating bars reaches: its lowest lower number to its highest higher one.
+   * @param {Object} chart - The adapter's chart, with `low` on each series
+   * @returns {Array<Object>} One sentence as runs
+   */
+  function floatingReachRuns(chart) {
+    const { text, author } = modelCore();
+    const count = pointCount(chart);
+    const across = ` across the ${countedNoun(axisNoun(chart), count)}`;
+    const phrases = chart.series.map((one, index) => [
+      text('"'),
+      author(one.name),
+      text(index === 0 ? '" reaches from ' : '" from '),
+      text(formatAuthorValue(one.low.reduce((least, v) => Math.min(least, v)))),
+      text(" to "),
+      text(formatAuthorValue(one.values.reduce((most, v) => Math.max(most, v)))),
+      ...(index === 0 ? [text(across)] : []),
+    ]);
+    const runs = [];
+    phrases.forEach((phrase, index) => {
+      if (index > 0) runs.push(text(index === phrases.length - 1 ? ", and " : ", "));
+      runs.push(...phrase);
+    });
+    return [...runs, text(".")];
+  }
+
+  /**
+   * The sentence that says which series are read against the left-hand value axis and which against the right-hand one, with each
+   * axis's title where it has one.
+   * @param {Object} chart - The adapter's chart, with `twoValueAxes`
+   * @returns {Array<Object>} One sentence as runs
+   */
+  function twoValueAxesRuns(chart) {
+    const { text, author } = modelCore();
+    const { left, right } = chart.twoValueAxes;
+    const names = (side) => joinSameValueRuns(side.series.map((index) => [text('"'), author(chart.series[index].name), text('"')]));
+    const titled = (side) => (side.title === null ? [] : [text(', titled "'), author(side.title), text('"')]);
+    // The comma closes a list of names or a title before the right-hand side begins.
+    const comma = left.series.length > 1 || left.title !== null ? "," : "";
+    return [
+      ...names(left),
+      text(` ${left.series.length > 1 ? "are" : "is"} read against the left-hand axis`),
+      ...titled(left),
+      text(`${comma} and `),
+      ...names(right),
+      text(" against the right-hand axis"),
+      ...titled(right),
+      text("."),
+    ];
   }
 
   /**
@@ -3680,11 +3749,16 @@
    */
   function buildInsightsModel(chart, wholeChart = chart, options) {
     const { list, item, strong } = modelCore();
+    // Floating bars state how far each series reaches, and nothing worked out from one number a bar.
+    if (isFloating(chart)) return list([item([strong(floatingReachRuns(chart))])]);
     const spokenPercent = {};
     const takeawayRuns = buildTakeawayRuns(chart, TIERS.DETAILED, spokenPercent);
     // Only a caller that asks says where series have the same value (the Chart.js adapter does).
-    const sameValues = { ...DEFAULT_DESCRIBE_OPTIONS, ...(options || {}) }.saysSameValues ? sameValueItems(wholeChart) : [];
-    const items = [item([strong(takeawayRuns)]), ...sameValues, ...undrawnValueItems(wholeChart)];
+    // Nor is it said across two value axes, where equal numbers are not drawn at equal heights.
+    const saysSameValues = !chart.twoValueAxes && { ...DEFAULT_DESCRIBE_OPTIONS, ...(options || {}) }.saysSameValues;
+    const sameValues = saysSameValues ? sameValueItems(wholeChart) : [];
+    const takeaway = takeawayRuns.length > 0 ? [item([strong(takeawayRuns)])] : [];
+    const items = [...takeaway, ...sameValues, ...undrawnValueItems(wholeChart)];
     // Only a takeaway that is the range sentence speaks an average beside the range, and the "Average value:" bullet then repeats that figure.
     const printsRangeSentence = takeawayRuns.length > 0 && String(takeawayRuns[0].value).startsWith(RANGE_SENTENCE_OPENING);
     const isRangeAxis = !chart.xAxis || chart.xAxis.kind === AXIS_KINDS.RANGE;
@@ -4100,8 +4174,11 @@
         : [text(noun.singular)]
       : [text(RANGE_POINT_NOUN)];
 
-    const valueHeaders =
-      chart.series.length === 1
+    // Floating bars have two columns a series, the lower number and then the higher.
+    const floating = isFloating(chart);
+    const valueHeaders = floating
+      ? chart.series.flatMap((one) => [", from", ", to"].map((end) => [...seriesColumnHeader(one, chart.series), text(end)]))
+      : chart.series.length === 1
         ? [
             chart.series[0].name
               ? [author(chart.series[0].name)]
@@ -4145,8 +4222,7 @@
             : [author(categories[i])]
           : [text(overflowHeader(i))]
         : [text(String(i + 1))];
-      const cells = chart.series.map((one) => {
-        const value = one.values[i];
+      const cells = chart.series.flatMap((one) => (floating ? [one.low[i], one.values[i]] : [one.values[i]])).map((value) => {
         // A position that a series has no value for says so. A reader cannot
         // tell an empty cell from a recorded zero.
         // A cell value is the describer's own formatting, never escaped
@@ -4264,11 +4340,12 @@
         : undrawnTotal > 1
           ? [text(` ${capitalise(countWord(undrawnTotal))} further values are written in the code and not drawn.`)]
           : [];
+    // Floating bars have no takeaway: the short description is the opening sentence.
+    const shortTakeaway = isFloating(chart) ? [] : buildTakeawayRuns(figures, TIERS.SHORT);
     const shortRuns = [
       ...buildShortOpeningRuns(chart, options),
       ...undrawnShort,
-      text(" "),
-      ...buildTakeawayRuns(figures, TIERS.SHORT),
+      ...(shortTakeaway.length > 0 ? [text(" "), ...shortTakeaway] : []),
     ];
 
     const sections = [

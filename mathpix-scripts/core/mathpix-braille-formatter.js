@@ -76,6 +76,36 @@
   const FORM_SEPARATOR = "+";
   const WARNING_EMPHASIS = "Some emphasis could not be carried into braille and was left out.";
 
+  // BR-9: where the maths engine has no sign for a symbol it writes the symbol's code number in ordinary cells, so
+  // nothing else marks it. Each pattern is the exact cells the engine puts round the number, in each code.
+  const SPELLED_SYMBOL = Object.freeze({
+    UEB: /⠄⠸⠡⠭⠼[⠚⠁⠃⠉⠙⠑⠋⠛⠓⠊⠰⠼]+⠄/g,
+    Nemeth: /⠸⠄⠸⠡⠭⠐[⠐⠴⠂⠆⠒⠲⠢⠖⠶⠦⠔⠁⠃⠉⠙⠑⠋⠰]+⠸⠄/g,
+  });
+  const WARNING_SPELLED = "Some maths has a symbol with no braille sign here. Its code number is written instead.";
+
+  // BR-9: the parts of the MathML the "prepare" step reads.
+  const NO_BREAK_SPACE = "\u00A0";
+  const WORD_ROW_PARENTS = Object.freeze(["math", "mrow", "mstyle", "mtd", "msqrt", "mpadded", "menclose"]);
+  const WORD_OPENING = Object.freeze(["(", "[", "{", "⟨"]);
+  const WORD_CLOSING_OR_MARK = Object.freeze([")", "]", "}", "⟩", ",", ".", ";", ":", "!", "?"]);
+  const TABLE_ROWS = Object.freeze(["mtr", "mlabeledtr"]);
+  const TABLE_WRAPPERS = Object.freeze(["math", "mrow", "mstyle"]);
+
+  // BR-10: rows of equations set out one below another. The layout is one piece of code for both maths codes; what
+  // differs is in this table. Indents are cells counted from where set-out maths starts in the layout profile.
+  //   linkIndent     a row that starts with a comparison sign (BANA Nemeth 2022 26.5.3.b; UKAAF maths 3, BANA UEB 4-4)
+  //   carriedRunover where a long row of a carried-on equation runs over to (26.5.3.b; UKAAF maths 3)
+  //   spatial        separate equations take a blank line before and after (Nemeth 25.9; ICEB 15.1 asks only for tall signs)
+  //   wideLinedUp    lined-up equations too wide from the display cell: start in cell 1, or give up lining them up
+  //   beforeSign     what may stand in front of a row's first sign: in UEB, grade 1 indicators (dots 56)
+  const ROW_RULES = Object.freeze({
+    UEB: Object.freeze({ linkIndent: 2, carriedRunover: 2, spatial: false, wideLinedUp: "cell-one", beforeSign: /^⠰+/ }),
+    Nemeth: Object.freeze({ linkIndent: 2, carriedRunover: 4, spatial: true, wideLinedUp: "unalign", beforeSign: null }),
+  });
+  const ROW_WRAPPERS = Object.freeze(["mrow", "mstyle", "semantics"]);
+  const WARNING_ROWS = "Some maths is set out in rows. Ask a braille reader to check it.";
+
   /** What kind of line each layout entry is, for stats.linesByKind. */
   const LINE_KINDS = Object.freeze({
     HEADING: "heading", PARAGRAPH: "paragraph", LIST: "list", TABLE: "table", MATHS: "maths",
@@ -115,6 +145,7 @@
   // Calibration expressions: the engine itself says how a relation or operation sign looks between two operands.
   const RELATION_SIGNS = Object.freeze(["=", "≠", "&lt;", "&gt;", "≤", "≥", "≈", "≡", "∼", "≅", "∝"]);
   const OPERATION_SIGNS = Object.freeze(["+", "−", "×", "÷", "⋅", "±"]);
+  const COMPARISON_SIGNS = Object.freeze(RELATION_SIGNS.map((s) => s.replace("&lt;", "<").replace("&gt;", ">")));
   const CAL_FIRST_CELL = "⠁"; // the cell for the operand a
   const CAL_LAST_CELLS = Object.freeze(["⠃", "⠰⠃"]); // the operand b, bare or after a grade 1 indicator
   const GROUP_OPEN = Object.freeze(["⠷", "⠣"]); // fraction open, group open
@@ -379,6 +410,266 @@
   }
 
   // ============================================================================
+  // PREPARE (BR-9): one equation's MathML, mended before it is sent to the engine
+  // ============================================================================
+
+  /**
+   * A word inside maths (mtext) keeps ONE space, as U+00A0 (the engine drops a plain one at the edge of a word), on a
+   * side where print has a space AND something stands beside it on the same line. Never straight after an opening
+   * bracket, straight before a closing bracket or a punctuation mark, or at an end of its row.
+   * @returns {number} words changed
+   */
+  function keepWordSpaces(math) {
+    const signOf = (el) => (el && el.localName === "mo" ? el.textContent.trim() : null);
+    let changed = 0;
+    for (const word of math.querySelectorAll("mtext")) {
+      const text = word.textContent;
+      if (word.children.length || text.trim() === "") continue;
+      const lead = /^ /.test(text);
+      const trail = / $/.test(text);
+      if (!lead && !trail) continue;
+      const rowLike = WORD_ROW_PARENTS.includes(word.parentElement.localName);
+      const before = word.previousElementSibling;
+      const after = word.nextElementSibling;
+      const keepLead = lead && rowLike && !!before && !WORD_OPENING.includes(signOf(before));
+      const keepTrail = trail && rowLike && !!after && !WORD_CLOSING_OR_MARK.includes(signOf(after));
+      const mended =
+        (keepLead ? NO_BREAK_SPACE : "") + text.replace(/^ +/, "").replace(/ +$/, "") + (keepTrail ? NO_BREAK_SPACE : "");
+      if (mended !== text) { word.textContent = mended; changed += 1; }
+    }
+    return changed;
+  }
+
+  /**
+   * Takes the number cell out of every numbered row (mlabeledtr), which is where the engine's words "row label" come
+   * from. The row becomes a plain row. A table left with exactly one row and one cell is no table, so its content takes
+   * its place. Returns the numbers in row order, with the row each belonged to.
+   */
+  function takeNumbersOut(math) {
+    const numbers = [];
+    for (const row of [...math.querySelectorAll("mlabeledtr")]) {
+      const cells = [...row.children];
+      const plain = math.ownerDocument.createElementNS(MATHML_NS, "mtr");
+      cells.slice(1).forEach((cell) => plain.appendChild(cell));
+      row.replaceWith(plain);
+      // Read from the innermost elements, so the line breaks between elements do not become spaces inside the number.
+      const leaves = cells[0] ? [...cells[0].querySelectorAll("*")].filter((el) => !el.children.length) : [];
+      numbers.push({ text: leaves.map((el) => el.textContent).join("").replace(/\s+/g, " ").trim(), row: plain });
+    }
+    const tables = [...math.querySelectorAll("mtable")];
+    if (numbers.length === 1 && tables.length === 1) {
+      const rows = [...tables[0].children];
+      const cells = rows.length === 1 ? [...rows[0].children] : [];
+      if (cells.length === 1 && cells[0].localName === "mtd") tables[0].replaceWith(...cells[0].childNodes);
+    }
+    return numbers;
+  }
+
+  /** Whether nothing but wrappers stands between a table and its <math>: the numbered rows are the whole equation. */
+  function isWholeEquation(table, math) {
+    for (let el = table; el !== math; el = el.parentElement) {
+      const parent = el.parentElement;
+      if (!parent || !TABLE_WRAPPERS.includes(parent.localName)) return false;
+      if ([...parent.children].some((other) => other !== el && other.textContent.trim() !== "")) return false;
+    }
+    return true;
+  }
+
+  /**
+   * What to send for one equation.
+   *   { send }          the MathML to translate (the original string when nothing is mended)
+   *   { rows, today }   a numbered equation: each row { send, number }, and the original, used instead when a row or a
+   *                     number cannot be converted
+   * Anything not covered, or MathML that cannot be read, is { send: the original }.
+   */
+  function prepareMathml(mathml) {
+    const asToday = { send: mathml };
+    try {
+      const math = new DOMParser().parseFromString(mathml, "text/html").querySelector("math");
+      if (!math) return asToday;
+      const wordsChanged = keepWordSpaces(math);
+      const labelled = math.querySelector("mlabeledtr");
+      if (!labelled) return wordsChanged ? { send: math.outerHTML } : asToday;
+
+      // Read the shape of the numbered table before the numbers are taken out of it.
+      const table = labelled.parentElement;
+      if (!isWholeEquation(table, math)) return asToday;
+      const rowCount = [...table.children].filter((row) => TABLE_ROWS.includes(row.localName)).length;
+      const numbers = takeNumbersOut(math);
+      if (!numbers.every((n) => n.text && n.row.parentElement === table)) return asToday;
+
+      if (rowCount === 1) return { rows: [{ send: math.outerHTML, number: numbers[0].text }], today: mathml };
+      const rows = [...table.children].map((row) => {
+        const found = numbers.find((n) => n.row === row);
+        const inner = [...row.children].map((cell) => cell.innerHTML).join("");
+        return { send: mathmlOf(inner), number: found ? found.text : null };
+      });
+      return { rows, today: mathml };
+    } catch (e) {
+      logDebug("MathML could not be prepared, so it is sent as it is", String((e && e.message) || e).slice(0, 200));
+      return asToday;
+    }
+  }
+
+  const preparedNodes = new WeakMap();
+  /** The prepared form of one maths node, worked out once. Inline maths keeps any number as it is today. */
+  function preparedOf(node) {
+    if (!preparedNodes.has(node)) {
+      const made = prepareMathml(node.mathml);
+      preparedNodes.set(node, made.rows && !node.display ? { send: node.mathml } : made);
+    }
+    return preparedNodes.get(node);
+  }
+
+  // ============================================================================
+  // ROWS OF EQUATIONS (BR-10): the cut, then the layout
+  // ============================================================================
+
+  const isBlankElement = (el) => !el.children.length && el.textContent.trim() === "";
+
+  /** The table an mrow holds when it is exactly: a fence, one table, a fence (\left. and \right. are empty fences). */
+  function fencedTable(el) {
+    const kids = [...el.children];
+    if (el.localName !== "mrow" || kids.length !== 3) return null;
+    if (kids[0].localName !== "mo" || kids[1].localName !== "mtable" || kids[2].localName !== "mo") return null;
+    return { fenced: !!(kids[0].textContent || kids[2].textContent), table: kids[1] };
+  }
+
+  /** The table that IS the whole expression, with no tall sign round it; null when there is anything else. */
+  function loneTable(math) {
+    let el = math;
+    while (el.children.length === 1) {
+      const child = el.children[0];
+      if (child.localName === "mtable") return child;
+      const fence = fencedTable(child);
+      if (fence) return fence.fenced ? null : fence.table;
+      if (!ROW_WRAPPERS.includes(child.localName)) return null;
+      el = child;
+    }
+    return null;
+  }
+
+  const inkedOf = (cell) =>
+    [...cell.querySelectorAll("*")].filter((e) => !e.children.length && e.localName !== "mspace" && e.textContent.trim() !== "");
+
+  /**
+   * Whether joining two cells of a row could stick a word to its neighbour: one of the two edges that meet is a word.
+   * Not when the right cell opens with a comparison sign, which the engine spaces on both sides itself.
+   */
+  function wordsMeet(leftCell, rightCell) {
+    const last = inkedOf(leftCell).at(-1);
+    const first = inkedOf(rightCell)[0];
+    if (!last || !first) return false;
+    if (first.localName === "mo" && COMPARISON_SIGNS.includes(first.textContent.trim())) return false;
+    return last.localName === "mtext" || first.localName === "mtext";
+  }
+
+  /**
+   * The rows of one expression as the MathML to send for each, or null when the rows layout does not cover it:
+   * anything beside or inside the rows, a tall sign, numbered rows, two equations on one row, one row only.
+   */
+  function rowsOfMathml(mathml) {
+    const math = new DOMParser().parseFromString(mathml, "text/html").querySelector("math");
+    if (!math || math.querySelector("mlabeledtr")) return null;
+    const table = loneTable(math);
+    if (!table || table.getAttribute("displaystyle") !== "true" || table.querySelector("mtable")) return null;
+    const pairsOfColumns = /^right left/.test(table.getAttribute("columnalign") || "");
+
+    const rows = [];
+    for (const tr of [...table.children].filter((r) => r.localName === "mtr")) {
+      const cells = [...tr.children].filter((c) => c.localName === "mtd");
+      const empty = cells.map((c) => [...c.children].every(isBlankElement) && c.textContent.trim() === "");
+      if (empty.every(Boolean)) continue;
+      if (pairsOfColumns && cells.length > 2) return null;
+      if (cells.some((c, i) => i > 0 && !empty[i] && !empty[i - 1] && wordsMeet(cells[i - 1], c))) return null;
+      const bothSides = cells.length === 2 && !empty[0] && !empty[1];
+      rows.push({
+        whole: mathmlOf(cells.map((c) => c.innerHTML).join("")),
+        right: bothSides ? mathmlOf(cells[1].innerHTML) : null,
+        emptyLeft: cells.length > 1 && empty[0],
+      });
+    }
+    return rows.length > 1 ? rows : null;
+  }
+
+  const rowNodes = new WeakMap();
+  /** The rows of one set-apart maths node, worked out once. A numbered equation never comes this way (BR-9). */
+  function rowsOf(node) {
+    if (!node.display || preparedOf(node).rows) return null;
+    if (!rowNodes.has(node)) {
+      let rows = null;
+      try {
+        rows = rowsOfMathml(preparedOf(node).send);
+      } catch (e) {
+        logDebug("Rows could not be cut, so the equation is sent whole", String((e && e.message) || e).slice(0, 200));
+      }
+      rowNodes.set(node, rows);
+    }
+    return rowNodes.get(node);
+  }
+
+  /**
+   * The lines of a set of rows, or null when they are not covered (the equation then comes out as it did before).
+   * Each line is { indent, text, runover }: cells before it, its cells, and the cells before a run-over line
+   * (null when the line must not be run over).
+   */
+  function layRows(node, ctx) {
+    const found = rowsOf(node);
+    if (!found) return null;
+    const answer = (mathml) => {
+      const r = ctx.cache.math.get(mathKey(ctx.code, mathml));
+      return usable(r) ? r.braille : null;
+    };
+    const rules = ROW_RULES[ctx.code];
+    const startsWithLink = (text) => {
+      const sign = rules.beforeSign ? text.replace(rules.beforeSign, "") : text;
+      return ctx.patterns.relations.some((p) => sign.startsWith(p));
+    };
+
+    const rows = [];
+    for (const row of found) {
+      const whole = answer(row.whole);
+      if (whole === null) return null;
+      // The two sides are cut out of the row's own answer, because a side asked for alone can come back differently.
+      const right = row.right ? answer(row.right) : null;
+      const cut = right !== null && whole.endsWith(BLANK + right);
+      rows.push({
+        whole,
+        left: cut ? whole.slice(0, whole.length - right.length - 1) : null,
+        right: cut ? right : null,
+        emptyLeft: row.emptyLeft,
+      });
+    }
+
+    const d = ctx.profile.displayMaths;
+    const base = d.first - 1;
+    const later = rows.slice(1);
+
+    // One equation carried on: every later row starts with a comparison sign under the first one.
+    if (later.every((row) => row.emptyLeft && startsWithLink(row.whole))) {
+      const line = (text, step) => ({ indent: base + step, text, runover: base + rules.carriedRunover });
+      const [first] = rows;
+      let lines;
+      if (startsWithLink(first.whole)) lines = [line(first.whole, rules.linkIndent)];
+      else if (first.left !== null && startsWithLink(first.right)) lines = [line(first.left, 0), line(first.right, rules.linkIndent)];
+      else lines = [line(first.whole, 0)];
+      return { spatial: false, lines: [...lines, ...later.map((row) => line(row.whole, rules.linkIndent))] };
+    }
+
+    // Separate equations, one a row. Print's lining-up is kept when every row has both sides and it fits.
+    const own = () => ({ spatial: rules.spatial, lines: rows.map((row) => ({ indent: base, text: row.whole, runover: d.runover - 1 })) });
+    if (!rows.every((row) => row.left !== null && startsWithLink(row.right))) return own();
+
+    const width = Math.max(...rows.map((row) => row.left.length));
+    const texts = rows.map((row) => blanks(width - row.left.length) + row.left + BLANK + row.right);
+    const widest = Math.max(...texts.map(lenOf));
+    const aligned = (indent) => ({ spatial: rules.spatial, lines: texts.map((text) => ({ indent, text, runover: null })) });
+    if (base + widest <= ctx.profile.cellsPerLine) return aligned(base);
+    if (rules.wideLinedUp === "unalign") return own();
+    return widest <= ctx.profile.cellsPerLine ? aligned(0) : null;
+  }
+
+  // ============================================================================
   // COLLECT + TRANSLATE
   // ============================================================================
 
@@ -392,7 +683,23 @@
           texts.set(runKey(core, signature), { text: core, forms, signature });
         }
       } else if (n.type === "math") {
-        if (n.mathml) maths.add(n.mathml);
+        if (!n.mathml) continue;
+        const prepared = preparedOf(n);
+        if (!prepared.rows) {
+          maths.add(prepared.send);
+          // BR-10: the pieces of a set of rows ride in the same maths call.
+          for (const row of rowsOf(n) || []) {
+            maths.add(row.whole);
+            if (row.right) maths.add(row.right);
+          }
+          continue;
+        }
+        maths.add(prepared.today);
+        for (const row of prepared.rows) {
+          maths.add(row.send);
+          // An equation number is text, so it rides in the text call.
+          if (row.number) texts.set(runKey(row.number, ""), { text: row.number, forms: [], signature: "" });
+        }
       } else if (n.type === "sub" || n.type === "sup") {
         const ml = subSupMathml(n);
         if (ml) maths.add(ml);
@@ -420,17 +727,67 @@
     return caches.get(tree);
   };
 
+  /** A run with emphasis goes to the engine as { text, runs } covering the whole run; plain text goes as a string. */
+  const textItem = (text, forms) => (forms.length ? { text, runs: [{ start: 0, end: Array.from(text).length, forms }] } : text);
+
+  /**
+   * BR-6: a run whose answer holds an eight-dot cell is translated again in pieces, so that only the word holding the
+   * character with no sign is marked. Each of its words is tried alone to find that word; the words between are then
+   * translated together. Only such runs are sent again. The new answer says how many `marks` it holds and how many
+   * pieces were `translated`.
+   */
+  async function markUnknownWords(engine, cache, runs, grade) {
+    const keyOf = (run) => textKey(grade, run.text, run.signature);
+    const translate = (items) => engine.translateText(items, { table: GRADES[grade] });
+    const toCut = runs
+      .filter((run) => {
+        const answer = cache.text.get(keyOf(run));
+        return !!answer && answer.ok === true && EIGHT_DOT_CELL.test(answer.braille);
+      })
+      .map((run) => ({ run, words: [...run.text.matchAll(/\S+/g)] }));
+    if (!toCut.length) return;
+
+    const alone = await translate(toCut.flatMap(({ run, words }) => words.map((w) => textItem(w[0], run.forms))));
+    let next = 0;
+    for (const cut of toCut) {
+      // A piece is either a mark (null) or the stretch of the run from one good word to the last good word after it.
+      cut.pieces = [];
+      let stretch = null;
+      for (const word of cut.words) {
+        const end = word.index + word[0].length;
+        if (!usable(alone[next++])) { cut.pieces.push(null); stretch = null; }
+        else if (stretch) stretch.end = end;
+        else cut.pieces.push((stretch = { start: word.index, end }));
+      }
+    }
+    // A run where no single word fails is left as it is, and so is marked whole.
+    const found = toCut.filter((cut) => cut.pieces.includes(null));
+    const good = found.flatMap(({ run, pieces }) =>
+      pieces.filter(Boolean).map((p) => textItem(run.text.slice(p.start, p.end), run.forms))
+    );
+    const answers = good.length ? await translate(good) : [];
+    let at = 0;
+    for (const { run, pieces } of found) {
+      let marks = 0;
+      const cells = pieces.map((piece) => {
+        const answer = piece ? answers[at++] : null;
+        if (usable(answer)) return answer.braille;
+        marks += 1;
+        return FAILED_CELLS;
+      });
+      cache.text.set(keyOf(run), { ok: true, braille: cells.join(BLANK), marks, translated: cells.length - marks });
+    }
+  }
+
   /** Translate whatever the cache lacks: one call for the text, one for the maths. */
   async function translateMissing(engine, cache, texts, maths, grade, code, stats) {
     const missingText = [...texts.values()].filter((run) => !cache.text.has(textKey(grade, run.text, run.signature)));
     const missingMath = [...maths].filter((s) => !cache.math.has(mathKey(code, s)));
     if (missingText.length) {
-      // A run with emphasis goes to the engine as { text, runs } covering the whole run; plain text goes as a string.
-      const items = missingText.map((run) =>
-        run.forms.length ? { text: run.text, runs: [{ start: 0, end: Array.from(run.text).length, forms: run.forms }] } : run.text
-      );
+      const items = missingText.map((run) => textItem(run.text, run.forms));
       const res = await engine.translateText(items, { table: GRADES[grade] });
       missingText.forEach((run, i) => cache.text.set(textKey(grade, run.text, run.signature), res[i]));
+      await markUnknownWords(engine, cache, missingText, grade);
       stats.textCalls += 1;
       stats.textTranslated += missingText.length;
     }
@@ -470,6 +827,31 @@
   // TOKENS AND WORDS
   // ============================================================================
 
+  /** Counts the symbols the engine wrote as code numbers in an answer that is going on the page. */
+  function countSpelled(braille, ctx) {
+    const found = (braille.match(SPELLED_SYMBOL[ctx.code]) || []).length;
+    if (!found) return;
+    ctx.stats.spelledSymbols += found;
+    ctx.warnings.push(WARNING_SPELLED);
+  }
+
+  /** A numbered equation's rows as [{ braille, number }], or null when any row or number cannot be converted. */
+  function numberedRows(prepared, ctx) {
+    const rows = [];
+    for (const row of prepared.rows) {
+      const maths = ctx.cache.math.get(mathKey(ctx.code, row.send));
+      if (!usable(maths)) return null;
+      let number = "";
+      if (row.number) {
+        const text = ctx.cache.text.get(textKey(ctx.grade, row.number));
+        if (!usable(text) || text.marks) return null;
+        number = text.braille;
+      }
+      if (number || maths.braille) rows.push({ braille: maths.braille, number });
+    }
+    return rows;
+  }
+
   /**
    * Walk an inline list into tokens: { braille, spaceBefore, kind } with kind text | math | raw | display | break.
    * Failed entries become FAILED_CELLS with a warning, never an exception.
@@ -486,10 +868,10 @@
           if (!core) { if (n.text.length) state.pendingSpace = true; continue; }
           const emphasis = formsOf(n.emphasis);
           const r = ctx.cache.text.get(textKey(ctx.grade, core, formSignature(emphasis.forms)));
-          let braille = FAILED_CELLS;
-          if (usable(r)) braille = r.braille;
-          else { ctx.stats.failedText += 1; ctx.warnings.push("Some text could not be converted to braille and is marked with full cells."); }
-          if (usable(r) && emphasis.forms.length) ctx.stats.emphasisCarried += 1;
+          const braille = usable(r) ? r.braille : FAILED_CELLS;
+          const marks = usable(r) ? r.marks || 0 : 1;
+          if (marks) { ctx.stats.failedText += marks; ctx.warnings.push("Some text could not be converted to braille and is marked with full cells."); }
+          if (usable(r) && r.translated !== 0 && emphasis.forms.length) ctx.stats.emphasisCarried += 1;
           if (emphasis.dropped) { ctx.stats.emphasisDropped += 1; ctx.warnings.push(WARNING_EMPHASIS); }
           tokens.push({ kind: "text", braille, spaceBefore: leading || state.pendingSpace });
           state.pendingSpace = trailing;
@@ -497,7 +879,29 @@
           tokens.push({ kind: "raw", braille: n.braille, spaceBefore: n.spaceBefore === true || state.pendingSpace });
           state.pendingSpace = n.spaceAfter === true;
         } else if (n.type === "math" || n.type === "sub" || n.type === "sup") {
-          const ml = n.type === "math" ? n.mathml : subSupMathml(n);
+          let ml = n.type === "math" ? n.mathml : subSupMathml(n);
+          if (n.type === "math" && ml) {
+            const prepared = preparedOf(n);
+            const rows = prepared.rows ? numberedRows(prepared, ctx) : null;
+            if (rows) {
+              rows.forEach((row) => countSpelled(row.braille, ctx));
+              tokens.push({ kind: "display", rows });
+              ctx.stats.mathDisplay += 1;
+              state.pendingSpace = false;
+              continue;
+            }
+            const arrangement = layRows(n, ctx);
+            if (arrangement) {
+              arrangement.lines.forEach((line) => countSpelled(line.text, ctx));
+              tokens.push({ kind: "display", arrangement });
+              ctx.stats.mathDisplay += 1;
+              ctx.stats.mathRows += 1;
+              ctx.warnings.push(WARNING_ROWS);
+              state.pendingSpace = false;
+              continue;
+            }
+            ml = prepared.rows ? prepared.today : prepared.send;
+          }
           if (!ml) {
             if (n.type === "math") { ctx.stats.failedMath += 1; ctx.warnings.push("Some maths could not be converted to braille and is marked with full cells."); tokens.push({ kind: "math", braille: FAILED_CELLS, spaceBefore: state.pendingSpace }); state.pendingSpace = false; }
             else walk(n.inlines || []);
@@ -505,7 +909,10 @@
           }
           const r = ctx.cache.math.get(mathKey(ctx.code, ml));
           let braille = FAILED_CELLS;
-          if (usable(r)) braille = n.type === "math" ? r.braille : r.braille.replace(/^⠀+/, "");
+          if (usable(r)) {
+            braille = n.type === "math" ? r.braille : r.braille.replace(/^⠀+/, "");
+            countSpelled(braille, ctx);
+          }
           else { ctx.stats.failedMath += 1; ctx.warnings.push("Some maths could not be converted to braille and is marked with full cells."); }
           if (n.type === "math" && n.display) { tokens.push({ kind: "display", braille }); ctx.stats.mathDisplay += 1; state.pendingSpace = false; }
           else {
@@ -547,7 +954,7 @@
     let run = [];
     const flush = () => { if (run.length) segs.push({ words: wordsOf(run) }); run = []; };
     for (const t of tokens) {
-      if (t.kind === "display") { flush(); segs.push({ display: t.braille }); }
+      if (t.kind === "display") { flush(); segs.push({ display: t }); }
       else if (t.kind === "break") { flush(); segs.push({ hardBreak: true }); }
       else run.push(t);
     }
@@ -643,8 +1050,9 @@
       const text = typeof line === "string" ? line : line.text;
       const mask = typeof line === "string" ? MASK.TEXT.repeat(text.length) : line.mask;
       const kind = forcedKind || (opts && opts.kind) || currentKind;
-      entries.push({ text, mask, kind, keepNext: !!(opts && opts.keepNext) });
+      entries.push({ text, mask, kind, keepNext: !!(opts && opts.keepNext), group: (opts && opts.group) || 0 });
     };
+    let arrangements = 0;
 
     /** Fill words into lines. Returns the lines (indent included) as { text, mask }. */
     function fill(words, firstCell, runCell, label) {
@@ -690,6 +1098,30 @@
       return lines;
     }
 
+    /**
+     * A numbered equation (BR-9): each row after its own number, one blank cell between, from the first display cell.
+     * When the two do not fit, the number stands alone and the equation starts on the next line in the runover cell.
+     */
+    function numberedLines(rows) {
+      const d = profile.displayMaths;
+      const indent = d.first - 1;
+      const runWidth = cells - (d.runover - 1);
+      const mathsMask = (s) => MASK.MATHS.repeat(s.length);
+      return rows.flatMap(({ braille, number }) => {
+        if (!number) return displayLines(braille);
+        const numberMask = MASK.TEXT.repeat(number.length);
+        if (braille && indent + number.length + 1 + braille.length <= cells) {
+          return [lineOf(blanks(indent) + number + BLANK + braille, indentMask(indent) + numberMask + MASK.SPACE + mathsMask(braille))];
+        }
+        const words = number.split(BLANK).map((text) => ({ text, mask: MASK.TEXT.repeat(text.length), mathy: false }));
+        const lines = fill(words, d.first, d.runover);
+        if (!braille) return lines;
+        const r = breakMaths(braille, runWidth, runWidth, ctx.patterns, ctx.stats, ctx.warnings, "display");
+        const runover = d.runover - 1;
+        return lines.concat(r.lines.map((t) => lineOf(blanks(runover) + t, indentMask(runover) + mathsMask(t))));
+      });
+    }
+
     function displayLines(text) {
       const d = profile.displayMaths;
       const r = breakMaths(text, cells - (d.first - 1), cells - (d.runover - 1), ctx.patterns, ctx.stats, ctx.warnings, "display");
@@ -699,16 +1131,40 @@
       });
     }
 
+    /** A set of rows (BR-10): each row on its own line, all marked as one group so a page break does not split them. */
+    function emitArrangement({ lines, spatial }) {
+      const d = profile.displayMaths;
+      const around = (n) => blank(spatial ? Math.max(1, n) : n);
+      const group = ++arrangements;
+      const mathsLine = (indent, text) => {
+        const lead = text.length - text.replace(/^⠀+/, "").length; // padding that lines rows up is space, not maths
+        return lineOf(blanks(indent) + text, indentMask(indent + lead) + MASK.MATHS.repeat(text.length - lead));
+      };
+      around(d.blankBefore);
+      for (const { indent, text, runover } of lines) {
+        const broken =
+          runover === null
+            ? [text]
+            : breakMaths(text, cells - indent, cells - runover, ctx.patterns, ctx.stats, ctx.warnings, "display").lines;
+        broken.forEach((part, i) => emit(mathsLine(i === 0 ? indent : runover, part), { kind: LINE_KINDS.MATHS, group }));
+      }
+      around(d.blankAfter);
+    }
+
     function paragraphLike(inlines, firstCell, runCell, blankAround) {
       const tokens = tokensOf(inlines, ctx, { pendingSpace: false });
       const segs = segmentsOf(tokens);
       let first = true;
       if (blankAround) blank(blankAround.before || 0);
       for (const seg of segs) {
-        if (seg.display !== undefined) {
+        if (seg.display !== undefined && seg.display.arrangement) {
+          emitArrangement(seg.display.arrangement);
+          first = false;
+        } else if (seg.display !== undefined) {
           const d = profile.displayMaths;
           blank(d.blankBefore);
-          displayLines(seg.display).forEach((l) => emit(l, { kind: LINE_KINDS.MATHS }));
+          const made = seg.display.rows ? numberedLines(seg.display.rows) : displayLines(seg.display.braille);
+          made.forEach((l) => emit(l, { kind: LINE_KINDS.MATHS }));
           blank(d.blankAfter);
           first = false;
         } else if (seg.hardBreak) {
@@ -827,8 +1283,26 @@
       pages.push(page.slice());
       page = [];
     };
+    const groupSizes = new Map();
+    entries.forEach((e) => { if (e.group) groupSizes.set(e.group, (groupSizes.get(e.group) || 0) + 1); });
+    // BR-10: a set of rows that would be split, and fits on one page, starts the next page. A heading (or other line
+    // kept with what follows) at the foot of the page goes with it.
+    const keepTogether = (e, i) => {
+      if (!e.group || (i > 0 && entries[i - 1].group === e.group)) return;
+      const size = groupSizes.get(e.group);
+      if (size > rows || page.length + size <= rows) return;
+      let from = page.length;
+      while (from > 0 && (page[from - 1].blank || page[from - 1].keepNext)) from -= 1;
+      const carried = page.slice(from);
+      while (carried.length && carried[0].blank) carried.shift();
+      if (from === 0 || carried.length + size > rows) { if (page.length) closePage(); return; }
+      page.length = from;
+      closePage();
+      page = carried;
+    };
     entries.forEach((e, i) => {
       if (page.length === 0 && e.blank) return;
+      keepTogether(e, i);
       const lastRow = page.length === rows - 1;
       const hasMore = i < entries.length - 1;
       if (page.length >= rows || (lastRow && e.keepNext && hasMore)) closePage();
@@ -858,7 +1332,7 @@
   const newStats = () => ({
     pages: 0, lines: 0, maxLineLength: 0, mathInline: 0, mathDisplay: 0, subSup: 0, failedMath: 0, failedText: 0,
     textCalls: 0, mathCalls: 0, textTranslated: 0, mathTranslated: 0, figureNotes: 0, decorativeSkipped: 0, tables: 0,
-    emphasisCarried: 0, emphasisDropped: 0, textInImageOmitted: 0, wordsCut: 0,
+    emphasisCarried: 0, emphasisDropped: 0, textInImageOmitted: 0, wordsCut: 0, spelledSymbols: 0, mathRows: 0,
     linesByKind: Object.fromEntries(Object.values(LINE_KINDS).map((k) => [k, 0])),
     breaks: { relation: 0, operation: 0, "cell-limit": 0 }, breakLog: [], warnings: [], warningTotal: 0,
   });
@@ -906,7 +1380,7 @@
       await translateMissing(engine, cache, texts, maths, grade, mathCode, stats);
       const patterns = signPatterns(cache, mathCode);
 
-      const ctx = { cache, grade, code: mathCode, stats, warnings, patterns };
+      const ctx = { cache, grade, code: mathCode, stats, warnings, patterns, profile };
 
       const laidOut = [];
       if (prelim.length) {

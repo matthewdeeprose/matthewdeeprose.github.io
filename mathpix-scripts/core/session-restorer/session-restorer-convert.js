@@ -35,15 +35,15 @@
     if (!checkbox || checkbox.value !== ACCESSIBLE_PDF_FORMAT) return false;
     // The wrapper only, never any hidden ancestor: the whole convert section is hidden before a restore.
     const wrapper = checkbox.closest("#resume-accessible-pdf-option");
-    return !wrapper || wrapper.hidden;
+    return !wrapper || wrapper.hidden || checkbox.disabled;
   };
 
   /**
-   * AP-B2: the box is shown only when the switch is on AND the person is signed in. Whenever it is
-   * hidden, or has just been shown again, it is unticked, so a hidden box (or a Select All that
+   * AP-B2, MS-4: with the switch on the box is shown, and can be ticked only when the person is signed
+   * in. Whenever it cannot be used, or has just become usable, it is unticked, so it (or a Tick all that
    * reached it) can never send. Silent: nothing here writes to a live region. Never calls
    * EntraAuth.init(). With the switch off this does nothing but keep the wrapper hidden.
-   * @returns {boolean} true when the visibility changed
+   * @returns {boolean} true when whether it can be used changed
    * @private
    */
   proto._syncAccessiblePdfOption = function () {
@@ -54,7 +54,7 @@
     const switchOn =
       window.MATHPIX_CONFIG?.MMD_PREVIEW?.isAccessiblePdfOn?.() === true;
     const module = window.MathPixAccessiblePdf;
-    const show = switchOn && module?.isAvailable?.() === true;
+    const signedIn = switchOn && module?.isAvailable?.() === true;
 
     // One listener for the page's life, added only once the switch is on.
     if (switchOn && !this._accessiblePdfUnsubscribe && module?.onAvailabilityChange) {
@@ -64,10 +64,9 @@
       });
     }
 
-    const wasShown = !wrapper.hidden;
-    if (!show || !wasShown) box.checked = false;
-    wrapper.hidden = !show;
-    if (show === wasShown) return false;
+    const changed = window.MathPixExportGroups.setTaggedState(wrapper, box, { switchOn, signedIn });
+    window.MathPixExportGroups.refresh();
+    if (!changed) return false;
 
     this.updateSelectAllState?.();
     this.updateConvertButtonState?.();
@@ -188,6 +187,7 @@
    * @private
    */
   proto.updateConvertButtonState = function () {
+    window.MathPixExportGroups?.refresh();
     if (!this.elements.convertBtn) return;
 
     // AP-B2: Select All can tick a box that is hidden; it is put right here, before it counts.
@@ -790,6 +790,9 @@
     this._docxAltFailed = false; // UT-7
     this._htmlAltFailed = false; // UT-8
     this._pptxAltFailed = false; // PW-2
+    this._pptxAltPartial = false; // OF-1
+    this._pptxTitlesFailed = false; // OF-1
+    this._docxDetailsFailed = false; // OF-1
     this._accessiblePdfOutcome = null; // AP-B2
     this._accessiblePdfBuildSent = false; // AP-B2
     // Parcel O-04: this run's token; an abandoned run finds it out of date.
@@ -804,6 +807,7 @@
       this.elements.convertCancelBtn.hidden =
         apiFormats.length === 0 && !accessiblePdfSelected;
     this.hideConvertErrors();
+    window.MathPixExportGroups?.setAccountHelp("resume-convert-errors", false); // MS-4
     this.hideConvertDownloads();
     this.showConvertProgress(selectedFormats);
     // AP-B2 (1d.7): one line at the start, only when the box is ticked.
@@ -877,6 +881,12 @@
     if (errorMessages.length > 0) {
       this.showConvertErrors(errorMessages);
     }
+    window.MathPixExportGroups?.setAccountHelp("resume-convert-errors", Boolean(errorMessages.needsAccount));
+    // MS-4: the account message goes once an export succeeds.
+    if (this.conversionResults.size > 0 && !errorMessages.needsAccount && this._accountToastId) {
+      window.dismissNotification?.(this._accountToastId);
+      this._accountToastId = null;
+    }
 
     if (this.conversionResults.size > 0) {
       this.showConvertDownloads();
@@ -910,6 +920,10 @@
     const headingsClause = this._docxHeadingsFailed
       ? " Word headings could not be set."
       : "";
+    // OF-1: and one when the Word title and author could not be set.
+    const detailsClause = this._docxDetailsFailed
+      ? " Word file details could not be set."
+      : "";
     // UT-7 (UT-D2): the same line carries one more clause when the Word alt text
     // could not be set from the registry and the file was kept as received.
     const altClause = this._docxAltFailed
@@ -921,9 +935,11 @@
       ? " HTML alt text could not be set."
       : "";
     // PW-2: and one for PowerPoint, after the HTML clause, on the same line.
-    const pptxAltClause = this._pptxAltFailed
-      ? " PowerPoint alt text could not be set."
-      : "";
+    // OF-1: or that a picture sent as a web address was left, or that only the titles failed.
+    let pptxAltClause = "";
+    if (this._pptxAltFailed) pptxAltClause = " PowerPoint alt text could not be set.";
+    else if (this._pptxAltPartial) pptxAltClause = " Some PowerPoint alt text could not be set.";
+    else if (this._pptxTitlesFailed) pptxAltClause = " PowerPoint slide titles could not be set.";
     // UT-9 (UT-D4): a proper singular and plural, never "format(s)", which a
     // screen reader speaks as "format s". Zero takes the plural.
     const readyCount = this.conversionResults.size;
@@ -933,7 +949,7 @@
     // An error toast stays until dismissed; a success or plain warning vanishes.
     // The appendix-copies clause alone is information and keeps its type.
     const accessibilityLost = Boolean(
-      headingsClause || altClause || htmlAltClause || pptxAltClause,
+      headingsClause || detailsClause || altClause || htmlAltClause || pptxAltClause,
     );
     // AP-B2: the Accessible tagged PDF adds its clause after the UT-8 clause, on this same line. A build that
     // gave a PDF, including one that failed the PDF/UA-2 check: a refusal or a failed build is in the failure
@@ -946,7 +962,7 @@
     else if (accessibleWarning) readyType = "warning";
     if (this.conversionResults.size > 0 && failureLines === "") {
       this._showRunLine(
-        `${readyLine}${copiesClause}${headingsClause}${altClause}${htmlAltClause}${pptxAltClause}${accessibleClause}`,
+        `${readyLine}${copiesClause}${headingsClause}${detailsClause}${altClause}${htmlAltClause}${pptxAltClause}${accessibleClause}`,
         readyType,
       );
     } else if (this.conversionResults.size > 0) {
@@ -954,9 +970,11 @@
       // person has to read which failed, so this is always an error: it stays
       // until dismissed and is announced straight away, as when all of them fail.
       this.showNotification(
-        `${readyLine}${copiesClause}${headingsClause}${altClause}${htmlAltClause}${pptxAltClause}${accessibleClause} ${failureLines}`,
+        `${readyLine}${copiesClause}${headingsClause}${detailsClause}${altClause}${htmlAltClause}${pptxAltClause}${accessibleClause} ${failureLines}`,
         "error",
       );
+    } else if (errorMessages.needsAccount && failureLines === window.MathPixExportGroups.ACCOUNT_SENTENCE) {
+      this._accountToastId = window.notifyError?.(failureLines) || null;
     } else if (failureLines !== "") {
       this.showNotification(`Conversion failed. ${failureLines}`, "error");
     }
@@ -1239,6 +1257,7 @@
           this._docxHeadingsFailed = Boolean(
             completionResult.docx && completionResult.docx.failed,
           );
+          this._docxDetailsFailed = Boolean(completionResult.docx?.detailsFailed); // OF-1
 
           // Parcel T-01: a failed format's row says so, whatever the poll last
           // reported (a download can fail after MathPix reported it complete).
@@ -1293,7 +1312,13 @@
       await this._setConvertedAltText(altSourceMMD, mmdContent);
     } catch (error) {
       logError("API conversion failed:", error);
-      failAll(error.message);
+      // MS-4: no working account details: say what to do, with a way there.
+      if (window.MathPixExportGroups?.isAccountError(error) && isCurrentRun()) {
+        errorMessages.needsAccount = true;
+        failAll(window.MathPixExportGroups.ACCOUNT_SENTENCE);
+      } else {
+        failAll(error.message);
+      }
     }
   };
 
@@ -1526,6 +1551,8 @@
         if (this._runToken !== runToken) return;
         this.conversionResults.set("pptx", result.blob);
         this._pptxAltFailed = result.failed;
+        this._pptxAltPartial = Boolean(result.partial); // OF-1
+        this._pptxTitlesFailed = !result.failed && Boolean(result.report.problems?.length); // OF-1
         logInfo(`Convert: PowerPoint ${result.report.delivered}`);
       }
     } catch (error) {
@@ -1878,21 +1905,7 @@
    * @private
    */
   proto.getFormatLabel = function (format) {
-    // FORMAT-REGISTRY-SIBLING: adding/removing a format? grep FORMAT-REGISTRY-SIBLING and visit every hit (plus the tools.html checkbox/tab/panel blocks).
-    const labels = {
-      docx: "DOCX (Word)",
-      pdf: "PDF (HTML Rendering)",
-      "tex.zip": "LaTeX (ZIP)",
-      "latex.pdf": "PDF (LaTeX Rendering)",
-      html: "HTML",
-      md: "Markdown",
-      pptx: "PowerPoint (PPTX)",
-      "mmd.zip": "MMD Archive (ZIP)",
-      "md.zip": "Markdown Archive (ZIP)",
-      "html.zip": "HTML Archive (ZIP)",
-      xlsx: "Excel (XLSX)",
-    };
-    return labels[format] || format.toUpperCase();
+    return this.getFormatInfo(format).label;
   };
 
   /**
@@ -1930,13 +1943,13 @@
     // Complete fallback defaults matching PDF mode
     // FORMAT-REGISTRY-SIBLING: adding/removing a format? grep FORMAT-REGISTRY-SIBLING and visit every hit (plus the tools.html checkbox/tab/panel blocks).
     const defaults = {
-      docx: { label: "Word Document", extension: ".docx" },
-      pdf: { label: "PDF (HTML Rendering)", extension: "-html.pdf" }, // Parcel O-01
+      docx: { label: "Word document (.docx)", extension: ".docx" },
+      pdf: { label: "PDF, made from the web page", extension: "-html.pdf" }, // Parcel O-01
       "tex.zip": { label: "LaTeX (ZIP)", extension: ".tex.zip" },
-      "latex.pdf": { label: "PDF (LaTeX Rendering)", extension: "-latex.pdf" }, // Parcel O-01
-      html: { label: "HTML", extension: ".html" },
+      "latex.pdf": { label: "PDF, made from LaTeX", extension: "-latex.pdf" }, // Parcel O-01
+      html: { label: "Web page made by MathPix", extension: ".html" },
       md: { label: "Markdown", extension: ".md" },
-      pptx: { label: "PowerPoint", extension: ".pptx" },
+      pptx: { label: "PowerPoint (PPTX)", extension: ".pptx" },
       "mmd.zip": { label: "MMD Archive (ZIP)", extension: ".mmd.zip" },
       "md.zip": { label: "Markdown Archive (ZIP)", extension: ".md.zip" },
       "html.zip": { label: "HTML Archive (ZIP)", extension: ".html.zip" },

@@ -6638,6 +6638,26 @@ Science,91</pre
           <!-- Upload Container (wraps existing upload zone) -->
           <div id="mathpix-upload-container" class="mathpix-upload-container">
             <h2>Upload Mathematics</h2>
+            <!-- MS-5: shown while there are no account details. Not a live region. -->
+            <div id="mathpix-account-notice" class="mathpix-account-notice" hidden>
+              <p>
+                <span aria-hidden="true" data-icon="lock"></span>
+                <span id="mathpix-account-notice-words"
+                  >This tool needs your MathPix account details before it can
+                  read a file.</span
+                >
+              </p>
+              <p>
+                <a
+                  href="#"
+                  onclick="
+                    showSetUp();
+                    return false;
+                  "
+                  >Add them in Set Up</a
+                >
+              </p>
+            </div>
             <input
               type="file"
               id="mathpix-file-input"
@@ -7319,335 +7339,335 @@ Science,91</pre
             >
               <h3 id="convert-mode-export-heading">
                 <span aria-hidden="true" data-icon="upload"></span> Export
-                Options
               </h3>
 
               <div class="mathpix-convert-content">
-                <!-- Format Selection -->
-                <fieldset class="mathpix-convert-format-selection">
-                  <legend>Convert MMD to:</legend>
+                <!-- MS-4: accessible formats first; the rest are in a closed group. -->
+                <div class="mathpix-export-groups" data-export-groups>
+                  <!-- MS-4b: where each format goes. -->
+                  <ul class="mathpix-fact-list mathpix-export-where" role="list">
+                    <li>
+                      <span aria-hidden="true" data-icon="cloudUploadAlt"></span>
+                      <span>Sent to MathPix: <b>every format</b></span>
+                    </li>
+                    <li data-export-tagged-fact hidden>
+                      <span aria-hidden="true" data-icon="server"></span>
+                      <span>Then to the University's PDF service: <b>Accessible tagged PDF</b></span>
+                    </li>
+                  </ul>
+                  <label class="mathpix-format-checkbox select-all-option">
+                    <input type="checkbox" id="convert-mode-select-all" onclick="toggleConvertModeSelectAll(this)" />
+                    <span class="format-content">
+                      <span class="format-label">Tick all (<span data-export-all-count></span>)</span>
+                    </span>
+                  </label>
 
-                  <div class="mathpix-format-options">
-                    <!-- Select All Option -->
-                    <label class="mathpix-format-checkbox select-all-option">
-                      <input
-                        type="checkbox"
-                        id="convert-mode-select-all"
-                        onclick="toggleConvertModeSelectAll(this)"
-                      />
-                      <span class="format-content">
-                        <span class="format-label"
-                          >Select All Available Formats</span
-                        >
-                        <span class="format-description"
-                          >Choose all export formats for comprehensive
-                          output</span
-                        >
-                      </span>
-                    </label>
+                  <fieldset class="mathpix-convert-format-selection">
+                    <legend>Best for accessibility</legend>
+                    <div class="mathpix-format-options">
+                      <label class="mathpix-format-checkbox">
+                        <input
+                          type="checkbox"
+                          name="convert-mode-format"
+                          value="html"
+                          id="convert-mode-format-html"
+                          aria-labelledby="convert-mode-format-html-title"
+                          aria-describedby="convert-mode-format-html-desc"
+                          onclick="updateConvertModeSelectAll()"
+                        />
+                        <span class="format-content">
+                          <span
+                            class="format-label"
+                            id="convert-mode-format-html-title"
+                            >Web page made by MathPix</span
+                          >
+                          <span
+                            class="format-description"
+                            id="convert-mode-format-html-desc"
+                            >Spoken maths, without page landmarks.</span
+                          >
+                        </span>
+                      </label>
 
-                    <label class="mathpix-format-checkbox">
-                      <input
-                        type="checkbox"
-                        name="convert-mode-format"
-                        value="docx"
-                        id="convert-mode-format-docx"
-                        aria-labelledby="convert-mode-format-docx-title"
-                        aria-describedby="convert-mode-format-docx-desc"
-                        onclick="updateConvertModeSelectAll()"
-                      />
-                      <span class="format-content">
-                        <span
-                          class="format-label"
-                          id="convert-mode-format-docx-title"
-                          >DOCX</span
-                        >
-                        <span
-                          class="format-description"
-                          id="convert-mode-format-docx-desc"
-                          >Microsoft Word format</span
-                        >
-                      </span>
-                    </label>
+                      <label class="mathpix-format-checkbox">
+                        <input
+                          type="checkbox"
+                          name="convert-mode-format"
+                          value="docx"
+                          id="convert-mode-format-docx"
+                          aria-labelledby="convert-mode-format-docx-title"
+                          aria-describedby="convert-mode-format-docx-desc"
+                          onclick="updateConvertModeSelectAll()"
+                        />
+                        <span class="format-content">
+                          <span
+                            class="format-label"
+                            id="convert-mode-format-docx-title"
+                            >Word document (.docx)</span
+                          >
+                          <span
+                            class="format-description"
+                            id="convert-mode-format-docx-desc"
+                            >Opens in Microsoft Word.</span
+                          >
+                        </span>
+                      </label>
 
-                    <label class="mathpix-format-checkbox">
-                      <input
-                        type="checkbox"
-                        name="convert-mode-format"
-                        value="xlsx"
-                        id="convert-mode-format-xlsx"
-                        aria-labelledby="convert-mode-format-xlsx-title"
-                        aria-describedby="convert-mode-format-xlsx-desc"
-                        onclick="updateConvertModeSelectAll()"
-                      />
-                      <span class="format-content">
-                        <span
-                          class="format-label"
-                          id="convert-mode-format-xlsx-title"
-                          >Excel (XLSX)</span
-                        >
-                        <span
-                          class="format-description"
-                          id="convert-mode-format-xlsx-desc"
-                          >Microsoft Excel format &mdash; tables only, one sheet
-                          per table</span
-                        >
-                      </span>
-                    </label>
+                      <div id="convert-mode-accessible-pdf-option" class="mathpix-export-tagged" hidden>
+                        <label class="mathpix-format-checkbox">
+                          <input
+                            type="checkbox"
+                            name="convert-mode-format"
+                            value="accessible.pdf"
+                            id="convert-mode-format-accessiblepdf"
+                            aria-labelledby="convert-mode-format-accessiblepdf-title"
+                            aria-describedby="convert-mode-format-accessiblepdf-desc"
+                            onclick="updateConvertModeSelectAll()"
+                          />
+                          <span class="format-content">
+                            <span class="format-label" id="convert-mode-format-accessiblepdf-title">Accessible tagged PDF</span>
+                            <span
+                              class="format-description"
+                              id="convert-mode-format-accessiblepdf-desc"
+                              data-signed-out="Sign in to use this."
+                              >Built by the University's PDF service. Takes 30 seconds or more.</span
+                            >
+                          </span>
+                        </label>
+                        <p class="mathpix-export-signin" hidden>
+                          <button
+                            type="button"
+                            class="mathpix-btn mathpix-btn-secondary"
+                            onclick="document.getElementById('SetUp').checked = true; window.showSetUp && window.showSetUp(true)"
+                          >
+                            Sign in from Set Up
+                          </button>
+                        </p>
+                      </div>
+                    </div>
+                  </fieldset>
 
-                    <label class="mathpix-format-checkbox">
-                      <input
-                        type="checkbox"
-                        name="convert-mode-format"
-                        value="pdf"
-                        id="convert-mode-format-pdf"
-                        aria-labelledby="convert-mode-format-pdf-title"
-                        aria-describedby="convert-mode-format-pdf-desc"
-                        onclick="updateConvertModeSelectAll()"
-                      />
-                      <span class="format-content">
-                        <span
-                          class="format-label"
-                          id="convert-mode-format-pdf-title"
-                          >PDF (HTML Rendering)</span
-                        >
-                        <span
-                          class="format-description"
-                          id="convert-mode-format-pdf-desc"
-                          >Portable document with rendered mathematics</span
-                        >
-                      </span>
-                    </label>
+                  <details class="mathpix-more-formats">
+                    <summary>More formats (<span data-export-more-count></span>)<span data-export-more-ticked></span></summary>
+                    <div class="mathpix-format-options" role="group" aria-label="More formats">
+                      <label class="mathpix-format-checkbox">
+                        <input
+                          type="checkbox"
+                          name="convert-mode-format"
+                          value="xlsx"
+                          id="convert-mode-format-xlsx"
+                          aria-labelledby="convert-mode-format-xlsx-title"
+                          aria-describedby="convert-mode-format-xlsx-desc"
+                          onclick="updateConvertModeSelectAll()"
+                        />
+                        <span class="format-content">
+                          <span
+                            class="format-label"
+                            id="convert-mode-format-xlsx-title"
+                            >Excel (XLSX)</span
+                          >
+                          <span
+                            class="format-description"
+                            id="convert-mode-format-xlsx-desc"
+                            >Tables only, one sheet each.</span
+                          >
+                        </span>
+                      </label>
 
-                    <label class="mathpix-format-checkbox">
-                      <input
-                        type="checkbox"
-                        name="convert-mode-format"
-                        value="tex.zip"
-                        id="convert-mode-format-tex"
-                        aria-labelledby="convert-mode-format-tex-title"
-                        aria-describedby="convert-mode-format-tex-desc"
-                        onclick="updateConvertModeSelectAll()"
-                      />
-                      <span class="format-content">
-                        <span
-                          class="format-label"
-                          id="convert-mode-format-tex-title"
-                          >LaTeX (ZIP)</span
-                        >
-                        <span
-                          class="format-description"
-                          id="convert-mode-format-tex-desc"
-                          >Academic typesetting format in ZIP archive</span
-                        >
-                      </span>
-                    </label>
+                      <label class="mathpix-format-checkbox">
+                        <input
+                          type="checkbox"
+                          name="convert-mode-format"
+                          value="pdf"
+                          id="convert-mode-format-pdf"
+                          aria-labelledby="convert-mode-format-pdf-title"
+                          aria-describedby="convert-mode-format-pdf-desc"
+                          onclick="updateConvertModeSelectAll()"
+                        />
+                        <span class="format-content">
+                          <span
+                            class="format-label"
+                            id="convert-mode-format-pdf-title"
+                            >PDF, made from the web page</span
+                          >
+                          <span
+                            class="format-description"
+                            id="convert-mode-format-pdf-desc"
+                            >Looks like the web page.</span
+                          >
+                        </span>
+                      </label>
 
-                    <label class="mathpix-format-checkbox">
-                      <input
-                        type="checkbox"
-                        name="convert-mode-format"
-                        value="latex.pdf"
-                        id="convert-mode-format-latexpdf"
-                        aria-labelledby="convert-mode-format-latexpdf-title"
-                        aria-describedby="convert-mode-format-latexpdf-desc"
-                        onclick="updateConvertModeSelectAll()"
-                      />
-                      <span class="format-content">
-                        <span
-                          class="format-label"
-                          id="convert-mode-format-latexpdf-title"
-                          >PDF (LaTeX Rendering)</span
-                        >
-                        <span
-                          class="format-description"
-                          id="convert-mode-format-latexpdf-desc"
-                          >PDF with selectable LaTeX equations</span
-                        >
-                      </span>
-                    </label>
+                      <label class="mathpix-format-checkbox">
+                        <input
+                          type="checkbox"
+                          name="convert-mode-format"
+                          value="tex.zip"
+                          id="convert-mode-format-tex"
+                          aria-labelledby="convert-mode-format-tex-title"
+                          aria-describedby="convert-mode-format-tex-desc"
+                          onclick="updateConvertModeSelectAll()"
+                        />
+                        <span class="format-content">
+                          <span
+                            class="format-label"
+                            id="convert-mode-format-tex-title"
+                            >LaTeX (ZIP)</span
+                          >
+                          <span
+                            class="format-description"
+                            id="convert-mode-format-tex-desc"
+                            >LaTeX source files.</span
+                          >
+                        </span>
+                      </label>
 
-                    <!-- AP-B3: hidden until the switch is on AND the person is signed in. -->
-                    <label
-                      class="mathpix-format-checkbox"
-                      id="convert-mode-accessible-pdf-option"
-                      hidden
-                    >
-                      <input
-                        type="checkbox"
-                        name="convert-mode-format"
-                        value="accessible.pdf"
-                        id="convert-mode-format-accessiblepdf"
-                        aria-labelledby="convert-mode-format-accessiblepdf-title"
-                        aria-describedby="convert-mode-format-accessiblepdf-desc"
-                        onclick="updateConvertModeSelectAll()"
-                      />
-                      <span class="format-content">
-                        <span
-                          class="format-label"
-                          id="convert-mode-format-accessiblepdf-title"
-                          >Accessible tagged PDF</span
-                        >
-                        <span
-                          class="format-description"
-                          id="convert-mode-format-accessiblepdf-desc"
-                          >Tagged PDF for screen readers, built by the University's PDF service. Takes 30 seconds to over a minute.</span
-                        >
-                      </span>
-                    </label>
+                      <label class="mathpix-format-checkbox">
+                        <input
+                          type="checkbox"
+                          name="convert-mode-format"
+                          value="latex.pdf"
+                          id="convert-mode-format-latexpdf"
+                          aria-labelledby="convert-mode-format-latexpdf-title"
+                          aria-describedby="convert-mode-format-latexpdf-desc"
+                          onclick="updateConvertModeSelectAll()"
+                        />
+                        <span class="format-content">
+                          <span
+                            class="format-label"
+                            id="convert-mode-format-latexpdf-title"
+                            >PDF, made from LaTeX</span
+                          >
+                          <span
+                            class="format-description"
+                            id="convert-mode-format-latexpdf-desc"
+                            >Equations can be selected.</span
+                          >
+                        </span>
+                      </label>
 
-                    <label class="mathpix-format-checkbox">
-                      <input
-                        type="checkbox"
-                        name="convert-mode-format"
-                        value="html"
-                        id="convert-mode-format-html"
-                        aria-labelledby="convert-mode-format-html-title"
-                        aria-describedby="convert-mode-format-html-desc"
-                        onclick="updateConvertModeSelectAll()"
-                      />
-                      <span class="format-content">
-                        <span
-                          class="format-label"
-                          id="convert-mode-format-html-title"
-                          >HTML</span
-                        >
-                        <span
-                          class="format-description"
-                          id="convert-mode-format-html-desc"
-                          >Web-ready format with MathML and hidden screen-reader
-                          speech text</span
-                        >
-                      </span>
-                    </label>
+                      <label class="mathpix-format-checkbox">
+                        <input
+                          type="checkbox"
+                          name="convert-mode-format"
+                          value="md"
+                          id="convert-mode-format-md"
+                          aria-labelledby="convert-mode-format-md-title"
+                          aria-describedby="convert-mode-format-md-desc"
+                          onclick="updateConvertModeSelectAll()"
+                        />
+                        <span class="format-content">
+                          <span
+                            class="format-label"
+                            id="convert-mode-format-md-title"
+                            >Markdown</span
+                          >
+                          <span
+                            class="format-description"
+                            id="convert-mode-format-md-desc"
+                            >Plain Markdown text.</span
+                          >
+                        </span>
+                      </label>
 
-                    <label class="mathpix-format-checkbox">
-                      <input
-                        type="checkbox"
-                        name="convert-mode-format"
-                        value="md"
-                        id="convert-mode-format-md"
-                        aria-labelledby="convert-mode-format-md-title"
-                        aria-describedby="convert-mode-format-md-desc"
-                        onclick="updateConvertModeSelectAll()"
-                      />
-                      <span class="format-content">
-                        <span
-                          class="format-label"
-                          id="convert-mode-format-md-title"
-                          >MD (Plain Markdown)</span
-                        >
-                        <span
-                          class="format-description"
-                          id="convert-mode-format-md-desc"
-                          >Standard Markdown for broad compatibility</span
-                        >
-                      </span>
-                    </label>
+                      <label class="mathpix-format-checkbox">
+                        <input
+                          type="checkbox"
+                          name="convert-mode-format"
+                          value="pptx"
+                          id="convert-mode-format-pptx"
+                          aria-labelledby="convert-mode-format-pptx-title"
+                          aria-describedby="convert-mode-format-pptx-desc"
+                          onclick="updateConvertModeSelectAll()"
+                        />
+                        <span class="format-content">
+                          <span
+                            class="format-label"
+                            id="convert-mode-format-pptx-title"
+                            >PowerPoint (PPTX)</span
+                          >
+                          <span
+                            class="format-description"
+                            id="convert-mode-format-pptx-desc"
+                            >Slides.</span
+                          >
+                        </span>
+                      </label>
 
-                    <label class="mathpix-format-checkbox">
-                      <input
-                        type="checkbox"
-                        name="convert-mode-format"
-                        value="pptx"
-                        id="convert-mode-format-pptx"
-                        aria-labelledby="convert-mode-format-pptx-title"
-                        aria-describedby="convert-mode-format-pptx-desc"
-                        onclick="updateConvertModeSelectAll()"
-                      />
-                      <span class="format-content">
-                        <span
-                          class="format-label"
-                          id="convert-mode-format-pptx-title"
-                          >PowerPoint (PPTX)</span
-                        >
-                        <span
-                          class="format-description"
-                          id="convert-mode-format-pptx-desc"
-                          >Presentation slides compatible with PowerPoint
-                          2007+</span
-                        >
-                      </span>
-                    </label>
+                      <label class="mathpix-format-checkbox">
+                        <input
+                          type="checkbox"
+                          name="convert-mode-format"
+                          value="mmd.zip"
+                          id="convert-mode-format-mmdzip"
+                          aria-labelledby="convert-mode-format-mmdzip-title"
+                          aria-describedby="convert-mode-format-mmdzip-desc"
+                          onclick="updateConvertModeSelectAll()"
+                        />
+                        <span class="format-content">
+                          <span
+                            class="format-label"
+                            id="convert-mode-format-mmdzip-title"
+                            >MMD Archive (ZIP)</span
+                          >
+                          <span
+                            class="format-description"
+                            id="convert-mode-format-mmdzip-desc"
+                            >Text and pictures together.</span
+                          >
+                        </span>
+                      </label>
 
-                    <label class="mathpix-format-checkbox">
-                      <input
-                        type="checkbox"
-                        name="convert-mode-format"
-                        value="mmd.zip"
-                        id="convert-mode-format-mmdzip"
-                        aria-labelledby="convert-mode-format-mmdzip-title"
-                        aria-describedby="convert-mode-format-mmdzip-desc"
-                        onclick="updateConvertModeSelectAll()"
-                      />
-                      <span class="format-content">
-                        <span
-                          class="format-label"
-                          id="convert-mode-format-mmdzip-title"
-                          >MMD Archive (ZIP)</span
-                        >
-                        <span
-                          class="format-description"
-                          id="convert-mode-format-mmdzip-desc"
-                          >MMD file with all images packaged in ZIP
-                          archive</span
-                        >
-                      </span>
-                    </label>
+                      <label class="mathpix-format-checkbox">
+                        <input
+                          type="checkbox"
+                          name="convert-mode-format"
+                          value="md.zip"
+                          id="convert-mode-format-mdzip"
+                          aria-labelledby="convert-mode-format-mdzip-title"
+                          aria-describedby="convert-mode-format-mdzip-desc"
+                          onclick="updateConvertModeSelectAll()"
+                        />
+                        <span class="format-content">
+                          <span
+                            class="format-label"
+                            id="convert-mode-format-mdzip-title"
+                            >Markdown Archive (ZIP)</span
+                          >
+                          <span
+                            class="format-description"
+                            id="convert-mode-format-mdzip-desc"
+                            >Markdown and pictures together.</span
+                          >
+                        </span>
+                      </label>
 
-                    <label class="mathpix-format-checkbox">
-                      <input
-                        type="checkbox"
-                        name="convert-mode-format"
-                        value="md.zip"
-                        id="convert-mode-format-mdzip"
-                        aria-labelledby="convert-mode-format-mdzip-title"
-                        aria-describedby="convert-mode-format-mdzip-desc"
-                        onclick="updateConvertModeSelectAll()"
-                      />
-                      <span class="format-content">
-                        <span
-                          class="format-label"
-                          id="convert-mode-format-mdzip-title"
-                          >Markdown Archive (ZIP)</span
-                        >
-                        <span
-                          class="format-description"
-                          id="convert-mode-format-mdzip-desc"
-                          >Markdown file with all images packaged in ZIP
-                          archive</span
-                        >
-                      </span>
-                    </label>
-
-                    <label class="mathpix-format-checkbox">
-                      <input
-                        type="checkbox"
-                        name="convert-mode-format"
-                        value="html.zip"
-                        id="convert-mode-format-htmlzip"
-                        aria-labelledby="convert-mode-format-htmlzip-title"
-                        aria-describedby="convert-mode-format-htmlzip-desc"
-                        onclick="updateConvertModeSelectAll()"
-                      />
-                      <span class="format-content">
-                        <span
-                          class="format-label"
-                          id="convert-mode-format-htmlzip-title"
-                          >HTML Archive (ZIP)</span
-                        >
-                        <span
-                          class="format-description"
-                          id="convert-mode-format-htmlzip-desc"
-                          >Less accessible than HTML. Math expressions are
-                          pre-rendered images — no screen-reader speech text or
-                          semantic structure. Use plain HTML for full
-                          accessibility. Includes images and CSS.</span
-                        >
-                      </span>
-                    </label>
-                  </div>
-                </fieldset>
+                      <label class="mathpix-format-checkbox">
+                        <input
+                          type="checkbox"
+                          name="convert-mode-format"
+                          value="html.zip"
+                          id="convert-mode-format-htmlzip"
+                          aria-labelledby="convert-mode-format-htmlzip-title"
+                          aria-describedby="convert-mode-format-htmlzip-desc"
+                          onclick="updateConvertModeSelectAll()"
+                        />
+                        <span class="format-content">
+                          <span
+                            class="format-label"
+                            id="convert-mode-format-htmlzip-title"
+                            >HTML Archive (ZIP)</span
+                          >
+                          <span
+                            class="format-description"
+                            id="convert-mode-format-htmlzip-desc"
+                            >Maths becomes pictures, so it cannot be read aloud.</span
+                          >
+                        </span>
+                      </label>
+                    </div>
+                  </details>
+                </div>
 
                 <!-- Cost notice: MATHPIX_PRICING.CONVERTER_PER_REQUEST is
                      unpublished, so no figure is given -->
@@ -7673,8 +7693,7 @@ Science,91</pre
                     disabled
                     aria-describedby="convert-mode-cost-notice"
                   >
-                    <span aria-hidden="true" data-icon="refresh"></span> Convert
-                    Selected
+                    <span aria-hidden="true" data-icon="refresh"></span> Export
                   </button>
 
                   <button
@@ -7783,6 +7802,15 @@ Science,91</pre
                     id="convert-mode-errors-list"
                     class="mathpix-convert-error-list"
                   ></ul>
+                  <p class="mathpix-export-account" hidden>
+                    <button
+                      type="button"
+                      class="mathpix-btn mathpix-btn-secondary"
+                      onclick="document.getElementById('SetUp').checked = true; window.showSetUp && window.showSetUp(true)"
+                    >
+                      Add them in Set Up
+                    </button>
+                  </p>
                 </div>
               </div>
             </section>
@@ -7844,7 +7872,7 @@ Science,91</pre
                 />
               </div>
               <p id="resume-drop-help" class="drop-zone-help">
-                Accepts ZIP archives created by MathPix "Download All" feature
+                The ZIP you saved from this tool with "Save my work".
               </p>
 
               <!-- Validation Messages -->
@@ -7989,6 +8017,8 @@ Science,91</pre
                     data-state="saved"
                     >Session restored</span
                   >
+                  <!-- MS-3: whether a ZIP holds this version. Plain text, not a live region: session-restorer-save-state.js writes it. -->
+                  <p id="resume-file-save-line" class="resume-file-save-line" hidden></p>
                 </div>
                 <div class="resume-session-actions">
                   <button
@@ -7996,8 +8026,8 @@ Science,91</pre
                     id="resume-new-session-btn"
                     class="mathpix-btn mathpix-btn-secondary"
                   >
-                    <span aria-hidden="true" data-icon="refresh"></span> Upload
-                    New ZIP
+                    <span aria-hidden="true" data-icon="refresh"></span> Open another
+                    ZIP
                   </button>
                 </div>
               </div>
@@ -8011,8 +8041,8 @@ Science,91</pre
                 <div class="resume-image-save-warning-content">
                   <span aria-hidden="true" data-icon="warning"></span>
                   <p>
-                    This document has not been saved as a ZIP. Download it to
-                    come back later without running MathPix again.
+                    Some of your work is not in a saved ZIP. Save it to come back
+                    later without running MathPix again.
                   </p>
                 </div>
                 <div class="resume-image-save-warning-actions">
@@ -8022,7 +8052,7 @@ Science,91</pre
                     class="resume-btn resume-btn-primary resume-btn-small"
                   >
                     <span aria-hidden="true" data-icon="download"></span>
-                    Download ZIP
+                    Save my work (ZIP)
                   </button>
                 </div>
               </div>
@@ -8038,8 +8068,8 @@ Science,91</pre
                 <div class="resume-image-save-warning-content">
                   <span aria-hidden="true" data-icon="warning"></span>
                   <p>
-                    You have made changes to images. Download an updated ZIP and
-                    reopen it to make your changes safe across sessions.
+                    You have made changes to images. Save your work and open
+                    that ZIP next time to keep the changes.
                   </p>
                 </div>
                 <div class="resume-image-save-warning-actions">
@@ -8051,7 +8081,7 @@ Science,91</pre
                     "
                   >
                     <span aria-hidden="true" data-icon="download"></span>
-                    Download Updated ZIP
+                    Save my work (ZIP)
                   </button>
                   <button
                     type="button"
@@ -8097,38 +8127,19 @@ Science,91</pre
                       aria-selected="true"
                       aria-controls="resume-panel-mmd"
                     >
-                      MMD
+                      Text
                     </button>
+                    <!-- S6-3a: AI tab for resume mode (Resume-only, like Context; no data-format). Registered in session-restorer-init.js and session-restorer-pdf.js. -->
                     <button
-                      id="resume-tab-confidence"
+                      id="resume-tab-ai"
+                      type="button"
                       class="mathpix-tab-header"
                       role="tab"
                       aria-selected="false"
-                      aria-controls="resume-panel-confidence"
-                    >
-                      Confidence
-                    </button>
-                    <button
-                      id="resume-tab-analysis"
-                      class="mathpix-tab-header"
-                      role="tab"
-                      aria-selected="false"
-                      aria-controls="resume-panel-analysis"
-                    >
-                      Document Analysis
-                    </button>
-                    <!-- Phase 6B: Chemistry tab for resume mode -->
-                    <button
-                      id="resume-tab-chemistry"
-                      class="mathpix-tab-header"
-                      role="tab"
-                      aria-selected="false"
-                      aria-controls="resume-panel-chemistry"
+                      aria-controls="resume-panel-ai"
                       tabindex="-1"
-                      style="display: none"
                     >
-                      <span aria-hidden="true" data-icon="coffee"></span>
-                      Chemistry
+                      AI
                     </button>
                     <!-- Stage 7 Parcel 3: Context tab for resume mode (no data-format — generic handler moves focus only, never routes into showFormat) -->
                     <button
@@ -8154,17 +8165,36 @@ Science,91</pre
                     >
                       Quiz
                     </button>
-                    <!-- S6-3a: AI tab for resume mode (Resume-only, like Context; no data-format). Registered in session-restorer-init.js and session-restorer-pdf.js. -->
+                    <!-- Phase 6B: Chemistry tab for resume mode -->
                     <button
-                      id="resume-tab-ai"
-                      type="button"
+                      id="resume-tab-chemistry"
                       class="mathpix-tab-header"
                       role="tab"
                       aria-selected="false"
-                      aria-controls="resume-panel-ai"
+                      aria-controls="resume-panel-chemistry"
                       tabindex="-1"
+                      style="display: none"
                     >
-                      AI
+                      <span aria-hidden="true" data-icon="coffee"></span>
+                      Chemistry
+                    </button>
+                    <button
+                      id="resume-tab-confidence"
+                      class="mathpix-tab-header"
+                      role="tab"
+                      aria-selected="false"
+                      aria-controls="resume-panel-confidence"
+                    >
+                      Confidence
+                    </button>
+                    <button
+                      id="resume-tab-analysis"
+                      class="mathpix-tab-header"
+                      role="tab"
+                      aria-selected="false"
+                      aria-controls="resume-panel-analysis"
+                    >
+                      Document Analysis
                     </button>
                   </div>
                 </div>
@@ -8180,7 +8210,7 @@ Science,91</pre
                   <div
                     class="mmd-view-toggle"
                     role="group"
-                    aria-label="MMD view options"
+                    aria-label="Text view options"
                   >
                     <button
                       type="button"
@@ -8220,8 +8250,7 @@ Science,91</pre
                       class="mmd-view-btn mmd-edit-btn"
                       aria-pressed="false"
                     >
-                      <span aria-hidden="true" data-icon="pencil"></span> Edit
-                      MMD
+                      <span aria-hidden="true" data-icon="pencil"></span> Edit text
                     </button>
 
                     <!-- Fullscreen Toggle Button (Phase 5.4 - Resume Mode) -->
@@ -8230,14 +8259,14 @@ Science,91</pre
                       id="resume-mmd-fullscreen-btn"
                       class="mmd-view-btn mmd-fullscreen-btn"
                       onclick="toggleResumeMMDFullscreen()"
-                      aria-label="Toggle fullscreen edit mode"
+                      aria-label="Full screen"
                       hidden
                     >
                       <span
                         aria-hidden="true"
                         data-icon="fullscreenEnter"
                       ></span
-                      >&nbsp; Fullscreen Edit
+                      >&nbsp; Full screen
                     </button>
 
                     <!-- FI-29h: Undo and Redo for the resumed session, shown only while editing.
@@ -8341,7 +8370,7 @@ Science,91</pre
                         class="mmd-fullscreen-header resume-fullscreen-header"
                       >
                         <span class="mmd-fullscreen-title"
-                          >Edit MMD Content</span
+                          >Text</span
                         >
                         <button
                           type="button"
@@ -8358,7 +8387,7 @@ Science,91</pre
                         </button>
                       </div>
                       <h4 class="mmd-panel-heading visually-hidden">
-                        MMD Code
+                        Text
                       </h4>
 
                       <div class="mathpix-format-content tex2jax_ignore">
@@ -8384,7 +8413,7 @@ Science,91</pre
                           <label
                             for="resume-mmd-editor-textarea"
                             class="visually-hidden"
-                            >Edit MMD content</label
+                            >Text</label
                           >
                           <p
                             id="resume-mmd-editor-hint"
@@ -8525,7 +8554,7 @@ Science,91</pre
                         Skip preview content
                       </a>
                       <h4 class="mmd-panel-heading visually-hidden">
-                        MMD Preview
+                        Preview
                       </h4>
                       <div
                         id="resume-mmd-preview-loading"
@@ -10103,379 +10132,371 @@ Science,91</pre
               >
                 <h3 id="resume-convert-heading">
                   <span aria-hidden="true" data-icon="upload"></span> Export
-                  Options
-                </h3>
+              </h3>
 
                 <div class="mathpix-convert-content">
-                  <!-- Format Selection -->
-                  <fieldset class="mathpix-convert-format-selection">
-                    <legend>Convert edited MMD to:</legend>
+                  <!-- MS-4: accessible formats first; the rest are in a closed group. -->
+                  <div class="mathpix-export-groups" data-export-groups>
+                    <!-- MS-4b: where each format goes. -->
+                    <ul class="mathpix-fact-list mathpix-export-where" role="list">
+                      <li>
+                        <span aria-hidden="true" data-icon="laptop"></span>
+                        <span>Stay on this computer, free: <b>Web page (HTML), SCORM package</b></span>
+                      </li>
+                      <li>
+                        <span aria-hidden="true" data-icon="cloudUploadAlt"></span>
+                        <span>Sent to MathPix: <b>all the others</b></span>
+                      </li>
+                      <li data-export-tagged-fact hidden>
+                        <span aria-hidden="true" data-icon="server"></span>
+                        <span>Sent to MathPix, then to the University's PDF service: <b>Accessible tagged PDF</b></span>
+                      </li>
+                    </ul>
+                    <label class="mathpix-format-checkbox select-all-option">
+                      <input type="checkbox" id="resume-select-all-formats" />
+                      <span class="format-content">
+                        <span class="format-label">Tick all (<span data-export-all-count></span>)</span>
+                      </span>
+                    </label>
 
-                    <div class="mathpix-format-options">
-                      <!-- Select All Formats Option -->
-                      <label class="mathpix-format-checkbox select-all-option">
-                        <input type="checkbox" id="resume-select-all-formats" />
-                        <span class="format-content">
-                          <span class="format-label"
-                            >Select All Available Formats</span
-                          >
-                          <span class="format-description"
-                            >Choose all export formats for comprehensive
-                            output</span
-                          >
-                        </span>
-                      </label>
+                    <fieldset class="mathpix-convert-format-selection">
+                      <legend>Best for accessibility</legend>
+                      <div class="mathpix-format-options">
+                        <label class="mathpix-format-checkbox">
+                          <input
+                            type="checkbox"
+                            name="resume-convert-format"
+                            value="standalone-html"
+                            id="resume-format-standalone-html"
+                            aria-labelledby="resume-format-standalone-html-title"
+                            aria-describedby="resume-format-standalone-html-desc"
+                          />
+                          <span class="format-content">
+                            <span
+                              class="format-label"
+                              id="resume-format-standalone-html-title"
+                              >Web page (HTML)</span
+                            >
+                            <span
+                              class="format-description"
+                              id="resume-format-standalone-html-desc"
+                              >Maths can be read aloud.</span
+                            >
+                          </span>
+                        </label>
 
-                      <label class="mathpix-format-checkbox">
-                        <input
-                          type="checkbox"
-                          name="resume-convert-format"
-                          value="docx"
-                          id="resume-format-docx"
-                          aria-labelledby="resume-format-docx-title"
-                          aria-describedby="resume-format-docx-desc"
-                        />
-                        <span class="format-content">
-                          <span
-                            class="format-label"
-                            id="resume-format-docx-title"
-                            >DOCX</span
-                          >
-                          <span
-                            class="format-description"
-                            id="resume-format-docx-desc"
-                            >Microsoft Word format</span
-                          >
-                        </span>
-                      </label>
+                        <label class="mathpix-format-checkbox">
+                          <input
+                            type="checkbox"
+                            name="resume-convert-format"
+                            value="docx"
+                            id="resume-format-docx"
+                            aria-labelledby="resume-format-docx-title"
+                            aria-describedby="resume-format-docx-desc"
+                          />
+                          <span class="format-content">
+                            <span
+                              class="format-label"
+                              id="resume-format-docx-title"
+                              >Word document (.docx)</span
+                            >
+                            <span
+                              class="format-description"
+                              id="resume-format-docx-desc"
+                              >Opens in Microsoft Word.</span
+                            >
+                          </span>
+                        </label>
 
-                      <label class="mathpix-format-checkbox">
-                        <input
-                          type="checkbox"
-                          name="resume-convert-format"
-                          value="xlsx"
-                          id="resume-format-xlsx"
-                          aria-labelledby="resume-format-xlsx-title"
-                          aria-describedby="resume-format-xlsx-desc"
-                        />
-                        <span class="format-content">
-                          <span
-                            class="format-label"
-                            id="resume-format-xlsx-title"
-                            >Excel (XLSX)</span
-                          >
-                          <span
-                            class="format-description"
-                            id="resume-format-xlsx-desc"
-                            >Microsoft Excel format &mdash; tables only, one
-                            sheet per table</span
-                          >
-                        </span>
-                      </label>
+                        <label class="mathpix-format-checkbox">
+                          <input
+                            type="checkbox"
+                            name="resume-convert-format"
+                            value="scorm"
+                            id="resume-format-scorm"
+                            aria-labelledby="resume-format-scorm-title"
+                            aria-describedby="resume-format-scorm-desc"
+                          />
+                          <span class="format-content">
+                            <span
+                              class="format-label"
+                              id="resume-format-scorm-title"
+                              >SCORM package</span
+                            >
+                            <span
+                              class="format-description"
+                              id="resume-format-scorm-desc"
+                              >For Blackboard or another VLE.</span
+                            >
+                          </span>
+                        </label>
 
-                      <label class="mathpix-format-checkbox">
-                        <input
-                          type="checkbox"
-                          name="resume-convert-format"
-                          value="pdf"
-                          id="resume-format-pdf"
-                          aria-labelledby="resume-format-pdf-title"
-                          aria-describedby="resume-format-pdf-desc"
-                        />
-                        <span class="format-content">
-                          <span
-                            class="format-label"
-                            id="resume-format-pdf-title"
-                            >PDF (HTML Rendering)</span
-                          >
-                          <span
-                            class="format-description"
-                            id="resume-format-pdf-desc"
-                            >Portable document with rendered mathematics</span
-                          >
-                        </span>
-                      </label>
+                        <div id="resume-accessible-pdf-option" class="mathpix-export-tagged" hidden>
+                          <label class="mathpix-format-checkbox">
+                            <input
+                              type="checkbox"
+                              name="resume-convert-format"
+                              value="accessible.pdf"
+                              id="resume-format-accessiblepdf"
+                              aria-labelledby="resume-format-accessiblepdf-title"
+                              aria-describedby="resume-format-accessiblepdf-desc"
+                            />
+                            <span class="format-content">
+                              <span class="format-label" id="resume-format-accessiblepdf-title">Accessible tagged PDF</span>
+                              <span
+                                class="format-description"
+                                id="resume-format-accessiblepdf-desc"
+                                data-signed-out="Sign in to use this."
+                                >Built by the University's PDF service. Takes 30 seconds or more.</span
+                              >
+                            </span>
+                          </label>
+                          <p class="mathpix-export-signin" hidden>
+                            <button
+                              type="button"
+                              class="mathpix-btn mathpix-btn-secondary"
+                              onclick="document.getElementById('SetUp').checked = true; window.showSetUp && window.showSetUp(true)"
+                            >
+                              Sign in from Set Up
+                            </button>
+                          </p>
+                        </div>
+                      </div>
+                    </fieldset>
 
-                      <label class="mathpix-format-checkbox">
-                        <input
-                          type="checkbox"
-                          name="resume-convert-format"
-                          value="tex.zip"
-                          id="resume-format-tex"
-                          aria-labelledby="resume-format-tex-title"
-                          aria-describedby="resume-format-tex-desc"
-                        />
-                        <span class="format-content">
-                          <span
-                            class="format-label"
-                            id="resume-format-tex-title"
-                            >LaTeX (ZIP)</span
-                          >
-                          <span
-                            class="format-description"
-                            id="resume-format-tex-desc"
-                            >Academic typesetting format in ZIP archive</span
-                          >
-                        </span>
-                      </label>
+                    <details class="mathpix-more-formats">
+                      <summary>More formats (<span data-export-more-count></span>)<span data-export-more-ticked></span></summary>
+                      <div class="mathpix-format-options" role="group" aria-label="More formats">
+                        <label class="mathpix-format-checkbox">
+                          <input
+                            type="checkbox"
+                            name="resume-convert-format"
+                            value="xlsx"
+                            id="resume-format-xlsx"
+                            aria-labelledby="resume-format-xlsx-title"
+                            aria-describedby="resume-format-xlsx-desc"
+                          />
+                          <span class="format-content">
+                            <span
+                              class="format-label"
+                              id="resume-format-xlsx-title"
+                              >Excel (XLSX)</span
+                            >
+                            <span
+                              class="format-description"
+                              id="resume-format-xlsx-desc"
+                              >Tables only, one sheet each.</span
+                            >
+                          </span>
+                        </label>
 
-                      <label class="mathpix-format-checkbox">
-                        <input
-                          type="checkbox"
-                          name="resume-convert-format"
-                          value="latex.pdf"
-                          id="resume-format-latexpdf"
-                          aria-labelledby="resume-format-latexpdf-title"
-                          aria-describedby="resume-format-latexpdf-desc"
-                        />
-                        <span class="format-content">
-                          <span
-                            class="format-label"
-                            id="resume-format-latexpdf-title"
-                            >PDF (LaTeX Rendering)</span
-                          >
-                          <span
-                            class="format-description"
-                            id="resume-format-latexpdf-desc"
-                            >PDF with selectable LaTeX equations</span
-                          >
-                        </span>
-                      </label>
+                        <label class="mathpix-format-checkbox">
+                          <input
+                            type="checkbox"
+                            name="resume-convert-format"
+                            value="pdf"
+                            id="resume-format-pdf"
+                            aria-labelledby="resume-format-pdf-title"
+                            aria-describedby="resume-format-pdf-desc"
+                          />
+                          <span class="format-content">
+                            <span
+                              class="format-label"
+                              id="resume-format-pdf-title"
+                              >PDF, made from the web page</span
+                            >
+                            <span
+                              class="format-description"
+                              id="resume-format-pdf-desc"
+                              >Looks like the web page.</span
+                            >
+                          </span>
+                        </label>
 
-                      <!-- AP-B2: hidden until the switch is on AND the person is signed in. -->
-                      <label
-                        class="mathpix-format-checkbox"
-                        id="resume-accessible-pdf-option"
-                        hidden
-                      >
-                        <input
-                          type="checkbox"
-                          name="resume-convert-format"
-                          value="accessible.pdf"
-                          id="resume-format-accessiblepdf"
-                          aria-labelledby="resume-format-accessiblepdf-title"
-                          aria-describedby="resume-format-accessiblepdf-desc"
-                        />
-                        <span class="format-content">
-                          <span
-                            class="format-label"
-                            id="resume-format-accessiblepdf-title"
-                            >Accessible tagged PDF</span
-                          >
-                          <span
-                            class="format-description"
-                            id="resume-format-accessiblepdf-desc"
-                            >Tagged PDF for screen readers, built by the University's PDF service. Takes 30 seconds to over a minute.</span
-                          >
-                        </span>
-                      </label>
+                        <label class="mathpix-format-checkbox">
+                          <input
+                            type="checkbox"
+                            name="resume-convert-format"
+                            value="tex.zip"
+                            id="resume-format-tex"
+                            aria-labelledby="resume-format-tex-title"
+                            aria-describedby="resume-format-tex-desc"
+                          />
+                          <span class="format-content">
+                            <span
+                              class="format-label"
+                              id="resume-format-tex-title"
+                              >LaTeX (ZIP)</span
+                            >
+                            <span
+                              class="format-description"
+                              id="resume-format-tex-desc"
+                              >LaTeX source files.</span
+                            >
+                          </span>
+                        </label>
 
-                      <label class="mathpix-format-checkbox">
-                        <input
-                          type="checkbox"
-                          name="resume-convert-format"
-                          value="html"
-                          id="resume-format-html"
-                          aria-labelledby="resume-format-html-title"
-                          aria-describedby="resume-format-html-desc"
-                        />
-                        <span class="format-content">
-                          <span
-                            class="format-label"
-                            id="resume-format-html-title"
-                            >HTML</span
-                          >
-                          <span
-                            class="format-description"
-                            id="resume-format-html-desc"
-                            >Web-ready format with MathML and hidden
-                            screen-reader speech text</span
-                          >
-                        </span>
-                      </label>
+                        <label class="mathpix-format-checkbox">
+                          <input
+                            type="checkbox"
+                            name="resume-convert-format"
+                            value="latex.pdf"
+                            id="resume-format-latexpdf"
+                            aria-labelledby="resume-format-latexpdf-title"
+                            aria-describedby="resume-format-latexpdf-desc"
+                          />
+                          <span class="format-content">
+                            <span
+                              class="format-label"
+                              id="resume-format-latexpdf-title"
+                              >PDF, made from LaTeX</span
+                            >
+                            <span
+                              class="format-description"
+                              id="resume-format-latexpdf-desc"
+                              >Equations can be selected.</span
+                            >
+                          </span>
+                        </label>
 
-                      <label class="mathpix-format-checkbox">
-                        <input
-                          type="checkbox"
-                          name="resume-convert-format"
-                          value="md"
-                          id="resume-format-md"
-                          aria-labelledby="resume-format-md-title"
-                          aria-describedby="resume-format-md-desc"
-                        />
-                        <span class="format-content">
-                          <span class="format-label" id="resume-format-md-title"
-                            >MD (Plain Markdown)</span
-                          >
-                          <span
-                            class="format-description"
-                            id="resume-format-md-desc"
-                            >Standard Markdown for broad compatibility</span
-                          >
-                        </span>
-                      </label>
+                        <label class="mathpix-format-checkbox">
+                          <input
+                            type="checkbox"
+                            name="resume-convert-format"
+                            value="html"
+                            id="resume-format-html"
+                            aria-labelledby="resume-format-html-title"
+                            aria-describedby="resume-format-html-desc"
+                          />
+                          <span class="format-content">
+                            <span
+                              class="format-label"
+                              id="resume-format-html-title"
+                              >Web page made by MathPix</span
+                            >
+                            <span
+                              class="format-description"
+                              id="resume-format-html-desc"
+                              >Spoken maths, without page landmarks.</span
+                            >
+                          </span>
+                        </label>
 
-                      <label class="mathpix-format-checkbox">
-                        <input
-                          type="checkbox"
-                          name="resume-convert-format"
-                          value="pptx"
-                          id="resume-format-pptx"
-                          aria-labelledby="resume-format-pptx-title"
-                          aria-describedby="resume-format-pptx-desc"
-                        />
-                        <span class="format-content">
-                          <span
-                            class="format-label"
-                            id="resume-format-pptx-title"
-                            >PowerPoint (PPTX)</span
-                          >
-                          <span
-                            class="format-description"
-                            id="resume-format-pptx-desc"
-                            >Presentation slides compatible with PowerPoint
-                            2007+</span
-                          >
-                        </span>
-                      </label>
+                        <label class="mathpix-format-checkbox">
+                          <input
+                            type="checkbox"
+                            name="resume-convert-format"
+                            value="md"
+                            id="resume-format-md"
+                            aria-labelledby="resume-format-md-title"
+                            aria-describedby="resume-format-md-desc"
+                          />
+                          <span class="format-content">
+                            <span class="format-label" id="resume-format-md-title"
+                              >Markdown</span
+                            >
+                            <span
+                              class="format-description"
+                              id="resume-format-md-desc"
+                              >Plain Markdown text.</span
+                            >
+                          </span>
+                        </label>
 
-                      <label class="mathpix-format-checkbox">
-                        <input
-                          type="checkbox"
-                          name="resume-convert-format"
-                          value="mmd.zip"
-                          id="resume-format-mmdzip"
-                          aria-labelledby="resume-format-mmdzip-title"
-                          aria-describedby="resume-format-mmdzip-desc"
-                        />
-                        <span class="format-content">
-                          <span
-                            class="format-label"
-                            id="resume-format-mmdzip-title"
-                            >MMD Archive (ZIP)</span
-                          >
-                          <span
-                            class="format-description"
-                            id="resume-format-mmdzip-desc"
-                            >MMD file with all images packaged in ZIP
-                            archive</span
-                          >
-                        </span>
-                      </label>
+                        <label class="mathpix-format-checkbox">
+                          <input
+                            type="checkbox"
+                            name="resume-convert-format"
+                            value="pptx"
+                            id="resume-format-pptx"
+                            aria-labelledby="resume-format-pptx-title"
+                            aria-describedby="resume-format-pptx-desc"
+                          />
+                          <span class="format-content">
+                            <span
+                              class="format-label"
+                              id="resume-format-pptx-title"
+                              >PowerPoint (PPTX)</span
+                            >
+                            <span
+                              class="format-description"
+                              id="resume-format-pptx-desc"
+                              >Slides.</span
+                            >
+                          </span>
+                        </label>
 
-                      <label class="mathpix-format-checkbox">
-                        <input
-                          type="checkbox"
-                          name="resume-convert-format"
-                          value="md.zip"
-                          id="resume-format-mdzip"
-                          aria-labelledby="resume-format-mdzip-title"
-                          aria-describedby="resume-format-mdzip-desc"
-                        />
-                        <span class="format-content">
-                          <span
-                            class="format-label"
-                            id="resume-format-mdzip-title"
-                            >Markdown Archive (ZIP)</span
-                          >
-                          <span
-                            class="format-description"
-                            id="resume-format-mdzip-desc"
-                            >Markdown file with all images packaged in ZIP
-                            archive</span
-                          >
-                        </span>
-                      </label>
+                        <label class="mathpix-format-checkbox">
+                          <input
+                            type="checkbox"
+                            name="resume-convert-format"
+                            value="mmd.zip"
+                            id="resume-format-mmdzip"
+                            aria-labelledby="resume-format-mmdzip-title"
+                            aria-describedby="resume-format-mmdzip-desc"
+                          />
+                          <span class="format-content">
+                            <span
+                              class="format-label"
+                              id="resume-format-mmdzip-title"
+                              >MMD Archive (ZIP)</span
+                            >
+                            <span
+                              class="format-description"
+                              id="resume-format-mmdzip-desc"
+                              >Text and pictures together.</span
+                            >
+                          </span>
+                        </label>
 
-                      <label class="mathpix-format-checkbox">
-                        <input
-                          type="checkbox"
-                          name="resume-convert-format"
-                          value="html.zip"
-                          id="resume-format-htmlzip"
-                          aria-labelledby="resume-format-htmlzip-title"
-                          aria-describedby="resume-format-htmlzip-desc"
-                        />
-                        <span class="format-content">
-                          <span
-                            class="format-label"
-                            id="resume-format-htmlzip-title"
-                            >HTML Archive (ZIP)</span
-                          >
-                          <span
-                            class="format-description"
-                            id="resume-format-htmlzip-desc"
-                            >Less accessible than HTML. Math expressions are
-                            pre-rendered images — no screen-reader speech text
-                            or semantic structure. Use plain HTML for full
-                            accessibility. Includes images and CSS.</span
-                          >
-                        </span>
-                      </label>
+                        <label class="mathpix-format-checkbox">
+                          <input
+                            type="checkbox"
+                            name="resume-convert-format"
+                            value="md.zip"
+                            id="resume-format-mdzip"
+                            aria-labelledby="resume-format-mdzip-title"
+                            aria-describedby="resume-format-mdzip-desc"
+                          />
+                          <span class="format-content">
+                            <span
+                              class="format-label"
+                              id="resume-format-mdzip-title"
+                              >Markdown Archive (ZIP)</span
+                            >
+                            <span
+                              class="format-description"
+                              id="resume-format-mdzip-desc"
+                              >Markdown and pictures together.</span
+                            >
+                          </span>
+                        </label>
 
-                      <!-- Browser-only export targets. Same checkbox contract as
-                           every format above (name="resume-convert-format"), so
-                           they join Select All, the button state and the
-                           progress/download UI with no JavaScript change — but
-                           they are assembled in this browser and never reach the
-                           MathPix Convert API. -->
-                      <label class="mathpix-format-checkbox">
-                        <input
-                          type="checkbox"
-                          name="resume-convert-format"
-                          value="scorm"
-                          id="resume-format-scorm"
-                          aria-labelledby="resume-format-scorm-title"
-                          aria-describedby="resume-format-scorm-desc"
-                        />
-                        <span class="format-content">
-                          <span
-                            class="format-label"
-                            id="resume-format-scorm-title"
-                            >SCORM package</span
-                          >
-                          <span
-                            class="format-description"
-                            id="resume-format-scorm-desc"
-                            >Built entirely in your browser — nothing is sent to
-                            the MathPix API and no conversion credit is used. An
-                            accessible, self-contained package for a VLE such as
-                            Blackboard or Moodle, including your image
-                            descriptions.</span
-                          >
-                        </span>
-                      </label>
-
-                      <label class="mathpix-format-checkbox">
-                        <input
-                          type="checkbox"
-                          name="resume-convert-format"
-                          value="standalone-html"
-                          id="resume-format-standalone-html"
-                          aria-labelledby="resume-format-standalone-html-title"
-                          aria-describedby="resume-format-standalone-html-desc"
-                        />
-                        <span class="format-content">
-                          <span
-                            class="format-label"
-                            id="resume-format-standalone-html-title"
-                            >Standalone HTML</span
-                          >
-                          <span
-                            class="format-description"
-                            id="resume-format-standalone-html-desc"
-                            >Built entirely in your browser — nothing is sent to
-                            the MathPix API and no conversion credit is used. A
-                            single self-contained web page with images embedded.
-                            More accessible than HTML Archive (ZIP): mathematics
-                            stays as typeset text rather than pre-rendered
-                            images, and long image descriptions appear as
-                            expandable disclosures.</span
-                          >
-                        </span>
-                      </label>
-                    </div>
-                  </fieldset>
+                        <label class="mathpix-format-checkbox">
+                          <input
+                            type="checkbox"
+                            name="resume-convert-format"
+                            value="html.zip"
+                            id="resume-format-htmlzip"
+                            aria-labelledby="resume-format-htmlzip-title"
+                            aria-describedby="resume-format-htmlzip-desc"
+                          />
+                          <span class="format-content">
+                            <span
+                              class="format-label"
+                              id="resume-format-htmlzip-title"
+                              >HTML Archive (ZIP)</span
+                            >
+                            <span
+                              class="format-description"
+                              id="resume-format-htmlzip-desc"
+                              >Maths becomes pictures, so it cannot be read aloud.</span
+                            >
+                          </span>
+                        </label>
+                      </div>
+                    </details>
+                  </div>
 
                   <!-- PF-12: the label-the-questions-and-answers option. Like
                        the quiz option below it is NOT a format: outside the
@@ -10502,7 +10523,7 @@ Science,91</pre
                     <p id="resume-label-answers-desc" class="help-text">
                       Handwritten answers are labelled “Answer” and the printed
                       questions get a light style. This applies to the SCORM
-                      package and the Standalone HTML. Untick it if the labels
+                      package and the web page (HTML). Untick it if the labels
                       look wrong.
                     </p>
                   </div>
@@ -10561,7 +10582,7 @@ Science,91</pre
                       aria-describedby="resume-convert-size-readout resume-convert-cost-notice"
                     >
                       <span aria-hidden="true" data-icon="refresh"></span>
-                      Convert Selected
+                      Export
                     </button>
 
                     <button
@@ -10667,6 +10688,15 @@ Science,91</pre
                     >
                       <!-- Error items inserted dynamically -->
                     </ul>
+                    <p class="mathpix-export-account" hidden>
+                      <button
+                        type="button"
+                        class="mathpix-btn mathpix-btn-secondary"
+                        onclick="document.getElementById('SetUp').checked = true; window.showSetUp && window.showSetUp(true)"
+                      >
+                        Add them in Set Up
+                      </button>
+                    </p>
                   </div>
 
                   <!-- BR-3c (BR-D3), released at BR-3e (BR-D6): the braille
@@ -10920,7 +10950,7 @@ Science,91</pre
                 </div>
               </template>
 
-              <!-- Download Updated ZIP -->
+              <!-- Save my work (ZIP) -->
               <div class="resume-download-all-section">
                 <button
                   type="button"
@@ -10928,77 +10958,16 @@ Science,91</pre
                   class="resume-download-all-btn"
                 >
                   <span aria-hidden="true" data-icon="download"></span>
-                  <span>Download Updated ZIP</span>
+                  <span>Save my work (ZIP)</span>
                 </button>
                 <p class="resume-download-help">
-                  Creates new ZIP with your edits and any new conversions
+                  Saves your text, pictures, notes and exported files in one
+                  ZIP.
                 </p>
               </div>
             </div>
           </div>
           <!-- End Resume Session Mode Container -->
-
-          <!-- Upload Verification Preview (NEW - Phase 3.4) -->
-          <div
-            id="mathpix-upload-preview"
-            class="mathpix-upload-preview"
-            role="region"
-            aria-label="PDF upload verification preview"
-            hidden
-          >
-            <h3 id="verify-mathpix-doc-upload">Verify Your Upload</h3>
-
-            <!-- PDF First Page Preview -->
-            <div
-              class="upload-preview-display"
-              tabindex="0"
-              role="region"
-              aria-label="Scrollable PDF preview"
-            >
-              <canvas
-                id="upload-preview-canvas"
-                role="img"
-                aria-label="Preview of first page of uploaded PDF"
-              ></canvas>
-            </div>
-
-            <!-- File Information -->
-            <dl class="upload-preview-info">
-              <dt>Filename:</dt>
-              <dd id="upload-preview-filename"></dd>
-
-              <dt>Pages detected:</dt>
-              <dd id="upload-preview-pages"></dd>
-
-              <dt>File size:</dt>
-              <dd id="upload-preview-size"></dd>
-            </dl>
-
-            <!-- Cost notice: pdf-preview-upload-verification.js fills in the
-                 page count once PDF.js has read it. Not a live region. -->
-            <p
-              id="mathpix-upload-preview-cost-notice"
-              class="help-text mathpix-cost-notice mathjax-ignore"
-            >
-              <span aria-hidden="true" data-icon="coins"></span>
-              <span class="mathpix-cost-notice-text"
-                >Processing costs about <strong>$0.005</strong> per page
-                (MathPix list price, US dollars).</span
-              >
-            </p>
-
-            <!-- Verification Actions -->
-            <div class="upload-preview-actions">
-              <button id="upload-preview-confirm" class="primary-button">
-                <span aria-hidden="true" data-icon="check"></span> Yes, this is
-                the PDF!
-              </button>
-              <button id="upload-preview-cancel" class="secondary-button">
-                <span aria-hidden="true" data-icon="error"></span> No, I want to
-                pick a different PDF.
-              </button>
-            </div>
-          </div>
 
           <!-- Phase 3 MVP: Responsive Image Preview Container -->
           <div
@@ -12420,9 +12389,7 @@ Science,91</pre
             role="region"
             aria-label="PDF document processing"
           >
-            <h2 id="mathpix-document-processing-results">
-              Document Processing
-            </h2>
+            <h2 id="mathpix-document-processing-results">Check your file</h2>
 
             <!-- Phase 4: Simple File Confirmation Section (for non-PDF formats) -->
             <div
@@ -12496,7 +12463,113 @@ Science,91</pre
               class="mathpix-pdf-options"
               style="display: none"
             >
-              <h3>Processing Options</h3>
+              <!-- MS-5: the facts and the button first, the options after. -->
+              <ul class="mathpix-fact-list" role="list">
+                <li>
+                  <span aria-hidden="true" data-icon="document"></span>
+                  <span
+                    >File: <b id="upload-preview-filename"></b>
+                    <span id="upload-preview-size"></span
+                  ></span>
+                </li>
+                <li>
+                  <span aria-hidden="true" data-icon="list"></span>
+                  <span>Pages: <b id="mathpix-check-pages"></b></span>
+                </li>
+                <!-- Cost notice: mathpix-pdf-handler.js updatePdfCostNotice()
+                     fills in the effective page count. Not a live region. -->
+                <li
+                  id="mathpix-pdf-cost-notice"
+                  class="mathpix-cost-notice mathjax-ignore"
+                >
+                  <span aria-hidden="true" data-icon="coins"></span>
+                  <span class="mathpix-cost-notice-text"
+                    >Cost: about <strong>$0.005</strong> per page (MathPix list
+                    price, US dollars).</span
+                  >
+                </li>
+              </ul>
+
+              <!-- Why the last read failed. Not a live region: the handler says
+                   it once through the shared announcer. -->
+              <div
+                id="mathpix-pdf-failure"
+                class="mathpix-pdf-failure"
+                hidden
+              >
+                <ul class="mathpix-fact-list" role="list">
+                  <li>
+                    <span aria-hidden="true" data-icon="warning"></span>
+                    <b id="mathpix-pdf-failure-title"></b>
+                  </li>
+                  <li>
+                    <span aria-hidden="true" data-icon="infoCircle"></span>
+                    <span id="mathpix-pdf-failure-detail"></span>
+                  </li>
+                </ul>
+                <p id="mathpix-pdf-failure-setup" hidden>
+                  <a
+                    href="#"
+                    onclick="
+                      showSetUp();
+                      return false;
+                    "
+                    >Add them in Set Up</a
+                  >
+                </p>
+              </div>
+
+              <div class="mathpix-pdf-actions">
+                <button
+                  type="button"
+                  id="mathpix-pdf-process-btn"
+                  class="mathpix-process-btn"
+                  aria-describedby="mathpix-pdf-cost-notice"
+                >
+                  <span
+                    aria-hidden="true"
+                    data-icon="cloudUploadAlt"
+                    data-icon-class="mathpix-inline-icon"
+                  ></span>
+                  Read this PDF
+                </button>
+                <button
+                  type="button"
+                  id="mathpix-pdf-cancel-btn"
+                  class="mathpix-cancel-btn"
+                >
+                  Choose a different file
+                </button>
+              </div>
+
+              <!-- First page of a PDF, so the person can see it is the right one. -->
+              <div
+                id="mathpix-upload-preview"
+                class="mathpix-upload-preview"
+                role="region"
+                aria-label="First page of your PDF"
+                hidden
+              >
+                <div
+                  class="upload-preview-display"
+                  tabindex="0"
+                  role="region"
+                  aria-label="Scrollable PDF preview"
+                >
+                  <canvas
+                    id="upload-preview-canvas"
+                    role="img"
+                    aria-label="Preview of first page of uploaded PDF"
+                  ></canvas>
+                </div>
+              </div>
+
+              <details id="mathpix-more-options" class="mathpix-more-options">
+                <summary>
+                  <span id="mathpix-more-options-label"
+                    >More options (pages, extra formats, numbering)</span
+                  >
+                </summary>
 
               <!-- Page Range Selection -->
               <fieldset class="mathpix-option-group">
@@ -12566,6 +12639,7 @@ Science,91</pre
                   <div id="pdf-range-help" class="help-text">
                     Use commas for individual pages, hyphens for ranges
                   </div>
+                  <p id="pdf-page-numbers-error" class="mathpix-range-error" hidden></p>
                 </div>
               </fieldset>
 
@@ -12577,9 +12651,7 @@ Science,91</pre
                   <label class="mathpix-format-checkbox select-all-option">
                     <input type="checkbox" id="select-all-formats" />
                     <span class="format-content">
-                      <span class="format-label"
-                        >Select All Available Formats</span
-                      >
+                      <span class="format-label">Tick all</span>
                       <span class="format-description"
                         >Choose all export formats for comprehensive
                         output</span
@@ -12618,7 +12690,7 @@ Science,91</pre
                     />
                     <span class="format-content">
                       <span class="format-label" id="pdf-format-md-title"
-                        >MD (Plain Markdown)</span
+                        >Markdown</span
                       >
                       <span class="format-description" id="pdf-format-md-desc"
                         >Standard Markdown for broad compatibility</span
@@ -12636,7 +12708,7 @@ Science,91</pre
                     />
                     <span class="format-content">
                       <span class="format-label" id="pdf-format-html-title"
-                        >HTML</span
+                        >Web page made by MathPix</span
                       >
                       <span class="format-description" id="pdf-format-html-desc"
                         >Web-ready format with MathML and hidden screen-reader
@@ -12655,7 +12727,7 @@ Science,91</pre
                     />
                     <span class="format-content">
                       <span class="format-label" id="pdf-format-latex-title"
-                        >LaTeX</span
+                        >LaTeX (ZIP)</span
                       >
                       <span
                         class="format-description"
@@ -12675,7 +12747,7 @@ Science,91</pre
                     />
                     <span class="format-content">
                       <span class="format-label" id="pdf-format-docx-title"
-                        >DOCX</span
+                        >Word document (.docx)</span
                       >
                       <span class="format-description" id="pdf-format-docx-desc"
                         >Microsoft Word format</span
@@ -12731,7 +12803,7 @@ Science,91</pre
                     />
                     <span class="format-content">
                       <span class="format-label" id="pdf-format-pdf-title"
-                        >PDF (HTML Rendering)</span
+                        >PDF, made from the web page</span
                       >
                       <span class="format-description" id="pdf-format-pdf-desc"
                         >Portable document with rendered mathematics</span
@@ -12749,7 +12821,7 @@ Science,91</pre
                     />
                     <span class="format-content">
                       <span class="format-label" id="pdf-format-latexpdf-title"
-                        >PDF (LaTeX Rendering)</span
+                        >PDF, made from LaTeX</span
                       >
                       <span
                         class="format-description"
@@ -13102,8 +13174,8 @@ Science,91</pre
                     >
                     <span class="option-description">
                       Inserts page break markers at original page boundaries.
-                      Produces real page breaks in DOCX, LaTeX, and PDF (LaTeX)
-                      exports.
+                      Produces real page breaks in these exports: Word document
+                      (.docx), LaTeX (ZIP) and PDF made from LaTeX.
                       <br />
                       <strong>Note:</strong> When enabled, MMD output will
                       contain <code>\pagebreak</code> markers visible as text
@@ -13112,44 +13184,7 @@ Science,91</pre
                   </span>
                 </label>
               </fieldset>
-
-              <!-- Cost notice: mathpix-pdf-handler.js updatePdfCostNotice()
-                   fills in the effective page count. Not a live region. -->
-              <p
-                id="mathpix-pdf-cost-notice"
-                class="help-text mathpix-cost-notice mathjax-ignore"
-              >
-                <span aria-hidden="true" data-icon="coins"></span>
-                <span class="mathpix-cost-notice-text"
-                  >Processing costs about <strong>$0.005</strong> per page
-                  (MathPix list price, US dollars). All selected output formats
-                  are included.</span
-                >
-              </p>
-
-              <!-- Processing Actions -->
-              <div class="mathpix-pdf-actions">
-                <button
-                  type="button"
-                  id="mathpix-pdf-process-btn"
-                  class="mathpix-process-btn"
-                  aria-describedby="mathpix-pdf-cost-notice"
-                >
-                  <span
-                    aria-hidden="true"
-                    data-icon="cloudUploadAlt"
-                    data-icon-class="mathpix-inline-icon"
-                  ></span>
-                  Process PDF Document
-                </button>
-                <button
-                  type="button"
-                  id="mathpix-pdf-cancel-btn"
-                  class="mathpix-cancel-btn"
-                >
-                  Cancel
-                </button>
-              </div>
+              </details>
             </div>
 
             <!-- PDF Processing Progress -->
@@ -13513,8 +13548,7 @@ Science,91</pre
                       fill="none"
                     />
                   </svg>
-                  <span>Download All Results</span>
-                  <span class="visually-hidden">&nbsp;— as a ZIP archive</span>
+                  <span>Save my work (ZIP)</span>
                 </button>
                 <!-- S6-1e: hands this result to Resume mode. Speaks once, through the notification system; not a live region. -->
                 <button
@@ -13566,7 +13600,7 @@ Science,91</pre
                     data-format="md"
                     style="display: none"
                   >
-                    MD
+                    Markdown
                   </button>
                   <button
                     type="button"
@@ -13578,7 +13612,7 @@ Science,91</pre
                     tabindex="-1"
                     data-format="html"
                   >
-                    HTML
+                    Web page made by MathPix
                   </button>
                   <button
                     type="button"
@@ -13591,7 +13625,7 @@ Science,91</pre
                     data-format="latex"
                     style="display: none"
                   >
-                    LaTeX
+                    LaTeX (ZIP)
                   </button>
                   <button
                     type="button"
@@ -13604,7 +13638,7 @@ Science,91</pre
                     data-format="docx"
                     style="display: none"
                   >
-                    DOCX
+                    Word document (.docx)
                   </button>
                   <button
                     type="button"
@@ -13617,7 +13651,7 @@ Science,91</pre
                     data-format="pptx"
                     style="display: none"
                   >
-                    PowerPoint
+                    PowerPoint (PPTX)
                   </button>
                   <button
                     type="button"
@@ -13630,7 +13664,7 @@ Science,91</pre
                     data-format="xlsx"
                     style="display: none"
                   >
-                    Excel
+                    Excel (XLSX)
                   </button>
                   <button
                     type="button"
@@ -13643,7 +13677,7 @@ Science,91</pre
                     data-format="pdf"
                     style="display: none"
                   >
-                    PDF (HTML)
+                    PDF, made from the web page
                   </button>
                   <button
                     type="button"
@@ -13656,7 +13690,7 @@ Science,91</pre
                     data-format="latexpdf"
                     style="display: none"
                   >
-                    PDF (LaTeX)
+                    PDF, made from LaTeX
                   </button>
                   <button
                     type="button"
@@ -13669,7 +13703,7 @@ Science,91</pre
                     data-format="mmdzip"
                     style="display: none"
                   >
-                    MMD Archive
+                    MMD Archive (ZIP)
                   </button>
                   <button
                     type="button"
@@ -13682,7 +13716,7 @@ Science,91</pre
                     data-format="mdzip"
                     style="display: none"
                   >
-                    MD Archive
+                    Markdown Archive (ZIP)
                   </button>
                   <button
                     type="button"
@@ -13695,7 +13729,7 @@ Science,91</pre
                     data-format="htmlzip"
                     style="display: none"
                   >
-                    HTML Archive
+                    HTML Archive (ZIP)
                   </button>
                   <button
                     type="button"
@@ -13756,7 +13790,7 @@ Science,91</pre
                     <div
                       class="mmd-view-toggle"
                       role="group"
-                      aria-label="MMD view options"
+                      aria-label="Text view options"
                     >
                       <button
                         type="button"
@@ -13807,7 +13841,7 @@ Science,91</pre
                         hidden
                       >
                         <span aria-hidden="true" data-icon="pencil"></span> Edit
-                        MMD
+                        text
                       </button>
 
                       <!-- Fullscreen Toggle Button (Phase 5.4) -->
@@ -13816,7 +13850,7 @@ Science,91</pre
                         id="mmd-fullscreen-btn"
                         class="mmd-view-btn mmd-fullscreen-btn"
                         onclick="toggleMMDFullscreen()"
-                        aria-label="Toggle fullscreen edit mode"
+                        aria-label="Full screen"
                         hidden
                       >
                         <span
@@ -13977,7 +14011,7 @@ Science,91</pre
                         class="mmd-session-status"
                         data-state="saved"
                       >
-                        Saved
+                        In this browser: kept
                       </span>
                     </div>
 
@@ -14140,7 +14174,7 @@ Science,91</pre
                       <!-- Fullscreen Header (Phase 5.4) - Visible only in fullscreen -->
                       <div class="mmd-fullscreen-header">
                         <span class="mmd-fullscreen-title"
-                          >Edit MMD Content</span
+                          >Text</span
                         >
                         <button
                           type="button"
@@ -14156,7 +14190,7 @@ Science,91</pre
                           Exit Fullscreen
                         </button>
                       </div>
-                      <h4 class="mmd-panel-heading" hidden>MMD Code</h4>
+                      <h4 class="mmd-panel-heading" hidden>Text</h4>
                       <div class="mathpix-format-content">
                         <div class="code-block-wrapper">
                           <pre><code id="mathpix-pdf-content-mmd" class="language-markdown"></code></pre>
@@ -14170,7 +14204,7 @@ Science,91</pre
                           <label
                             for="mmd-editor-textarea"
                             class="visually-hidden"
-                            >Edit MMD content</label
+                            >Text</label
                           >
                           <p id="mmd-editor-hint" class="help-text">
                             The MathPix Markdown for this result. You can edit
@@ -14355,7 +14389,7 @@ Science,91</pre
                       >
                         Skip preview content
                       </a>
-                      <h4 class="mmd-panel-heading" hidden>MMD Preview</h4>
+                      <h4 class="mmd-panel-heading" hidden>Preview</h4>
                       <!-- Loading State -->
                       <div
                         id="mmd-preview-loading"
@@ -14400,7 +14434,7 @@ Science,91</pre
                         id="mmd-preview-content"
                         class="mmd-preview-content"
                         role="document"
-                        aria-label="Rendered MMD preview"
+                        aria-label="Rendered preview"
                       >
                         <!-- Rendered HTML inserted here by mathpix-markdown-it -->
                       </div>
@@ -14639,7 +14673,7 @@ Science,91</pre
                   aria-labelledby="tab-docx"
                 >
                   <div class="mathpix-format-header">
-                    <h4>DOCX Output</h4>
+                    <h4>Word document (.docx)</h4>
                     <div class="mathpix-format-actions">
                       <button
                         type="button"
@@ -14651,7 +14685,7 @@ Science,91</pre
                           data-icon="fileDownload"
                           data-icon-class="mathpix-inline-icon"
                         ></span>
-                        Download DOCX
+                        Download Word document
                       </button>
                     </div>
                   </div>
@@ -14719,7 +14753,7 @@ Science,91</pre
                   aria-labelledby="tab-pdf"
                 >
                   <div class="mathpix-format-header">
-                    <h4>PDF (HTML Rendering) Output</h4>
+                    <h4>PDF, made from the web page</h4>
                     <div class="mathpix-format-actions"></div>
                   </div>
                   <div class="mathpix-binary-format-message">
@@ -14743,7 +14777,7 @@ Science,91</pre
                   aria-labelledby="tab-latexpdf"
                 >
                   <div class="mathpix-format-header">
-                    <h4>PDF (LaTeX Rendering) Output</h4>
+                    <h4>PDF, made from LaTeX</h4>
                     <div class="mathpix-format-actions"></div>
                   </div>
                   <div class="mathpix-binary-format-message">
@@ -15022,294 +15056,193 @@ Science,91</pre
               >
                 <h3 id="mathpix-convert-heading">
                   <span aria-hidden="true" data-icon="upload"></span> Export
-                  Options
                 </h3>
 
                 <div class="mathpix-convert-content">
-                  <!-- Format Selection -->
-                  <fieldset class="mathpix-convert-format-selection">
-                    <legend>Convert edited MMD to:</legend>
+                  <!-- MS-4b: the same groups and names as Resume and Convert. -->
+                  <div class="mathpix-export-groups" data-export-groups>
+                    <label class="mathpix-format-checkbox select-all-option">
+                      <input type="checkbox" id="convert-select-all-formats" />
+                      <span class="format-content">
+                        <span class="format-label">Tick all (<span data-export-all-count></span>)</span>
+                      </span>
+                    </label>
 
-                    <div class="mathpix-format-options">
-                      <!-- Select All Formats Option -->
-                      <label class="mathpix-format-checkbox select-all-option">
-                        <input
-                          type="checkbox"
-                          id="convert-select-all-formats"
-                        />
-                        <span class="format-content">
-                          <span class="format-label"
-                            >Select All Available Formats</span
-                          >
-                          <span class="format-description"
-                            >Choose all export formats for comprehensive
-                            output</span
-                          >
-                        </span>
-                      </label>
+                    <fieldset class="mathpix-convert-format-selection">
+                      <legend>Best for accessibility</legend>
+                      <div class="mathpix-format-options">
+                        <label class="mathpix-format-checkbox">
+                          <input
+                            type="checkbox"
+                            name="convert-format"
+                            value="html"
+                            id="convert-format-html"
+                            aria-labelledby="convert-format-html-title"
+                            aria-describedby="convert-format-html-desc"
+                          />
+                          <span class="format-content">
+                            <span class="format-label" id="convert-format-html-title">Web page made by MathPix</span>
+                            <span class="format-description" id="convert-format-html-desc">Spoken maths, without page landmarks.</span>
+                          </span>
+                        </label>
 
-                      <label class="mathpix-format-checkbox">
-                        <input
-                          type="checkbox"
-                          name="convert-format"
-                          value="docx"
-                          id="convert-format-docx"
-                          aria-labelledby="convert-format-docx-title"
-                          aria-describedby="convert-format-docx-desc"
-                        />
-                        <span class="format-content">
-                          <span
-                            class="format-label"
-                            id="convert-format-docx-title"
-                            >DOCX</span
-                          >
-                          <span
-                            class="format-description"
-                            id="convert-format-docx-desc"
-                            >Microsoft Word format</span
-                          >
-                        </span>
-                      </label>
+                        <label class="mathpix-format-checkbox">
+                          <input
+                            type="checkbox"
+                            name="convert-format"
+                            value="docx"
+                            id="convert-format-docx"
+                            aria-labelledby="convert-format-docx-title"
+                            aria-describedby="convert-format-docx-desc"
+                          />
+                          <span class="format-content">
+                            <span class="format-label" id="convert-format-docx-title">Word document (.docx)</span>
+                            <span class="format-description" id="convert-format-docx-desc">Opens in Microsoft Word.</span>
+                          </span>
+                        </label>
+                      </div>
+                    </fieldset>
 
-                      <label class="mathpix-format-checkbox">
-                        <input
-                          type="checkbox"
-                          name="convert-format"
-                          value="pdf"
-                          id="convert-format-pdf"
-                          aria-labelledby="convert-format-pdf-title"
-                          aria-describedby="convert-format-pdf-desc"
-                        />
-                        <span class="format-content">
-                          <span
-                            class="format-label"
-                            id="convert-format-pdf-title"
-                            >PDF (HTML Rendering)</span
-                          >
-                          <span
-                            class="format-description"
-                            id="convert-format-pdf-desc"
-                            >Portable document with rendered mathematics</span
-                          >
-                        </span>
-                      </label>
+                    <details class="mathpix-more-formats">
+                      <summary>More formats (<span data-export-more-count></span>)<span data-export-more-ticked></span></summary>
+                      <div class="mathpix-format-options" role="group" aria-label="More formats">
+                        <label class="mathpix-format-checkbox">
+                          <input
+                            type="checkbox"
+                            name="convert-format"
+                            value="xlsx"
+                            id="convert-format-xlsx"
+                            aria-labelledby="convert-format-xlsx-title"
+                            aria-describedby="convert-format-xlsx-desc"
+                          />
+                          <span class="format-content">
+                            <span class="format-label" id="convert-format-xlsx-title">Excel (XLSX)</span>
+                            <span class="format-description" id="convert-format-xlsx-desc">Tables only, one sheet each.</span>
+                          </span>
+                        </label>
 
-                      <label class="mathpix-format-checkbox">
-                        <input
-                          type="checkbox"
-                          name="convert-format"
-                          value="tex.zip"
-                          id="convert-format-tex"
-                          aria-labelledby="convert-format-tex-title"
-                          aria-describedby="convert-format-tex-desc"
-                        />
-                        <span class="format-content">
-                          <span
-                            class="format-label"
-                            id="convert-format-tex-title"
-                            >LaTeX (ZIP)</span
-                          >
-                          <span
-                            class="format-description"
-                            id="convert-format-tex-desc"
-                            >Academic typesetting format in ZIP archive</span
-                          >
-                        </span>
-                      </label>
+                        <label class="mathpix-format-checkbox">
+                          <input
+                            type="checkbox"
+                            name="convert-format"
+                            value="pdf"
+                            id="convert-format-pdf"
+                            aria-labelledby="convert-format-pdf-title"
+                            aria-describedby="convert-format-pdf-desc"
+                          />
+                          <span class="format-content">
+                            <span class="format-label" id="convert-format-pdf-title">PDF, made from the web page</span>
+                            <span class="format-description" id="convert-format-pdf-desc">Looks like the web page.</span>
+                          </span>
+                        </label>
 
-                      <label class="mathpix-format-checkbox">
-                        <input
-                          type="checkbox"
-                          name="convert-format"
-                          value="latex.pdf"
-                          id="convert-format-latexpdf"
-                          aria-labelledby="convert-format-latexpdf-title"
-                          aria-describedby="convert-format-latexpdf-desc"
-                        />
-                        <span class="format-content">
-                          <span
-                            class="format-label"
-                            id="convert-format-latexpdf-title"
-                            >PDF (LaTeX Rendering)</span
-                          >
-                          <span
-                            class="format-description"
-                            id="convert-format-latexpdf-desc"
-                            >PDF with selectable LaTeX equations</span
-                          >
-                        </span>
-                      </label>
+                        <label class="mathpix-format-checkbox">
+                          <input
+                            type="checkbox"
+                            name="convert-format"
+                            value="tex.zip"
+                            id="convert-format-tex"
+                            aria-labelledby="convert-format-tex-title"
+                            aria-describedby="convert-format-tex-desc"
+                          />
+                          <span class="format-content">
+                            <span class="format-label" id="convert-format-tex-title">LaTeX (ZIP)</span>
+                            <span class="format-description" id="convert-format-tex-desc">LaTeX source files.</span>
+                          </span>
+                        </label>
 
-                      <label class="mathpix-format-checkbox">
-                        <input
-                          type="checkbox"
-                          name="convert-format"
-                          value="html"
-                          id="convert-format-html"
-                          aria-labelledby="convert-format-html-title"
-                          aria-describedby="convert-format-html-desc"
-                        />
-                        <span class="format-content">
-                          <span
-                            class="format-label"
-                            id="convert-format-html-title"
-                            >HTML</span
-                          >
-                          <span
-                            class="format-description"
-                            id="convert-format-html-desc"
-                            >Web-ready format with MathML and hidden
-                            screen-reader speech text</span
-                          >
-                        </span>
-                      </label>
+                        <label class="mathpix-format-checkbox">
+                          <input
+                            type="checkbox"
+                            name="convert-format"
+                            value="latex.pdf"
+                            id="convert-format-latexpdf"
+                            aria-labelledby="convert-format-latexpdf-title"
+                            aria-describedby="convert-format-latexpdf-desc"
+                          />
+                          <span class="format-content">
+                            <span class="format-label" id="convert-format-latexpdf-title">PDF, made from LaTeX</span>
+                            <span class="format-description" id="convert-format-latexpdf-desc">Equations can be selected.</span>
+                          </span>
+                        </label>
 
-                      <label class="mathpix-format-checkbox">
-                        <input
-                          type="checkbox"
-                          name="convert-format"
-                          value="md"
-                          id="convert-format-md"
-                          aria-labelledby="convert-format-md-title"
-                          aria-describedby="convert-format-md-desc"
-                        />
-                        <span class="format-content">
-                          <span
-                            class="format-label"
-                            id="convert-format-md-title"
-                            >MD (Plain Markdown)</span
-                          >
-                          <span
-                            class="format-description"
-                            id="convert-format-md-desc"
-                            >Standard Markdown for broad compatibility</span
-                          >
-                        </span>
-                      </label>
+                        <label class="mathpix-format-checkbox">
+                          <input
+                            type="checkbox"
+                            name="convert-format"
+                            value="md"
+                            id="convert-format-md"
+                            aria-labelledby="convert-format-md-title"
+                            aria-describedby="convert-format-md-desc"
+                          />
+                          <span class="format-content">
+                            <span class="format-label" id="convert-format-md-title">Markdown</span>
+                            <span class="format-description" id="convert-format-md-desc">Plain Markdown text.</span>
+                          </span>
+                        </label>
 
-                      <label class="mathpix-format-checkbox">
-                        <input
-                          type="checkbox"
-                          name="convert-format"
-                          value="pptx"
-                          id="convert-format-pptx"
-                          aria-labelledby="convert-format-pptx-title"
-                          aria-describedby="convert-format-pptx-desc"
-                        />
-                        <span class="format-content">
-                          <span
-                            class="format-label"
-                            id="convert-format-pptx-title"
-                            >PowerPoint (PPTX)</span
-                          >
-                          <span
-                            class="format-description"
-                            id="convert-format-pptx-desc"
-                            >Presentation slides compatible with PowerPoint
-                            2007+</span
-                          >
-                        </span>
-                      </label>
+                        <label class="mathpix-format-checkbox">
+                          <input
+                            type="checkbox"
+                            name="convert-format"
+                            value="pptx"
+                            id="convert-format-pptx"
+                            aria-labelledby="convert-format-pptx-title"
+                            aria-describedby="convert-format-pptx-desc"
+                          />
+                          <span class="format-content">
+                            <span class="format-label" id="convert-format-pptx-title">PowerPoint (PPTX)</span>
+                            <span class="format-description" id="convert-format-pptx-desc">Slides.</span>
+                          </span>
+                        </label>
 
-                      <label class="mathpix-format-checkbox">
-                        <input
-                          type="checkbox"
-                          name="convert-format"
-                          value="mmd.zip"
-                          id="convert-format-mmdzip"
-                          aria-labelledby="convert-format-mmdzip-title"
-                          aria-describedby="convert-format-mmdzip-desc"
-                        />
-                        <span class="format-content">
-                          <span
-                            class="format-label"
-                            id="convert-format-mmdzip-title"
-                            >MMD Archive (ZIP)</span
-                          >
-                          <span
-                            class="format-description"
-                            id="convert-format-mmdzip-desc"
-                            >MMD file with all images packaged in ZIP
-                            archive</span
-                          >
-                        </span>
-                      </label>
+                        <label class="mathpix-format-checkbox">
+                          <input
+                            type="checkbox"
+                            name="convert-format"
+                            value="mmd.zip"
+                            id="convert-format-mmdzip"
+                            aria-labelledby="convert-format-mmdzip-title"
+                            aria-describedby="convert-format-mmdzip-desc"
+                          />
+                          <span class="format-content">
+                            <span class="format-label" id="convert-format-mmdzip-title">MMD Archive (ZIP)</span>
+                            <span class="format-description" id="convert-format-mmdzip-desc">Text and pictures together.</span>
+                          </span>
+                        </label>
 
-                      <label class="mathpix-format-checkbox">
-                        <input
-                          type="checkbox"
-                          name="convert-format"
-                          value="md.zip"
-                          id="convert-format-mdzip"
-                          aria-labelledby="convert-format-mdzip-title"
-                          aria-describedby="convert-format-mdzip-desc"
-                        />
-                        <span class="format-content">
-                          <span
-                            class="format-label"
-                            id="convert-format-mdzip-title"
-                            >Markdown Archive (ZIP)</span
-                          >
-                          <span
-                            class="format-description"
-                            id="convert-format-mdzip-desc"
-                            >Markdown file with all images packaged in ZIP
-                            archive</span
-                          >
-                        </span>
-                      </label>
+                        <label class="mathpix-format-checkbox">
+                          <input
+                            type="checkbox"
+                            name="convert-format"
+                            value="md.zip"
+                            id="convert-format-mdzip"
+                            aria-labelledby="convert-format-mdzip-title"
+                            aria-describedby="convert-format-mdzip-desc"
+                          />
+                          <span class="format-content">
+                            <span class="format-label" id="convert-format-mdzip-title">Markdown Archive (ZIP)</span>
+                            <span class="format-description" id="convert-format-mdzip-desc">Markdown and pictures together.</span>
+                          </span>
+                        </label>
 
-                      <label class="mathpix-format-checkbox">
-                        <input
-                          type="checkbox"
-                          name="convert-format"
-                          value="html.zip"
-                          id="convert-format-htmlzip"
-                          aria-labelledby="convert-format-htmlzip-title"
-                          aria-describedby="convert-format-htmlzip-desc"
-                        />
-                        <span class="format-content">
-                          <span
-                            class="format-label"
-                            id="convert-format-htmlzip-title"
-                            >HTML Archive (ZIP)</span
-                          >
-                          <span
-                            class="format-description"
-                            id="convert-format-htmlzip-desc"
-                            >Less accessible than HTML. Math expressions are
-                            pre-rendered images — no screen-reader speech text
-                            or semantic structure. Use plain HTML for full
-                            accessibility. Includes images and CSS.</span
-                          >
-                        </span>
-                      </label>
-
-                      <label class="mathpix-format-checkbox">
-                        <input
-                          type="checkbox"
-                          name="convert-format"
-                          value="xlsx"
-                          id="convert-format-xlsx"
-                          aria-labelledby="convert-format-xlsx-title"
-                          aria-describedby="convert-format-xlsx-desc"
-                        />
-                        <span class="format-content">
-                          <span
-                            class="format-label"
-                            id="convert-format-xlsx-title"
-                            >Excel (XLSX)</span
-                          >
-                          <span
-                            class="format-description"
-                            id="convert-format-xlsx-desc"
-                            >Microsoft Excel format &mdash; tables only, one
-                            sheet per table</span
-                          >
-                        </span>
-                      </label>
-                    </div>
-                  </fieldset>
+                        <label class="mathpix-format-checkbox">
+                          <input
+                            type="checkbox"
+                            name="convert-format"
+                            value="html.zip"
+                            id="convert-format-htmlzip"
+                            aria-labelledby="convert-format-htmlzip-title"
+                            aria-describedby="convert-format-htmlzip-desc"
+                          />
+                          <span class="format-content">
+                            <span class="format-label" id="convert-format-htmlzip-title">HTML Archive (ZIP)</span>
+                            <span class="format-description" id="convert-format-htmlzip-desc">Maths becomes pictures, so it cannot be read aloud.</span>
+                          </span>
+                        </label>
+                      </div>
+                    </details>
+                  </div>
 
                   <!-- Cost notice: MATHPIX_PRICING.CONVERTER_PER_REQUEST is
                        unpublished, so no figure is given -->
@@ -15336,7 +15269,7 @@ Science,91</pre
                       aria-describedby="mathpix-convert-cost-notice"
                     >
                       <span aria-hidden="true" data-icon="refresh"></span>
-                      Convert Selected
+                      Export
                     </button>
 
                     <button
@@ -15910,6 +15843,17 @@ Science,91</pre
             <h3 id="imgdesc-doc-bar-picture" class="imgdesc-doc-bar-picture" tabindex="-1" hidden></h3>
             <!-- OA-4d: plain lines about the earlier work found in the file. Not live regions. -->
             <div id="imgdesc-doc-reload" class="imgdesc-doc-reload" hidden>
+              <!-- OA-52: shown when this browser saved a described copy of the file just opened. The block moves above the parts list only then. -->
+              <div id="imgdesc-doc-reload-copy" class="imgdesc-doc-reload-copy" hidden>
+                <span aria-hidden="true" data-icon="infoCircle"></span>
+                <div>
+                  <p><b id="imgdesc-doc-reload-copy-head"></b></p>
+                  <ul>
+                    <li>This is the file you started with, so your earlier work is not in it.</li>
+                    <li>To carry on, close this and open <b id="imgdesc-doc-reload-copy-name"></b>.</li>
+                  </ul>
+                </div>
+              </div>
               <p id="imgdesc-doc-reload-line"></p>
               <p id="imgdesc-doc-reload-rebuild" hidden>
                 The long descriptions section is rebuilt each time you save; edits made to it in Word are not kept.
@@ -15982,6 +15926,13 @@ Science,91</pre
                   <button type="button" data-doc-filter="describe" aria-pressed="false">To describe <span data-count></span></button>
                   <button type="button" data-doc-filter="check" aria-pressed="false">To check <span data-count></span></button>
                   <button type="button" data-doc-filter="done" aria-pressed="false">Done <span data-count></span></button>
+                  <button type="button" data-doc-filter="one" aria-pressed="false">One at a time</button>
+                </div>
+                <!-- OA-51: there only in "One at a time". The line is plain text, not a live region: focus goes to the card's heading. -->
+                <div id="imgdesc-doc-stepper" class="imgdesc-doc-stepper" hidden>
+                  <button type="button" id="imgdesc-doc-prev"><span aria-hidden="true" data-icon="chevronLeft"></span>Previous</button>
+                  <p id="imgdesc-doc-where" class="imgdesc-doc-where"><b id="imgdesc-doc-where-place"></b> <span id="imgdesc-doc-where-left"></span></p>
+                  <button type="button" id="imgdesc-doc-next">Next to do<span aria-hidden="true" data-icon="chevronRight"></span></button>
                 </div>
                 <p id="imgdesc-doc-list-empty" class="imgdesc-doc-empty" hidden></p>
                 <ul id="imgdesc-doc-cards" class="imgdesc-doc-grid"></ul>
@@ -16046,6 +15997,9 @@ Science,91</pre
                   />
                   <p id="imgdesc-doc-entry-hint" class="imgdesc-hint-text">
                     .docx or .pptx, up to 100 MB. The file stays in your browser.
+                  </p>
+                  <p id="imgdesc-doc-entry-note" class="imgdesc-hint-text">
+                    After you save, this browser remembers that you did, so it can tell you if you open the first file again. It does not keep the file or its name.
                   </p>
                 </div>
                 <!-- Camera Capture Section -->
@@ -23229,6 +23183,38 @@ Science,91</pre
             <p id="smiles-viewer-message" class="smiles-viewer-message" hidden></p>
           </form>
 
+          <details id="smiles-viewer-about" class="smiles-viewer-about">
+            <summary>What is this tool?</summary>
+
+            <p>This tool draws a molecule from a SMILES code and describes it in words, for people who cannot see the drawing.</p>
+
+            <h2 class="smiles-viewer-about-heading">What you get</h2>
+            <ul class="smiles-viewer-about-list">
+              <li><span aria-hidden="true" data-icon="molecule"></span> <span><b>A drawing</b> of the molecule, which you can save.</span></li>
+              <li><span aria-hidden="true" data-icon="speechBubble"></span> <span><b>A description</b> of the molecule's structure.</span></li>
+              <li><span aria-hidden="true" data-icon="documentList"></span> <span><b>A detailed description</b> that walks through the structure.</span></li>
+            </ul>
+
+            <h2 class="smiles-viewer-about-heading">What to know</h2>
+            <ul class="smiles-viewer-about-list">
+              <li><span aria-hidden="true" data-icon="settings"></span> <span><b>Rules write the descriptions, not AI.</b> We write the rules and test them on lists of molecules.</span></li>
+              <li><span aria-hidden="true" data-icon="wrench"></span> <span><b>It is a work in progress.</b> Check a description before you rely on it.</span></li>
+            </ul>
+
+            <div id="smiles-viewer-progress" class="smiles-viewer-progress" hidden>
+              <h2 class="smiles-viewer-about-heading">How far the descriptions have come</h2>
+              <p>We test the descriptions on a list of molecules for each level of study. Automated checks look for faults. A chemist has not yet reviewed them.</p>
+              <ul id="smiles-viewer-progress-list" class="smiles-viewer-about-list"></ul>
+              <p>Last updated: <b id="smiles-viewer-progress-date"></b></p>
+            </div>
+
+            <div id="smiles-viewer-molecules" class="smiles-viewer-molecules" hidden>
+              <h2 class="smiles-viewer-about-heading">The molecules we test</h2>
+              <p>Open a level to see its molecules. Choose one to draw it and read its descriptions.</p>
+              <div id="smiles-viewer-molecule-levels"></div>
+            </div>
+          </details>
+
           <form id="smiles-viewer-result" class="smiles-viewer-result" hidden novalidate>
             <figure
                 id="viewer-chemistry-structure-figure"
@@ -23461,7 +23447,7 @@ Science,91</pre
               </details>
 
               <div class="chemistry-identifiers" id="viewer-chemistry-identifiers">
-                <h3 class="chemistry-section-heading">
+                <h3 class="chemistry-section-heading" tabindex="-1">
                   Chemical Identifiers
                 </h3>
                 <dl class="chemistry-data-list">
@@ -23635,6 +23621,8 @@ Science,91</pre
               <button type="button" id="smiles-viewer-report-btn" class="chemistry-action-btn">
                 <span aria-hidden="true" data-icon="clipboard"></span> Copy a report for feedback
               </button>
+              <button type="button" id="smiles-viewer-back" class="chemistry-action-btn" hidden>Back to the molecule list</button>
+              <a id="smiles-viewer-email" class="smiles-viewer-email" href="mailto:md4@soton.ac.uk">Email a correction</a>
             </div>
           </form>
         </article>
@@ -23772,6 +23760,7 @@ Science,91</pre
                  announcement ends with the same words. -->
             <p id="latex-pdf-next" class="latex-pdf-next" hidden>
               <strong id="latex-pdf-next-text"></strong>
+              <span id="latex-pdf-next-rest"></span>
               <a id="latex-pdf-next-link" href="#latex-pdf-needs-heading"></a>
             </p>
             <ul id="latex-pdf-needs-list" class="latex-pdf-needs-list"></ul>
@@ -23844,13 +23833,17 @@ Science,91</pre
             <h2 id="latex-pdf-converted-heading" tabindex="-1">
               What the converter changed
             </h2>
-            <p id="latex-pdf-converted-summary"></p>
+            <ul
+              id="latex-pdf-converted-summary"
+              class="latex-pdf-needs-list"
+              role="list"
+            ></ul>
             <details id="latex-pdf-converted-changes" class="latex-pdf-fold">
               <summary id="latex-pdf-converted-changes-label">The changes</summary>
               <ul id="latex-pdf-converted-list" class="latex-pdf-convert-list"></ul>
             </details>
             <h3 id="latex-pdf-left-heading">Left for you to decide</h3>
-            <p id="latex-pdf-left-summary"></p>
+            <div id="latex-pdf-left-summary"></div>
             <ul id="latex-pdf-left-list" class="latex-pdf-convert-list"></ul>
             <p class="latex-pdf-actions">
               <button type="button" id="latex-pdf-download-converted-btn">
@@ -23996,10 +23989,14 @@ Science,91</pre
                  Not a live region: one announcement for each press comes from the
                  shared announcer. -->
             <div id="latex-pdf-fixall" hidden>
-              <button type="button" id="latex-pdf-fixall-btn"></button>
               <p id="latex-pdf-fixall-note" class="latex-pdf-help">
                 Some fixes can change how the document looks; check the PDF.
               </p>
+              <button
+                type="button"
+                id="latex-pdf-fixall-btn"
+                aria-describedby="latex-pdf-fixall-note"
+              ></button>
             </div>
             <div id="latex-pdf-findings-list"></div>
           </section>
@@ -24112,7 +24109,7 @@ Science,91</pre
               </button>
             </p>
             <div id="latex-pdf-alt-copy" hidden>
-              <p id="latex-pdf-alt-copy-note" class="latex-pdf-help"></p>
+              <div id="latex-pdf-alt-copy-note" class="latex-pdf-help"></div>
             </div>
             <!-- Roadmap 6.6b (D-75): after a slide handout builds, the projector PDF is offered.
                  Plain text and buttons, not a live region. -->
@@ -24983,6 +24980,7 @@ Science,91</pre
          controller reads window.SmilesViewerFacts and
          window.MathPixChemistryPanel, so both load before it. -->
     <script src="smiles-viewer/smiles-viewer-facts.js"></script>
+    <script src="smiles-viewer/smiles-viewer-progress.js"></script>
     <script src="smiles-viewer/smiles-viewer-controller.js"></script>
     <!-- LaTeX PDF (alpha). Eager and small; nothing runs, and nothing contacts the
          service, until TOOL_CONFIG["LaTeX PDF"].init() calls window.LatexPdf.init().
@@ -24996,6 +24994,7 @@ Science,91</pre
     <script src="latex-pdf-tool/latex-pdf-api.js"></script>
     <script src="latex-pdf-tool/latex-pdf-texzip.js"></script>
     <script src="mathpix-scripts/core/mathpix-accessible-pdf.js"></script>
+    <script src="mathpix-scripts/ui/components/mathpix-export-groups.js"></script>
     <script src="latex-pdf-tool/latex-pdf-bib-ui.js"></script>
     <script src="latex-pdf-tool/latex-pdf-files-ui.js"></script>
     <script src="latex-pdf-tool/latex-pdf-project-ui.js"></script>
@@ -25124,6 +25123,7 @@ Science,91</pre
     <script src="mathpix-scripts/core/session-restorer/session-restorer-persistence.js?v=9.0"></script>
     <script src="mathpix-scripts/core/session-restorer/session-restorer-convert.js?v=8.2"></script>
     <script src="mathpix-scripts/core/session-restorer/session-restorer-file-registration.js?v=9.0"></script>
+    <script src="mathpix-scripts/core/session-restorer/session-restorer-save-state.js"></script>
     <!-- QZ-3: the practice quiz's format checker, then its session store and
          Convert option. Both load BEFORE the export mixin below, which reads
          window.MathPixQuizStore and window.MathPixQuizFormat at export time. -->

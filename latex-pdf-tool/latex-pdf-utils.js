@@ -517,8 +517,14 @@ window.LatexPdfUtils = (function () {
 
   const GROUP_LABEL = Object.freeze({ hidden: "Still in the PDF", access: "Stops the PDF being accessible", stop: "Can stop the build", check: "Check this", suggestion: "Suggestion" });
 
-  /** The order step 3 and the needs list show the groups. */
-  const GROUP_ORDER = Object.freeze([GROUP.HIDDEN, GROUP.ACCESS, GROUP.STOP, GROUP.CHECK, GROUP.SUGGESTION]);
+  /** The one order everywhere: step 3's cards, the needs list and every line of counts (2.18: what can stop the build before what stops access). */
+  const GROUP_ORDER = Object.freeze([GROUP.HIDDEN, GROUP.STOP, GROUP.ACCESS, GROUP.CHECK, GROUP.SUGGESTION]);
+
+  /**
+   * 2.18: the rules converting a beamer deck deals with: each was gone after every conversion that had it (measured on
+   * the decks in fixtures/slides, research/2-18-counts-buttons-lists). 102, 103 and 113 sometimes stay, so they are not here.
+   */
+  const CONVERT_DEALS_RULES = Object.freeze([17, 101, 104, 105, 106, 107, 108, 109, 112, 114, 117]);
 
   /** A finding is counted once, in the first group that fits: hidden, then can stop the build, then accessible, then to check, then suggestion. */
   const GROUP_PRIORITY = Object.freeze([GROUP.HIDDEN, GROUP.STOP, GROUP.ACCESS, GROUP.CHECK, GROUP.SUGGESTION]);
@@ -545,13 +551,55 @@ window.LatexPdfUtils = (function () {
     return finding && finding.severity === "suggestion" ? GROUP.SUGGESTION : GROUP.CHECK;
   }
 
-  /** How many of the findings fall in each group. */
-  function groupCounts(findings) {
+  /** True for a finding whose fix is made in the copy. A finding in an added file is never fixed by the page. */
+  function isFixed(finding, madeKeys, keyOf) {
+    return Boolean(finding.edit && !finding.file && madeKeys && madeKeys.length && madeKeys.indexOf(keyOf(finding.edit)) !== -1);
+  }
+
+  /**
+   * How many of the findings fall in each group, leaving out what is already fixed in the copy (2.18).
+   *
+   * @param {Array<object>} findings
+   * @param {string[]} [madeKeys] - the keys of the fixes switched on
+   * @param {function(object):string} [keyOf] - the key of a finding's edit
+   */
+  function groupCounts(findings, madeKeys, keyOf) {
     const out = { hidden: 0, access: 0, stop: 0, check: 0, suggestion: 0 };
     (findings || []).forEach(function (f) {
-      out[groupOf(f)] += 1;
+      if (!isFixed(f, madeKeys, keyOf)) out[groupOf(f)] += 1;
     });
     return out;
+  }
+
+  /** How many of the findings have their fix made in the copy: with the groups, every finding listed. */
+  function fixedCount(findings, madeKeys, keyOf) {
+    return (findings || []).filter(function (f) {
+      return isFixed(f, madeKeys, keyOf);
+    }).length;
+  }
+
+  /**
+   * 2.18: a beamer deck's findings, split into those converting deals with and the rest.
+   *
+   * @returns {{deals:Array<object>, rest:Array<object>}} with `beamer` false, everything is in `rest`
+   */
+  function splitByConvert(findings, beamer) {
+    const deals = [];
+    const rest = [];
+    (findings || []).forEach(function (f) {
+      (beamer && !f.file && CONVERT_DEALS_RULES.indexOf(f.rule) !== -1 ? deals : rest).push(f);
+    });
+    return { deals: deals, rest: rest };
+  }
+
+  /** "7 things about Beamer. Converting deals with them." */
+  function convertDealsSentence(n) {
+    return countPhrase(n, "thing", "things") + " about Beamer. Converting deals with " + (n === 1 ? "it" : "them") + ".";
+  }
+
+  /** "1 fixed in a copy." and the sentence that follows it. */
+  function fixedParts(n) {
+    return { lead: n + " fixed in a copy.", rest: "Your own file still has " + (n === 1 ? "it" : "them") + "." };
   }
 
   // 2.13: one card for each rule AND title, because one rule may say different things (two KOMA faults, say).
@@ -655,27 +703,31 @@ window.LatexPdfUtils = (function () {
         rest: "Your file names " + (one ? "it" : "them") + ", and the service does not have " + (one ? "it" : "them") + ". Add " + (one ? "it" : "them") + " under " + FILES_PANEL_NAME + ".",
       });
     }
+    // 2.18: what converting deals with, and what is already fixed, each on a line of its own. With the groups they add up to the findings.
+    if (counts.convertDeals > 0) out.push({ key: "beamer", icon: "refresh", lead: convertDealsSentence(counts.convertDeals), rest: "" });
+    if (counts.fixed > 0) out.push(Object.assign({ key: "fixed", icon: "check" }, fixedParts(counts.fixed)));
     // 2.12: the things in the person's own file are counted by what happens (groupOf), not as one "to fix" figure.
     const groups = counts.groups || {};
-    if (groups.access > 0) {
-      const one = groups.access === 1;
-      out.push({ key: "access", icon: "error", lead: countPhrase(groups.access, "thing stops", "things stop") + " the PDF being accessible.", rest: "" });
-    }
-    if (groups.stop > 0) {
-      out.push({ key: "stop", icon: "warning", lead: countPhrase(groups.stop, "thing", "things") + " can stop the build.", rest: "" });
-    }
-    if (groups.check > 0) {
-      out.push({ key: "check", icon: "search", lead: groups.check + " to check.", rest: groups.check === 1 ? "You decide." : "You decide each one." });
-    }
-    if (groups.suggestion > 0) {
-      // Beamer slides cannot be built (D-78), so "the build carries on" would be untrue for them (6.6b).
-      out.push({
-        key: "suggestion",
-        icon: "pencil",
-        lead: countPhrase(groups.suggestion, "suggestion", "suggestions") + ".",
-        rest: counts.convert ? "" : "The build carries on without " + (groups.suggestion === 1 ? "it" : "them") + ".",
-      });
-    }
+    const line = {
+      stop: function (n) {
+        return { icon: "warning", lead: countPhrase(n, "thing", "things") + " can stop the build.", rest: "" };
+      },
+      access: function (n) {
+        return { icon: "error", lead: countPhrase(n, "thing stops", "things stop") + " the PDF being accessible.", rest: "" };
+      },
+      check: function (n) {
+        return { icon: "search", lead: n + " to check.", rest: n === 1 ? "You decide." : "You decide each one." };
+      },
+      suggestion: function (n) {
+        // Beamer slides cannot be built (D-78), so "the build carries on" would be untrue for them (6.6b).
+        return { icon: "pencil", lead: countPhrase(n, "suggestion", "suggestions") + ".", rest: counts.convert ? "" : "The build carries on without " + (n === 1 ? "it" : "them") + "." };
+      },
+    };
+    GROUP_ORDER.forEach(function (group) {
+      // Hidden content has its line above, before the bibliography.
+      if (line[group] && groups[group] > 0) out.push(Object.assign({ key: group }, line[group](groups[group])));
+    });
+    if (counts.fixable > 0) out.push({ key: "fixable", icon: "wrench", lead: "The page can fix " + counts.fixable + " of these for you.", rest: "" });
     return out;
   }
 
@@ -686,14 +738,33 @@ window.LatexPdfUtils = (function () {
 
   /** The counts by what happens, as clauses of one sentence: the check's announcement and step 3's first line say these. */
   function groupClauses(groups) {
+    return clausesInOrder(groups, {
+      hidden: function (n) {
+        return hiddenSentence(n).replace(/\.$/, "");
+      },
+      stop: function (n) {
+        return countPhrase(n, "thing", "things") + " can stop the build";
+      },
+      access: function (n) {
+        return countPhrase(n, "thing stops", "things stop") + " the PDF being accessible";
+      },
+      check: function (n) {
+        return n + " to check";
+      },
+      suggestion: function (n) {
+        return countPhrase(n, "suggestion", "suggestions");
+      },
+    });
+  }
+
+  /** The words for each group that has any, in the one order. */
+  function clausesInOrder(groups, words) {
     const g = groups || {};
-    const parts = [];
-    if (g.hidden > 0) parts.push(hiddenSentence(g.hidden).replace(/\.$/, ""));
-    if (g.access > 0) parts.push(countPhrase(g.access, "thing stops", "things stop") + " the PDF being accessible");
-    if (g.stop > 0) parts.push(countPhrase(g.stop, "thing", "things") + " can stop the build");
-    if (g.check > 0) parts.push(g.check + " to check");
-    if (g.suggestion > 0) parts.push(countPhrase(g.suggestion, "suggestion", "suggestions"));
-    return parts;
+    return GROUP_ORDER.filter(function (group) {
+      return g[group] > 0;
+    }).map(function (group) {
+      return words[group](g[group]);
+    });
   }
 
   /**
@@ -701,14 +772,23 @@ window.LatexPdfUtils = (function () {
    * 1280 px (the list is about 690 px wide, measured; drive-ui S25 (3) counts the lines).
    */
   function shortGroupClauses(groups) {
-    const g = groups || {};
-    const parts = [];
-    if (g.hidden > 0) parts.push(g.hidden + " hidden");
-    if (g.access > 0) parts.push(countPhrase(g.access, "stops", "stop") + " access");
-    if (g.stop > 0) parts.push(g.stop + " can stop a build");
-    if (g.check > 0) parts.push(g.check + " to check");
-    if (g.suggestion > 0) parts.push(countPhrase(g.suggestion, "suggestion", "suggestions"));
-    return parts;
+    return clausesInOrder(groups, {
+      hidden: function (n) {
+        return n + " hidden";
+      },
+      stop: function (n) {
+        return n + " can stop a build";
+      },
+      access: function (n) {
+        return countPhrase(n, "stops", "stop") + " access";
+      },
+      check: function (n) {
+        return n + " to check";
+      },
+      suggestion: function (n) {
+        return countPhrase(n, "suggestion", "suggestions");
+      },
+    });
   }
 
   /** The line under the needs list while a picture is missing (2.12). "" when nothing is missing, or when something else stops the build too. */
@@ -717,21 +797,47 @@ window.LatexPdfUtils = (function () {
     return "You can build once the " + (counts.pictures === 1 ? "picture is" : "pictures are") + " added.";
   }
 
+  const NEXT_LINKS = Object.freeze({ result: "Go to Your PDF", card: "Go to that card", findings: "Go to step 3" });
+
+  /** The "Next" words while the built PDF is still current (2.17). `rest` follows in normal weight. */
+  function nextAfterBuild(c, buildLink, pdf) {
+    const step = function (text, rest, to) {
+      return { text: "Next: " + text + ".", rest: rest, to: to, link: NEXT_LINKS[to] || buildLink };
+    };
+    // "Build without tags" is only offered in the stopped-build box, so this PDF followed a stop.
+    if (c.builtUntagged) {
+      return step("fix what stopped the tagged build, then build again", "", c.stopCard ? "card" : c.findingsShown ? "findings" : "build");
+    }
+    if (!c.builtTagged) return step("build " + pdf, "", "build");
+    // 2.17's "things left" is what stops access and what can stop the build: the two groups, which leave out what is fixed or mended.
+    const left = ((c.groups && c.groups.stop) || 0) + ((c.groups && c.groups.access) || 0);
+    if (left > 0) {
+      const things = countPhrase(left, "thing", "things");
+      return step("download your PDF, or change " + things + " in your file and choose it again", "The page keeps your pictures and alt text while it stays open.", "result");
+    }
+    return step("download your PDF", "Then check the lists below it yourself.", "result");
+  }
+
   /**
    * The one thing to do next (2.12), as words and where its link goes, or null when there is nothing to say
-   * (a PDF built and still current, or a converted deck that still names a .tex, whose advice says what to do).
+   * (a converted deck that still names a .tex, whose advice says what to do).
    *
    * @param {{convert?:boolean, pictures:number, noAlt:number, bibFiles?:number, otherFiles?:number, deckTexFiles?:number,
-   *   stopReady?:number, groups?:object, built?:boolean, tagged?:boolean}} c
-   *   stopReady: how many things that can stop the build have a ready-made change not yet made.
+   *   groups?:object, built?:boolean, tagged?:boolean, builtTagged?:boolean, builtUntagged?:boolean,
+   *   stopped?:boolean, stopCard?:boolean, findingsShown?:boolean}} c
+   *   groups: what is still to do (groupCounts), so a thing fixed in the copy or mended by our build is not there.
    *   tagged: the next build will be tagged, so the words name the button "Build tagged PDF" (2.13).
-   * @returns {{text:string, to:string, link:string}|null}
+   *   built: the PDF on the page is current. builtTagged and builtUntagged say how that build went (2.17).
+   *   stopped: the stopped-build box is on screen (2.18).
+   * @returns {{text:string, rest:string, to:string, link:string}|null}
    */
   function nextStep(c) {
     const step = function (text, to, link) {
-      return { text: "Next: " + text + ".", to: to, link: link };
+      return { text: "Next: " + text + ".", rest: "", to: to, link: link };
     };
-    if (c.built) return null;
+    const buildLink = "Go to " + (c.tagged ? "Build tagged PDF" : "Build PDF");
+    const pdf = c.tagged ? "the tagged PDF" : "the PDF";
+    if (c.built) return nextAfterBuild(c, buildLink, pdf);
     const pictures = function (n) {
       return countPhrase(n, "picture", "pictures");
     };
@@ -741,18 +847,52 @@ window.LatexPdfUtils = (function () {
     if (c.convert) return c.otherFiles > 0 ? addOther() : step("convert your slides", "slides", "Go to Convert your slides");
     if (c.deckTexFiles > 0) return null;
     if (c.pictures > 0) return step("add " + pictures(c.pictures), "pictures", "Go to step 2");
+    // 2.18: with the stopped-build box on screen, "build" would be untrue. A missing picture is named above.
+    if (c.stopped) {
+      const to = c.stopCard ? "card" : c.findingsShown ? "findings" : "build";
+      return { text: "Next: fix what stopped the build, then build again.", rest: "", to: to, link: NEXT_LINKS[to] || buildLink };
+    }
     if (c.bibFiles > 0) return step("add " + countPhrase(c.bibFiles, "bibliography file", "bibliography files"), "bib", "Go to your bibliography files");
     if (c.otherFiles > 0) return addOther();
     // 2.12: what the slides converter left for the person comes before "build", or the line would contradict the
     // "things need you before the build" announcement.
-    const pdf = c.tagged ? "the tagged PDF" : "the PDF";
     if (c.decide > 0) return step("decide the " + (c.decide === 1 ? "thing" : c.decide + " things") + " left for you, then build " + pdf, "converted", "Go to What the converter changed");
     if (c.noAlt > 0) return step("describe " + pictures(c.noAlt), "pictures", "Go to step 2");
-    if (c.stopReady > 0) {
-      const total = (c.groups && c.groups.stop) || c.stopReady;
-      return step("look at the " + (total === 1 ? "thing" : total + " things") + " that can stop the build", "findings", "Go to step 3");
+    // 2.18: whether or not the page has a ready-made change for it. "Or build now and see." is shown and not spoken.
+    const stops = (c.groups && c.groups.stop) || 0;
+    if (stops > 0) {
+      const found = step("look at the " + (stops === 1 ? "1 thing" : stops + " things") + " that can stop the build", "findings", "Go to step 3");
+      found.rest = "Or build now and see.";
+      return found;
     }
-    return step("build " + pdf, "build", "Go to " + (c.tagged ? "Build tagged PDF" : "Build PDF"));
+    return step("build " + pdf, "build", buildLink);
+  }
+
+  /**
+   * Failed machine checks the page can say in its own words, each with the card that fixes it (2.17). A row is added
+   * only where an invented file has been built that fails the check and has that card.
+   */
+  const FAILED_CHECK_CARDS = Object.freeze([
+    Object.freeze({ clause: "8.11.1", test: 1, rule: 39, title: "No document title", lead: "Your file has no title.", rest: "A screen reader reads the title when the PDF opens." }),
+  ]);
+
+  /**
+   * The page's words and the open finding for one failed check, or null when the page has no card for it.
+   * The title is matched as well as the rule number, because one rule can give several cards.
+   *
+   * @param {{clause:string, test:number}} failed - one of the validator's failedRules
+   * @param {Array<object>} openFindings
+   * @returns {{lead:string, rest:string, finding:object}|null}
+   */
+  function failedCheckCard(failed, openFindings) {
+    const row = FAILED_CHECK_CARDS.filter(function (r) {
+      return failed && String(failed.clause) === r.clause && Number(failed.test) === r.test;
+    })[0];
+    if (!row) return null;
+    const finding = (openFindings || []).filter(function (f) {
+      return f.rule === row.rule && f.title === row.title;
+    })[0];
+    return finding ? { lead: row.lead, rest: row.rest, finding: finding } : null;
   }
 
   /**
@@ -766,8 +906,11 @@ window.LatexPdfUtils = (function () {
     groupClauses(counts.groups).forEach(function (clause) {
       parts.push(clause);
     });
-    const slides = counts.convert ? " These are beamer slides." : "";
+    // 2.18: what converting deals with is a sentence of its own, after the counts.
+    const deals = counts.convertDeals > 0 ? " " + convertDealsSentence(counts.convertDeals) : "";
+    const slides = deals + (counts.convert ? " These are beamer slides." : "");
     // 6.18c: a converted deck that still names a .tex nobody folded in cannot build yet; the caller adds what to do about it.
+    if (parts.length === 0 && counts.convertDeals > 0) return "Check finished." + slides;
     if (parts.length === 0 && counts.deckTexFiles > 0) return "Check finished. Your file is not ready to build yet." + slides;
     if (parts.length === 0) return "Check finished. Your file is ready to build." + slides;
     return "Check finished. " + parts.join(", ") + "." + slides;
@@ -1127,7 +1270,7 @@ window.LatexPdfUtils = (function () {
    * @returns {{none:boolean, open:boolean, label:string, lookAt:Array<{kind:string, lead:string, lines:string[]}>,
    *            packages:{lead:string, partly:string[], unrated:string[], other:string[]}|null}}
    */
-  function latexNotes(warnings, status) {
+  function latexNotes(warnings, status, explained) {
     const w = warnings || {};
     const LOOK_KINDS = [
       { key: "missingCharacters", lead: "LaTeX could not find these characters in the font, so they may be missing from the PDF:" },
@@ -1178,9 +1321,9 @@ window.LatexPdfUtils = (function () {
           ? "Your PDF passed its checks, so there is nothing to change."
           : ""
         : failed
-          ? "They could be related to the checks the PDF failed."
+          ? explained ? "" : "They could be related to the checks the PDF failed." // 2.18: every failed check is already said, so the packages are not the cause
           : "The PDF was not checked, so this page cannot say whether they matter.";
-      packages = { lead: base + tail, partly: partly, unrated: unrated, other: other };
+      packages = { lead: (base + tail).trim(), partly: partly, unrated: unrated, other: other };
     }
 
     const none = lookAt.length === 0 && !hasPackages;
@@ -1189,7 +1332,7 @@ window.LatexPdfUtils = (function () {
     }, 0);
     let label = "Notes from LaTeX";
     let open = false;
-    if (failed) {
+    if (failed && !explained) {
       label = "Notes from LaTeX: these may be the cause";
       open = true;
     } else if (lookCount > 0) {
@@ -1610,6 +1753,11 @@ window.LatexPdfUtils = (function () {
     needsLines: needsLines,
     needsNote: needsNote,
     nextStep: nextStep,
+    fixedCount: fixedCount,
+    splitByConvert: splitByConvert,
+    convertDealsSentence: convertDealsSentence,
+    fixedParts: fixedParts,
+    failedCheckCard: failedCheckCard,
     checkAnnouncement: checkAnnouncement,
     mustStopSentence: mustStopSentence,
     ALT_RULE: ALT_RULE,

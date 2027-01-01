@@ -416,11 +416,37 @@
       const title = drawnTitle(chart, scale);
       if (title.shown) found.push({ key: "title", text: title.text, box: titleBoxOf(chart, boxOf(chart.titleBlock)), positional: true });
     }
+    // An axis's box can miss its title: a negative padding shrinks the box (to less than nothing) while the text stays where Chart.js
+    // draws it (Scale.drawTitle), its first line half a line plus `padding.top` in from the axis's outer edge, or for a bottom axis half a line
+    // plus `padding.bottom` and the lines after the first. So the box checked is the axis's box widened to hold the line or lines there.
+    const axisBoxOf = (of) => {
+      const box = { left: Math.min(of.left, of.right), top: Math.min(of.top, of.bottom), right: Math.max(of.left, of.right), bottom: Math.max(of.top, of.bottom) };
+      const { position, options } = of;
+      if (!SIDES.includes(position)) return box;
+      const title = options.title;
+      const base = (chart.constructor && chart.constructor.defaults && chart.constructor.defaults.font) || {};
+      const height = lineHeightOf(chart, { ...base, ...(isPlainObject(title.font) ? title.font : {}) });
+      if (height === null) return box;
+      const side = position === "bottom" ? "bottom" : "top";
+      const pad = title.padding;
+      const value = isPlainObject(pad) ? (pad[side] !== undefined ? pad[side] : pad.y) : pad;
+      const from = Number(value) || 0;
+      const lines = Array.isArray(title.text) ? title.text.length : 1;
+      const after = (lines - 1) * height;
+      const inwards = height / 2 + from + (position === "bottom" ? after : 0);
+      // The first line's middle, then the last's: the lines after the first run down, or leftwards on a right axis.
+      const outer = position === "left" || position === "top" ? 1 : -1;
+      const first = of[position] + outer * inwards;
+      const last = first + (position === "right" ? -after : after);
+      const [low, high] = [Math.min(first, last) - height / 2, Math.max(first, last) + height / 2];
+      if (position === "left" || position === "right") return { ...box, left: Math.min(box.left, low), right: Math.max(box.right, high) };
+      return { ...box, top: Math.min(box.top, low), bottom: Math.max(box.bottom, high) };
+    };
     // An axis title is drawn rotated on a side axis, so the position of its text on the canvas is not tested: it is matched by its words.
     const axis = (id, said, key) => {
       if (said === null || said === undefined || overrides[key]) return;
       const drawn = drawnAxisTitle(chart, scale, id);
-      if (drawn.shown) found.push({ key, text: drawn.text, box: boxOf(chart.scales[id]), positional: false });
+      if (drawn.shown) found.push({ key, text: drawn.text, box: axisBoxOf(chart.scales[id]), positional: false });
     };
     if (claims.family === "cartesian") {
       const [domainId, valueId] = claims.model.orientation === "horizontal" ? ["y", "x"] : ["x", "y"];

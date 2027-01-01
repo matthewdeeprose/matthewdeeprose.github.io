@@ -179,7 +179,7 @@
       if (restorer.isFullscreen) {
         event.preventDefault();
         restorer.exitFullscreen();
-        restorer.announceToScreenReader("Fullscreen edit mode disabled");
+        restorer.announceToScreenReader("Full screen off");
         return;
       }
 

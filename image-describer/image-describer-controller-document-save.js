@@ -207,11 +207,53 @@
   /** One fact: its icon and its words, as plain and bold pieces. */
   const fact = (icon, ...pieces) => ({ icon, pieces });
 
+  // OA-52: which files this browser has saved a described copy of. A fingerprint of the file's name and size, and the day: nothing else.
+  const NOTE_KEY = "imgdesc-saved-copies";
+  const NOTE_LIMIT = 50;
+  const NOTE_ID = /^[0-9a-f]{64}$/;
+  const NOTE_DAY = /^\d{4}-\d{2}-\d{2}$/;
+
   // ============================================================================
   // SMALL HELPERS
   // ============================================================================
 
   const byId = (id) => document.getElementById(id);
+
+  let noteWarned = false;
+
+  /** OA-52: one warning a page load, and never with a file's name in it. */
+  function warnNote(error) {
+    if (noteWarned) return;
+    noteWarned = true;
+    logWarn("The note of saved copies could not be used:", error && error.name);
+  }
+
+  /** The list in storage, newest first. Anything that is not a list of the right shape is empty. Throws when storage refuses. */
+  function readNotes() {
+    const raw = window.localStorage.getItem(NOTE_KEY);
+    let list = null;
+    try {
+      list = JSON.parse(raw);
+    } catch (e) {
+      warnNote(e);
+    }
+    const isNote = (n) => !!n && NOTE_ID.test(n.id) && NOTE_DAY.test(n.on);
+    return Array.isArray(list) && list.every(isNote) ? list : [];
+  }
+
+  /** "2026-12-28", in the person's own time zone. */
+  function noteDay(date) {
+    const two = (n) => String(n).padStart(2, "0");
+    return `${date.getFullYear()}-${two(date.getMonth() + 1)}-${two(date.getDate())}`;
+  }
+
+  /** "You saved a described copy of this file here on 28 December.", with the year when it is not this one. */
+  function copySentence(day) {
+    const [year, month, date] = day.split("-").map(Number);
+    const words = { day: "numeric", month: "long" };
+    if (year !== new Date().getFullYear()) words.year = "numeric";
+    return `You saved a described copy of this file here on ${new Date(year, month - 1, date).toLocaleDateString("en-GB", words)}.`;
+  }
 
   /** Takes the pointer sentence off a picture's description with the module that wrote it. A deck uses its own module when it is loaded. */
   function stripPointerFor(kind, text) {
@@ -325,6 +367,87 @@
       if (link && data && data.options && typeof data.options.linkFromPicture === "boolean") link.checked = data.options.linkFromPicture;
     },
 
+    // ------------------------------------------------------------------------
+    // OA-52: the first file opened again
+    // ------------------------------------------------------------------------
+
+    /** The SHA-256 of the file's name and size, in hex, or null when this browser cannot work it out. Never throws. */
+    async _docCopyFingerprint(file) {
+      try {
+        const bytes = new TextEncoder().encode(JSON.stringify([file.name, file.size]));
+        const digest = await window.crypto.subtle.digest("SHA-256", bytes);
+        return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
+      } catch (e) {
+        warnNote(e);
+        return null;
+      }
+    },
+
+    /** The day a described copy of this file was saved here, or null. Never throws. */
+    _docCopyFind(id) {
+      try {
+        const note = id ? readNotes().find((n) => n.id === id) : null;
+        return note ? note.on : null;
+      } catch (e) {
+        warnNote(e);
+        return null;
+      }
+    },
+
+    /**
+     * Notes that a described copy of the open file was saved today. No note for a file that already holds this tool's record,
+     * or for one that saves under its own name. Never throws: a save is never lost to the note.
+     */
+    _docCopyNote(d, savedName) {
+      if (!d.copyId || d.reload.found || d.reload.unreadable) return;
+      if (savedName.toLowerCase() === d.fileName.toLowerCase()) return;
+      try {
+        const day = noteDay(new Date());
+        const all = readNotes();
+        const others = all.filter((n) => n.id !== d.copyId);
+        const list = [{ id: d.copyId, on: day }, ...others].slice(0, NOTE_LIMIT);
+        window.localStorage.setItem(NOTE_KEY, JSON.stringify(list));
+      } catch (e) {
+        warnNote(e);
+      }
+    },
+
+    /** The sentence the bar shows and the opened line ends with, or "" when this file has no note. */
+    _docCopySentence() {
+      return this._doc && this._doc.copyOn ? copySentence(this._doc.copyOn) : "";
+    },
+
+    /** Empties the saved-copy line. */
+    _docClearCopyLine() {
+      const copy = byId("imgdesc-doc-reload-copy");
+      if (copy) copy.hidden = true;
+      for (const id of ["imgdesc-doc-reload-copy-head", "imgdesc-doc-reload-copy-name"]) {
+        const node = byId(id);
+        if (node) node.textContent = "";
+      }
+    },
+
+    /**
+     * Fills the saved-copy line and puts the block it sits in: above the parts list when the line shows, so that it is read
+     * before the picture counts, and in its own place under the list for every other file.
+     */
+    _docShowCopyLine(box) {
+      const d = this._doc;
+      const copy = byId("imgdesc-doc-reload-copy");
+      const parts = byId("imgdesc-doc-parts");
+      const after = byId("imgdesc-fix-describe");
+      const sentence = this._docCopySentence();
+      this._docClearCopyLine();
+      if (!copy || !parts || !after) return false;
+      box.parentNode.insertBefore(box, sentence ? parts : after);
+      if (!sentence) return false;
+      byId("imgdesc-doc-reload-copy-head").textContent = sentence;
+      byId("imgdesc-doc-reload-copy-name").textContent = this._docSavedName(d.fileName);
+      copy.hidden = false;
+      if (window.IconLibrary && typeof window.IconLibrary.populateIcons === "function") window.IconLibrary.populateIcons(copy);
+      return true;
+    },
+
     /** The plain lines in the bar about what was found. Not a live region; the open line is the one spoken. */
     _docShowReload() {
       const d = this._doc;
@@ -333,7 +456,9 @@
       const rebuild = byId("imgdesc-doc-reload-rebuild");
       if (!box || !line || !rebuild) return;
       const r = d && d.reload;
-      box.hidden = !(r && (r.found || r.unreadable));
+      const copyShown = this._docShowCopyLine(box);
+      box.hidden = !(copyShown || (r && (r.found || r.unreadable)));
+      line.hidden = !(r && (r.found || r.unreadable));
       rebuild.hidden = !(r && r.found);
       this._docShowRebuild();
       if (!r || !(r.found || r.unreadable)) {
@@ -883,6 +1008,8 @@
     _docDropDescriptionWait(button) {
       if (button && this._docDescriptionBlur) button.removeEventListener("blur", this._docDescriptionBlur);
       this._docDescriptionBlur = null;
+      if (this._docCancelDescription) this._docCancelDescription();
+      this._docCancelDescription = null;
     },
 
     _docReturnDescription(button) {
@@ -891,14 +1018,21 @@
       this._docHeldDescription = null;
     },
 
-    /** After a save: back at once when it failed or focus is elsewhere, and otherwise when focus leaves. */
+    /** After a save: back at once when it failed or focus is elsewhere, and otherwise 1 second after focus leaves (OA-50). */
     _docDescriptionAfterSave(button, saved) {
       if (!button) return;
       if (!saved || document.activeElement !== button) {
         this._docReturnDescription(button);
         return;
       }
-      this._docDescriptionBlur = () => this._docReturnDescription(button);
+      const back = () => this._docReturnDescription(button);
+      // OA-50: the checks panel's helper gives the same 1 second wait as the title field. Without the panel, as before.
+      const panel = window.ImageDescriberChecksPanel;
+      if (panel && typeof panel.afterLeaving === "function") {
+        this._docCancelDescription = panel.afterLeaving(button, back);
+        return;
+      }
+      this._docDescriptionBlur = back;
       button.addEventListener("blur", this._docDescriptionBlur);
     },
 
@@ -1232,6 +1366,7 @@
 
         const name = this._docSavedName(d.fileName);
         this._docDownload(download, name);
+        this._docCopyNote(d, name); // OA-52: only once the file has been handed over
         // OA-25b: the Word document follows the deck, from the same press, and one toast names both.
         const companion = result.companion || null;
         const companionName = companion ? this._docDeckName(d.fileName) + COMPANION_SUFFIX : "";

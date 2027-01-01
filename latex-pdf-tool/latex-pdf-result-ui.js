@@ -154,20 +154,49 @@ window.LatexPdfResultUI = (function () {
     out.appendChild(box);
   }
 
-  /** The failed checks. A PDF with tags shows them;a PDF with none has one cause, so they are folded away. */
-  function renderFailedRules(out, v, untagged) {
-    if (!out || !(v.failedRules || []).length) return;
+  /** The standard's own sentences for some failed checks, as a list. */
+  function standardList(rules) {
     const ul = ctx.el("ul", { class: "latex-pdf-failed-rules" });
-    v.failedRules.forEach(function (r) {
+    rules.forEach(function (r) {
       ul.appendChild(ctx.el("li", { text: "Clause " + r.clause + ", test " + r.test + " (" + r.specification + "): " + r.description + " Found " + r.count + " time" + (r.count === 1 ? "" : "s") + "." }));
     });
-    if (!untagged) {
-      out.appendChild(ul);
+    return ul;
+  }
+
+  /** The standard's sentences, closed. `which` is "it failed", or "above" when some failed checks are not in it. */
+  function standardFold(rules, which) {
+    const n = rules.length;
+    const label = "The " + n + (n === 1 ? " check " : " checks ") + which + ", in the standard's own words";
+    return fold("latex-pdf-failed-fold", label, false, [standardList(rules)]);
+  }
+
+  /**
+   * The failed checks. A PDF with none of the tags has one cause, so they are folded away. In a tagged PDF a check
+   * with an open card is said first in the page's words, with a button to the card (2.17); the others stay open.
+   */
+  function renderFailedRules(out, v, untagged) {
+    if (!out || !(v.failedRules || []).length) return;
+    if (untagged) {
+      out.appendChild(standardFold(v.failedRules, "it failed"));
       return;
     }
-    const n = v.failedRules.length;
-    const label = n === 1 ? "The 1 check it failed, in the standard's own words" : "The " + n + " checks it failed, in the standard's own words";
-    out.appendChild(fold("latex-pdf-failed-fold", label, false, [ul]));
+    const open = ctx.state.check ? openFindings() : [];
+    const carded = [];
+    const others = [];
+    v.failedRules.forEach(function (rule) {
+      const found = utils().failedCheckCard(rule, open);
+      const card = found ? cardFor(found.finding, false) : null;
+      if (!card) {
+        others.push(rule);
+        return;
+      }
+      carded.push(rule);
+      out.appendChild(ctx.el("p", { class: "latex-pdf-failed-card" }, [ctx.el("strong", { text: found.lead }), " " + found.rest]));
+      out.appendChild(ctx.el("p", { class: "latex-pdf-actions" }, [cardButton(card, "latex-pdf-failed-goto-btn-" + carded.length)]));
+    });
+    if (carded.length) out.appendChild(standardFold(carded, others.length ? "above" : "it failed"));
+    if (others.length) out.appendChild(standardList(others));
+    return carded.length > 0 && others.length === 0; // 2.18: every failed check is said in the page's words
   }
 
   /** "Check these yourself": the two lists only a person can judge, and any alt text this page could not place. */
@@ -214,8 +243,13 @@ window.LatexPdfResultUI = (function () {
     if (refused.length) {
       out.appendChild(ctx.el("h4", { text: "Alt text to add to your file yourself" }));
       refused.forEach(function (item) {
-        out.appendChild(ctx.el("p", { text: "Line " + item.line + ": copy this line into your file yourself. The PDF was built without this alt text. Your alt text: " + item.alt }));
-        if (item.lineText) out.appendChild(utils().latexBox(item.lineText));
+        // 2.17: "copy this line" is only said over a line that holds the person's words.
+        const made = item.lineText && window.LatexPdfDrafts ? window.LatexPdfDrafts.oldPictureLine(item.lineText, item.alt) : null;
+        const todo = made ? "copy this line into your file yourself." : "add this alt text to your file yourself. The line is shown as it is now.";
+        out.appendChild(ctx.el("p", { text: "Line " + item.line + ": " + todo + " The PDF was built without this alt text. Your alt text: " + item.alt }));
+        if (made) out.appendChild(utils().latexBox(made.line));
+        else if (item.lineText) out.appendChild(utils().latexBox(item.lineText));
+        if (made && made.needsGraphicx) out.appendChild(ctx.el("p", { class: "latex-pdf-help", text: "This line needs \\usepackage{graphicx} before \\begin{document}." }));
       });
     }
   }
@@ -266,8 +300,8 @@ window.LatexPdfResultUI = (function () {
   }
 
   /** "Notes from LaTeX", in plain words (UX-PLAN.md § 3). Left out when LaTeX said nothing. */
-  function renderNotes(out, body) {
-    const notes = utils().latexNotes(body.warnings, (body.validation || {}).status);
+  function renderNotes(out, body, explained) {
+    const notes = utils().latexNotes(body.warnings, (body.validation || {}).status, explained);
     if (notes.none) return;
     const children = [];
     notes.lookAt.forEach(function (group) {
@@ -303,12 +337,12 @@ window.LatexPdfResultUI = (function () {
     const summary = renderOutcome(body);
     const failed = ctx.clear(ctx.IDS.FAILED);
     renderPictureFonts(failed, body.pictureFonts);
-    renderFailedRules(failed, v, summary.untagged);
+    const explained = renderFailedRules(failed, v, summary.untagged) === true;
     const bib = ctx.bib();
     if (bib) bib.renderResult(body); // what BibTeX did: a failed step is still a built PDF that passed (5.4a, Finding 3)
     renderChecks(out, body);
     renderContents(out, body);
-    renderNotes(out, body);
+    renderNotes(out, body, explained);
 
     const pdf = body.pdf || {};
     const label = ctx.byId(ctx.IDS.DOWNLOAD_LABEL);
@@ -384,24 +418,56 @@ window.LatexPdfResultUI = (function () {
     return words;
   }
 
-  /** The names of the card to offer and how to reach it: the rule card's heading, or the file card's. */
-  function stopCard(stop, err) {
-    const U = utils();
-    const body = ctx.state.check;
-    if (!body) return null;
+  /** The check's findings that can still be offered: not fixed in the copy, not on a picture's card, on a line still there. */
+  function openFindings() {
     const applied = ctx.appliedFixKeys();
-    const open = (body.findings || []).filter(function (f) {
+    return (ctx.state.check.findings || []).filter(function (f) {
       if (f.edit && window.LatexPdfFixes && applied.indexOf(window.LatexPdfFixes.editKey(f.edit)) !== -1) return false;
+      if (f.line && !f.file && ctx.texLine(f.line) === undefined) return false;
       return !(f.rule === 12 && !f.file && ctx.describableLines().indexOf(f.line) !== -1);
     });
-    const picked = U.pickStopCard(open, { line: stop.line, file: stop.file, context: err.context }, function (f) {
+  }
+
+  /** The card that says a finding (the rule card, or the file card), or null when none is drawn. */
+  function cardFor(finding, matched) {
+    const need = utils().cardNeedFor(finding, ctx.state.check, ctx.state.beamer);
+    const heading = need ? ctx.fileCardHeading(need) : cardHeading(finding);
+    if (!heading) return null;
+    return { title: heading.textContent, heading: heading, matched: matched, line: finding.line, file: finding.file || "" };
+  }
+
+  /** The names of the card to offer for a stop, and how to reach it. */
+  function stopCard(stop, err) {
+    if (!ctx.state.check) return null;
+    const picked = utils().pickStopCard(openFindings(), { line: stop.line, file: stop.file, context: err.context }, function (f) {
       return personLineText(f.file || "", f.line);
     });
-    if (!picked) return null;
-    const need = U.cardNeedFor(picked.finding, body, ctx.state.beamer);
-    const heading = need ? ctx.fileCardHeading(need) : cardHeading(picked.finding);
-    if (!heading) return null;
-    return { title: heading.textContent, heading: heading, matched: picked.matched, line: picked.finding.line, file: picked.finding.file || "" };
+    return picked ? cardFor(picked.finding, picked.matched) : null;
+  }
+
+  /** The card the last stopped build offered, worked out again from what is on the page now (2.17). */
+  function lastStopCard() {
+    const last = ctx.state.lastStop;
+    if (!last || !ctx.state.tex) return null;
+    return stopCard(describeStop(last.err, last.sentText), last.err);
+  }
+
+  /** Opens whatever hides a card, and moves focus and the view to its heading. */
+  function goToCard(card) {
+    // A card's heading is not a tab stop; it takes focus only when a button or link sends it there.
+    if (!card.heading.hasAttribute("tabindex")) card.heading.setAttribute("tabindex", "-1");
+    // 2.12: the card may sit in the closed Suggestions fold, or its line may be one of the hidden ones.
+    if (window.LatexPdfSummaryUI) window.LatexPdfSummaryUI.reveal(card.heading, card.line, card.file);
+    card.heading.focus();
+    card.heading.scrollIntoView({ block: "start" });
+  }
+
+  function cardButton(card, id) {
+    const go = ctx.el("button", { type: "button", id: id, class: "latex-pdf-small", text: "Go to that card" });
+    go.addEventListener("click", function () {
+      goToCard(card);
+    });
+    return go;
   }
 
   /** 2.13: one rule can give two cards, so the card is the one holding this finding's line, not the first of its rule. */
@@ -454,6 +520,7 @@ window.LatexPdfResultUI = (function () {
    */
   function renderLatexError(box, err, sentText) {
     const U = utils();
+    ctx.state.lastStop = { err: err, sentText: sentText }; // 2.17: the "Next" line after "Build without tags" reads this
     const stop = describeStop(err, sentText);
     if (stop.picture) {
       renderMissingPicture(box, err, sentText);
@@ -485,16 +552,7 @@ window.LatexPdfResultUI = (function () {
     const card = stopCard(stop, err);
     if (card) {
       box.appendChild(ctx.el("p", { class: "latex-pdf-stop-card" }, [card.matched ? "The check warned about this: " : "The check found something that can stop a build: ", ctx.el("strong", { text: card.title }), "."]));
-      const go = ctx.el("button", { type: "button", id: "latex-pdf-goto-card-btn", class: "latex-pdf-small", text: "Go to that card" });
-      go.addEventListener("click", function () {
-        // A card's heading is not a tab stop; it takes focus only when this button sends it there.
-        if (!card.heading.hasAttribute("tabindex")) card.heading.setAttribute("tabindex", "-1");
-        // 2.12: the card may sit in the closed Suggestions fold, or its line may be one of the hidden ones.
-        if (window.LatexPdfSummaryUI) window.LatexPdfSummaryUI.reveal(card.heading, card.line, card.file);
-        card.heading.focus();
-        card.heading.scrollIntoView({ block: "start" });
-      });
-      box.appendChild(ctx.el("p", { class: "latex-pdf-actions" }, [go]));
+      box.appendChild(ctx.el("p", { class: "latex-pdf-actions" }, [cardButton(card, "latex-pdf-goto-card-btn")]));
     }
 
     // Only where tagging is on, and so switching it off changes what is built (measured, research/2-11-build-results).
@@ -504,17 +562,36 @@ window.LatexPdfResultUI = (function () {
       untagged.addEventListener("click", function () {
         ctx.buildWithoutTags();
       });
+      box.appendChild(note); // 2.17: the caution is read before the button, and stays its description
       box.appendChild(ctx.el("p", { class: "latex-pdf-actions" }, [untagged]));
-      box.appendChild(note);
     }
 
     renderLatexSaid(box, err, stop);
+  }
+
+  // ── Messages that close when they stop being true (2.17) ──────────────────
+  // A warning or error toast has no time limit, so its id is kept and it is closed, silently, when it is out of date.
+  const heldToasts = {};
+
+  /** A press inside the toast system's duplicate window gives no id, so the one still on screen is kept. */
+  function holdToast(key, id) {
+    heldToasts[key] = id || heldToasts[key] || null;
+  }
+
+  function closeToast(key) {
+    if (!heldToasts[key]) return;
+    if (typeof window.dismissNotification === "function") window.dismissNotification(heldToasts[key]);
+    heldToasts[key] = null;
   }
 
   logDebug("Result UI loaded");
 
   return {
     init: init,
+    holdToast: holdToast,
+    closeToast: closeToast,
+    lastStopCard: lastStopCard,
+    goToCard: goToCard,
     dl: dl,
     fold: fold,
     renderResult: renderResult,

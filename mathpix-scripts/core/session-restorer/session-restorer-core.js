@@ -122,8 +122,8 @@
       ERROR_PARSE: "Failed to parse ZIP archive",
       ERROR_INVALID: "Invalid MathPix ZIP archive",
       SELECT_EDIT: "Select which edit version to restore",
-      SESSION_MODIFIED: "Modified",
-      SESSION_SAVED: "Saved",
+      SESSION_MODIFIED: "In this browser: not yet kept",
+      SESSION_SAVED: "In this browser: kept",
       CONFIRM_NEW_SESSION:
         "You have unsaved changes. Start a new session anyway?",
       DROP_HINT: "Drop ZIP file here",

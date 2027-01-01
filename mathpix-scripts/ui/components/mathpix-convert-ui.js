@@ -154,6 +154,10 @@ function getFormatIcon(format) {
   return getIcon(iconName);
 }
 
+/** MS-4b: the order formats are sent in. The tick boxes are grouped differently; the request is not. */
+const SEND_ORDER = Object.freeze(["docx", "pdf", "tex.zip", "latex.pdf", "html", "md", "pptx", "mmd.zip", "md.zip", "html.zip", "xlsx"]);
+const sendRank = (format) => SEND_ORDER.indexOf(format) + 1 || SEND_ORDER.length + 1;
+
 // ============================================================================
 // Main Class
 // ============================================================================
@@ -424,7 +428,8 @@ class MathPixConvertUI {
         selected.push(checkbox.value);
       }
     });
-    return selected;
+    // MS-4b: the boxes are grouped on screen; the request keeps its old order.
+    return selected.sort((a, b) => sendRank(a) - sendRank(b));
   }
 
   /**
@@ -432,6 +437,7 @@ class MathPixConvertUI {
    * @private
    */
   updateConvertButtonState() {
+    window.MathPixExportGroups?.refresh(); // MS-4b: the "Tick all" and "More formats" counts
     const convertBtn = this.elements["mathpix-convert-btn"];
     if (!convertBtn) return;
 
@@ -1058,16 +1064,16 @@ class MathPixConvertUI {
 
     // Fallback defaults
     const defaults = {
-      docx: { label: "Word Document", extension: ".docx" },
-      pdf: { label: "PDF", extension: "-html.pdf" }, // Parcel O-01
+      docx: { label: "Word document (.docx)", extension: ".docx" },
+      pdf: { label: "PDF, made from the web page", extension: "-html.pdf" }, // Parcel O-01
       "tex.zip": { label: "LaTeX (ZIP)", extension: ".tex.zip" },
-      "latex.pdf": { label: "LaTeX PDF", extension: "-latex.pdf" }, // Parcel O-01
-      html: { label: "HTML", extension: ".html" },
+      "latex.pdf": { label: "PDF, made from LaTeX", extension: "-latex.pdf" }, // Parcel O-01
+      html: { label: "Web page made by MathPix", extension: ".html" },
       md: { label: "Markdown", extension: ".md" },
-      pptx: { label: "PowerPoint", extension: ".pptx" },
-      "mmd.zip": { label: "MMD (ZIP)", extension: ".mmd.zip" },
-      "md.zip": { label: "Markdown (ZIP)", extension: ".md.zip" },
-      "html.zip": { label: "HTML (ZIP)", extension: ".html.zip" },
+      pptx: { label: "PowerPoint (PPTX)", extension: ".pptx" },
+      "mmd.zip": { label: "MMD Archive (ZIP)", extension: ".mmd.zip" },
+      "md.zip": { label: "Markdown Archive (ZIP)", extension: ".md.zip" },
+      "html.zip": { label: "HTML Archive (ZIP)", extension: ".html.zip" },
     };
 
     return defaults[format] || { label: format, extension: `.${format}` };

@@ -112,6 +112,14 @@ function getFlagIcon(region) {
 }
 
 import MathPixBaseModule from "../../core/mathpix-base-module.js";
+import { updateAccountNotice } from "./mathpix-pdf-failure.js";
+import { clearFailure } from "./mathpix-pdf-file-check.js";
+
+/** MS-5: new details end an "account" message about the last read. */
+function clearAccountFailure(file) {
+  const panel = document.getElementById("mathpix-pdf-failure");
+  if (panel?.dataset.kind === "account") clearFailure(file);
+}
 
 /**
  * @class MathPixUIManager
@@ -743,6 +751,9 @@ class MathPixUIManager extends MathPixBaseModule {
       window.EmbedEventEmitter.on('credentials:changed', function (data) {
         if (data && data.service === 'mathpix') {
           self.loadStoredConfig();
+          if (data.action === 'saved') {
+            clearAccountFailure(self.controller.pdfHandler?.currentPDFFile);
+          }
         }
       });
     }
@@ -1696,6 +1707,20 @@ class MathPixUIManager extends MathPixBaseModule {
    * @since 1.0.0
    */
   loadStoredConfig() {
+    const loaded = this.readStoredConfig();
+    // MS-5: the upload screen's notice follows what a read would use.
+    updateAccountNotice(this.controller.apiClient);
+    return loaded;
+  }
+
+  /**
+   * @method readStoredConfig
+   * @description Gives the API client the saved details, if there are any.
+   *
+   * @returns {boolean} True if details were loaded
+   * @private
+   */
+  readStoredConfig() {
     const storedAppId = localStorage.getItem("mathpix-app-id");
     const storedAppKey = localStorage.getItem("mathpix-app-key");
 
@@ -1777,6 +1802,8 @@ class MathPixUIManager extends MathPixBaseModule {
     }
 
     this.configLoaded = true;
+    updateAccountNotice(this.controller.apiClient);
+    clearAccountFailure(this.controller.pdfHandler?.currentPDFFile);
     this.showNotification("Configuration saved successfully", "success");
     logInfo("API configuration saved");
   }

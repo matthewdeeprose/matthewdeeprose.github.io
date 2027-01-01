@@ -279,7 +279,10 @@
     // exists only in memory, so the document counts as unsaved until a ZIP is saved.
     const succeeded =
       restored && restored.outcome !== "error" && restored.outcome !== "choice-required";
-    if (succeeded) this.setArchiveUnsaved(true);
+    if (succeeded) {
+      this.setArchiveUnsaved(true);
+      this._neverInAFile = true; // MS-3: the save line says "not saved yet"
+    }
 
     return {
       report: built.report,

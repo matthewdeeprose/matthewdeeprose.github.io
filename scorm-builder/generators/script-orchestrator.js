@@ -61,6 +61,10 @@ const FEATURE_SCRIPTS = {
   // custom element; inert until such an element is present in the content.
   liteYoutube: ["lite-yt-embed.js"],
 
+  // Set per document by core/html-assembler.js when the content holds maths (register 87), never by default:
+  // a scroll box for an equation inside a sentence that is too wide to be seen whole.
+  wideMaths: ["wide-maths.js"],
+
   // focus tracking is a harmless always-useful a11y utility
   _always: ["focus-tracking.js"],
 };
@@ -79,6 +83,8 @@ const FEATURE_CSS = {
   pageFurniture: ["features/page-furniture.css"],
   // Same, for a shown marks element (register 65, RA-175): its own file, so a page-number-only export's style block does not change.
   pageMarks: ["features/page-furniture-marks.css"],
+  // Register 87: the scroll box wide-maths.js puts on an equation. Same per-document flag as its script.
+  wideMaths: ["features/wide-maths.css"],
   // Register 65 (RA-178, the owner's ruling of 29 November 2026, look B): the line down the start edge of an answer run. Set per document by
   // core/builder.js when the content holds a data-answer-run wrapper, so an export with no run keeps the CSS it always had.
   answerRun: ["features/answer-run.css"],

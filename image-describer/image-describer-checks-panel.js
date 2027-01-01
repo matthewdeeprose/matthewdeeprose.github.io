@@ -339,6 +339,8 @@
   const TITLE_IDS = Object.freeze(["W01", "P01"]);
   /** A refusal is said after this, so it follows the focus move; a newer answer inside it cancels it. */
   const TITLE_SAY_DELAY_MS = 200;
+  /** OA-50: a control's description changes this long after focus has left it, so a screen reader still on it does not read it again. */
+  const DESCRIBE_AFTER_LEAVING_MS = 1000;
   /** Where a question stands, for every question (OA-48, shared at OA-49). A language is never "Not accepted". */
   const QUESTION_MARK = Object.freeze({
     NEEDS: Object.freeze({ state: "needs", icon: "pencil", words: "Needs your answer" }),
@@ -364,6 +366,7 @@
     INPUT: "imgdesc-title-input",
     HINT: "imgdesc-title-hint",
     ERROR: "imgdesc-title-error",
+    DESCRIBED: "imgdesc-title-described",
     COUNT: "imgdesc-title-count",
   });
 
@@ -432,18 +435,57 @@
     el.appendChild(pill);
   }
 
+  /**
+   * OA-50: runs apply() 1 second after focus has left the element. Focus back inside that second waits for the next leave.
+   * It never asks document.activeElement: on Tab that has already moved on while a screen reader has not. Returns a cancel.
+   */
+  function afterLeaving(element, apply) {
+    let timer = null;
+    const cancel = () => {
+      clearTimeout(timer);
+      element.removeEventListener("blur", onBlur);
+      element.removeEventListener("focus", onFocus);
+    };
+    const onBlur = () => {
+      clearTimeout(timer);
+      timer = setTimeout(() => { cancel(); apply(); }, DESCRIBE_AFTER_LEAVING_MS);
+    };
+    const onFocus = () => clearTimeout(timer);
+    element.addEventListener("blur", onBlur);
+    element.addEventListener("focus", onFocus);
+    return cancel;
+  }
+
+  function dropDescribeWait(title) {
+    if (title.cancelDescribe) title.cancelDescribe();
+    title.cancelDescribe = null;
+  }
+
+  /**
+   * OA-50: what the field is described by. The error it points at is a hidden copy of the visible one, so that the description's
+   * words change only when this says so: straight away for a redraw, and after focus has left for a person's own reading.
+   */
+  function describeTitle(title, message, later) {
+    dropDescribeWait(title);
+    const ids = message ? `${title.described.id} ${title.hint.id}` : title.hint.id;
+    if (title.input.getAttribute("aria-describedby") === ids && title.described.textContent === message) return;
+    const apply = () => {
+      title.cancelDescribe = null;
+      title.described.textContent = message;
+      title.input.setAttribute("aria-describedby", ids);
+    };
+    if (!later) return apply();
+    title.cancelDescribe = afterLeaving(title.input, apply);
+  }
+
   /** Shows one reading of the field: the mark, the error and how the field describes itself. Announces nothing. */
-  function showTitle(title, mark, message) {
+  function showTitle(title, mark, message, { later = false } = {}) {
     showMark(title.mark, mark);
     title.error.textContent = message;
     title.error.hidden = !message;
-    if (message) {
-      title.input.setAttribute("aria-invalid", "true");
-      title.input.setAttribute("aria-describedby", `${title.error.id} ${title.hint.id}`);
-    } else {
-      title.input.removeAttribute("aria-invalid");
-      title.input.setAttribute("aria-describedby", title.hint.id);
-    }
+    if (message) title.input.setAttribute("aria-invalid", "true");
+    else title.input.removeAttribute("aria-invalid");
+    describeTitle(title, message, later);
   }
 
   /** Says a refusal once, after a short delay. The same refused words read again say nothing; anything else cancels the wait. */
@@ -500,7 +542,7 @@
     const message = !code ? "" : code === "ANSWER_IS_DEFAULT" ? defaultTitleWords(raw.trim(), title.deck) : TITLE_WORDS.BAD_CHARACTER;
     const accepted = verdict && !code ? raw.trim() : "";
     remember(title.pkg, "title", raw);
-    showTitle(title, message ? QUESTION_MARK.REFUSED : accepted ? QUESTION_MARK.ANSWERED : QUESTION_MARK.NEEDS, message);
+    showTitle(title, message ? QUESTION_MARK.REFUSED : accepted ? QUESTION_MARK.ANSWERED : QUESTION_MARK.NEEDS, message, { later: !redrawn });
     if (redrawn) title.said = message ? raw : null;
     else sayTitleRefusal(title, raw, message);
     settleAnswer(state, title, accepted, redrawn);
@@ -521,7 +563,10 @@
     hint.id = `${id}-hint`;
     const error = make("p", "", TITLE_CLASS.ERROR);
     error.id = `${id}-error`;
-    const title = { input, mark, hint, error, plan: asked.plan, pkg: asked.pkg, deck, accepted: "", said: null, timer: null, onChange: asked.onChange };
+    const described = make("p", "", TITLE_CLASS.DESCRIBED);
+    described.id = `${id}-described`;
+    described.hidden = true;
+    const title = { input, mark, hint, error, described, plan: asked.plan, pkg: asked.pkg, deck, accepted: "", said: null, timer: null, cancelDescribe: null, onChange: asked.onChange };
     state.title = title;
 
     box.appendChild(mark);
@@ -549,6 +594,7 @@
     box.appendChild(field);
     box.appendChild(hint);
     box.appendChild(error);
+    box.appendChild(described);
 
     showTitle(title, QUESTION_MARK.NEEDS, "");
     input.addEventListener("change", () => readTitle(state, title));
@@ -623,7 +669,10 @@
 
   /** Forgets a render's questions, and any refusal still waiting to be said. */
   function dropQuestions(state) {
-    if (state.title) clearTimeout(state.title.timer);
+    if (state.title) {
+      clearTimeout(state.title.timer);
+      dropDescribeWait(state.title);
+    }
     state.title = null;
     state.language = null;
     state.questionLine = null;
@@ -1712,7 +1761,7 @@
       const state = states.get(root);
       return state && state.colour && state.colour.aligner ? state.colour.aligner.runs() : 0;
     };
-    window.ImageDescriberChecksPanel = Object.freeze({ render, fixWanted, fixCount, clear, keptLine, notJudgedLine, colourChoices, colourCount, colourSentence, colourAlignRuns, fixAllSentence, summary, fixPlan, fixAll, ownProblems, titleAnswer, languageAnswer, languageName, types: TYPES });
+    window.ImageDescriberChecksPanel = Object.freeze({ render, fixWanted, fixCount, clear, keptLine, notJudgedLine, colourChoices, colourCount, colourSentence, colourAlignRuns, fixAllSentence, summary, fixPlan, fixAll, ownProblems, titleAnswer, languageAnswer, languageName, afterLeaving, types: TYPES });
     logDebug("Checks panel loaded");
   }
 })();

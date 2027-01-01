@@ -1147,7 +1147,10 @@
     const position = TITLE_SIDES.includes(scale.position) ? scale.position : id === "x" ? "bottom" : id === "y" ? "left" : undefined;
     // An axis title is under half seen from half its font size of negative padding (measured by picture: a chart
     // title keeps the whole size).
-    const unseen = shown && position !== undefined && paddingMovesTextOff(title.padding, position, size === null ? null : size * AXIS_TITLE_PADDING_SHARE);
+    // Only `top` and `bottom` move an axis title: Chart.js's scale defaults give its title padding `{ top: 4, bottom: 4 }`, and toPadding reads
+    // `y` only for a side that is undefined, which neither then is (drawn: a `y` moves no pixel). A chart title's default is one number, so its `y` counts.
+    const sides = isOptionObject(title.padding) ? { top: title.padding.top, bottom: title.padding.bottom } : title.padding;
+    const unseen = shown && position !== undefined && paddingMovesTextOff(sides, position, size === null ? null : size * AXIS_TITLE_PADDING_SHARE);
     const reading = unseen ? { text: title.text, refused: false, unseen } : { text: shown ? title.text : undefined, refused: false };
     return oversized.length > 0 ? { ...reading, oversized } : reading;
   }

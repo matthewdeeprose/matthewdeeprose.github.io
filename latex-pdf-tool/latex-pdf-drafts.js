@@ -931,6 +931,51 @@ window.LatexPdfDrafts = (function () {
     return { status: "line", line: built.line, alt: alt };
   }
 
+  // The picture commands of the old epsfig and epsf packages. \epsfig and \psfig take alt= inside their curly
+  // brackets (built by the checker's own evidence, 4.72); \epsfbox and \epsffile take no options at all.
+  const OLD_PICTURE_PATTERN = /\\(epsfig|psfig|epsfbox|epsffile)(?![A-Za-z@])/g;
+  const OLD_KEY_COMMANDS = Object.freeze(["epsfig", "psfig"]);
+
+  /**
+   * The person's line with their alt text on its one old picture command (2.17), for them to copy. \epsfbox and
+   * \epsffile become \includegraphics, which needs graphicx. Null when the line does not hold exactly one such
+   * picture with its file or keys closed on that line.
+   *
+   * @returns {{line:string, needsGraphicx:boolean}|null}
+   */
+  function oldPictureLine(lineText, altText) {
+    const alt = String(altText == null ? "" : altText).replace(/\s+/g, " ").trim();
+    if (alt === "") return null;
+    const pct = firstUnescapedPercent(lineText);
+    const code = pct === -1 ? lineText : lineText.slice(0, pct);
+    const found = Array.from(code.matchAll(OLD_PICTURE_PATTERN));
+    if (found.length !== 1 || /\\includegraphics/.test(code)) return null;
+
+    // Past any [ ] groups (a bounding box) to the { } that holds the keys or the file name.
+    let from = found[0].index + found[0][0].length;
+    for (let group = /^\s*\[/.exec(code.slice(from)); group; group = /^\s*\[/.exec(code.slice(from))) {
+      const end = matchBracket(code, from + group[0].length - 1);
+      if (end === -1) return null;
+      from = end + 1;
+    }
+    const brace = /^\s*\{/.exec(code.slice(from));
+    if (!brace) return null;
+    const open = from + brace[0].length - 1;
+    const close = matchBrace(code, open);
+    if (close === -1) return null;
+    const inner = code.slice(open + 1, close);
+    const value = "{" + escapeAlt(alt) + "}";
+
+    if (OLD_KEY_COMMANDS.indexOf(found[0][1]) !== -1) {
+      if (/(^|,)\s*alt\s*=/.test(inner)) return null;
+      const keys = inner.replace(/[\s,]+$/, "");
+      return { line: lineText.slice(0, open + 1) + (keys ? keys + "," : "") + "alt=" + value + lineText.slice(close), needsGraphicx: false };
+    }
+    const file = inner.trim();
+    if (!file) return null;
+    return { line: lineText.slice(0, found[0].index) + "\\includegraphics[alt=" + value + "]{" + file + "}" + lineText.slice(close + 1), needsGraphicx: true };
+  }
+
   /**
    * Roadmap 2.4d (D-60): a copy of the source that carries the alt text a person
    * confirmed, and nothing else. Each confirmed line goes through altDraft (the
@@ -1015,6 +1060,7 @@ window.LatexPdfDrafts = (function () {
     buildAltLine: buildAltLine,
     checkAltLine: checkAltLine,
     altDraft: altDraft,
+    oldPictureLine: oldPictureLine,
     applyConfirmedAlts: applyConfirmedAlts,
     correctedTexName: correctedTexName,
   };

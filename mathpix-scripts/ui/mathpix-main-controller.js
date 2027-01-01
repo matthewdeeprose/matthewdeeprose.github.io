@@ -120,6 +120,7 @@ window.MATHPIX_CONFIG = MATHPIX_CONFIG;
 import MathPixFileHandler from "./components/mathpix-file-handler.js";
 import MathPixResultRenderer from "./components/mathpix-result-renderer.js";
 import MathPixUIManager from "./components/mathpix-ui-manager.js";
+import { reportMissingAccount } from "./components/mathpix-pdf-failure.js";
 
 // PDF processing components (Phase 2.1)
 import MathPixPDFHandler from "./components/mathpix-pdf-handler.js";
@@ -2051,10 +2052,8 @@ class MathPixController {
   async processConfirmedFile(file) {
     // Check API configuration
     if (!this.apiClient.appId || !this.apiClient.apiKey) {
-      this.showNotification(
-        "Please configure your MathPix API credentials first.",
-        "error",
-      );
+      // MS-5: the notice on the upload screen says what is missing.
+      reportMissingAccount(this.apiClient);
       return;
     }
 

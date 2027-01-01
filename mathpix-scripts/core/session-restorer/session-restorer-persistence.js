@@ -204,6 +204,9 @@
         hasConversions: this.conversionResults?.size > 0,
       });
 
+      // MS-3: what this ZIP will hold, taken as the save begins.
+      const zipHolds = this._zipSignature?.();
+
       // Create the archive
       const archiveResult = await downloader.createArchive(archiveData);
 
@@ -218,6 +221,7 @@
       this.hasUnsavedChanges = false;
       this.hasContextEdits = false;
       this.setArchiveUnsaved(false); // SV-1: a ZIP now holds this document and its edits
+      this.noteZipSaved?.(zipHolds);
 
       // Phase 9 Feature 1C: Clear image save warning after successful download
       this._clearImageSaveWarning();
@@ -634,16 +638,16 @@
             const results = [];
             // FORMAT-REGISTRY-SIBLING: adding/removing a format? grep FORMAT-REGISTRY-SIBLING and visit every hit (plus the tools.html checkbox/tab/panel blocks).
             const formatInfo = {
-              docx: { label: "Word Document", extension: ".docx" },
-              pdf: { label: "PDF (HTML Rendering)", extension: "-html.pdf" }, // Parcel O-01
+              docx: { label: "Word document (.docx)", extension: ".docx" },
+              pdf: { label: "PDF, made from the web page", extension: "-html.pdf" }, // Parcel O-01
               "tex.zip": { label: "LaTeX (ZIP)", extension: ".tex.zip" },
               "latex.pdf": {
-                label: "PDF (LaTeX Rendering)",
+                label: "PDF, made from LaTeX",
                 extension: "-latex.pdf",
               },
-              html: { label: "HTML", extension: ".html" },
+              html: { label: "Web page made by MathPix", extension: ".html" },
               md: { label: "Markdown", extension: ".md" },
-              pptx: { label: "PowerPoint", extension: ".pptx" },
+              pptx: { label: "PowerPoint (PPTX)", extension: ".pptx" },
               "mmd.zip": { label: "MMD Archive (ZIP)", extension: ".mmd.zip" },
               "md.zip": {
                 label: "Markdown Archive (ZIP)",

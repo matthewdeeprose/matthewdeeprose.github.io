@@ -389,6 +389,8 @@ window.LatexPdfPicturesUI = (function () {
         .join(" ");
     }
     renderReadiness(added, stats);
+    // 2.17: "Add ... more pictures" is untrue once none is wanted; closing it says nothing.
+    if (placed.wanting.length === 0 && window.LatexPdfResultUI) window.LatexPdfResultUI.closeToast("pictures");
     updateStale();
   }
 
@@ -425,7 +427,7 @@ window.LatexPdfPicturesUI = (function () {
       pictures: state.refs.length,
       added: added,
       noAlt: stats.total - stats.done,
-      groups: utils().groupCounts(utils().listedFindings(utils().findingsWithoutCards(body, state.beamer), describableLines())), // what step 3 lists
+      groups: window.LatexPdfSummaryUI.needsCounts(body).groups, // 2.18: the same counts as "What your file needs"
       bibTotal: bibState ? bibState.entries.length : 0,
       bibMissing: bib() ? bib().missingCount() : 0,
       biber: bib() ? bib().needsBiber() : false,
@@ -464,12 +466,28 @@ window.LatexPdfPicturesUI = (function () {
     ctx.refreshNeeds(); // 2.12: a picture, an alt text, a fix or a build changes what to do next
   }
 
-  function describeMessageFor(reason, line) {
+  /**
+   * What to say when the page cannot place alt text itself. `written` is true when the line shown holds the person's
+   * words (2.17), so "Copy this line" is only said over such a line.
+   */
+  function describeMessageFor(reason, line, written) {
     if (reason === "empty") return "Describe the picture first, then press Use this alt text.";
+    const unplaced = "This page could not add that to line " + line + " without a risk of changing your wording or maths. ";
+    if (written) return unplaced + "Copy this line into your file yourself.";
     if (reason === "more-than-one-picture") {
-      return "Line " + line + " of your file has more than one picture, so this page cannot place the alt text for you. Copy this line into your file yourself, and add the alt text to the picture.";
+      return "Line " + line + " of your file has more than one picture, so this page cannot place the alt text for you. The line is shown as it is now. Add your words to the right picture yourself, as alt={...}.";
     }
-    return "This page could not add that to line " + line + " without a risk of changing your wording or maths. Copy this line into your file yourself.";
+    return unplaced + "The line is shown as it is now. Add your words to its picture yourself, as alt={...}.";
+  }
+
+  const GRAPHICX_NOTE = "This line needs \\usepackage{graphicx} before \\begin{document}.";
+
+  /** What to show for a line the page could not write into: the line with the person's words, when it can be made. */
+  function lineToCopy(reason, lineText, altText) {
+    const drafts = window.LatexPdfDrafts;
+    const made = reason === "no-picture" ? drafts.oldPictureLine(lineText, altText) : null;
+    if (!made) return { written: false, line: lineText, note: "" };
+    return { written: true, line: made.line, note: made.needsGraphicx ? GRAPHICX_NOTE : "" };
   }
 
   function paintDescribeMessage(refIndex) {
@@ -480,6 +498,7 @@ window.LatexPdfPicturesUI = (function () {
     if (!entry.msg) return;
     node.appendChild(el("p", { class: "latex-pdf-describe-msg", text: entry.msg }));
     if (entry.msgLine) node.appendChild(window.LatexPdfUtils.latexBox(entry.msgLine));
+    if (entry.msgNote) node.appendChild(el("p", { class: "latex-pdf-help", text: entry.msgNote }));
   }
 
   /** A draft from "Draft with AI" lands in the box for the person to edit. It counts for nothing yet. */
@@ -491,6 +510,7 @@ window.LatexPdfPicturesUI = (function () {
     const box = byId("latex-pdf-describe-" + refIndex + "-text");
     if (box) {
       box.value = text;
+      box.dispatchEvent(new Event("input", { bubbles: true })); // 2.18: the Use button fills with it
       box.focus();
     }
     paintDescribeMessage(refIndex);
@@ -507,8 +527,10 @@ window.LatexPdfPicturesUI = (function () {
     const draft = drafts.altDraft(lineText === undefined ? "" : lineText, entry.text);
     if (draft.status !== "line") {
       // Say why next to the box, keep what the person wrote, and let the toast be the one voice.
-      entry.msg = describeMessageFor(draft.reason, ref.line);
-      entry.msgLine = draft.reason === "empty" ? "" : lineText || "";
+      const copy = draft.reason === "empty" ? { written: false, line: "", note: "" } : lineToCopy(draft.reason, lineText || "", entry.text);
+      entry.msg = describeMessageFor(draft.reason, ref.line, copy.written);
+      entry.msgLine = copy.line;
+      entry.msgNote = copy.note;
       paintDescribeMessage(refIndex);
       toastWarning(entry.msg);
       return;
@@ -601,11 +623,18 @@ window.LatexPdfPicturesUI = (function () {
 
     // One row of buttons, in this order: Use this alt text, then Draft with AI (so Tab goes box, Use, Draft).
     const actions = el("p", { class: "latex-pdf-draft-actions", id: base + "-actions" });
-    const use = el("button", { type: "button", id: base + "-use", class: "latex-pdf-primary latex-pdf-small", "aria-describedby": headId, text: "Use this alt text" });
+    const use = el("button", { type: "button", id: base + "-use", class: "latex-pdf-small", "aria-describedby": headId, text: "Use this alt text" });
     use.addEventListener("click", function () {
       onUseAlt(refIndex);
     });
     actions.appendChild(use);
+    // 2.18: filled only while its box holds words not yet used.
+    const words = box.querySelector("textarea");
+    const paintUse = function () {
+      use.classList.toggle("latex-pdf-primary", Boolean(words) && words.value.trim() !== "");
+    };
+    if (words) words.addEventListener("input", paintUse);
+    paintUse();
     box.appendChild(actions);
     box.appendChild(el("p", { class: "latex-pdf-help", text: "Draft with AI shows you exactly what it will send before anything leaves this page." }));
 

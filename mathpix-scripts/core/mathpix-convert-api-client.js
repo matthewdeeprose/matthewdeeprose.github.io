@@ -1075,12 +1075,15 @@ class MathPixConvertAPIClient {
             blob = restyled.blob;
             docxOutcome = restyled.outcome;
 
-            // WX-1: give the file a title. Silent, and returns the same blob
-            // if anything about the step fails.
+            // WX-1, OF-1: title and author. Returns the same
+            // blob if anything about the step fails, and says so in the outcome.
             if (window.MathPixDocxFinish) {
               blob = await window.MathPixDocxFinish.finish(blob, {
                 mmd,
                 documentName: callbacks.documentName,
+                onFail: () => {
+                  docxOutcome = { failed: false, ...docxOutcome, detailsFailed: true };
+                },
               });
             }
           }
@@ -1118,7 +1121,8 @@ class MathPixConvertAPIClient {
         ),
         failed: [...pollResult.failed, ...downloadFailed],
         errors: { ...pollResult.errors, ...downloadErrors },
-        // WD-4: { applied, expected, mapped, repaired, failed } or null
+        // WD-4: { applied, expected, mapped, repaired, failed } or null.
+        // OF-1: detailsFailed is added when the finishing step failed.
         docx: downloadFailed.includes("docx") ? null : docxOutcome,
       };
 

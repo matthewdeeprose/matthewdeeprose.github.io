@@ -59,7 +59,7 @@
     if (this.elements.mmdEditBtn) {
       this.elements.mmdEditBtn.innerHTML = enableEditing
         ? `${getIcon("check")} Stop Editing`
-        : `${getIcon("pencil")} Edit MMD`;
+        : `${getIcon("pencil")} Edit text`;
       this.elements.mmdEditBtn.setAttribute(
         "aria-pressed",
         enableEditing.toString(),
@@ -339,7 +339,7 @@
     if (mmdFullscreenBtn) {
       const label = this.isFullscreen
         ? "Exit fullscreen"
-        : "Toggle fullscreen edit mode";
+        : "Full screen";
       mmdFullscreenBtn.setAttribute("aria-label", label);
       mmdFullscreenBtn.innerHTML = this.isFullscreen
         ? getIcon("fullscreenExit")
@@ -364,8 +364,8 @@
     // Announce to screen readers
     this.announceToScreenReader(
       this.isFullscreen
-        ? "Fullscreen edit mode enabled. Press Escape to exit."
-        : "Fullscreen edit mode disabled",
+        ? "Full screen on. Press Escape to exit."
+        : "Full screen off",
     );
 
     logDebug("Fullscreen mode:", this.isFullscreen);
@@ -405,7 +405,7 @@
       if (mmdFullscreenBtn) {
         mmdFullscreenBtn.setAttribute(
           "aria-label",
-          "Toggle fullscreen edit mode",
+          "Full screen",
         );
         mmdFullscreenBtn.innerHTML = getIcon("fullscreenEnter");
       }

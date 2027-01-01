@@ -822,6 +822,12 @@
     },
     // --- end batch 5 ---
     { id: "thiol",    smarts: "[SX2H1]",        name: "thiol group",     shortName: "thiol",    shorthand: "–SH" },
+    // F42b (KD-42): a thioether, C-S-C. Strict: a neutral sulphur outside a ring with a carbon on each side, neither carbon
+    // double-bonded to O, S or N or triple-bonded to N, so a thioester, a dithioester, a thiocarbamate, a thiocyanate and an
+    // isothiourea take no word here. A sulfone, R-SO2-R, both neighbours carbon; a disulfide, C-S-S-C, so a trisulfide takes no word.
+    { id: "thioether", smarts: "[SX2;!R;+0;!$(S[#6]=[O,S,N]);!$(S[#6]#N);$(S([#6])[#6])]", name: "thioether group", shortName: "thioether", shorthand: "–S–" },
+    { id: "sulfone",   smarts: "[SX4;!R;+0;$(S([#6])[#6])](=[OX1])=[OX1]", name: "sulfone group", shortName: "sulfone", shorthand: "–SO₂–" },
+    { id: "disulfide", smarts: "[SX2;!R;+0;$(S[#6])]-[SX2;!R;+0;$(S[#6])]", name: "disulfide group", shortName: "disulfide", shorthand: "–S–S–" },
     { id: "isocyanide", smarts: "[NX2+;$([N]-[#6])]#[CX1-]", name: "isocyanide", shortName: "isocyanide", shorthand: "–NC" },
     // F132 (KD-132): R–C≡N only (a carbon beside the cyano carbon), or hydrogen cyanide's lone neutral carbon; a cyanate, thiocyanate, cyanamide,
     // cyanogen halide, metal or silicon cyanide is not a nitrile. Legacy pass 10 says the same through _isNitrileCarbon.

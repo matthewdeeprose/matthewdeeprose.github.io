@@ -917,3 +917,60 @@
 .mathpix-download-all-btn[hidden] {
   display: none;
 }
+
+/* MS-4: accessible formats first; the rest in a closed group. */
+.mathpix-export-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+}
+/* MS-4b: where each format goes, as a list (shape from .mathpix-fact-list). */
+.mathpix-export-where {
+  margin: 0;
+}
+.mathpix-export-where li[hidden] {
+  display: none;
+}
+.mathpix-export-tagged[hidden],
+.mathpix-export-signin[hidden],
+.mathpix-export-account[hidden] {
+  display: none;
+}
+.mathpix-export-tagged {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+.mathpix-export-tagged > label {
+  flex: 1;
+}
+.mathpix-export-tagged input:disabled {
+  cursor: default;
+}
+.mathpix-export-signin {
+  margin: 0;
+}
+.mathpix-more-formats > summary {
+  cursor: pointer;
+  padding: 0.5rem 0;
+  font-weight: 600;
+}
+.mathpix-more-formats[open] > summary {
+  margin-bottom: 0.5rem;
+}
+/* MS-4b: on a narrow screen or at 200% text a card shrinks and wraps its name instead of spilling out of its group. */
+.mathpix-export-groups .mathpix-format-checkbox,
+.mathpix-export-groups .format-content {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+/* MS-4b: very narrow screens give the words the room the padding took, so a name is not broken inside a word. */
+@media (max-width: 480px) {
+  .mathpix-export-groups .mathpix-format-checkbox {
+    gap: 0.4rem;
+    padding: 0.5rem 0.25rem;
+  }
+  .mathpix-export-groups .mathpix-more-formats {
+    padding-inline: 0.4rem;
+  }
+}

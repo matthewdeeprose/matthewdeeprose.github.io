@@ -162,7 +162,7 @@ const EDITOR_CONFIG = {
     CONTENT_SYNCED: "Content updated",
   },
   BUTTON_TEXT: {
-    START: "Edit MMD",
+    START: "Edit text",
     STOP: "Stop Editing",
   },
   BUTTON_ICONS: {
@@ -973,7 +973,7 @@ class MMDEditorCore {
     if (fullscreenBtn) {
       const label = this.isFullscreen
         ? "Exit fullscreen"
-        : "Toggle fullscreen edit mode";
+        : "Full screen";
       fullscreenBtn.setAttribute("aria-label", label);
       fullscreenBtn.innerHTML = this.isFullscreen
         ? getIcon("fullscreenExit")
@@ -996,8 +996,8 @@ class MMDEditorCore {
 
     this.announceStatus(
       this.isFullscreen
-        ? "Fullscreen edit mode enabled. Press Escape to exit."
-        : "Fullscreen edit mode disabled"
+        ? "Full screen on. Press Escape to exit."
+        : "Full screen off"
     );
 
     logDebug("Fullscreen mode:", this.isFullscreen);
@@ -1035,7 +1035,7 @@ class MMDEditorCore {
       document.documentElement.classList.remove("mmd-fullscreen-active");
 
       if (fullscreenBtn) {
-        fullscreenBtn.setAttribute("aria-label", "Toggle fullscreen edit mode");
+        fullscreenBtn.setAttribute("aria-label", "Full screen");
         fullscreenBtn.innerHTML = getIcon("fullscreenEnter");
       }
 

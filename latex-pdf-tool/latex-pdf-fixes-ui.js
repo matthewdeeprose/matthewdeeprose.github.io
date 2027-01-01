@@ -294,7 +294,48 @@ window.LatexPdfFixesUI = (function () {
       if (appliedKeys.has(item.key)) applied += 1;
       else if (blockedWhy.has(item.key)) blocked += 1;
     });
-    return { total: distinct.length, applied: applied, blocked: blocked, remaining: distinct.length - applied - blocked, result: result, blockedWhy: blockedWhy };
+    // 2.18: what a press of the one button would make, on top of what is made: a fix that cannot be made is not counted.
+    const wanted = new Map(on);
+    distinct.forEach(function (item) {
+      if (!wanted.has(item.key)) wanted.set(item.key, item.edit);
+    });
+    const makeable = new Set(
+      fixes().applyEdits(baseSource(), Array.from(wanted.values())).applied
+        .map(function (a) {
+          return a.key;
+        })
+        .filter(function (key) {
+          return !appliedKeys.has(key);
+        }),
+    );
+    return { total: distinct.length, applied: applied, blocked: blocked, remaining: makeable.size, makeable: makeable, result: result, blockedWhy: blockedWhy };
+  }
+
+  /** How many changes the page can still make (2.18). The number on the one button, and in "What your file needs". */
+  function fixable() {
+    return items.length > 0 && fixes() ? counts().remaining : 0;
+  }
+
+  /** Each card with a change still to make says so beside its group label (2.18). Removed when it is made. */
+  function paintCardLabels(makeable) {
+    const cards = new Map();
+    items.forEach(function (item) {
+      const card = item.button.closest(".latex-pdf-rule");
+      if (card) cards.set(card, cards.get(card) || makeable.has(item.key));
+    });
+    cards.forEach(function (can, card) {
+      const label = card.querySelector(".latex-pdf-chip-fix");
+      if (!can) {
+        if (label) label.remove();
+        return;
+      }
+      if (label) return;
+      const head = card.querySelector(".latex-pdf-finding-head");
+      if (!head) return;
+      const chip = el("span", { class: "latex-pdf-chip latex-pdf-chip-fix" }, [el("span", { "aria-hidden": "true", "data-icon": "wrench" }), "The page can fix this"]);
+      head.insertBefore(chip, head.querySelector("h3"));
+      if (window.IconLibrary && typeof window.IconLibrary.populateIcons === "function") window.IconLibrary.populateIcons(chip);
+    });
   }
 
   function allFixed() {
@@ -303,7 +344,7 @@ window.LatexPdfFixesUI = (function () {
   }
 
   function allName(c) {
-    if (c.applied === 0) return c.total === 1 ? "Fix the problem that has an automatic fix" : "Fix the " + c.total + " problems that have an automatic fix";
+    if (c.applied === 0) return c.remaining === 1 ? "Fix the problem that has an automatic fix" : "Fix the " + c.remaining + " problems that have an automatic fix";
     if (c.remaining === 0) return WORDS.UNDO_ALL;
     return "Fix the remaining " + c.remaining;
   }
@@ -331,10 +372,12 @@ window.LatexPdfFixesUI = (function () {
         item.detail.appendChild(el("p", { class: "latex-pdf-fix-status", text: F.reasonSentence(why) }));
       }
     });
-    if (all) all.hidden = items.length === 0;
+    paintCardLabels(c.makeable);
+    if (all) all.hidden = items.length === 0 || (c.applied === 0 && c.remaining === 0); // nothing the page can make
     if (button) button.textContent = allName(c);
     const pictures = window.LatexPdfPicturesUI;
     if (pictures && typeof pictures.updateStale === "function") pictures.updateStale();
+    if (pictures && typeof pictures.renderReadinessOnly === "function") pictures.renderReadinessOnly(); // 2.18: step 4's "Left:" follows the fixes
   }
 
   /** A new findings list: nothing is switched on and no item is known. */
@@ -363,7 +406,8 @@ window.LatexPdfFixesUI = (function () {
     refresh: refresh,
     reset: reset,
     switchedOn: switchedOn,
-    count: function () {
+    fixable: fixable,
+    count:function () {
       return items.length;
     },
   };

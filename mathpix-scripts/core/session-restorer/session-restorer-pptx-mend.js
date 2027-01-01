@@ -67,7 +67,8 @@
   /** What every run in the converter's deck already says; the text sent names no language. */
   const DECK_LANG = "en-US";
 
-  const DATA_IMAGE_RE = /data:image\/[a-z+]+;base64,([A-Za-z0-9+/=]+)/g;
+  /** A picture whose bytes the text holds. Any other address is never fetched. */
+  const DATA_IMAGE_RE = /^data:image\/[a-z+]+;base64,([A-Za-z0-9+/=]+)/;
   const SHAPE_NAMES = ["sp", "pic", "graphicFrame", "grpSp", "cxnSp"];
   const GRP_PROPERTIES_END_RE = /(<p:grpSpPr\s*\/>|<\/p:grpSpPr>)/;
 
@@ -90,20 +91,42 @@
     return out;
   }
 
+  /** Every picture in the text, in order, read the one way the alt text plan reads it. */
+  function picturesIn(mmd) {
+    const read = window.MathPixDocxAltText?.picturesOfMMD;
+    if (!read) throw new Error("the picture reader is not there");
+    return read(mmd);
+  }
+
+  /** For a caller with no picture registry: only what the text's own markup says, never decorative. */
+  function expectedFromText(mmd) {
+    const alts = picturesIn(mmd).map((p) => p.alt);
+    return { alts, decorative: alts.map(() => false) };
+  }
+
   /**
-   * Picture bytes to what the text holds for them.
+   * Picture bytes to what the text holds for them. A picture sent as a web address has no bytes
+   * here, so it is counted and left as the converter made it.
    * @param {string} bodyMmd - the text posted to the converter
-   * @param {{alts: Array, decorative: boolean[]}} expected - expectedAltsFromMMD over the same copy
+   * @param {{alts: Array, decorative: boolean[]}} expected - one entry for each picture in the text
    */
   async function picturePlan(bodyMmd, expected) {
-    const sent = [...bodyMmd.matchAll(DATA_IMAGE_RE)];
+    const sent = picturesIn(bodyMmd);
     if (sent.length !== expected.alts.length) {
       return { ok: false, reason: `text sent holds ${sent.length} pictures, the plan ${expected.alts.length}` };
     }
     const byHash = new Map();
+    let web = 0;
+    let webDescribed = 0;
     for (let i = 0; i < sent.length; i++) {
-      const hash = await shaOf(bytesOfBase64(sent[i][1]));
       const alt = expected.alts[i];
+      const data = DATA_IMAGE_RE.exec(sent[i].url);
+      if (!data) {
+        web++;
+        if (expected.decorative[i] || (typeof alt === "string" && alt !== "")) webDescribed++;
+        continue;
+      }
+      const hash = await shaOf(bytesOfBase64(data[1]));
       let want = { kind: "leave" };
       if (alt !== null && typeof alt !== "object") {
         if (expected.decorative[i]) want = { kind: "decorative" };
@@ -114,7 +137,7 @@
       if (!before) byHash.set(hash, want);
       else if (JSON.stringify(before) !== JSON.stringify(want)) byHash.set(hash, { kind: "leave", conflict: true });
     }
-    return { ok: true, byHash };
+    return { ok: true, byHash, web, webDescribed };
   }
 
   const normalise = (s) =>
@@ -351,12 +374,20 @@
     const after = await slidesOf(mended);
     if (before.slides.length !== after.slides.length) return ["slide count changed"];
 
+    // As many strangers as there are web addresses; with any, every other answer must be found.
+    let strangers = 0;
+    const found = new Set();
     for (const p of await listedPictures(of, await of.open(mended, "deck.pptx"))) {
       const want = plan.byHash.get(p.hash);
-      if (!want) problems.push("a picture that is not in the text sent");
+      if (want) found.add(p.hash);
+      if (!want) strangers++;
       else if (want.kind === "alt" && p.descr !== want.text) problems.push(`wrong or missing description on ${p.name}`);
       else if (want.kind === "decorative" && !p.decorative) problems.push(`decorative mark missing on ${p.name}`);
       else if (want.kind === "leave" && (p.descr || p.decorative)) problems.push(`a picture that should be untouched was changed (${p.name})`);
+    }
+    if (strangers > plan.web) problems.push("a picture that is not in the text sent");
+    if (plan.web && [...plan.byHash].some(([hash, want]) => want.kind !== "leave" && !found.has(hash))) {
+      problems.push("a described picture is not in the deck");
     }
 
     const titles = [];
@@ -463,15 +494,20 @@
   async function attempt(original, options, report) {
     const load = options.load || window.MathPixDocxFinish?.loadModules;
     if (!load) throw new Error("the Office loader is not there");
+    const { bodyMmd, sourceMmd } = options;
+    // Read before anything can fail, so a failure knows whether descriptions were owed.
+    const expected = options.expected || expectedFromText(bodyMmd);
+    report.textDescribed = expected.alts.some((alt) => typeof alt === "string" && alt !== "");
     const of = await load();
     const date = options.date || new Date();
-    const { bodyMmd, sourceMmd, expected } = options;
 
     const plan = await picturePlan(bodyMmd, expected);
     if (!plan.ok) {
       report.problems.push(plan.reason);
       return original;
     }
+    report.webLeft = plan.web;
+    report.webDescribed = plan.webDescribed;
     // WX-1's rule, for the file's title and for a slide with no heading before it.
     const documentTitle = window.MathPixDocxFinish?.titleFrom(bodyMmd, options.documentName).title ?? null;
 
@@ -501,17 +537,20 @@
    * @param {Object} options
    * @param {string} options.bodyMmd - the text posted to the converter
    * @param {string} options.sourceMmd - the same copy before the pictures were embedded
-   * @param {Object} options.expected - MathPixDocxAltText.expectedAltsFromMMD over sourceMmd
+   * @param {Object} [options.expected] - MathPixDocxAltText.expectedAltsFromMMD over sourceMmd;
+   *   left out, the descriptions are read from bodyMmd's own markup
    * @param {string} [options.documentName]
    * @param {Date} [options.date] - a fixed date gives the same bytes each time
    * @param {number} [options.timeoutMs]
    * @param {Function} [options.load] - resolves to an OfficeFiles (tests)
-   * @returns {Promise<{blob: Blob, failed: boolean, report: Object}>} `blob` is the one given unless
-   *   mended. `failed` is true when the text holds pictures and their descriptions could not be added.
+   * @returns {Promise<{blob: Blob, failed: boolean, partial: boolean, report: Object}>} `blob` is the
+   *   one given unless mended. `failed` is true when descriptions were owed and could not be added;
+   *   `partial` when the rest was done but a described picture sent as a web address was left.
    */
   async function mend(blob, options) {
     const report = { delivered: "original", pictures: {}, titles: [], kept: [], problems: [] };
-    const hasPictures = Boolean(options?.expected?.alts?.length);
+    // With a plan from the caller, any picture counts; without one, only a described picture.
+    const owed = () => (options?.expected ? Boolean(options.expected.alts?.length) : Boolean(report.textDescribed));
     let timer = null;
     try {
       const original = new Uint8Array(await blob.arrayBuffer());
@@ -521,16 +560,17 @@
       const bytes = await Promise.race([attempt(original, options, report), limit]);
       if (report.problems.length) {
         logWarn("PowerPoint delivered as received:", report.problems.join("; "));
-        return { blob, failed: hasPictures, report };
+        return { blob, failed: owed(), partial: false, report };
       }
-      if (bytes === original) return { blob, failed: false, report };
+      const partial = Boolean(report.webDescribed);
+      if (bytes === original) return { blob, failed: false, partial, report };
       report.delivered = "mended";
       logDebug("PowerPoint mended", report.pictures);
-      return { blob: new Blob([bytes], { type: blob.type || PPTX_MIME }), failed: false, report };
+      return { blob: new Blob([bytes], { type: blob.type || PPTX_MIME }), failed: false, partial, report };
     } catch (error) {
       logWarn("PowerPoint delivered as received:", error?.message || error);
       report.problems.push(`error: ${error?.message || error}`);
-      return { blob, failed: hasPictures, report };
+      return { blob, failed: owed(), partial: false, report };
     } finally {
       clearTimeout(timer);
     }

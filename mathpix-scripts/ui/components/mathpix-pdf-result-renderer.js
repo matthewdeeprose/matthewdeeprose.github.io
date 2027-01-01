@@ -137,6 +137,10 @@ function getIcon(name, options = {}) {
 // whose rules in mathpix-main.css restore the literals' size and position.
 const INLINE_ICON_OPTIONS = Object.freeze({ className: "mathpix-inline-icon" });
 
+/** MS-4b: the two PDFs' names, from the one table. The screen's key "latexpdf" is the table's "latex.pdf". */
+const pdfFormatName = (format) =>
+  MATHPIX_CONFIG.CONVERT.FORMATS[format === "pdf" ? "pdf" : "latex.pdf"].label;
+
 // Phase 8A-9 D-10: canonical mapping of mode to chemistry-owning panel.
 // Three DOM panels can host chemistry output. Exactly one should contain
 // #chemistry-structure-figure at any moment, matching the current mode.
@@ -2715,8 +2719,8 @@ class MathPixPDFResultRenderer extends MathPixBaseModule {
       const docxInfo = document.createElement("div");
       docxInfo.className = "mathpix-docx-info";
       docxInfo.innerHTML = `
-        <h3>Microsoft Word Document</h3>
-        <p>DOCX format is available for download. This format preserves formatting and is compatible with Microsoft Word and other word processors.</p>
+        <h3>Word document (.docx)</h3>
+        <p>The Word document is available for download. It preserves formatting and is compatible with Microsoft Word and other word processors.</p>
       `;
 
       // Create export actions container
@@ -2728,8 +2732,8 @@ class MathPixPDFResultRenderer extends MathPixBaseModule {
       downloadButton.className =
         "mathpix-action-button mathpix-download-button";
       downloadButton.innerHTML =
-        " " + getIcon("disk", INLINE_ICON_OPTIONS) + " Download DOCX";
-      downloadButton.setAttribute("aria-label", "Download DOCX file");
+        " " + getIcon("disk", INLINE_ICON_OPTIONS) + " Download Word document";
+      downloadButton.setAttribute("aria-label", "Download Word document (.docx)");
 
       // ✅ CRITICAL FIX: Use addEventListener with arrow function to preserve 'this' context
       downloadButton.addEventListener("click", () => {
@@ -2749,7 +2753,7 @@ class MathPixPDFResultRenderer extends MathPixBaseModule {
     } else {
       panelElement.innerHTML = `
         <div class="mathpix-no-content">
-          <p>DOCX format not available</p>
+          <p>Word document (.docx) is not available</p>
           <p>This format was not requested or could not be generated during processing.</p>
         </div>
       `;
@@ -2811,7 +2815,7 @@ class MathPixPDFResultRenderer extends MathPixBaseModule {
     } else {
       panelElement.innerHTML = `
         <div class="mathpix-no-content">
-          <p>PPTX format not available</p>
+          <p>PowerPoint (PPTX) is not available</p>
           <p>This format was not requested or could not be generated during processing.</p>
         </div>
       `;
@@ -2873,7 +2877,7 @@ class MathPixPDFResultRenderer extends MathPixBaseModule {
     } else {
       panelElement.innerHTML = `
         <div class="mathpix-no-content">
-          <p>XLSX format not available</p>
+          <p>Excel (XLSX) is not available</p>
           <p>This format was not requested or could not be generated during processing.</p>
         </div>
       `;
@@ -2892,8 +2896,7 @@ class MathPixPDFResultRenderer extends MathPixBaseModule {
    */
   populatePdfContent(panelElement, format, available) {
     if (available) {
-      const formatLabel =
-        format === "pdf" ? "PDF (HTML Rendering)" : "PDF (LaTeX Rendering)";
+      const formatLabel = pdfFormatName(format);
       const formatDescription =
         format === "pdf"
           ? "PDF with HTML-rendered mathematics suitable for printing and sharing. Compatible with all PDF viewers."
@@ -2940,9 +2943,7 @@ class MathPixPDFResultRenderer extends MathPixBaseModule {
     } else {
       panelElement.innerHTML = `
         <div class="mathpix-no-content">
-          <p>${
-            format === "pdf" ? "PDF (HTML)" : "PDF (LaTeX)"
-          } format not available</p>
+          <p>${pdfFormatName(format)} is not available</p>
           <p>This format was not requested or could not be generated during processing.</p>
         </div>
       `;
@@ -2968,7 +2969,7 @@ class MathPixPDFResultRenderer extends MathPixBaseModule {
     if (!content) {
       panel.innerHTML = `
         <div class="mathpix-no-content">
-          <p>MMD Archive format not available</p>
+          <p>MMD Archive (ZIP) is not available</p>
           <p>This format was not requested or could not be generated during processing.</p>
         </div>
       `;
@@ -3043,7 +3044,7 @@ class MathPixPDFResultRenderer extends MathPixBaseModule {
     if (!content) {
       panel.innerHTML = `
         <div class="mathpix-no-content">
-          <p>MD Archive format not available</p>
+          <p>Markdown Archive (ZIP) is not available</p>
           <p>This format was not requested or could not be generated during processing.</p>
         </div>
       `;
@@ -3118,7 +3119,7 @@ class MathPixPDFResultRenderer extends MathPixBaseModule {
     if (!content) {
       panel.innerHTML = `
         <div class="mathpix-no-content">
-          <p>HTML Archive format not available</p>
+          <p>HTML Archive (ZIP) is not available</p>
           <p>This format was not requested or could not be generated during processing.</p>
         </div>
       `;
@@ -4866,7 +4867,9 @@ class MathPixPDFResultRenderer extends MathPixBaseModule {
             : "LaTeX not available",
         ],
         docx: [
-          results.docx ? "DOCX available for download" : "DOCX not available",
+          results.docx
+            ? "Word document (.docx) available for download"
+            : "Word document (.docx) not available",
         ],
       };
     }

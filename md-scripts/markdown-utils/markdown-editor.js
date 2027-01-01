@@ -1223,8 +1223,13 @@ const MarkdownEditor = (function () {
       },
     };
 
+    // The exact version tools.html loads. A floating "mathjax@3" address can
+    // fetch a different release (docs/startup-perf-gate-test-scripts-plan.md, item A).
+    const FALLBACK_MATHJAX_SRC =
+      "https://cdn.jsdelivr.net/npm/mathjax@3.2.2/es5/tex-mml-chtml.js";
+
     const script = document.createElement("script");
-    script.src = "https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js";
+    script.src = FALLBACK_MATHJAX_SRC;
     script.async = true;
     script.id = "MathJax-script";
 

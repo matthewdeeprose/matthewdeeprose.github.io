@@ -1073,10 +1073,7 @@ class MathPixPDFProcessor extends MathPixBaseModule {
 
     // Check if this is an enhanced error from network detection
     if (error.isRetryable !== undefined && error.suggestedAction) {
-      // Use the pre-classified error information
-      const fullMessage = `${error.message} ${error.suggestedAction}`;
-      this.showNotification(fullMessage, "warning");
-
+      // MS-5: logged only. The handler shows and says the one message.
       logWarn("PDF processing network error handled", {
         errorType: error.errorType || "network",
         userMessage: error.message,
@@ -1141,14 +1138,7 @@ class MathPixPDFProcessor extends MathPixBaseModule {
       ];
     }
 
-    // Show user-friendly error notification
-    const fullMessage =
-      suggestedActions.length > 0
-        ? `${userMessage}. ${suggestedActions[0]}.`
-        : `${userMessage}: ${error.message}`;
-
-    this.showNotification(fullMessage, errorType);
-
+    // MS-5: logged only. The handler shows and says the one message.
     // Log additional context for debugging
     logWarn("PDF processing error handling completed", {
       errorType,

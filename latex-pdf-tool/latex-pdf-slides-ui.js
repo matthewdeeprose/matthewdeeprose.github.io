@@ -174,27 +174,125 @@ window.LatexPdfSlidesUI = (function () {
     if (!conv) return;
     const foldedWords = foldedSentence(conv);
     const advice = deckTexAdvice(); // 6.18b: the same sentence the announcement ends with, so it is on screen too
-    setText(
-      IDS.CONVERTED_SUMMARY,
-      plural(conv.changes.length, "change was", "changes were") + " made to your slides. Your beamer file is not changed. This page now works on the converted file, " + conv.name + "." + (foldedWords ? " " + foldedWords : "") + (advice ? " " + advice : ""),
-    );
+    renderConvertedFacts(conv, foldedWords, advice);
     setText(IDS.CONVERTED_CHANGES_LABEL, "The " + plural(conv.changes.length, "change", "changes"));
     const changes = clear(IDS.CONVERTED_LIST);
     conv.changes.forEach(function (item) {
       changes.appendChild(convertItem(item));
     });
-    setText(
-      IDS.LEFT_SUMMARY,
-      conv.left.length === 0
-        ? "Nothing was left for you to decide."
-        : plural(conv.left.length, "issue was", "issues were") + " found that the converter could not decide for you. Each line number is in the converted file.",
-    );
-    const left = clear(IDS.LEFT_LIST);
-    show(IDS.LEFT_LIST, conv.left.length > 0);
-    conv.left.forEach(function (item) {
-      left.appendChild(convertItem(item));
-    });
+    leftDrawn = "";
+    renderLeft();
     setText(IDS.DOWNLOAD_CONVERTED_LABEL, "Download the converted file (" + conv.name + ")");
+  }
+
+  function populate(node) {
+    if (window.IconLibrary && typeof window.IconLibrary.populateIcons === "function") window.IconLibrary.populateIcons(node);
+  }
+
+  /** One fact on a line: a library icon, then the words, with an optional bold start. */
+  function factLine(icon, bold, rest) {
+    const parts = [el("span", { "aria-hidden": "true", "data-icon": icon }), " "];
+    if (bold) parts.push(el("strong", { text: bold }));
+    if (rest) parts.push(rest);
+    return el("li", {}, parts);
+  }
+
+  /** "What the converter changed", one fact a line (2.18). */
+  function renderConvertedFacts(conv, foldedWords, advice) {
+    const list = byId(IDS.CONVERTED_SUMMARY);
+    if (!list) return;
+    const lines = [
+      factLine("pencil", plural(conv.changes.length, "change", "changes"), (conv.changes.length === 1 ? " was" : " were") + " made to your slides."),
+      factLine("check", "", "Your beamer file is not changed."),
+      factLine("refresh", "", "This page now works on the converted file, " + conv.name + "."),
+    ];
+    if (foldedWords) lines.push(factLine("folder", "", foldedWords));
+    if (advice) lines.push(factLine("infoCircle", "", advice));
+    list.replaceChildren.apply(list, lines);
+    populate(list);
+  }
+
+  let leftDrawn = ""; // what "Left for you to decide" shows now, so a redraw never takes focus away
+
+  /** True when step 3 has a card for what the converter left on this line. */
+  function hasCard(item) {
+    const findings = (state.check && state.check.findings) || [];
+    return findings.some(function (f) {
+      return !f.file && f.rule === item.rule && f.line === item.outputLine;
+    });
+  }
+
+  /** The picture card on this line of the converted file: its index, or -1. */
+  function pictureAt(item) {
+    return item.rule !== utils().ALT_RULE
+      ? -1
+      : state.refs.findIndex(function (ref) {
+          return ref.line === item.outputLine && ctx.isDescribable(ref);
+        });
+  }
+
+  /**
+   * "Left for you to decide" (D-95, shortened in 2.18): what a card below already shows is one line with a link to it;
+   * what has no card keeps its place in the list. Drawn again with the counts, so a finished card leaves its number.
+   */
+  function renderLeft() {
+    const conv = state.conv;
+    const box = byId(IDS.LEFT_SUMMARY);
+    const list = byId(IDS.LEFT_LIST);
+    if (!conv || !box || !list) return;
+    let pictures = 0;
+    let decide = 0;
+    const others = [];
+    const made = window.LatexPdfFixes ? ctx.madeFixKeys() : [];
+    conv.left.forEach(function (item) {
+      const picture = pictureAt(item);
+      if (picture !== -1) {
+        if (!ctx.altEntry(picture).confirmed) pictures += 1;
+        return;
+      }
+      if (!hasCard(item)) {
+        others.push(item);
+        return;
+      }
+      const fixed = (state.check.findings || []).some(function (f) {
+        return f.rule === item.rule && f.line === item.outputLine && f.edit && made.indexOf(window.LatexPdfFixes.editKey(f.edit)) !== -1;
+      });
+      if (!fixed) decide += 1;
+    });
+    const signature = JSON.stringify([conv.name, pictures, decide, others.length, conv.left.length]);
+    if (signature === leftDrawn) return;
+    leftDrawn = signature;
+
+    const lines = [];
+    if (decide > 0) lines.push(jumpLine("search", decide + " to decide", ", in step 3.", "Go to step 3", IDS.FINDINGS_HEADING));
+    if (pictures > 0) lines.push(jumpLine("image", plural(pictures, "picture", "pictures") + " to describe", ", in step 2.", "Go to step 2", IDS.IMAGES_HEADING));
+    const parts = [];
+    if (lines.length > 0) parts.push(el("ul", { class: "latex-pdf-needs-list", role: "list" }, lines));
+    if (others.length > 0) {
+      const found = lines.length > 0 ? plural(others.length, "more issue is", "more issues are") + " listed below." : plural(others.length, "issue was", "issues were") + " found that the converter could not decide for you.";
+      parts.push(el("p", { text: found + " Each line number is in the converted file." }));
+    }
+    if (parts.length === 0) parts.push(el("p", { text: conv.left.length === 0 ? "Nothing was left for you to decide." : "Nothing is left for you to decide." }));
+    box.replaceChildren.apply(box, parts);
+    populate(box);
+
+    const items = clear(IDS.LEFT_LIST);
+    show(IDS.LEFT_LIST, others.length > 0);
+    others.forEach(function (item) {
+      items.appendChild(convertItem(item));
+    });
+  }
+
+  /** A fact with a link that moves focus to the heading it names. */
+  function jumpLine(icon, bold, rest, linkText, headingId) {
+    const line = factLine(icon, bold, rest);
+    const link = el("a", { href: "#" + headingId, text: linkText });
+    link.addEventListener("click", function (event) {
+      event.preventDefault();
+      focusHeading(headingId);
+    });
+    line.append(" ", link);
+    return line;
   }
 
   function onDownloadConverted() {
@@ -341,7 +439,9 @@ window.LatexPdfSlidesUI = (function () {
   /** The same words the announcement starts with, on screen at the top of what the converter did (2.12). */
   function showMustStop(words) {
     const summary = byId(IDS.CONVERTED_SUMMARY);
-    if (summary) summary.textContent = words + " " + summary.textContent;
+    if (!summary) return;
+    summary.insertBefore(factLine("warning", words, ""), summary.firstChild);
+    populate(summary);
   }
 
   /** What to do about the .tex files the converted deck still names, as one sentence; "" when it names none (6.18b). */
@@ -387,6 +487,7 @@ window.LatexPdfSlidesUI = (function () {
   return {
     init: init,
     renderConverted: renderConverted,
+    renderLeft: renderLeft,
     onDownloadConverted: onDownloadConverted,
     showConvertBox: showConvertBox,
     onConvert: onConvert,

@@ -750,10 +750,19 @@ pre.latex-pdf-context.code-block-container {
   grid-column: 1 / -1;
 }
 
+/* 2.18: one filled button, the next step. The theme sheets fill the Build button by its id, so when it is not
+   the next step the fill is taken back here. No colour of its own: it takes the text colour round it. */
+#latex-pdf-app #latex-pdf-build-btn:not(.latex-pdf-primary):not(:hover) {
+  background-color: transparent;
+  color: inherit;
+  border-color: currentColor;
+  font-weight: 400;
+}
+
 /* Windows contrast themes: the system drops fills, so the filled things get a thicker border than their
    neighbours, and a picture keeps its own colours. Focus uses main.css's Highlight outline. */
 @media (forced-colors: active) {
-  #latex-pdf-app :is(#latex-pdf-check-btn, #latex-pdf-build-btn, #latex-pdf-download-btn, .latex-pdf-primary, [id$="-send"], [id$="-send-2"]),
+  #latex-pdf-app :is(#latex-pdf-check-btn, #latex-pdf-download-btn, .latex-pdf-primary, [id$="-send"], [id$="-send-2"]),
   .latex-pdf-chip-done {
     border-width: 0.3rem;
   }

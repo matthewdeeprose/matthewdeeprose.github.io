@@ -371,7 +371,7 @@
     instructions.className = "visually-hidden";
     instructions.textContent = editable
       ? "Use Up and Down arrow keys to navigate between lines. Tab to exit the editor."
-      : "Use Up and Down arrow keys to navigate between lines. Press Enter or click Edit MMD button to enable editing.";
+      : "Use Up and Down arrow keys to navigate between lines. Press Enter or click the Edit text button to enable editing.";
     editor.appendChild(instructions);
     editor.style.cssText = `
       width: 100%;
@@ -897,7 +897,7 @@
   proto.updateSessionStatus = function (state) {
     const statusText = {
       modified: RESTORER_CONFIG.MESSAGES.SESSION_MODIFIED,
-      saving: "Saving...",
+      saving: "In this browser: keeping…",
       saved: RESTORER_CONFIG.MESSAGES.SESSION_SAVED,
     };
 
@@ -912,7 +912,10 @@
       this.elements.sessionStatus.dataset.state = state;
     }
 
-    // Show/hide Download Updated ZIP button based on whether there are edits
+    // MS-3: both save lines, from the state as it now is
+    this.refreshSaveLines?.();
+
+    // Show/hide the header's Save my work button based on whether there are edits
     this.updateDownloadButtonVisibility();
 
     logDebug("Session status updated:", state);

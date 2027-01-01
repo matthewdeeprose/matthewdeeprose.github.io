@@ -1068,6 +1068,7 @@
     // a ZIP (drop, file input, the Upload hand-over, the edit chooser) ends here.
     // Guarded: some harnesses call restoreSession on a stub `this` without the helper.
     this.flushPendingAutoSave?.();
+    this._beginSaveLines?.(); // MS-3
 
     try {
       // Parcel 10c: a new session must not offer, or zip up, the previous
@@ -1551,6 +1552,7 @@
       // RL-2: settled, or failed: either way the button must not stay disabled.
       this._setManageImagesBusy({ busy: false });
       this._restoreQuiet = false;
+      this._endSaveLines?.(); // MS-3
     }
   };
 

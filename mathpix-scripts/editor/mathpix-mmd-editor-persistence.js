@@ -107,9 +107,9 @@ const PERSISTENCE_CONFIG = {
       "Restore original? Current changes will be added to undo history.",
   },
   STATUS_TEXT: {
-    SAVED: "Saved",
-    MODIFIED: "Modified",
-    SAVING: "Saving...",
+    SAVED: "In this browser: kept",
+    MODIFIED: "In this browser: not yet kept",
+    SAVING: "In this browser: keeping…",
   },
 };
 

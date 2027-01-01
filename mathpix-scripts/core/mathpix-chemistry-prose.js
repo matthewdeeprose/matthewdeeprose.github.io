@@ -936,6 +936,9 @@
   }
 
   // Phase 17-F155: the joined-rings sentence spells its numbers. _numberWord stops at eight.
+  // Phase 17-F42b (KD-42): a link between two rings that is a whole sulfone or disulfide is said by its group word.
+  const JOINED_RING_LINK_GROUP_WORDS = Object.freeze({ sulfone: "a sulfone group", disulfide: "a disulfide group" });
+
   const JOINED_RING_NUMBER_WORDS = Object.freeze({
     9: "nine", 10: "ten", 11: "eleven", 12: "twelve", 13: "thirteen", 14: "fourteen",
     15: "fifteen", 16: "sixteen", 17: "seventeen", 18: "eighteen", 19: "nineteen", 20: "twenty",
@@ -1298,6 +1301,15 @@
       }
     }
 
+    // Phase 17-F42b (KD-42): every link atom inside one sulfone or disulfide group: the link is that group, said once, with
+    // its shorthand in STANDARD. "A sulfur atom" left a sulfone's two oxygens unsaid.
+    const linkGroup = linkAtoms
+      ? (groups || []).find(g => JOINED_RING_LINK_GROUP_WORDS[g.shortName] && [...linkAtoms].every(id => (g.atoms || []).includes(id))) || null
+      : null;
+    if (linkGroup) {
+      linkPhrase = JOINED_RING_LINK_GROUP_WORDS[linkGroup.shortName] + (tier === "std" && linkGroup.shorthand ? " (" + linkGroup.shorthand + ")" : "");
+    }
+
     // Ring names: counted when identical, ordered by the ring's own name.
     const ringName = r => (/-membered$/.test(r.type) ? r.type + " ring" + _ringHeteroClause(r) + _ringBondClause(r, graphData, _ringHeteroClause(r) !== "") : r.type + " ring" + _ringBondClause(r, graphData, false));
     const tally = new Map();
@@ -1349,6 +1361,7 @@
       elementOf(id) === "N" && nbOf(id).some(m => elementOf(m.vertex.id) === "N"));
     const sayable = (groups || []).filter(g => {
       if (isAcetalOxygen(g) || isHydrazineAmine(g)) return false;
+      if (g === linkGroup) return false;
       if (linkAtoms && g.shortName === "hydrazine" && (g.atoms || []).every(id => linkAtoms.has(id))) return false;
       if (_ringBondCovers(g, rings, graphData)) return false;
       if (linkAtoms && linkAtoms.size === 1 && (g.atoms || []).some(id => linkAtoms.has(id))) return false;
@@ -3356,6 +3369,9 @@
       // subtype=1 amines continue to read as plain "amine groups" via
       // _collapseGroupList per the corrected migration baseline (f91362e).
       thiol: "a thiol group",
+      thioether: "a thioether group", // Phase 17-F42b (KD-42)
+      sulfone: "a sulfone group",
+      disulfide: "a disulfide group",
       sulfoxide: "a sulfoxide group",
       ether: "an ether group",
       // Phase 17-4a: the five names 17-4b's catalogue rows will emit, landed
@@ -3473,6 +3489,9 @@
       // Subtype-aware amine SHORT is inlined at the chain branch single-
       // group case — NOT here — for the same reason as _groupDisplayName.
       thiol: "a thiol",
+      thioether: "a thioether", // Phase 17-F42b (KD-42)
+      sulfone: "a sulfone",
+      disulfide: "a disulfide",
       sulfoxide: "a sulfoxide",
       ether: "an ether",
       // Phase 17-4a: SHORT twins of the _groupDisplayName entries above, per
@@ -5956,7 +5975,7 @@
           ...unnamedBranchesShort.map((u) => ({ attachmentVertexId: u.bp.attachmentVertexId })),
         ];
         const totalShortUnnamed = ringSubstituents.length + sideChainSplitShort.total + unnamedBranchesShort.length;
-        if (ringSubstituents.length > 3) { // the existing threshold: more than three ring groups is a count, not a list
+        if (ringSubstituents.length > 3 && _collapseGroupListShort(_orderGroupsBySeniority(ringSubstituents)).length > 2) { // the existing threshold: more than three ring groups is a count, not a list
           parts.push(scaffold + shortWith + _numberWord(totalShortUnnamed) + " functional groups.");
         } else {
           const listShort = [...groupNamesShort, ...unnamedNamedItemsShort, ...(genericItemShort ? [genericItemShort] : [])];
@@ -5966,7 +5985,7 @@
         }
       } else if (ringSubstituents.length === 0) {
         parts.push(sideChainClauseShort ? scaffold + shortWith + sideChainClauseShort + "." : scaffold + ".");
-      } else if (ringSubstituents.length <= 3) {
+      } else if (ringSubstituents.length <= 3 || _collapseGroupListShort(_orderGroupsBySeniority(ringSubstituents)).length <= 2) {
         // Phase 11-1c (N-post10-7): collapse duplicate short-form names via
         // the short-tier sibling of _collapseGroupList so barbituric acid's
         // two lactams surface as "two lactams" rather than "a lactam, and
@@ -6150,7 +6169,7 @@
             shortName = _shortGroupName(g);
           }
           parts.push(scaffold + " with " + shortName + locantSuffix + ".");
-        } else if (groups.length <= 3) {
+        } else if (groups.length <= 3 || _collapseGroupListShort(_orderGroupsBySeniority(groups)).length <= 2) {
           // Phase 11-1c (N-post10-7): collapse duplicate short-form names so
           // guanidine's three amines surface as "three amines" rather than
           // "an amine, an amine, and an amine" — matching STD's already-

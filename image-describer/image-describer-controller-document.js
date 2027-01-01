@@ -99,7 +99,18 @@
   const CARD_STATE_ICON = Object.freeze({ done: "check", todo: "warning", decorative: "eyeOff" });
 
   // OA-47: "describe" is a picture with no alt text; "check" has alt text nobody has checked or kept. With "done" they add up to "all".
-  const FILTER = Object.freeze({ ALL: "all", DESCRIBE: "describe", CHECK: "check", DONE: "done" });
+  // OA-51: "one" is not a group. It shows the one card whose key is d.oneKey.
+  const FILTER = Object.freeze({ ALL: "all", DESCRIBE: "describe", CHECK: "check", DONE: "done", ONE: "one" });
+  const STEP = Object.freeze({ PREVIOUS: "previous", NEXT_TO_DO: "next-to-do" });
+  /** OA-51: the widest rendition fetched for the one card shown. A narrower picture is never enlarged. */
+  const ONE_PICTURE_MAX_WIDTH_PX = 640;
+  const ONE_LINE = Object.freeze({
+    PLACE: (number, total) => `Picture ${number} of ${total}.`,
+    TO_DO: (todo) => `${todo} to do.`,
+    LAST: "This is the last one to do.",
+    ALL_DONE: (total) => `All ${total} are done.`,
+    ONLY_DONE: "It is done.",
+  });
 
   /** The files loaded the first time a document is chosen, in this order. */
   const OFFICE_LOAD_ORDER = Object.freeze([
@@ -506,6 +517,11 @@
         });
       }
 
+      const previous = byId("imgdesc-doc-prev");
+      if (previous) previous.addEventListener("click", () => this._docStep(STEP.PREVIOUS));
+      const nextToDo = byId("imgdesc-doc-next");
+      if (nextToDo) nextToDo.addEventListener("click", () => this._docStep(STEP.NEXT_TO_DO));
+
       const cards = byId("imgdesc-doc-cards");
       if (cards) {
         cards.addEventListener("click", (e) => this._docCardClick(e));
@@ -572,7 +588,10 @@
           record = { data: null, reason: "unreadable" };
         }
 
-        this._docStart(file, pkg, listing, record);
+        // OA-52: worked out once, here, so that the save need not wait for it.
+        const copyId = typeof this._docCopyFingerprint === "function" ? await this._docCopyFingerprint(file) : null;
+
+        this._docStart(file, pkg, listing, record, copyId);
         return true;
       } finally {
         setBusy(choose, false);
@@ -580,7 +599,7 @@
       }
     },
 
-    _docStart(file, pkg, listing, record) {
+    _docStart(file, pkg, listing, record, copyId) {
       const entries = new Map();
       const byKey = new Map();
       listing.pictures.forEach((pic, i) => {
@@ -604,8 +623,12 @@
       });
       const kind = PPTX_EXTENSION.test(file.name) ? "pptx" : "docx";
       const reload = this._docRestore(entries, listing.pictures, record, kind);
+      // OA-52: only a file with no record of its own can be the one a copy was saved from. Read once, so a save now adds no line.
+      const copyOn = !reload.found && !reload.unreadable && typeof this._docCopyFind === "function" ? this._docCopyFind(copyId) : null;
 
       this._doc = {
+        copyId,
+        copyOn,
         fileName: file.name,
         file,
         contextBusy: false,
@@ -620,6 +643,9 @@
         byKey,
         view: VIEW.LIST,
         filter: FILTER.ALL,
+        // OA-51: the card "One at a time" shows, kept while the document is open; and the bigger picture held for it.
+        oneKey: null,
+        large: null,
         currentKey: null,
         pendingDetail: null,
         useShown: false,
@@ -678,8 +704,9 @@
 
       const heading = byId("imgdesc-doc-bar-heading");
       if (heading) heading.focus();
-      // One line, and the restored line replaces the usual one rather than adding to it.
-      this.announceStatus(this._docOpenedLine());
+      // One line, and the restored line replaces the usual one rather than adding to it. OA-52: a saved copy's sentence ends it.
+      const copySentence = typeof this._docCopySentence === "function" ? this._docCopySentence() : "";
+      this.announceStatus(copySentence ? `${this._docOpenedLine()} ${copySentence}` : this._docOpenedLine());
       logInfo("Document opened:", d.fileName, listing.counts);
     },
 
@@ -906,6 +933,10 @@
       body.appendChild(el("ul", { class: "imgdesc-doc-notes", "data-role": "notes" }));
 
       const actions = el("div", { class: "imgdesc-doc-actions", "data-role": "actions" });
+      // OA-50: first in the row, and shown by _docFillCard only on a description nobody has checked yet.
+      const approve = actionButton("approve", "Approve", n, { hidden: true });
+      approve.prepend(el("span", { "aria-hidden": "true", "data-icon": "check" }));
+      actions.appendChild(approve);
       if (pic.canDescribe) actions.appendChild(actionButton("describe", "Describe this picture", n));
       actions.appendChild(actionButton("edit", "Edit alt text", n, { "aria-expanded": "false" }));
       actions.appendChild(actionButton("decorative", "Decorative", n, { "aria-pressed": "false" }));
@@ -913,6 +944,8 @@
       actions.appendChild(actionButton(COPY_ACT, COPY_LABEL(n), n, { hidden: true }));
       actions.appendChild(actionButton("keep", "Keep this alt text", n));
       body.appendChild(actions);
+      // Inserted after page load, so the icon is not drawn by the library's own first pass.
+      if (window.IconLibrary && window.IconLibrary.populateIcons) window.IconLibrary.populateIcons(approve);
 
       body.appendChild(el("div", { class: "imgdesc-doc-editor", "data-role": "editor", hidden: true }));
       li.appendChild(body);
@@ -1001,6 +1034,20 @@
         copy.hidden = !source;
         if (source) copy.firstChild.textContent = COPY_LABEL(source.number);
       }
+
+      const approve = li.querySelector("[data-act='approve']");
+      if (approve) approve.hidden = status !== STATUS.UNCHECKED;
+
+      // OA-50: at most one button on a card is the main one. The stylesheet draws it; a button keeps focus either way.
+      const mainAct = this._docMainAct(status, e, !!describe);
+      li.querySelectorAll("[data-role='actions'] > button").forEach((b) => b.toggleAttribute("data-main", b.getAttribute("data-act") === mainAct));
+    },
+
+    /** OA-50: the data-act of the card's one main button, or null when the card asks for nothing. */
+    _docMainAct(status, e, canDescribe) {
+      if (status === STATUS.UNCHECKED) return "approve";
+      if (status === STATUS.NONE || (status === STATUS.HAS && !e.kept)) return canDescribe ? "describe" : "edit";
+      return null;
     },
 
     /** Fills every card again, in place. Used when the hints arrive, which is after the cards are built. */
@@ -1105,6 +1152,7 @@
       const summary = byId("imgdesc-doc-bar-summary");
       if (summary) this._docWriteSummary(summary);
       this._docWriteFilterCounts();
+      this._docWriteStepper();
       this._docRefreshSave();
     },
 
@@ -1118,19 +1166,31 @@
       const d = this._doc;
       if (!d || !Object.values(FILTER).includes(filter)) return;
       d.filter = filter;
+      // OA-51: the first time in this file, the first picture still to do; after that, the card shown last.
+      if (filter === FILTER.ONE && !d.oneKey && d.pictures.length) {
+        const first = d.pictures.find((p) => !this._docIsDone(p, d.entries.get(p.key))) || d.pictures[0];
+        d.oneKey = first.key;
+      }
       this._docApplyFilter(null);
     },
 
-    /** Hides cards the filter excludes. The pinned card (one just worked on) always stays, so focus is never lost to a hidden card. */
+    /**
+     * Hides cards the filter excludes. The pinned card (one just worked on) always stays, so focus is never lost to a hidden
+     * card. OA-51: in "One at a time" exactly the card d.oneKey shows, and a pinned key never adds a second one.
+     */
     _docApplyFilter(pinKey) {
       const d = this._doc;
       const cards = byId("imgdesc-doc-cards");
       if (!d || !cards) return;
+      const oneMode = d.filter === FILTER.ONE;
+      cards.classList.toggle("imgdesc-doc-one", oneMode);
       let shown = 0;
       Array.from(cards.children).forEach((li) => {
         const key = li.getAttribute("data-key");
-        const match = d.filter === FILTER.ALL || this._docCardGroup(d.byKey.get(key), d.entries.get(key)) === d.filter;
-        li.hidden = !(match || key === pinKey);
+        const match = oneMode
+          ? key === d.oneKey
+          : d.filter === FILTER.ALL || this._docCardGroup(d.byKey.get(key), d.entries.get(key)) === d.filter;
+        li.hidden = !(match || (!oneMode && key === pinKey));
         if (!li.hidden) shown++;
       });
 
@@ -1145,6 +1205,132 @@
         empty.hidden = shown > 0;
         empty.textContent = none ? "This file has no pictures to describe." : "No pictures here.";
       }
+
+      this._docWriteStepper();
+      this._docSyncLargePicture();
+    },
+
+    // ------------------------------------------------------------------------
+    // OA-51: "One at a time"
+    // ------------------------------------------------------------------------
+
+    /** The next picture still to do after the one shown, going round past the end. Null when no other is left. */
+    _docNextToDo() {
+      const d = this._doc;
+      const total = d.pictures.length;
+      const from = d.pictures.findIndex((p) => p.key === d.oneKey);
+      for (let step = 1; step < total; step++) {
+        const pic = d.pictures[(from + step) % total];
+        if (!this._docIsDone(pic, d.entries.get(pic.key))) return pic;
+      }
+      return null;
+    },
+
+    /**
+     * The block under the filter: there only in the mode, and only when the file has pictures. The line is a plain paragraph,
+     * not a live region. "Next to do" is bold only when the shown card has no bold button of its own.
+     */
+    _docWriteStepper() {
+      const d = this._doc;
+      const stepper = byId("imgdesc-doc-stepper");
+      if (!d || !stepper) return;
+      const pic = d.filter === FILTER.ONE && d.oneKey ? d.byKey.get(d.oneKey) : null;
+      stepper.hidden = !pic;
+      if (!pic) return;
+
+      const c = this._docCounts();
+      const done = this._docIsDone(pic, d.entries.get(pic.key));
+      let rest = ONE_LINE.TO_DO(c.todo);
+      if (c.total === 1) rest = done ? ONE_LINE.ONLY_DONE : ONE_LINE.LAST;
+      else if (!c.todo) rest = ONE_LINE.ALL_DONE(c.total);
+      else if (c.todo === 1 && !done) rest = ONE_LINE.LAST;
+
+      const place = byId("imgdesc-doc-where-place");
+      const left = byId("imgdesc-doc-where-left");
+      const placeText = ONE_LINE.PLACE(pic.number, c.total);
+      if (place && place.textContent !== placeText) place.textContent = placeText;
+      if (left && left.textContent !== rest) left.textContent = rest;
+
+      const previous = byId("imgdesc-doc-prev");
+      if (previous) previous.hidden = pic.number === 1;
+      const nextToDo = byId("imgdesc-doc-next");
+      if (nextToDo) {
+        nextToDo.hidden = !this._docNextToDo();
+        const card = this._docCardFor(pic.key);
+        const editing = !!card && !!card.querySelector("[data-role='editor']:not([hidden])");
+        const cardHasMain = !!card && !!card.querySelector("[data-role='actions'] > [data-main]");
+        nextToDo.toggleAttribute("data-main", !cardHasMain && !editing);
+      }
+    },
+
+    /**
+     * Previous or Next to do. Focus goes to the shown card's heading before the pressed button can hide, and the heading is
+     * what a screen reader says, so nothing is announced.
+     */
+    _docStep(direction) {
+      const d = this._doc;
+      if (!d || d.filter !== FILTER.ONE) return false;
+      const from = d.pictures.findIndex((p) => p.key === d.oneKey);
+      const pic = direction === STEP.PREVIOUS ? d.pictures[from - 1] : this._docNextToDo();
+      if (!pic) return false;
+
+      d.oneKey = pic.key;
+      const li = this._docCardFor(pic.key);
+      const heading = li && li.querySelector("[data-role='heading']");
+      if (li) li.hidden = false;
+      if (heading) heading.focus();
+      this._docApplyFilter(null);
+      if (heading) heading.scrollIntoView({ block: "nearest" });
+      return true;
+    },
+
+    /** Holds a bigger rendition for the shown card only. Lets it go when the card changes or the mode ends. */
+    _docSyncLargePicture() {
+      const d = this._doc;
+      const wanted = d.filter === FILTER.ONE ? d.oneKey : null;
+      if (d.large && d.large.key === wanted) return;
+      this._docDropLargePicture();
+      const pic = wanted ? d.byKey.get(wanted) : null;
+      if (!pic || !pic.previewable || !pic.media) return;
+      d.large = { key: wanted, url: null };
+      this._docLoadLargePicture(d, d.large);
+    },
+
+    /** A rendition that arrives after the card has changed is let go, never shown. A failed one leaves the small picture. */
+    async _docLoadLargePicture(d, held) {
+      try {
+        const pic = d.byKey.get(held.key);
+        const bytes = await window.OfficeFiles.mediaBytes(d.pkg, held.key);
+        if (this._doc !== d || d.large !== held) return;
+        const url = await this._docMakeThumb(bytes, pic.media.mime, ONE_PICTURE_MAX_WIDTH_PX);
+        if (this._doc !== d || d.large !== held) {
+          URL.revokeObjectURL(url);
+          return;
+        }
+        held.url = url;
+        const card = this._docCardFor(held.key);
+        const img = card && card.querySelector("img[data-role='thumb']");
+        if (img) img.src = url;
+      } catch (e) {
+        logWarn("The bigger picture failed for", held.key, e && e.message);
+      }
+    },
+
+    /** Puts the small picture back (or none, for the thumbnail loader to fill) and releases the bigger one's address. */
+    _docDropLargePicture() {
+      const d = this._doc;
+      const held = d && d.large;
+      if (!held) return;
+      d.large = null;
+      if (!held.url) return;
+      const card = this._docCardFor(held.key);
+      const img = card && card.querySelector("img[data-role='thumb']");
+      if (img) {
+        const small = d.thumbs.get(d.byKey.get(held.key).media.part);
+        if (small) img.src = small;
+        else img.removeAttribute("src");
+      }
+      URL.revokeObjectURL(held.url);
     },
 
     _docRenderOthers() {
@@ -1243,6 +1429,8 @@
           }
           d.thumbs.set(pic.media.part, url);
         }
+        // OA-51: a small picture that arrives late never replaces the bigger one already shown.
+        if (d.large && d.large.key === key && d.large.url) return;
         img.src = url;
       } catch (e) {
         logWarn("Thumbnail failed for", key, e && e.message);
@@ -1250,9 +1438,9 @@
     },
 
     /** Draws the picture to a small canvas and returns a blob URL. The full bytes are let go on return. */
-    async _docMakeThumb(bytes, mime) {
+    async _docMakeThumb(bytes, mime, maxWidth = THUMBNAIL_MAX_WIDTH_PX) {
       const bitmap = await createImageBitmap(new Blob([bytes], { type: mime }));
-      const scale = Math.min(1, THUMBNAIL_MAX_WIDTH_PX / bitmap.width);
+      const scale = Math.min(1, maxWidth / bitmap.width);
       const canvas = document.createElement("canvas");
       canvas.width = Math.max(1, Math.round(bitmap.width * scale));
       canvas.height = Math.max(1, Math.round(bitmap.height * scale));
@@ -1272,6 +1460,9 @@
       const li = button.closest("li");
       const key = li.getAttribute("data-key");
       switch (button.getAttribute("data-act")) {
+        case "approve":
+          this._docApprove(key);
+          break;
         case "describe":
           this.describeDocumentPicture(key);
           break;
@@ -1311,9 +1502,19 @@
     _docKeep(key) {
       const d = this._doc;
       d.entries.get(key).kept = true;
-      d.unsaved = true;
+      this._docSettleCard(key);
+    },
+
+    /** OA-50: "Approve" says the description is right. It is the check and nothing else, and nothing is announced. */
+    _docApprove(key) {
+      this._docMarkChecked(this._doc.entries.get(key));
+      this._docSettleCard(key);
+    },
+
+    /** After a press that hides the button pressed: the card is drawn again, stays in view, and its heading takes focus. */
+    _docSettleCard(key) {
+      this._doc.unsaved = true;
       this._docUpdateCard(key);
-      // The button just pressed is now hidden, so focus goes to the card's heading.
       const li = this._docCardFor(key);
       this._docApplyFilter(key);
       const heading = li && li.querySelector("[data-role='heading']");
@@ -1447,6 +1648,7 @@
       editor.hidden = false;
       const edit = li.querySelector("[data-act='edit']");
       if (edit) edit.setAttribute("aria-expanded", "true");
+      this._docWriteStepper();
       altBox.focus();
     },
 
@@ -1584,6 +1786,11 @@
     _docLeavePicture() {
       const d = this._doc;
       if (this.isGenerating && typeof this.cancelGeneration === "function") this.cancelGeneration();
+      // OA-51: coming back from a picture shows that picture's card.
+      if (d.filter === FILTER.ONE && d.currentKey) {
+        d.oneKey = d.currentKey;
+        this._docApplyFilter(null);
+      }
       d.currentKey = null;
       d.pendingDetail = null;
       d.useShown = false;
@@ -2257,6 +2464,7 @@
       if (d.layoutObserver) d.layoutObserver.disconnect();
       if (d.unloadHandler) window.removeEventListener("beforeunload", d.unloadHandler);
       this._docDisconnectThumbs();
+      this._docDropLargePicture();
       d.thumbs.forEach((url) => URL.revokeObjectURL(url));
       this._doc = null;
       // OA-14: the checks section goes with the document, and drops any answer still on its way.
@@ -2276,6 +2484,7 @@
         const node = byId(id);
         if (node) node.textContent = "";
       }
+      if (typeof this._docClearCopyLine === "function") this._docClearCopyLine(); // OA-52
       // OA-6g: the save-warning line goes with the document.
       if (typeof this._docClearSaveWarning === "function") this._docClearSaveWarning();
       setBusy(byId("imgdesc-doc-save"), false);

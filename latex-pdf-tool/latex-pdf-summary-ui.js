@@ -53,6 +53,7 @@ window.LatexPdfSummaryUI = (function () {
   const NEXT_ID = "latex-pdf-next";
   const NEXT_TEXT_ID = "latex-pdf-next-text";
   const NEXT_LINK_ID = "latex-pdf-next-link";
+  const NEXT_REST_ID = "latex-pdf-next-rest";
 
   /** Where each "Next" link goes: the id it names (for href) and what takes focus. */
   const PLACES = Object.freeze({
@@ -63,6 +64,7 @@ window.LatexPdfSummaryUI = (function () {
     bib: "latex-pdf-bib-heading",
     files: "latex-pdf-files-heading",
     converted: "latex-pdf-converted-heading",
+    result: "latex-pdf-result-heading",
   });
 
   // ── What latex-pdf-ui.js gives this file (init) ─────────────────────────────
@@ -98,22 +100,115 @@ window.LatexPdfSummaryUI = (function () {
       window.LatexPdfFilesUI.focusHeading();
       return;
     }
+    if (nextTo === "card") {
+      const card = window.LatexPdfResultUI && window.LatexPdfResultUI.lastStopCard();
+      if (card) {
+        window.LatexPdfResultUI.goToCard(card);
+        return;
+      }
+    }
     const target = byId(PLACES[nextTo]);
     if (target) target.focus();
     else logWarn("No place to go to for", nextTo);
   }
 
+  /** Whether the box for a build LaTeX stopped is on screen (2.18). Only that box holds LaTeX's own words. */
+  function stoppedBox() {
+    const box = byId(ctx.IDS.BUILD_ERROR);
+    return Boolean(box) && !box.hidden && Boolean(box.querySelector("#latex-pdf-latex-said"));
+  }
+
+  /** How the last build went (2.17, 2.18), read from the page's state each time, never kept here. */
+  function lastBuild(card, stopped) {
+    const findings = byId(ctx.IDS.FINDINGS);
+    return {
+      stopped: stopped,
+      builtUntagged: ctx.state.builtUntagged,
+      builtTagged: ctx.state.builtTagging && !ctx.state.builtUntagged,
+      stopCard: Boolean(card),
+      findingsShown: Boolean(findings) && !findings.hidden,
+    };
+  }
+
+  function setWords(id, text) {
+    const node = byId(id);
+    if (node && node.textContent !== text) node.textContent = text;
+  }
+
   function renderNext(counts) {
-    const step = utils().nextStep(counts);
+    const stopped = !counts.built && stoppedBox();
+    const card = ((counts.built && ctx.state.builtUntagged) || stopped) && window.LatexPdfResultUI ? window.LatexPdfResultUI.lastStopCard() : null;
+    const step = utils().nextStep(counts.built || stopped ? Object.assign({}, counts, lastBuild(card, stopped)) : counts);
     ctx.show(NEXT_ID, Boolean(step));
     if (!step) return;
     nextTo = step.to;
-    const words = byId(NEXT_TEXT_ID);
-    if (words && words.textContent !== step.text) words.textContent = step.text;
+    setWords(NEXT_TEXT_ID, step.text);
+    setWords(NEXT_REST_ID, step.rest);
+    setWords(NEXT_LINK_ID, step.link);
     const link = byId(NEXT_LINK_ID);
-    if (!link) return;
-    if (link.textContent !== step.link) link.textContent = step.link;
-    link.setAttribute("href", "#" + PLACES[step.to]);
+    if (link) link.setAttribute("href", "#" + (step.to === "card" ? card.heading.id : PLACES[step.to]));
+  }
+
+  // ── The counts (moved from latex-pdf-ui.js, 2.18; this file draws what they count) ──
+  /** The sizes of the work after a check: pictures to add, pictures to describe, things to fix in the file. */
+  function needsCounts(body) {
+    const cardLines = [];
+    let noAlt = 0;
+    ctx.state.refs.forEach(function (ref, refIndex) {
+      if (!ctx.isDescribable(ref)) return;
+      cardLines.push(ref.line);
+      if (!ctx.altEntry(refIndex).confirmed) noAlt += 1; // alt text kept from an earlier check (D-66) is already written
+    });
+    const placed = ctx.computeAssignments();
+    const listed = utils().listedFindings(utils().findingsWithoutCards(body, ctx.state.beamer), cardLines);
+    const split = utils().splitByConvert(listed, ctx.state.beamer); // 2.18: what converting deals with is not counted in the groups
+    const made = window.LatexPdfFixes ? ctx.madeFixKeys() : [];
+    const keyOf = function (edit) {
+      return window.LatexPdfFixes.editKey(edit);
+    };
+    const stale = byId(ctx.IDS.STALE);
+    return {
+      pictures: placed.wanting.length + placed.ambiguous.length, // kept pictures (D-66) are already added
+      noAlt: noAlt,
+      fixes: listed.length,
+      groups: utils().groupCounts(split.rest, made, keyOf), // 2.12: counted by what happens; 2.18: what is still to do
+      fixed: utils().fixedCount(split.rest, made, keyOf),
+      convertDeals: split.deals.length,
+      fixable: window.LatexPdfFixesUI ? window.LatexPdfFixesUI.fixable() : 0,
+      decide: ctx.state.conv ? ctx.state.conv.left.filter(function (item) { return item.rule !== utils().ALT_RULE; }).length : 0, // 2.12: left by the slides converter
+      built: ctx.state.phase === ctx.PHASE.BUILT && Boolean(stale) && stale.hidden, // a current PDF needs no "Next" line
+      tagged: Boolean(ctx.tagging()) && ctx.tagging().willBeTagged(), // 2.13: the "Next" words name the button as it is
+      convert: ctx.state.beamer, // beamer slides: the next thing to do is to convert them (6.6b)
+      // 4.18: the bibliography, for the needs list only. checkAnnouncement does not read these, so what is spoken
+      // is unchanged; the bibliography sentence stays the one bib().needsSentence() adds.
+      bibFiles: ctx.bib() ? ctx.bib().missingCount() : 0,
+      biber: ctx.bib() ? ctx.bib().needsBiber() : false,
+      deckTexFiles: ctx.files() ? ctx.files().deckTexNames().length : 0, // 6.18c: .tex files a converted deck still names; the announcement is not "ready to build" while any remain
+      otherFiles: ctx.files() ? ctx.files().missingCount() : 0, // B2c: the needs list; the check's announcement carries files().needsSentence(), and for a beamer deck (6.17) reads this count to put Convert after it
+    };
+  }
+
+  // ── Step 3's first line (2.18): the same counts, so it is drawn again when a fix is made or undone ──
+  function renderFound(counts) {
+    const line = byId(ctx.IDS.FINDINGS_SUMMARY);
+    if (!line) return;
+    const clauses = utils().groupClauses(counts.groups);
+    let lead = "";
+    let rest = "";
+    if (clauses.length > 0) {
+      lead = "The check found:";
+      rest = " " + clauses.join(", ") + ".";
+    } else if (counts.fixed > 0) {
+      const fixed = utils().fixedParts(counts.fixed);
+      lead = fixed.lead;
+      rest = " " + fixed.rest;
+    }
+    if (line.textContent !== lead + rest) {
+      line.replaceChildren();
+      if (lead) line.appendChild(el("strong", { text: lead }));
+      if (rest) line.appendChild(document.createTextNode(rest));
+    }
+    ctx.show(ctx.IDS.FINDINGS_SUMMARY, lead !== "");
   }
 
   // ── What your file needs ──────────────────────────────────────────────────
@@ -147,7 +242,21 @@ window.LatexPdfSummaryUI = (function () {
     ctx.show(ctx.IDS.NEEDS_NOTE, note !== "");
     ctx.setText(ctx.IDS.NEEDS_NOTE, note);
     renderList(lines);
+    renderFound(counts);
     renderNext(counts);
+    renderFilled(counts);
+    const slides = window.LatexPdfSlidesUI;
+    if (slides && typeof slides.renderLeft === "function") slides.renderLeft();
+  }
+
+  /** One filled button: the next step (2.18). The class is the theme sheets' fill; nothing is switched off. */
+  function renderFilled(counts) {
+    const filled = function (id, on) {
+      const button = byId(id);
+      if (button) button.classList.toggle("latex-pdf-primary", on);
+    };
+    filled("latex-pdf-convert-btn", Boolean(counts.convert) && !(counts.otherFiles > 0) && !counts.built);
+    filled("latex-pdf-build-btn", !counts.convert && !counts.built);
   }
 
   // ── Long cards and folded suggestions ──────────────────────────────────────
@@ -191,7 +300,22 @@ window.LatexPdfSummaryUI = (function () {
   function appendCards(container, cards, build) {
     let fold = null;
     let count = 0;
+    // 2.18: before converting, what converting deals with is one closed fold-away at the top.
+    const dealt = cards.filter(function (card) {
+      return ctx.state.beamer && utils().splitByConvert(card.items, true).rest.length === 0;
+    });
+    if (dealt.length > 0) {
+      const things = dealt.reduce(function (sum, card) {
+        return sum + card.items.length;
+      }, 0);
+      const deals = el("details", { id: "latex-pdf-convert-deals", class: "latex-pdf-fold" }, [el("summary", { text: utils().convertDealsSentence(things) })]);
+      dealt.forEach(function (card) {
+        deals.appendChild(build(card));
+      });
+      container.appendChild(deals);
+    }
     cards.forEach(function (card) {
+      if (dealt.indexOf(card) !== -1) return;
       if (card.group !== "suggestion") {
         container.appendChild(build(card));
         return;
@@ -236,6 +360,7 @@ window.LatexPdfSummaryUI = (function () {
 
   return {
     init: init,
+    needsCounts: needsCounts,
     render: render,
     foldLines: foldLines,
     appendCards: appendCards,

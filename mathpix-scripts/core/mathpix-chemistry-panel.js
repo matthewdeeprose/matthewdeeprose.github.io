@@ -87,6 +87,19 @@ class MathPixChemistryPanelImpl {
   }
 
   /**
+   * Phase 17-F170 (KD-170): is this item still the one on screen? Work that finishes late (a PubChem answer,
+   * the 10-second description timer) asks this before it writes. The index alone is not enough: a second
+   * result, or each draw in the SMILES tool, replaces _chemistryData and shows index 0 again, so an earlier
+   * molecule's late write would land under the later drawing.
+   * @param {Object} item - The item the late work belongs to
+   * @param {number} expectedIndex - Its index when the work started
+   * @returns {boolean}
+   */
+  _isShownItem(item, expectedIndex) {
+    return this._currentStructureIndex === expectedIndex && this._chemistryData?.[expectedIndex] === item;
+  }
+
+  /**
    * Announce how many structures were detected. By default writes straight into the chemistry live
    * region (as the renderer did); with options.announce it goes to that function instead.
    * @param {string} message
@@ -564,16 +577,21 @@ class MathPixChemistryPanelImpl {
 
     // Phase 7A-4: Cancel any pending structural description timeout from the
     // previous structure before switching
-    const prevItem = this._currentStructureIndex != null
+    // Phase 17-F170 (KD-170): the structure last shown is also remembered as an object, because the list may
+    // have been replaced since, and the index would then name the new list's item and leave the old timer running.
+    const indexedItem = this._currentStructureIndex != null
       ? data[this._currentStructureIndex]
       : null;
-    if (prevItem?._structDescTimerId) {
-      clearTimeout(prevItem._structDescTimerId);
-      prevItem._structDescTimerId = null;
+    for (const prevItem of new Set([this._shownItem, indexedItem])) {
+      if (prevItem?._structDescTimerId) {
+        clearTimeout(prevItem._structDescTimerId);
+        prevItem._structDescTimerId = null;
+      }
     }
 
     const item = data[index];
     this._currentStructureIndex = index;
+    this._shownItem = item;
 
     // Reset PubChem-populated fields from previous structure (5D-2)
     const pubchemRow = this._el("chemistry-row-pubchem");
@@ -1968,7 +1986,7 @@ class MathPixChemistryPanelImpl {
       item._pubchemResolved = true;
 
       // Guard: user may have navigated to a different structure while we waited
-      if (this._currentStructureIndex !== expectedIndex) {
+      if (!this._isShownItem(item, expectedIndex)) {
         logDebug("PubChem result arrived but structure index changed", {
           expected: expectedIndex,
           current: this._currentStructureIndex,
@@ -2099,7 +2117,7 @@ class MathPixChemistryPanelImpl {
       item._pubchemResolved = true;
 
       // Guard: user may have navigated to a different structure while we waited
-      if (this._currentStructureIndex !== expectedIndex) {
+      if (!this._isShownItem(item, expectedIndex)) {
         logDebug("PubChem SMILES result arrived but structure index changed", {
           expected: expectedIndex,
           current: this._currentStructureIndex,
@@ -2332,7 +2350,7 @@ class MathPixChemistryPanelImpl {
    */
   _upgradeToStructuralDescription(item, expectedIndex) {
     // Guard: user may have navigated away while render was in progress
-    if (this._currentStructureIndex !== expectedIndex) return;
+    if (!this._isShownItem(item, expectedIndex)) return;
 
     const utils = window.MathPixChemistryUtils;
     if (!utils?.generateStructuralDescription) return;
@@ -2394,7 +2412,7 @@ class MathPixChemistryPanelImpl {
       if (!item._structDescTimerId) {
         item._structDescTimerId = setTimeout(() => {
           item._structDescTimerId = null;
-          if (this._currentStructureIndex !== expectedIndex) return;
+          if (!this._isShownItem(item, expectedIndex)) return;
           const currentDesc = item._structuralDescription;
           if (currentDesc) {
             this._showStructuralDescription(currentDesc, item);

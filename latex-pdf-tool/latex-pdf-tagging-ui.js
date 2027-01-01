@@ -362,18 +362,46 @@ window.LatexPdfTaggingUI = (function () {
   }
 
   // ── Words and the .tex download ───────────────────────────────────────────
-  /** Step 3's sentence: the same counts as "What your file needs", and what to do about them. */
-  function findingsSummary(cards, total) {
-    const utils = window.LatexPdfUtils;
-    const clauses = utils.groupClauses(utils.groupCounts(cards.reduce(function (all, card) {
-      return all.concat(card.items);
-    }, [])));
-    const found = "The check found: " + (clauses.length > 1 ? clauses.slice(0, -1).join(", ") + " and " + clauses[clauses.length - 1] : clauses[0]) + ".";
-    // Beamer slides cannot be built, so "build now and fix later" would be untrue (6.6b).
-    if (ctx.state.beamer) return found + " Press Convert and build PDF, under Convert your slides. The page then checks the converted file again.";
-    const them = total === 1 ? "it" : "them";
-    const pdf = willBeTagged() ? "the tagged PDF" : "the PDF";
-    return found + " Change " + them + " in your file, then choose the file again. Or build " + pdf + " now and fix " + them + " later. The page keeps the pictures and alt text you added while it stays open, for a file with the same name. To keep your alt text for another day, download the .tex with your alt text after you build.";
+  /** One fact on a line: a library icon, then its words, the first of them in bold when given. */
+  function factLine(icon, bold, rest) {
+    const parts = [ctx.el("span", { "aria-hidden": "true", "data-icon": icon }), " "];
+    if (bold) parts.push(ctx.el("strong", { text: bold }));
+    if (rest) parts.push(rest);
+    return ctx.el("li", {}, parts);
+  }
+
+  let noteDrawn = ""; // what the note holds now, so an unchanged one is left alone
+
+  /**
+   * The note under the download (4.28, as a list since 2.18): what the copy holds, one fact a line. After "Build without
+   * tags" the PDF on screen was built with tagging off, so the note does not say it was built from this copy.
+   */
+  function renderCopyNote(copy, untagged) {
+    const note = byId(ctx.IDS.ALT_COPY_NOTE);
+    if (!note) return;
+    const fixCount = copy.fixes ? copy.fixes.applied.length : 0;
+    const signature = JSON.stringify([untagged, copy.added, copy.altCount, fixCount]);
+    if (signature === noteDrawn && note.children.length) return;
+    noteDrawn = signature;
+
+    const holds = [];
+    if (copy.added) holds.push(factLine("tag", "", "the line that switches tagging on"));
+    if (copy.altCount > 0) holds.push(factLine("image", "", "alt text for " + ctx.plural(copy.altCount, "picture", "pictures")));
+    if (fixCount > 0) holds.push(factLine("wrench", "", ctx.plural(fixCount, "automatic fix", "automatic fixes")));
+
+    const lead = untagged ? "The .tex to download is a copy of your file." : "Your PDF was built from a copy of your file.";
+    const after = [];
+    if (untagged) after.push(factLine("warning", "", "The PDF you just built has tagging off."));
+    else if (copy.added) after.push(factLine("download", "", "The .tex to download is that copy."));
+    after.push(factLine("check", "", "Your own file was not changed."));
+    if (copy.altCount > 0) after.push(factLine("infoCircle", "", "To keep your alt text for another day, keep the .tex."));
+
+    note.replaceChildren(
+      ctx.el("p", {}, [ctx.el("strong", { text: lead }), " The copy holds:"]),
+      ctx.el("ul", { class: "latex-pdf-needs-list", role: "list" }, holds),
+      ctx.el("ul", { class: "latex-pdf-needs-list", role: "list" }, after),
+    );
+    if (window.IconLibrary && typeof window.IconLibrary.populateIcons === "function") window.IconLibrary.populateIcons(note);
   }
 
   /** The offer beside the PDF download: the copy the build used, when it holds something the person's file does not (D-60). */
@@ -384,18 +412,7 @@ window.LatexPdfTaggingUI = (function () {
     ctx.show(ctx.IDS.ALT_COPY, has);
     ctx.show(ctx.IDS.DOWNLOAD_TEX_BTN, has);
     if (!has) return;
-    // 4.28: the copy holds confirmed alt text and the automatic fixes; the note names whichever it holds.
-    const holds = [];
-    if (copy.added) holds.push("the line that switches tagging on");
-    if (copy.altCount > 0) holds.push("the alt text you wrote here, for " + ctx.plural(copy.altCount, "picture", "pictures"));
-    const fixCount = copy.fixes ? copy.fixes.applied.length : 0;
-    if (fixCount > 0) holds.push(ctx.plural(fixCount, "automatic fix", "automatic fixes"));
-    const list = holds.length > 2 ? holds.slice(0, -1).join(", ") + " and " + holds[holds.length - 1] : holds.join(" and ");
-    // After "Build without tags" the PDF on screen was built with tagging off, so the note does not say it was built from this copy.
-    const note = state.builtUntagged && copy.added
-      ? "The .tex to download holds " + list + ". The PDF you just built has tagging off. Your own file was not changed."
-      : "The PDF was built from a copy of your file that holds " + list + "." + (copy.added ? " The .tex to download is that copy." : "") + " Your own file was not changed.";
-    ctx.setText(ctx.IDS.ALT_COPY_NOTE, note);
+    renderCopyNote(copy, state.builtUntagged && copy.added);
     const label = byId(ctx.IDS.DOWNLOAD_TEX_LABEL);
     if (label) label.textContent = copy.altCount > 0 ? "Download the .tex with your alt text" : "Download the .tex";
   }
@@ -426,7 +443,6 @@ window.LatexPdfTaggingUI = (function () {
     render: render,
     buttonName: buttonName,
     willBeTagged: willBeTagged,
-    findingsSummary: findingsSummary,
     renderAltCopy: renderAltCopy,
     downloadTex: downloadTex,
   };

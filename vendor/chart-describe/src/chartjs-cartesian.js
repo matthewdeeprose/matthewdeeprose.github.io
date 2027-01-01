@@ -208,6 +208,74 @@
     return scaleKeys.some((k) => k !== valueKey && k !== domainKey);
   }
 
+  // What a value scale of a two-axis chart may not set: each moves an end, or piles the scale with another.
+  const TWO_AXES_REFUSED_SETTINGS = Object.freeze(["min", "max", "suggestedMin", "suggestedMax", "stack", "stackWeight"]);
+  // Nor may options.scale set any of these, which Chart.js reads where a scale leaves one unset.
+  const TWO_AXES_REFUSED_SHARED = Object.freeze([...TWO_AXES_REFUSED_SETTINGS, "position", "axis", "display", "reverse", "stacked", "type"]);
+  const TWO_AXES_SIDES = Object.freeze(["left", "right"]);
+  const TWO_AXES_MAX_SERIES = 4;
+  // A scale id that starts with one of these, with no `position` or `axis`, is not taken by Chart.js as a y axis.
+  const NOT_A_Y_ID = /^[xr]/i;
+
+  // Which side a plain linear value scale draws on, or null where it is not one. Unset is the left: measured in Chart.js 4.5.1.
+  function plainValueScaleSide(id, scale) {
+    if (scale.type !== undefined && scale.type !== "linear") return null;
+    // A `stacked` of true is refused before this, as a stacked chart.
+    if (TWO_AXES_REFUSED_SETTINGS.some((key) => isSet(scale[key])) || scale.reverse) return null;
+    if (scale.display !== undefined && !scale.display) return null;
+    if (scale.axis !== undefined && scale.axis !== "y") return null;
+    if (scale.position === undefined) return scale.axis === "y" || !NOT_A_Y_ID.test(id) ? "left" : null;
+    return TWO_AXES_SIDES.includes(scale.position) ? scale.position : null;
+  }
+
+  // An axis title the words can quote: displayed, seen, and one line of text.
+  function quotableTitle(scale, id, placeholder) {
+    const text = readCore().readAxisTitle(scale, id).text;
+    if (!scale.title || scale.title.display !== true || typeof text !== "string") return null;
+    return text.trim() !== "" && !/[\r\n]/.test(text) && text !== placeholder ? text : null;
+  }
+
+  /**
+   * The two value axes of a chart this text describes, one drawn on the left and one on the right, or null. It is an upright chart of
+   * two to four series with names of their own, with no window on or reversal of the category axis, whose series use exactly two
+   * plain linear value scales and whose options hold no other scale but `x`. It reads the window and the reversal from the model, so
+   * it is asked after both are set. classify refuses a stacked chart, and any series that is not a bar or a line, whatever this says.
+   * @param {Object} model - from toModel(config)
+   * @param {Object} config - the same Chart.js config
+   * @param {string} placeholderTitle - an axis title that is treated as none
+   * @returns {{ids: string[], left: {id: string, series: number[], title: string|null}, right: {id: string, series: number[], title: string|null}}|null}
+   */
+  function twoValueAxesOf(model, config, placeholderTitle) {
+    const { readScales, namesHeardAlike } = readCore();
+    if (model.orientation === ORIENTATION_HORIZONTAL || !model.domainAxis || !model.domainAxis.labels) return null;
+    const count = model.series.length;
+    if (count < 2 || count > TWO_AXES_MAX_SERIES) return null;
+    const names = model.series.map((series) => series.name);
+    if (!names.every((name) => typeof name === "string" && name.trim() !== "") || namesHeardAlike(names) !== null) return null;
+    if (model.categoryWindow || model.categoryAxisReversed) return null;
+
+    const options = config.options || {};
+    const scales = readScales(options);
+    const datasets = config.data.datasets;
+    if (datasets.some((ds) => ds.stack !== undefined || (ds.xAxisID !== undefined && ds.xAxisID !== "x"))) return null;
+    const used = datasets.map((ds) => (ds.yAxisID === undefined ? "y" : ds.yAxisID));
+    const ids = [...new Set(used)];
+    if (ids.length !== 2 || !ids.every((id) => typeof id === "string" && id !== "x" && id !== "r" && scales[id])) return null;
+    if (Object.keys(scales).some((key) => key !== "x" && !ids.includes(key))) return null;
+    if (TWO_AXES_REFUSED_SHARED.some((key) => isSet(Object(options.scale)[key]))) return null;
+
+    const axes = {};
+    for (const id of ids) {
+      const side = plainValueScaleSide(id, scales[id]);
+      if (side === null || axes[side]) return null;
+      axes[side] = { id, series: used.flatMap((own, index) => (own === id ? [index] : [])), title: quotableTitle(scales[id], id, placeholderTitle) };
+    }
+    return { ids, left: axes.left, right: axes.right };
+  }
+
+  // Are two series read against the same value axis? Values on different axes cannot be compared from the config.
+  const onOneValueAxis = (model, a, b) => !model.twoValueAxes || model.twoValueAxes.left.series.includes(a) === model.twoValueAxes.left.series.includes(b);
+
   // The scale types besides "category" that lay an upright chart's categories out from the left.
   const UPRIGHT_NUMBER_SCALES = Object.freeze(["linear", "logarithmic", "timeseries"]);
 
@@ -654,6 +722,42 @@
     }
   }
 
+  // A floating bar chart's words name no end of the value axis, so it may set none of these, on the scale or on options.scale.
+  const FLOATING_REFUSED_ENDS = Object.freeze(["min", "max", "suggestedMin", "suggestedMax"]);
+  const FLOATING_REFUSED_SHARED = Object.freeze([...FLOATING_REFUSED_ENDS, "reverse", "stacked", "type"]);
+  const FLOATING_MAX_SERIES = 4;
+  // A name with nothing in it that a reader sees or hears.
+  const BLANK_NAME = /^[\s\p{Default_Ignorable_Code_Point}\p{Cc}]*$/u;
+
+  /**
+   * May a floating bar chart be described? Its words are those of the chart of the higher numbers, so it needs one to four series with
+   * names of their own, one linear value scale that sets no end and runs the usual way, no stacking, its categories in order.
+   * A series of another kind, names heard alike, a window on the categories and anything else that refuses the chart of the higher
+   * numbers are left to the checks that follow.
+   * @param {Object} model - from toModel(config), with `floatingBars`
+   * @param {Object} config - the same Chart.js config
+   * @returns {boolean}
+   */
+  function floatingBarsAllowed(model, config) {
+    const { readScales } = readCore();
+    // Floating bars stay refused on two value axes.
+    if (model.twoValueAxes) return false;
+    if (model.series.length > FLOATING_MAX_SERIES) return false;
+    const names = model.series.map((series) => series.name);
+    if (names.some((name) => name === null || BLANK_NAME.test(String(name)))) return false;
+    if (new Set(names.map(String)).size !== names.length) return false;
+    if (stackIsAsked(model, config) || model.categoryAxisReversed) return false;
+
+    const options = config.options || {};
+    const valueKey = model.orientation === ORIENTATION_HORIZONTAL ? "x" : "y";
+    const value = readScales(options)[valueKey] || {};
+    if (value.type !== undefined && value.type !== "linear") return false;
+    if (FLOATING_REFUSED_ENDS.some((key) => isSet(value[key])) || value.reverse || value.stacked) return false;
+    if (FLOATING_REFUSED_SHARED.some((key) => isSet(Object(options.scale)[key]))) return false;
+    // The lower numbers must add up to a number too, as the higher ones are checked to.
+    return model.series.every((series) => Number.isFinite(series.low.reduce((sum, v) => sum + v, 0)));
+  }
+
   /**
    * The rules that only a bar or line chart meets, in the order the front door has always applied them. This runs after the
    * checks every family shares (chartjs.js classify), so a config that gets here has a title, series, labels and finite values.
@@ -685,7 +789,9 @@
     const asked = stackIsAsked(model, config);
     if (asked && model.series.length > 1 && !model.stackedBars && !model.stackedLines) return REASONS.STACKED;
     const reason = classifyDrawing(model, config, REASONS, notes);
-    return asked && reason !== null ? REASONS.STACKED : reason;
+    if (asked && reason !== null) return REASONS.STACKED;
+    // A two-axis chart that anything else would refuse keeps the answer it has for its two axes.
+    return model.twoValueAxes && reason !== null ? REASONS.MULTIPLE_VALUE_AXES : reason;
   }
 
   /** classify, after the checks on the values and on stacking. */
@@ -696,7 +802,7 @@
     if (config.data.datasets.some((ds) => ds.stack !== undefined)) {
       return REASONS.NAMED_STACK_GROUPS;
     }
-    if (hasMultipleValueAxes(config, model.orientation === ORIENTATION_HORIZONTAL)) {
+    if (!model.twoValueAxes && hasMultipleValueAxes(config, model.orientation === ORIENTATION_HORIZONTAL)) {
       return REASONS.MULTIPLE_VALUE_AXES;
     }
     if (model.series.some((r) => !XYCHART_KINDS.includes(r.kind))) {
@@ -743,8 +849,9 @@
       throw problem;
     }
     notes.push(...barsOverlapNotes(config, model));
-    // A stack of lines is drawn at its running totals, so what lies under what is read there.
-    if (!model.stackedBars) notes.push(...seriesUnderOthers(config, model.stackedLines ? asDrawn(model) : model));
+    // A stack of lines is drawn at its running totals, so what lies under what is read there. It reads bars from zero, so floating bars,
+    // which have no line to fill, are left to barsBehindOthers and to the drawn call.
+    if (!model.stackedBars && !model.floatingBars) notes.push(...seriesUnderOthers(config, model.stackedLines ? asDrawn(model) : model));
     dropPartsOfHidden(notes);
     // Series the config draws in exactly one colour, told last. A series the picture is not known to show, or shows none of, is
     // told as that and not by its colour.
@@ -972,15 +1079,19 @@
 
     // A pixel reach in the value axis's units. A config names no canvas, so the axis is taken to be NOMINAL_PLOT_PIXELS high: a small plot,
     // which makes the reach large and errs towards saying nothing. Null where the axis is not a linear one.
-    const unitsPerPixel =
-      valueScale.type !== undefined && valueScale.type !== "linear"
-        ? null
-        : unitsForPixel([...model.series.flatMap(presentValues), ...(bars.length > 0 ? [0] : [])], valueScale, NOMINAL_PLOT_PIXELS);
+    // With two value axes each has units of its own, so they are worked out from the series on the asked series' axis.
+    const unitsPerPixel = (index) => {
+      const own = model.twoValueAxes ? readScales(options)[datasets[index].yAxisID ?? "y"] : valueScale;
+      if (own.type !== undefined && own.type !== "linear") return null;
+      const onAxis = model.series.filter((_, other) => onOneValueAxis(model, index, other));
+      return unitsForPixel([...onAxis.flatMap(presentValues), ...(bars.length > 0 ? [0] : [])], own, NOMINAL_PLOT_PIXELS);
+    };
     const reachInUnits = (index, atValue) => {
       const pixels = pixelReach(index, atValue);
       if (pixels === 0) return 0;
-      if (unitsPerPixel === null) throw CANNOT_READ;
-      return pixels * unitsPerPixel;
+      const units = unitsPerPixel(index);
+      if (units === null) throw CANNOT_READ;
+      return pixels * units;
     };
 
     // What each dataset paints over the ones drawn before it: [{ x: [from, to], contains(x, v) → alpha or 0 }].
@@ -1078,7 +1189,8 @@
       });
     const notes = [];
     drawOrder.forEach((behind, position) => {
-      const tops = drawOrder.slice(0, position);
+      // A series on the other value axis is left to the drawn call, which sees where each axis puts it.
+      const tops = drawOrder.slice(0, position).filter((top) => onOneValueAxis(model, behind, top));
       if (tops.length === 0) return;
       try {
         if (isCurved(behind)) return;
@@ -1155,11 +1267,18 @@
     const [front, back] = [barPlace(config, top, grouped), barPlace(config, behind, grouped)];
     if (front === null || back === null) return { kind: "bars-behind", series: behind, other: top };
     const same = front.centre === back.centre && front.width === back.width;
-    const hidden = model.series[behind].values.every((value, item) => {
-      const over = model.series[top].values[item];
-      return over !== undefined && Math.sign(value) * Math.sign(over) >= 0 && Math.abs(value) <= Math.abs(over);
-    });
-    if (!(same && hidden)) return { kind: "bars-behind", series: behind, other: top };
+    const { low: backLow, values: backHigh } = model.series[behind];
+    const { low: frontLow, values: frontHigh } = model.series[top];
+    // Floating bars that nowhere reach over each other are not drawn behind one another, whatever their places across the category.
+    if (backLow && backHigh.every((high, item) => Math.max(backLow[item], frontLow[item]) >= Math.min(high, frontHigh[item]))) return null;
+    const hidden = backLow
+      ? backHigh.every((high, item) => backLow[item] >= frontLow[item] && high <= frontHigh[item])
+      : backHigh.every((value, item) => {
+          const over = frontHigh[item];
+          return over !== undefined && Math.sign(value) * Math.sign(over) >= 0 && Math.abs(value) <= Math.abs(over);
+        });
+    // Equal values on two value axes are not equal heights, so nothing is called hidden across them.
+    if (!(same && hidden && onOneValueAxis(model, behind, top))) return { kind: "bars-behind", series: behind, other: top };
     // "hides ... behind" only where every front bar is solid (fill opacity 1). Bars behind a see-through front show
     // through as a mix of the two colours (looked at, at 0.5), so a front that is not solid, or whose colour cannot be read, gets NO warning.
     return frontBarsAreSolid(config, model, top) ? { kind: "series-same-place", series: behind, other: top } : null;
@@ -1415,7 +1534,9 @@
     const items = series.values.map((_, index) => index);
     // The marks that can be hidden: a missing value has none, and a bar of value 0 draws no bar, so neither is a hidden mark. A series with no
     // such mark at all is judged on every item.
-    const valued = items.filter((index) => Number.isFinite(series.values[index]) && !(series.kind === "bar" && series.values[index] === 0));
+    // A floating bar has no length where its two numbers are equal.
+    const noLength = (index) => (series.low ? series.low[index] === series.values[index] : series.values[index] === 0);
+    const valued = items.filter((index) => Number.isFinite(series.values[index]) && !(series.kind === "bar" && noLength(index)));
     const marks = valued.length > 0 ? valued : items;
     // A series that is all gaps has no mark, so none is hidden.
     if (items.length > 0 && !hasValues(series)) return SERIES_STATE.DRAWN;
@@ -1576,6 +1697,8 @@
     categoryAxisReversed,
     categoryWindow,
     valueAxisCut,
+    floatingBarsAllowed,
+    twoValueAxesOf,
     legendIsDrawn,
     // A line dataset and a radar dataset are both a line with points: chartjs-radial.js asks this one question in the same way.
     seriesIsDrawn,

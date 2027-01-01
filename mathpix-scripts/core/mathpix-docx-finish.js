@@ -5,6 +5,9 @@
  * document title, which the converter leaves empty. The writing and its read-back are
  * OfficeFiles.answerFixes (office-files/, another lane's: loaded and called, never edited).
  *
+ * OF-1: it also replaces the converter's own name as author with the text's \author{...}, or
+ * with nothing. (The converter's grey "Page Break" words are CV-2's, in the headings repair.)
+ *
  * THE TITLE: the text's own \title{...}, or its one level 1 heading when nothing but comments
  * and page breaks stands before it; otherwise the document's name without its file ending;
  * otherwise none. A heading with maths or LaTeX that would be lost is not used.
@@ -83,6 +86,11 @@
   /** Anything left over after unwrapping that would be lost or shown as code in a title. */
   const LOSSY_RE = /[\\${}^<>|]|!\[/;
 
+  /** OF-1: the converter's own name where a person's belongs. Any other value is kept. */
+  const CONVERTER_NAME_RE = /<(dc:creator|cp:lastModifiedBy)>html-to-docx<\/\1>/g;
+
+  const xmlEscape = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+
   // =========================================================================
   // The title
   // =========================================================================
@@ -95,9 +103,9 @@
       .replace(/^[ \t]*%.*$/gm, "");
   }
 
-  /** The argument of the first \title{...}, braces matched; null when there is none. */
-  function titleCommand(text) {
-    const at = /^[ \t]*\\title\s*\{/m.exec(text);
+  /** The argument of the first \title{...} or \author{...}, braces matched; null when there is none. */
+  function commandArgument(text, name) {
+    const at = new RegExp(`^[ \\t]*\\\\${name}\\s*\\{`, "m").exec(text);
     if (!at) return null;
     let depth = 1;
     const from = at.index + at[0].length;
@@ -119,8 +127,8 @@
     return onlyBreaks ? headings[0].slice(2).replace(/\s+#+\s*$/, "") : null;
   }
 
-  /** The heading in plain words, or null when plain words would lose something. */
-  function plainWords(raw) {
+  /** Markup taken off, or null when something would be lost or shown as code. */
+  function unwrap(raw) {
     let out = String(raw)
       .replace(/\\\\/g, " ")
       .replace(/\\([&%#_])/g, "$1")
@@ -129,9 +137,27 @@
       .replace(/(\*\*|__)(.+?)\1/g, "$2")
       .replace(/(?<![\p{L}\p{N}])([*_])([^*_]+)\1(?![\p{L}\p{N}])/gu, "$2");
     if (LOSSY_RE.test(out)) return null;
-    out = out.replace(/~/g, " ").replace(/\s+/g, " ").trim();
-    const usable = out.length <= HEADING_MAX_LENGTH && HEADING_WORD_RE.test(out) && !GENERIC_NAMES.includes(out.toLowerCase());
+    return out.replace(/~/g, " ").replace(/\s+/g, " ").trim();
+  }
+
+  /** The heading in plain words, or null when it would not do as a title. */
+  function plainWords(raw) {
+    const out = unwrap(raw);
+    const usable = out !== null && out.length <= HEADING_MAX_LENGTH && HEADING_WORD_RE.test(out) && !GENERIC_NAMES.includes(out.toLowerCase());
     return usable ? out : null;
+  }
+
+  /**
+   * The names in the text's own \author{...}: the first line of each \and part. Null when there is
+   * no such command, or any name would not survive as plain words. Never taken from anywhere else.
+   */
+  function authorFrom(mmd) {
+    if (typeof mmd !== "string") return null;
+    const raw = commandArgument(visibleText(mmd), "author");
+    if (raw === null) return null;
+    const names = raw.split(/\\and\b/).map((part) => unwrap(part.trim().split("\\\\")[0]));
+    const usable = names.every((name) => name && name.length <= HEADING_MAX_LENGTH && /\p{L}/u.test(name));
+    return usable ? names.join(", ") : null;
   }
 
   function usableName(documentName) {
@@ -149,7 +175,7 @@
   function titleFrom(mmd, documentName) {
     if (typeof mmd === "string") {
       const text = visibleText(mmd);
-      const command = titleCommand(text);
+      const command = commandArgument(text, "title");
       const found = command !== null ? command : loneHeading(text);
       const words = found === null ? null : plainWords(found);
       if (words) return { title: words, from: "text" };
@@ -198,13 +224,33 @@
   // Finishing a file
   // =========================================================================
 
+  /** OF-1: the converter's own name leaves the author fields. `blob` itself when it is not there. */
+  async function mendAuthor(blob, author, date) {
+    const zip = await window.JSZip.loadAsync(await blob.arrayBuffer());
+    const xml = await zip.file("docProps/core.xml")?.async("string");
+    const next = xml?.replace(CONVERTER_NAME_RE, (match, tag) => `<${tag}>${xmlEscape(author || "")}</${tag}>`);
+    if (next === xml) return blob;
+    zip.file("docProps/core.xml", next, { date });
+    return zip.generateAsync({ type: "blob", compression: "DEFLATE", mimeType: blob.type || DOCX_MIME });
+  }
+
+  /** A Word file is a zip. Anything else has nothing to mend and goes out as it came. */
+  async function isZip(blob) {
+    const head = new Uint8Array(await blob.slice(0, 2).arrayBuffer());
+    return head[0] === 0x50 && head[1] === 0x4b;
+  }
+
   async function write(blob, title, options) {
+    if (!(await isZip(blob))) return blob;
+    const date = options.date || new Date();
+    const mended = await mendAuthor(blob, authorFrom(options.mmd), date);
+    if (!title) return mended;
     const of = await (options.load || loadModules)();
-    const pkg = await of.open(new Uint8Array(await blob.arrayBuffer()));
-    const result = await of.answerFixes.apply(pkg, { title }, { date: options.date || new Date() });
+    const pkg = await of.open(new Uint8Array(await mended.arrayBuffer()));
+    const result = await of.answerFixes.apply(pkg, { title }, { date });
     if (!result.bytes) {
       logInfo("title not written:", result.kept.map((k) => k.reason).join(", "));
-      return blob;
+      return mended;
     }
     return new Blob([result.bytes], { type: blob.type || DOCX_MIME });
   }
@@ -217,16 +263,14 @@
    * @param {Date} [options.date] - a fixed date gives the same bytes each time
    * @param {number} [options.timeoutMs]
    * @param {Function} [options.load] - resolves to an OfficeFiles (tests)
+   * @param {Function} [options.onFail] - called when the step failed and `blob` goes out as it was
    * @returns {Promise<Blob>} the finished file, or `blob` itself
    */
   async function finish(blob, options = {}) {
     let timer = null;
     try {
       const { title, from } = titleFrom(options.mmd, options.documentName);
-      if (!title) {
-        logWarn("no usable title in the text or the document name, title left empty");
-        return blob;
-      }
+      if (!title) logWarn("no usable title in the text or the document name, title left empty");
       const limit = new Promise((_, reject) => {
         timer = setTimeout(() => reject(new Error("took too long")), options.timeoutMs ?? TIMEOUT_MS);
       });
@@ -234,7 +278,8 @@
       logDebug(`title from the ${from}`, out !== blob);
       return out;
     } catch (error) {
-      logWarn("title step failed, file delivered as it was:", error?.message || error);
+      logWarn("Word finishing step failed, file delivered as it was:", error?.message || error);
+      options.onFail?.();
       return blob;
     } finally {
       clearTimeout(timer);
@@ -246,5 +291,5 @@
     return;
   }
   // PW-2: loadModules is the one list of office-files/ scripts; the PowerPoint step loads through it.
-  window.MathPixDocxFinish = Object.freeze({ finish, titleFrom, loadModules });
+  window.MathPixDocxFinish = Object.freeze({ finish, titleFrom, authorFrom, loadModules });
 })();

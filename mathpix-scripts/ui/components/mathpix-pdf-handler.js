@@ -110,18 +110,29 @@ import MATHPIX_CONFIG, {
 import { PDFUploadVerification } from "../../pdf-preview/pdf-preview-upload-verification.js";
 import { PDFPreviewAccessibility } from "../../pdf-preview/pdf-preview-accessibility.js";
 import { writeCostNotice } from "../../core/mathpix-cost-notice.js";
+import {
+  describePdfFailure,
+  reportMissingAccount,
+  updateAccountNotice,
+} from "./mathpix-pdf-failure.js";
+import * as fileCheck from "./mathpix-pdf-file-check.js";
+
+const { fileNoun } = fileCheck;
+
+// MS-5b: tells one chosen file from another. The same file chosen again matches.
+const fileKey = (file) => `${file?.name}|${file?.size}|${file?.lastModified}`;
 
 // Cost notice tied to #mathpix-pdf-process-btn by aria-describedby in tools.html
 const PDF_COST_NOTICE_ID = "mathpix-pdf-cost-notice";
 const COST_NOTICE_PRICE_BASIS = "(MathPix list price, US dollars)";
 const PDF_FORMATS_INCLUDED_SENTENCE = "All selected output formats are included.";
 
-// P25c: where focus goes when Proceed (Word box) or Yes (PDF preview) hides the
-// box that held it. The checked page-range radio first, then "All Pages".
-const PAGE_RANGE_FOCUS = Object.freeze({
-  CHECKED_SELECTOR: 'input[name="pdf-page-range"]:checked',
-  FALLBACK_ID: "pdf-pages-all",
-  HIDING_BOX_SELECTOR: "#mathpix-file-confirmation, #mathpix-upload-preview",
+// MS-5: where focus goes when the "Check your file" screen appears. Its
+// heading, from which the next Tab reaches "Read this ...".
+const FILE_CHECK_FOCUS = Object.freeze({
+  HEADING_ID: "mathpix-document-processing-results",
+  FROM_SELECTOR: "#mathpix-drop-zone, #mathpix-file-input",
+  HIDING_BOX_SELECTOR: "#mathpix-file-confirmation",
 });
 
 // SVG icons come from the shared icon library, icon-library.js.
@@ -191,6 +202,12 @@ class MathPixPDFHandler extends MathPixBaseModule {
      * @description Currently selected PDF file awaiting processing
      */
     this.currentPDFFile = null;
+
+    /**
+     * @member {{key: string, count: number}|null} failedTries
+     * @description MS-5b: reads of one file that have failed in a row
+     */
+    this.failedTries = null;
 
     /**
      * @member {string|null} _dropZoneInitialHTML
@@ -472,30 +489,19 @@ class MathPixPDFHandler extends MathPixBaseModule {
         return false;
       }
 
-      // Step 2: Verify API credentials are configured
-      if (
-        !this.controller.apiClient ||
-        !this.controller.apiClient.appId ||
-        !this.controller.apiClient.apiKey
-      ) {
-        this.showNotification(
-          "Please configure your MathPix API credentials first.",
-          "error",
-        );
+      // MS-5: a file chosen without account details is kept; "Read" says what
+      // is missing.
+      updateAccountNotice(this.controller.apiClient);
+
+      // Step 3: read the first page (PDF), or wait at the Word and PowerPoint box
+      const ready = await this.prepareFileCheck(pdfFile);
+
+      if (!ready) {
+        logInfo("File not taken further: cancelled or replaced");
         return false;
       }
 
-      // Step 3: PHASE 3.4 - Show upload preview for user verification
-      const previewConfirmed =
-        await this.showUploadPreviewAndWaitForConfirmation(pdfFile);
-
-      if (!previewConfirmed) {
-        // User cancelled during preview
-        logInfo("User cancelled PDF upload during preview");
-        return false;
-      }
-
-      // Step 4: User confirmed - store file and continue with processing workflow
+      // Step 4: store file and continue with processing workflow
       this.currentPDFFile = pdfFile;
 
       // Step 4b: Check for existing session with matching filename
@@ -506,20 +512,21 @@ class MathPixPDFHandler extends MathPixBaseModule {
 
       // Step 5: Display PDF processing options interface
       this.displayPDFOptions(pdfFile);
-      this.restoreFocusToPageRangeIfDropped();
+      this.focusFileCheck();
 
       // Phase 4: Format-aware logging and notification
-      const formatInfo = getFormatInfo(pdfFile.type);
-      const formatName = formatInfo?.displayName || "Document";
+      const noun = fileNoun(pdfFile);
 
       logInfo("Document uploaded successfully - options displayed", {
         fileName: pdfFile.name,
         fileSize: pdfFile.size,
-        format: formatName,
+        format: noun,
       });
 
+      const pages = this._getPreviewedPageCount();
+      const counted = pages === null ? "" : `, ${pages} ${pages === 1 ? "page" : "pages"},`;
       this.showNotification(
-        `${formatName} "${pdfFile.name}" ready. Configure processing options and click "Process ${formatName}".`,
+        `"${pdfFile.name}"${counted} is ready. Choose "Read this ${noun}".`,
         "success",
       );
 
@@ -532,26 +539,14 @@ class MathPixPDFHandler extends MathPixBaseModule {
   }
 
   /**
-   * @method showUploadPreviewAndWaitForConfirmation
-   * @description Shows PDF upload preview and waits for user confirmation or cancellation (Phase 3.4)
+   * @method prepareFileCheck
+   * @description Gets a chosen file ready for the "Check your file" screen. A
+   * PDF's first page is read and shown; Word and PowerPoint wait at their box.
    *
-   * Displays the first page of the PDF immediately after file selection, allowing users
-   * to verify they've selected the correct file before proceeding with processing.
-   * Returns a promise that resolves based on user action.
-   *
-   * @param {File} pdfFile - PDF file to preview
-   * @returns {Promise<boolean>} Promise resolving to true if confirmed, false if cancelled
-   *
-   * @example
-   * const confirmed = await this.showUploadPreviewAndWaitForConfirmation(file);
-   * if (confirmed) {
-   *   // Proceed with processing
-   * }
-   *
-   * @accessibility Announces preview status to screen readers
-   * @since 3.4.0
+   * @param {File} pdfFile - The chosen file
+   * @returns {Promise<boolean>} False if cancelled or replaced by another file
    */
-  async showUploadPreviewAndWaitForConfirmation(pdfFile) {
+  async prepareFileCheck(pdfFile) {
     // Phase 4: Get format information for conditional preview
     const formatInfo = getFormatInfo(pdfFile.type);
     const formatName = formatInfo?.displayName || "Document";
@@ -570,76 +565,19 @@ class MathPixPDFHandler extends MathPixBaseModule {
         // Parcel P25b: a Word box still waiting for Proceed or Cancel ends quietly first
         this.abandonWordBox();
 
-        return new Promise((resolve) => {
-          // Parcel P20: lets a later non-PDF file end this wait without a toast or an announcement
-          this.settlePdfPreviewQuietly = () => resolve(false);
-          this.uploadVerification.showUploadPreview(
-            pdfFile,
-            // onConfirm callback - user confirmed file is correct
-            (confirmedFile) => {
-              this.settlePdfPreviewQuietly = null;
-              logInfo("User confirmed document upload", {
-                fileName: confirmedFile.name,
-                format: formatName,
-              });
+        // MS-5: no question to answer. The first page is read here so the page
+        // count is known before the options take their defaults.
+        await this.uploadVerification.showUploadPreview(pdfFile);
 
-              // No announcement here: handlePDFUpload's "ready" toast is the one voice for Yes (P25b)
-              resolve(true);
-            },
-            // onCancel callback - user cancelled
-            () => {
-              this.settlePdfPreviewQuietly = null;
-              logInfo("User cancelled document upload during preview");
-
-              // Announce cancellation to screen readers
-              if (this.pdfAccessibility) {
-                this.pdfAccessibility.announce(
-                  `${formatName} upload cancelled.`,
-                );
-              }
-
-              resolve(false);
-            },
-          );
-        });
-      } else {
-        // Non-PDF format (DOCX, PPTX) - show simple file info preview
-        return await this.showSimpleFilePreview(pdfFile, formatInfo);
+        // False when another file took over while this one was being read.
+        return this.uploadVerification.pdfFile === pdfFile;
       }
+
+      // Non-PDF format (DOCX, PPTX) - show simple file info preview
+      return await this.showSimpleFilePreview(pdfFile, formatInfo);
     } catch (error) {
       logError("Document upload preview failed", error);
-
-      // Notify user of preview failure
-      if (window.notifyWarning) {
-        window.notifyWarning(
-          `Could not preview ${formatName}. You can still proceed with processing.`,
-        );
-      }
-
-      // Ask user if they want to proceed without preview
-      const proceedAnyway = await this.askUserToProceedWithoutPreview(pdfFile);
-      return proceedAnyway;
-    }
-  }
-
-  /**
-   * @method askUserToProceedWithoutPreview
-   * @description Asks user if they want to proceed when preview fails (Phase 3.4)
-   *
-   * @param {File} pdfFile - PDF file that failed to preview
-   * @returns {Promise<boolean>} Promise resolving to user's decision
-   * @private
-   * @since 3.4.0
-   */
-  async askUserToProceedWithoutPreview(pdfFile) {
-    const message = `Could not preview PDF "${pdfFile.name}". Proceed with processing anyway?`;
-    const title = "Preview Unavailable";
-
-    // Use existing modal system if available, otherwise fallback to confirm
-    if (window.safeConfirm) {
-      return await window.safeConfirm(message, title);
-    } else {
-      return confirm(message);
+      return false;
     }
   }
 
@@ -727,10 +665,6 @@ class MathPixPDFHandler extends MathPixBaseModule {
       return;
     }
 
-    // Phase 4: Get format information for UI updates
-    const formatInfo = getFormatInfo(pdfFile.type);
-    const formatName = formatInfo?.displayName || "Document";
-
     // Show the main PDF interface container
     const pdfInterface = document.getElementById("mathpix-pdf-interface");
     if (pdfInterface) {
@@ -740,26 +674,21 @@ class MathPixPDFHandler extends MathPixBaseModule {
       logWarn("Main PDF interface container not found");
     }
 
-    // Phase 4: Update process button text to be format-aware
-    const processBtn = document.getElementById("mathpix-pdf-process-btn");
-    if (processBtn) {
-      // Clear ALL existing text nodes (prevents duplication)
-      Array.from(processBtn.childNodes)
-        .filter((node) => node.nodeType === Node.TEXT_NODE)
-        .forEach((node) => node.remove());
+    // MS-5b: a different file starts its own count of tries.
+    if (this.failedTries?.key !== fileKey(pdfFile)) this.failedTries = null;
 
-      // Add new text node with format-aware content
-      const textNode = document.createTextNode(`Process ${formatName}`);
-
-      // Insert text AFTER the button's own icon child (icon comes first).
-      // Anchors on the direct [data-icon] span, never the SVG inside it, so
-      // the icon's inner structure cannot make insertBefore throw. With no
-      // icon, insertBefore(node, null) appends.
-      const icon = processBtn.querySelector(":scope > [data-icon]");
-      processBtn.insertBefore(textNode, icon ? icon.nextSibling : null);
-
-      logDebug(`Process button text updated to: Process ${formatName}`);
+    // MS-5: a new file starts clean, and the words name its kind.
+    fileCheck.clearFailure(pdfFile);
+    fileCheck.clearRangeError();
+    fileCheck.setReadButton(`Read this ${fileNoun(pdfFile)}`);
+    fileCheck.setCheckHeading(true);
+    fileCheck.showFileName(pdfFile.name);
+    const sizeElement = document.getElementById("upload-preview-size");
+    if (sizeElement) {
+      sizeElement.textContent = `(${this.formatFileSize(pdfFile.size)})`;
     }
+    // Only a PDF has a first page to show.
+    if (pdfFile.type !== "application/pdf") this.uploadVerification?.hide();
 
     // Hide the main image interface to avoid conflicts
     const imageInterface = document.getElementById("mathpix-main-interface");
@@ -809,11 +738,12 @@ class MathPixPDFHandler extends MathPixBaseModule {
     // ✅ Feature 3: Sync processing options with actual HTML checkbox states
     // This ensures HTML defaults (all formats checked) are respected
     this.updateSelectedFormats();
+    this.showChangedOptions();
 
-    // ✅ ACTION POINT 2: Scroll to start of PDF options after user confirms upload
+    // ✅ ACTION POINT 2: Scroll to the start of the check screen, heading first
     // Force instant scroll due to simultaneous show/hide operations that make smooth scroll look janky
     setTimeout(() => {
-      pdfOptionsContainer.scrollIntoView({
+      (pdfInterface || pdfOptionsContainer).scrollIntoView({
         behavior: "instant",
         block: "start",
       });
@@ -830,46 +760,67 @@ class MathPixPDFHandler extends MathPixBaseModule {
   }
 
   /**
-   * @method restoreFocusToPageRangeIfDropped
-   * @description After Proceed (Word box) or Yes (PDF preview) hides the box that
-   * held focus, focus falls to the page. Without a target NVDA then reads the whole
-   * newly shown options panel unprompted (P25b listen, 16 Nov 2026). Move focus to
-   * the checked page-range radio, but only when focus was dropped: on the body, on
-   * nothing, or inside a box that is now hidden. Focus anywhere else still shown is
-   * left alone.
+   * @method focusFileCheck
+   * @description Moves focus to the "Check your file" heading when the person
+   * has just chosen a file (focus on the drop zone) or focus was dropped: on the
+   * body, or inside the Word box that has now gone. Focus anywhere else still
+   * shown is left alone. The next Tab reaches "Read this ...".
    *
    * @returns {void}
-   * @accessibility Moves focus deliberately after content is removed (WCAG 2.4.3)
-   * @since P25c
+   * @accessibility Moves focus deliberately after content changes (WCAG 2.4.3)
    */
-  restoreFocusToPageRangeIfDropped() {
+  focusFileCheck() {
     const active = document.activeElement;
-    const hidingBox = active?.closest?.(PAGE_RANGE_FOCUS.HIDING_BOX_SELECTOR);
-    const dropped =
+    const hidingBox = active?.closest?.(FILE_CHECK_FOCUS.HIDING_BOX_SELECTOR);
+    const ours =
       !active ||
       active === document.body ||
+      active.matches(FILE_CHECK_FOCUS.FROM_SELECTOR) ||
       (hidingBox && hidingBox.getClientRects().length === 0);
+    const heading = document.getElementById(FILE_CHECK_FOCUS.HEADING_ID);
+    if (!ours || !heading) return;
 
-    if (!dropped) {
-      logDebug("Focus not dropped; leaving it where it is", {
-        activeId: active.id || active.tagName,
-      });
-      return;
-    }
+    // The screen scrolls itself into view shortly after, so do not scroll here.
+    heading.setAttribute("tabindex", "-1");
+    heading.focus({ preventScroll: true });
+  }
 
-    const target =
-      document.querySelector(PAGE_RANGE_FOCUS.CHECKED_SELECTOR) ||
-      document.getElementById(PAGE_RANGE_FOCUS.FALLBACK_ID);
+  /**
+   * @method showChangedOptions
+   * @description Keeps the "More options" summary, the Pages line and the cost
+   * in step with what has been chosen.
+   */
+  showChangedOptions() {
+    const details = document.getElementById("mathpix-more-options");
+    if (!details) return;
+    details.open = false;
 
-    // A radio inside a hidden panel has no layout box and cannot take focus.
-    if (!target || target.getClientRects().length === 0) {
-      logWarn("Page-range radio not available to receive focus");
-      return;
-    }
+    const refresh = () => {
+      const checkbox = document.getElementById("pdf-include-page-breaks");
+      const pages = this._computeEffectivePageCount(this._getPreviewedPageCount());
+      const pageBreaksChanged =
+        !!this._pageBreakUserOverridden &&
+        !!checkbox &&
+        checkbox.checked !== pages >= 2;
+      fileCheck.showChangedCount(fileCheck.countChangedGroups(pageBreaksChanged));
+    };
+    refresh();
 
-    // The options panel scrolls itself into view shortly after, so do not scroll here.
-    target.focus({ preventScroll: true });
-    logInfo("Focus moved to the page-range choice", { id: target.id });
+    if (details.dataset.listening) return;
+    details.dataset.listening = "true";
+    // MS-5b: a changed option makes the next read a first try again.
+    details.addEventListener("change", () => {
+      this.failedTries = null;
+      refresh();
+    });
+    details.addEventListener("input", (event) => {
+      this.failedTries = null;
+      if (event.target.id === "pdf-page-numbers") {
+        fileCheck.clearRangeError();
+        this.updatePdfCostNotice();
+      }
+      refresh();
+    });
   }
 
   /**
@@ -1017,8 +968,13 @@ class MathPixPDFHandler extends MathPixBaseModule {
     const cancelButton = document.getElementById("mathpix-pdf-cancel-btn");
     if (cancelButton) {
       // Create named handler and store reference for cleanup
+      // MS-5: "Choose a different file" opens the chooser. Closing it without
+      // choosing leaves this file and its choices as they were.
       const handler = () => {
-        this.cancelPDFProcessing();
+        const fileInput = document.getElementById("mathpix-file-input");
+        if (!fileInput) return;
+        fileInput.value = "";
+        fileInput.click();
       };
       cancelButton._pdfCancelHandler = handler;
       cancelButton.addEventListener("click", handler);
@@ -1546,19 +1502,24 @@ class MathPixPDFHandler extends MathPixBaseModule {
 
     const tail = ` ${COST_NOTICE_PRICE_BASIS}. ${PDF_FORMATS_INCLUDED_SENTENCE}`;
 
+    // MS-5: the Pages line. A typed range that cannot be read is not guessed.
+    const range = this.currentProcessingOptions?.page_range || "all";
+    const typed =
+      document.getElementById("pdf-page-numbers")?.value?.trim() || "";
+    const readable =
+      range !== "custom" ||
+      (numPages !== null && this._parsePageRangeCount(typed, numPages) > 0);
+    fileCheck.showPages({
+      total: numPages,
+      range,
+      chosen: readable ? effectivePages : null,
+      typed,
+    });
+
     // Unknown page count: fall back to the per-page rate on its own
-    let segments = ["Processing costs about ", { figure: rate }, ` per page${tail}`];
-    if (cost !== null) {
-      const pagePhrase =
-        effectivePages === 1 ? "1 page at " : `${effectivePages} pages at `;
-      const each = effectivePages === 1 ? "" : " each";
-      segments = [
-        pagePhrase,
-        { figure: rate },
-        `${each}: about `,
-        { figure: formatMathPixCost(cost) },
-        tail,
-      ];
+    let segments = ["Cost: about ", { figure: rate }, ` per page${tail}`];
+    if (cost !== null && readable) {
+      segments = ["Cost: about ", { figure: formatMathPixCost(cost) }, tail];
     }
 
     // Figures are emphasised; writes only when the text changes
@@ -1712,11 +1673,27 @@ class MathPixPDFHandler extends MathPixBaseModule {
       return;
     }
 
+    // MS-5: the last run's message goes as soon as another is asked for.
+    fileCheck.clearFailure(this.currentPDFFile);
+    fileCheck.clearRangeError();
+
+    const apiClient = this.controller.apiClient;
+    if (apiClient && !(apiClient.appId && apiClient.apiKey)) {
+      reportMissingAccount(apiClient);
+      return;
+    }
+
     try {
       // Validate processing options
       const optionsValidation = this.validateProcessingOptions();
       if (!optionsValidation.valid) {
-        this.showNotification(optionsValidation.message, "error");
+        // A bad page range is said beside its field, not in a toast.
+        const shown =
+          optionsValidation.field === "pdf-page-numbers" &&
+          fileCheck.showRangeError(optionsValidation.message);
+        if (!shown) {
+          this.showNotification(optionsValidation.message, "error");
+        }
         return;
       }
 
@@ -1737,17 +1714,42 @@ class MathPixPDFHandler extends MathPixBaseModule {
         finalOptions,
         this.getPDFProgressCallback(),
       );
+      this.failedTries = null;
     } catch (error) {
       logError("PDF processing failed", error);
-      // MS-2: the upload step already opens its message with these words.
-      this.showNotification(
-        error.message.startsWith("PDF processing failed")
-          ? error.message
-          : `PDF processing failed: ${error.message}`,
-        "error",
-      );
-      this.hidePDFProgressInterface();
+      this.showRunFailure(error);
     }
+  }
+
+  /**
+   * @method showRunFailure
+   * @description MS-5: one message on the screen and one announcement. It is
+   * written before focus goes back to the button, which then reads "Try again".
+   * MS-5b: from the second failure in a row for one file the words begin with
+   * the number of the try. That also makes them differ, so the announcer says
+   * them rather than dropping a repeat.
+   *
+   * @param {Error} error - What stopped the run
+   */
+  showRunFailure(error) {
+    const described = describePdfFailure({
+      message: error.message,
+      pdfId: this.controller.pdfProcessor?.currentPdfId ?? null,
+    });
+    const noun = fileNoun(this.currentPDFFile);
+    const named = (words) => words.replace(/your PDF/gi, (m) => `${m.slice(0, 4)} ${noun}`);
+    const key = fileKey(this.currentPDFFile);
+    const count = this.failedTries?.key === key ? this.failedTries.count + 1 : 1;
+    this.failedTries = { key, count };
+    const attempt = count > 1 ? `Try ${count} failed. ` : "";
+    const words = fileCheck.showFailure({
+      kind: described.kind,
+      title: attempt + named(described.title),
+      detail: named(described.detail),
+    });
+
+    this.hidePDFProgressInterface();
+    window.accessibilityHelpers?.announce?.(words, "assertive");
   }
 
   /**
@@ -1809,8 +1811,8 @@ class MathPixPDFHandler extends MathPixBaseModule {
       if (!customRange) {
         return {
           valid: false,
-          message:
-            "Please specify custom page range or select a different option",
+          field: "pdf-page-numbers",
+          message: "Type the page numbers you want, or choose All Pages.",
         };
       }
 
@@ -1818,8 +1820,9 @@ class MathPixPDFHandler extends MathPixBaseModule {
       if (!/^[\d\s,\-]+$/.test(customRange)) {
         return {
           valid: false,
+          field: "pdf-page-numbers",
           message:
-            "Invalid page range format. Use numbers, commas, and hyphens only (e.g., 1-5, 7, 10-12)",
+            "Use numbers, commas and hyphens only, for example 1-5, 7, 10-12.",
         };
       }
     }
@@ -1929,6 +1932,9 @@ class MathPixPDFHandler extends MathPixBaseModule {
       optionsContainer.style.display = "none";
     }
 
+    // MS-5: "Check your file" is the heading of the options, not of the run.
+    fileCheck.setCheckHeading(false);
+
     // Initialize enhanced progress system first (Phase 3.1)
     this.initializeEnhancedProgress();
 
@@ -1970,6 +1976,7 @@ class MathPixPDFHandler extends MathPixBaseModule {
     if (optionsContainer) {
       optionsContainer.style.display = "block";
     }
+    fileCheck.setCheckHeading(true);
 
     // MS-2: a failed run gives focus back to the button that started it,
     // unless the person has moved somewhere else while waiting.
@@ -2843,20 +2850,17 @@ class MathPixPDFHandler extends MathPixBaseModule {
       }
     }
     if (docFormats) {
-      const formatDisplayNames = {
-        mmd: "MMD",
-        html: "HTML",
-        "tex.zip": "LaTeX",
-        docx: "DOCX",
-      };
-
+      // MS-4b: names from the one table; some hold a comma, so ";" separates them.
       const availableFormats = Object.keys(results)
         .filter((key) => key !== "processingMetadata" && results[key])
-        .map((key) => formatDisplayNames[key] || key.toUpperCase())
+        .map(
+          (key) =>
+            MATHPIX_CONFIG.CONVERT?.FORMATS?.[key]?.label || key.toUpperCase(),
+        )
         .filter(Boolean);
 
-      docFormats.textContent = availableFormats.join(", ");
-      console.log(`📋 Available formats: ${availableFormats.join(", ")}`);
+      docFormats.textContent = availableFormats.join("; ");
+      console.log(`📋 Available formats: ${availableFormats.join("; ")}`);
     }
 
     // Populate format content
@@ -2925,7 +2929,7 @@ class MathPixPDFHandler extends MathPixBaseModule {
         // Populate content based on format
         if (format === "docx") {
           // DOCX is handled differently (download only)
-          contentElement.textContent = "DOCX format ready for download";
+          contentElement.textContent = "Word document (.docx) ready for download";
         } else if (format === "latex") {
           // For LaTeX, show that it's a zip file download
           contentElement.textContent =
@@ -3524,7 +3528,7 @@ class MathPixPDFHandler extends MathPixBaseModule {
       logInfo("DOCX file downloaded via API", { filename });
     } catch (error) {
       logError("Failed to download DOCX via API", error);
-      this.showNotification("Failed to download DOCX file", "error");
+      this.showNotification("Failed to download the Word document", "error");
     }
   }
 
@@ -3849,21 +3853,19 @@ class MathPixPDFHandler extends MathPixBaseModule {
       xlsx: "docx", // Microsoft Excel (uses same feature gate as DOCX)
     };
 
-    // Display names for aria-label generation. Compound format keys
-    // (htmlzip, mmdzip, mdzip, latexpdf) need explicit mapping because
-    // toUpperCase alone produces unreadable strings like "HTMLZIP" /
-    // "LATEXPDF" — bad for screen-reader announcements. Falls back to
-    // format.toUpperCase() for simple format names.
+    // Names for aria-label generation come from the one table (MS-4b). These
+    // suffixes of the tick boxes' ids differ from the table's keys.
     // FORMAT-REGISTRY-SIBLING: adding/removing a format? grep FORMAT-REGISTRY-SIBLING and visit every hit (plus the tools.html checkbox/tab/panel blocks).
-    const FORMAT_DISPLAY_NAMES = {
-      htmlzip: "HTML ZIP",
-      mmdzip: "MMD ZIP",
-      mdzip: "MD ZIP",
-      latexpdf: "LaTeX PDF",
-      xlsx: "Excel",
+    const TABLE_KEYS = {
+      latex: "tex.zip",
+      latexpdf: "latex.pdf",
+      htmlzip: "html.zip",
+      mmdzip: "mmd.zip",
+      mdzip: "md.zip",
     };
     const displayNameFor = (fmt) =>
-      FORMAT_DISPLAY_NAMES[fmt] || fmt.toUpperCase();
+      MATHPIX_CONFIG.CONVERT?.FORMATS?.[TABLE_KEYS[fmt] || fmt]?.label ||
+      fmt.toUpperCase();
 
     const totalFormats = Object.keys(formatFeatureMap).length;
     let checkedFormats = 0;
@@ -4131,18 +4133,14 @@ class MathPixPDFHandler extends MathPixBaseModule {
 
   /**
    * @method abandonPdfPreview
-   * @description Ends a waiting PDF "Verify Your Upload" box without Yes or No (parcel P20).
-   * Hides the box, clears its state and resolves the pending wait as "not this file", through
-   * neither callback, so there is no "Upload cancelled" toast and no announcement.
+   * @description Lets go of an earlier PDF's first page when another file takes over,
+   * quietly (parcel P20; MS-5 removed the wait for Yes or No).
    *
-   * @returns {boolean} True if a PDF box was waiting
+   * @returns {boolean} True if a PDF was held
    */
   abandonPdfPreview() {
-    const settle = this.settlePdfPreviewQuietly;
-    if (typeof settle !== "function") return false;
-    this.settlePdfPreviewQuietly = null;
+    if (!this.uploadVerification?.pdfFile) return false;
     this.uploadVerification.abandon();
-    settle();
     return true;
   }
 
@@ -4351,7 +4349,6 @@ class MathPixPDFHandler extends MathPixBaseModule {
       "mathpix-pdf-options",
       "mathpix-pdf-progress",
       "mathpix-pdf-results",
-      "mathpix-upload-preview", // Phase 3.4: Hide upload preview
     ];
 
     containers.forEach((id) => {

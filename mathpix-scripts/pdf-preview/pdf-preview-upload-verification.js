@@ -44,18 +44,6 @@ function logDebug(message, ...args) {
     console.log(`[PDFUploadVerification] ${message}`, ...args);
 }
 
-import {
-  MATHPIX_PRICING,
-  formatMathPixCost,
-  estimateMathPixPdfCost,
-} from "../core/mathpix-config.js";
-import { writeCostNotice } from "../core/mathpix-cost-notice.js";
-
-// Cost line beside "Pages detected". Optional: kept out of this.elements so a
-// missing notice never stops the preview. Not a live region.
-const UPLOAD_COST_NOTICE_ID = "mathpix-upload-preview-cost-notice";
-const COST_NOTICE_PRICE_BASIS = "(MathPix list price, US dollars)";
-
 /**
  * PDFUploadVerification Class
  * Handles the upload preview workflow
@@ -65,8 +53,6 @@ export class PDFUploadVerification {
     this.uploadPreviewCanvas = null;
     this.pdfFile = null;
     this.pdfDocument = null;
-    this.confirmCallback = null;
-    this.cancelCallback = null;
 
     // Track current render task to prevent concurrent renders
     this.currentRenderTask = null;
@@ -75,11 +61,6 @@ export class PDFUploadVerification {
     this.elements = {
       container: null,
       canvas: null,
-      filename: null,
-      pages: null,
-      size: null,
-      confirmButton: null,
-      cancelButton: null,
     };
 
     logInfo("PDFUploadVerification initialised");
@@ -91,15 +72,6 @@ export class PDFUploadVerification {
   initialiseElements() {
     this.elements.container = document.getElementById("mathpix-upload-preview");
     this.elements.canvas = document.getElementById("upload-preview-canvas");
-    this.elements.filename = document.getElementById("upload-preview-filename");
-    this.elements.pages = document.getElementById("upload-preview-pages");
-    this.elements.size = document.getElementById("upload-preview-size");
-    this.elements.confirmButton = document.getElementById(
-      "upload-preview-confirm"
-    );
-    this.elements.cancelButton = document.getElementById(
-      "upload-preview-cancel"
-    );
 
     const allPresent = Object.values(this.elements).every((el) => el !== null);
 
@@ -113,19 +85,17 @@ export class PDFUploadVerification {
   }
 
   /**
-   * Show upload preview for a selected PDF file
+   * Show the first page of a chosen PDF, and read its page count
    * @param {File} file - The PDF file to preview
-   * @param {Function} onConfirm - Callback when user confirms
-   * @param {Function} onCancel - Callback when user cancels
    * @returns {Promise<boolean>} Success status
    */
-  async showUploadPreview(file, onConfirm, onCancel) {
+  async showUploadPreview(file) {
     logInfo("Showing upload preview for file", file.name);
 
-    // Store file and callbacks
     this.pdfFile = file;
-    this.confirmCallback = onConfirm;
-    this.cancelCallback = onCancel;
+    // An earlier file's count must not be read as this one's.
+    this.pdfDocument?.destroy();
+    this.pdfDocument = null;
 
     // Initialise elements if not already done
     if (!this.elements.container) {
@@ -146,9 +116,6 @@ export class PDFUploadVerification {
       return false;
     }
 
-    // Display file information immediately
-    this.displayFileInfo(file);
-
     // Show container
     this.elements.container.hidden = false;
 
@@ -156,22 +123,12 @@ export class PDFUploadVerification {
     try {
       await this.loadAndRenderFirstPage(file);
 
-      // Set up confirmation handlers
-      this.setupConfirmationHandlers();
-
-      // ✅ ACTION POINT 1: Scroll to "Verify Your Upload" section after upload
-      // Use instant scroll to avoid jarring rapid movements during multi-step workflow
-      setTimeout(() => {
-        this.elements.container.scrollIntoView({
-          behavior: "instant",
-          block: "start",
-        });
-        logDebug("Scrolled to upload verification section");
-      }, 150);
-
       logInfo("Upload preview displayed successfully");
       return true;
     } catch (error) {
+      // Another file has taken over: nothing to say about this one.
+      if (this.pdfFile !== file) return false;
+
       logError("Upload preview failed", error);
 
       if (window.notifyError) {
@@ -184,22 +141,6 @@ export class PDFUploadVerification {
       this.hide();
       return false;
     }
-  }
-
-  /**
-   * Display file information
-   * @param {File} file - The PDF file
-   */
-  displayFileInfo(file) {
-    this.elements.filename.textContent = file.name;
-    this.elements.size.textContent = this.formatFileSize(file.size);
-    this.elements.pages.textContent = "Detecting...";
-    this.updateCostNotice(null);
-
-    logDebug("File info displayed", {
-      name: file.name,
-      size: this.formatFileSize(file.size),
-    });
   }
 
   /**
@@ -229,44 +170,8 @@ export class PDFUploadVerification {
       pages: this.pdfDocument.numPages,
     });
 
-    // Update page count
-    const pageText = this.pdfDocument.numPages === 1 ? "page" : "pages";
-    this.elements.pages.textContent = `${this.pdfDocument.numPages} ${pageText}`;
-    this.updateCostNotice(this.pdfDocument.numPages);
-
     // Render first page
     await this.renderFirstPage();
-  }
-
-  /**
-   * Write the list-price estimate for processing every page of the PDF.
-   * Falls back to the per-page rate while the page count is unknown.
-   * Writes only when the text changes.
-   * @param {number|null} numPages - Pages detected by PDF.js, or null
-   * @returns {string|null} The notice text, or null if the notice is absent
-   */
-  updateCostNotice(numPages) {
-    const cost = estimateMathPixPdfCost(numPages);
-
-    // Unknown page count: fall back to the per-page rate on its own
-    let segments = [
-      "Processing costs about ",
-      { figure: formatMathPixCost(MATHPIX_PRICING.PDF_PER_PAGE) },
-      ` per page ${COST_NOTICE_PRICE_BASIS}.`,
-    ];
-    if (cost !== null) {
-      const pagePhrase = numPages === 1 ? "the 1 page" : `all ${numPages} pages`;
-      segments = [
-        `Processing ${pagePhrase} would cost about `,
-        { figure: formatMathPixCost(cost) },
-        ` ${COST_NOTICE_PRICE_BASIS}. You can choose fewer pages in the next step.`,
-      ];
-    }
-
-    // Figures are emphasised; writes only when the text changes
-    const { text } = writeCostNotice(UPLOAD_COST_NOTICE_ID, segments);
-    if (text === null) logDebug("Upload cost notice not in DOM, skipping");
-    return text;
   }
 
   /**
@@ -319,15 +224,8 @@ export class PDFUploadVerification {
       // Clear reference after successful completion
       this.currentRenderTask = null;
 
+      // MS-5: the handler's "is ready" toast is the one voice for a chosen file.
       logInfo("First page rendered successfully");
-
-      // Announce to screen readers
-      if (window.mathpixAccessibility) {
-        window.mathpixAccessibility.announceUploadVerification(
-          this.pdfFile.name,
-          this.pdfDocument.numPages
-        );
-      }
     } catch (error) {
       // Clear render task reference on error
       this.currentRenderTask = null;
@@ -344,82 +242,10 @@ export class PDFUploadVerification {
   }
 
   /**
-   * Set up confirmation button handlers
-   */
-  setupConfirmationHandlers() {
-    // Remove old listeners if any
-    const newConfirmButton = this.elements.confirmButton.cloneNode(true);
-    const newCancelButton = this.elements.cancelButton.cloneNode(true);
-
-    this.elements.confirmButton.parentNode.replaceChild(
-      newConfirmButton,
-      this.elements.confirmButton
-    );
-    this.elements.cancelButton.parentNode.replaceChild(
-      newCancelButton,
-      this.elements.cancelButton
-    );
-
-    this.elements.confirmButton = newConfirmButton;
-    this.elements.cancelButton = newCancelButton;
-
-    // Add new listeners
-    this.elements.confirmButton.addEventListener("click", () => {
-      this.handleConfirm();
-    });
-
-    this.elements.cancelButton.addEventListener("click", () => {
-      this.handleCancel();
-    });
-
-    logDebug("Confirmation handlers set up");
-  }
-
-  /**
-   * Handle user confirmation
-   */
-  handleConfirm() {
-    logInfo("User confirmed upload");
-
-    // Hide preview
-    this.hide();
-
-    // Call confirmation callback
-    if (this.confirmCallback && typeof this.confirmCallback === "function") {
-      this.confirmCallback(this.pdfFile);
-    }
-  }
-
-  /**
-   * Handle user cancellation
-   */
-  handleCancel() {
-    logInfo("User cancelled upload");
-
-    // Hide preview
-    this.hide();
-
-    // Call cancellation callback
-    if (this.cancelCallback && typeof this.cancelCallback === "function") {
-      this.cancelCallback();
-    }
-
-    // Show cancellation notification
-    if (window.notifyInfo) {
-      window.notifyInfo("Upload cancelled");
-    }
-
-    // Clean up
-    this.cleanup();
-  }
-
-  /**
-   * End the wait for Yes or No without either answer (parcel P20).
-   * Used when another file takes over the confirmation step. It hides the box and clears its
-   * state, and calls neither callback, so no "Upload cancelled" toast and no second voice.
+   * Let go of this file, quietly (parcel P20): another one has taken over.
    */
   abandon() {
-    logInfo("Upload preview abandoned: another file took over the confirmation step");
+    logInfo("Upload preview abandoned: another file took over");
     this.hide();
     this.cleanup();
   }
@@ -449,8 +275,6 @@ export class PDFUploadVerification {
     }
 
     this.pdfFile = null;
-    this.confirmCallback = null;
-    this.cancelCallback = null;
 
     if (this.pdfDocument) {
       this.pdfDocument.destroy();
@@ -467,11 +291,6 @@ export class PDFUploadVerification {
         this.elements.canvas.height
       );
     }
-
-    // Reset file info
-    if (this.elements.filename) this.elements.filename.textContent = "";
-    if (this.elements.pages) this.elements.pages.textContent = "";
-    if (this.elements.size) this.elements.size.textContent = "";
 
     logDebug("Upload verification cleaned up");
   }

@@ -1426,7 +1426,7 @@ const MATHPIX_CONFIG = {
     // FORMAT-REGISTRY-SIBLING: adding/removing a format? grep FORMAT-REGISTRY-SIBLING and visit every hit (plus the tools.html checkbox/tab/panel blocks).
     FORMATS: {
       docx: {
-        label: "Word Document",
+        label: "Word document (.docx)",
         extension: ".docx",
         binary: true,
         mimeType:
@@ -1435,7 +1435,7 @@ const MATHPIX_CONFIG = {
         description: "Microsoft Word format with full formatting",
       },
       pdf: {
-        label: "PDF",
+        label: "PDF, made from the web page",
         extension: "-html.pdf", // Parcel O-01: distinct from latex.pdf
         binary: true,
         mimeType: "application/pdf",
@@ -1451,7 +1451,7 @@ const MATHPIX_CONFIG = {
         description: "LaTeX source files in ZIP archive",
       },
       "latex.pdf": {
-        label: "LaTeX PDF",
+        label: "PDF, made from LaTeX",
         extension: "-latex.pdf", // Parcel O-01: distinct from pdf
         binary: true,
         mimeType: "application/pdf",
@@ -1459,7 +1459,7 @@ const MATHPIX_CONFIG = {
         description: "PDF rendered via LaTeX (higher quality maths)",
       },
       html: {
-        label: "HTML",
+        label: "Web page made by MathPix",
         extension: ".html",
         binary: false,
         mimeType: "text/html",
@@ -1475,7 +1475,7 @@ const MATHPIX_CONFIG = {
         description: "Standard Markdown format",
       },
       pptx: {
-        label: "PowerPoint",
+        label: "PowerPoint (PPTX)",
         extension: ".pptx",
         binary: true,
         mimeType:
@@ -1484,7 +1484,7 @@ const MATHPIX_CONFIG = {
         description: "Microsoft PowerPoint format",
       },
       "mmd.zip": {
-        label: "MMD (ZIP)",
+        label: "MMD Archive (ZIP)",
         extension: ".mmd.zip",
         binary: true,
         mimeType: "application/zip",
@@ -1492,7 +1492,7 @@ const MATHPIX_CONFIG = {
         description: "MMD source files in ZIP archive",
       },
       "md.zip": {
-        label: "Markdown (ZIP)",
+        label: "Markdown Archive (ZIP)",
         extension: ".md.zip",
         binary: true,
         mimeType: "application/zip",
@@ -1500,7 +1500,7 @@ const MATHPIX_CONFIG = {
         description: "Markdown files in ZIP archive",
       },
       "html.zip": {
-        label: "HTML (ZIP)",
+        label: "HTML Archive (ZIP)",
         extension: ".html.zip",
         binary: true,
         mimeType: "application/zip",
@@ -1508,7 +1508,7 @@ const MATHPIX_CONFIG = {
         description: "HTML files in ZIP archive",
       },
       xlsx: {
-        label: "Excel (xlsx)",
+        label: "Excel (XLSX)",
         extension: ".xlsx",
         binary: true,
         mimeType:

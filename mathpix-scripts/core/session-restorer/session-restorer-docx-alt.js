@@ -326,6 +326,32 @@
     }
   }
 
+  /** The alt text one parsed picture's own markup holds, decoded; "" when it has none. */
+  function altFromMarkup(rawAlt) {
+    const serialiser = window.MathPixAltTextMMDSerialiser;
+    if (/<smiles/i.test(rawAlt)) return "";
+    if (!rawAlt.startsWith("\\includegraphics")) return serialiser.decodeAltFromMarkdown(rawAlt);
+    const option = /[[,]\s*alt\s*=\s*\{/.exec(rawAlt);
+    if (!option) return "";
+    const open = option.index + option[0].length - 1;
+    const close = serialiser.findMatchingBrace(rawAlt, open);
+    return close === -1 ? "" : serialiser.unescapeAltFromLatex(rawAlt.slice(open + 1, close));
+  }
+
+  /**
+   * OF-1: every picture the converter will draw, in text order, with its address and the alt its own
+   * markup holds. The same reading expectedAltsFromMMD makes, so the two line up one to one. Pure.
+   * @param {string} mmd
+   * @returns {Array<{url:string, alt:string}>}
+   */
+  function picturesOfMMD(mmd) {
+    const lines = String(mmd).split("\n");
+    const skipped = textBlockLines(lines);
+    return lines.flatMap((line, i) =>
+      skipped.has(i) ? [] : imagesOfLine(line).map(({ url, rawAlt }) => ({ url, alt: altFromMarkup(rawAlt) })),
+    );
+  }
+
   // =========================================================================
   // Pairing and confirming (shared by Word and HTML)
   // =========================================================================
@@ -643,6 +669,7 @@
     REASON,
     normaliseAlt,
     expectedAltsFromMMD,
+    picturesOfMMD,
     setDocumentXmlAlts,
     setDocxAltText,
     setHtmlAlts,

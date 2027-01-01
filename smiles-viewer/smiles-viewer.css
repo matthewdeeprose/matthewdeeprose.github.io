@@ -95,6 +95,120 @@
   display: none;
 }
 
+/* V16: "What is this tool?". No colour is set, so both themes follow the sheets beside this one, and the summary
+   keeps the app's own focus treatment. */
+.smiles-viewer-about {
+  margin-block: 1.2rem;
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+
+.smiles-viewer-about summary {
+  cursor: pointer;
+  font-weight: 700;
+  padding-block: 0.6rem;
+}
+
+.smiles-viewer-about p {
+  margin-block: 0.8rem;
+}
+
+.smiles-viewer-about .smiles-viewer-about-heading {
+  margin-block: 1.6rem 0.6rem;
+  font-size: 1.25em; /* sub-headings of a closed-by-default section, not of the page */
+}
+
+/* One fact a line. The explainer lists carry an icon beside the words; the progress list keeps its bullets. */
+.smiles-viewer-about .smiles-viewer-about-list {
+  margin-block: 0;
+  padding-inline-start: 0;
+  list-style: none;
+}
+
+.smiles-viewer-about .smiles-viewer-about-list li {
+  margin-block: 0.6rem;
+  line-height: 1.5;
+}
+
+.smiles-viewer-about .smiles-viewer-about-list li:has(> [data-icon]) {
+  display: flex;
+  gap: 0.6rem;
+  align-items: flex-start;
+}
+
+.smiles-viewer-about .smiles-viewer-about-list li > [data-icon] {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  width: auto;
+  height: 1.5em;
+}
+
+/* Some library drawings carry no size of their own, so each is given one here. */
+.smiles-viewer-about .smiles-viewer-about-list li > [data-icon] svg {
+  width: 1.25em;
+  height: 1.25em;
+}
+
+.smiles-viewer-about .smiles-viewer-progress .smiles-viewer-about-list {
+  padding-inline-start: 1.4rem;
+  list-style: disc;
+}
+
+/* V17: "The molecules we test". One closed list a level; the buttons wrap in a row, and a long name wraps inside
+   its button, start-aligned. No colour is set and no focus rule is written. */
+.smiles-viewer-about .smiles-viewer-level {
+  margin-block: 0.8rem;
+}
+
+.smiles-viewer-about .smiles-viewer-molecule-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+  margin-block: 0.4rem 1.2rem;
+  padding-inline-start: 0;
+  list-style: none;
+}
+
+.smiles-viewer-about .smiles-viewer-molecule-list li {
+  min-width: 0;
+  max-width: 100%;
+  margin: 0;
+}
+
+.smiles-viewer-about .smiles-viewer-molecule-button {
+  max-width: 100%;
+  min-height: 2.75rem;
+  margin: 0;
+  justify-content: flex-start;
+  white-space: normal;
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+
+/* V17: the report button, the way back and the email link sit in a row and wrap on a narrow screen. */
+.smiles-viewer-report {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.8rem;
+  align-items: center;
+}
+
+.smiles-viewer-report .chemistry-action-btn {
+  margin: 0;
+}
+
+/* A button's own display would otherwise show it while hidden. */
+.smiles-viewer-report [hidden] {
+  display: none;
+}
+
+.smiles-viewer-email {
+  display: inline-flex;
+  align-items: center;
+  min-height: 2.75rem;
+}
+
 /* The result: a single column (DOM order is MathPix's order). */
 .smiles-viewer-result {
   display: grid;

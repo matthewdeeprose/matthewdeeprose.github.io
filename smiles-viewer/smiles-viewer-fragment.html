@@ -29,6 +29,38 @@
     <p id="smiles-viewer-message" class="smiles-viewer-message" hidden></p>
   </form>
 
+  <details id="smiles-viewer-about" class="smiles-viewer-about">
+    <summary>What is this tool?</summary>
+
+    <p>This tool draws a molecule from a SMILES code and describes it in words, for people who cannot see the drawing.</p>
+
+    <h3 class="smiles-viewer-about-heading">What you get</h3>
+    <ul class="smiles-viewer-about-list">
+      <li><span aria-hidden="true" data-icon="molecule"></span> <span><b>A drawing</b> of the molecule, which you can save.</span></li>
+      <li><span aria-hidden="true" data-icon="speechBubble"></span> <span><b>A description</b> of the molecule's structure.</span></li>
+      <li><span aria-hidden="true" data-icon="documentList"></span> <span><b>A detailed description</b> that walks through the structure.</span></li>
+    </ul>
+
+    <h3 class="smiles-viewer-about-heading">What to know</h3>
+    <ul class="smiles-viewer-about-list">
+      <li><span aria-hidden="true" data-icon="settings"></span> <span><b>Rules write the descriptions, not AI.</b> We write the rules and test them on lists of molecules.</span></li>
+      <li><span aria-hidden="true" data-icon="wrench"></span> <span><b>It is a work in progress.</b> Check a description before you rely on it.</span></li>
+    </ul>
+
+    <div id="smiles-viewer-progress" class="smiles-viewer-progress" hidden>
+      <h3 class="smiles-viewer-about-heading">How far the descriptions have come</h3>
+      <p>We test the descriptions on a list of molecules for each level of study. Automated checks look for faults. A chemist has not yet reviewed them.</p>
+      <ul id="smiles-viewer-progress-list" class="smiles-viewer-about-list"></ul>
+      <p>Last updated: <b id="smiles-viewer-progress-date"></b></p>
+    </div>
+
+    <div id="smiles-viewer-molecules" class="smiles-viewer-molecules" hidden>
+      <h3 class="smiles-viewer-about-heading">The molecules we test</h3>
+      <p>Open a level to see its molecules. Choose one to draw it and read its descriptions.</p>
+      <div id="smiles-viewer-molecule-levels"></div>
+    </div>
+  </details>
+
   <form id="smiles-viewer-result" class="smiles-viewer-result" hidden novalidate>
     <figure
         id="viewer-chemistry-structure-figure"
@@ -261,7 +293,7 @@
       </details>
 
       <div class="chemistry-identifiers" id="viewer-chemistry-identifiers">
-        <h3 class="chemistry-section-heading">
+        <h3 class="chemistry-section-heading" tabindex="-1">
           Chemical Identifiers
         </h3>
         <dl class="chemistry-data-list">
@@ -435,6 +467,8 @@
       <button type="button" id="smiles-viewer-report-btn" class="chemistry-action-btn">
         <span aria-hidden="true" data-icon="clipboard"></span> Copy a report for feedback
       </button>
+      <button type="button" id="smiles-viewer-back" class="chemistry-action-btn" hidden>Back to the molecule list</button>
+      <a id="smiles-viewer-email" class="smiles-viewer-email" href="mailto:md4@soton.ac.uk">Email a correction</a>
     </div>
   </form>
 </article>

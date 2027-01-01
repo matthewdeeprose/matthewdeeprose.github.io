@@ -54,8 +54,8 @@ const RESUME_OPENED_SENTENCE = "Your document is now open in Resume mode.";
 // SV-1 (SV-D1): the decision shown after a successful hand-over
 const ARCHIVE_SAVE_TITLE = "Open in Resume mode";
 const ARCHIVE_UNSAVED_SENTENCE =
-  "It has not been saved. Download the ZIP now so you can come back later without running MathPix again.";
-const ARCHIVE_SAVE_NOW_TEXT = "Download ZIP now";
+  "It has not been saved. Save it now so you can come back later without running MathPix again.";
+const ARCHIVE_SAVE_NOW_TEXT = "Save my work (ZIP)";
 const ARCHIVE_SAVE_LATER_TEXT = "Not now";
 
 function escapeHtml(text) {
@@ -385,6 +385,7 @@ class MathPixDownloadManager extends MathPixBaseModule {
       try {
         this.downloader.triggerDownload(blob, filename);
         restorer?.setArchiveUnsaved(false);
+        restorer?.noteZipSaved?.();
         const status = document.getElementById("resume-save-status");
         if (status) {
           status.textContent = `ZIP downloaded as ${filename}.`;
@@ -396,7 +397,7 @@ class MathPixDownloadManager extends MathPixBaseModule {
       } catch (error) {
         logError("The ZIP could not be downloaded:", error);
         restorer?.showUnsavedNotice();
-        window.notifyError?.("The ZIP could not be downloaded. Use Download ZIP in the notice below the heading to try again.");
+        window.notifyError?.("The ZIP could not be downloaded. Use Save my work (ZIP) in the notice below the heading to try again.");
       }
     } else {
       restorer?.showUnsavedNotice();

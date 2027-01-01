@@ -68,7 +68,7 @@
       binary: true,
     }),
     "standalone-html": Object.freeze({
-      label: "Standalone HTML",
+      label: "Web page (HTML)",
       extension: ".standalone.html",
       mimeType: "text/html",
       target: "html",
@@ -1198,7 +1198,7 @@
     const lost = !figures.answersLost ? "" : figures.answersLost === 1
       ? " 1 other answer will not be labelled: its words have changed or been taken out."
       : ` ${figures.answersLost} other answers will not be labelled: their words have changed or been taken out.`;
-    return `${found} ${answers} \u201CAnswer\u201D and the printed questions get a light style.${lost} This applies to the SCORM package and the Standalone HTML. Untick it if the labels look wrong.`;
+    return `${found} ${answers} \u201CAnswer\u201D and the printed questions get a light style.${lost} This applies to the SCORM package and the web page (HTML). Untick it if the labels look wrong.`;
   }
 
   /**
@@ -1403,7 +1403,7 @@
     for (const format of browserFormats) {
       const info = BROWSER_FORMATS[format];
       try {
-        setStatus(`Building the ${info.label.toLowerCase()}…`);
+        setStatus(`Building the ${info.label.replace(/^(\w)(?=[a-z])/, (c) => c.toLowerCase())}…`);
         const result = await exportContent({
           content,
           // The assembly returns rendered HTML, not MMD.

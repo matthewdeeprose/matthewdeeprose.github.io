@@ -286,7 +286,7 @@
       if (!this.elements.mmdPreviewContent.hasAttribute("aria-label")) {
         this.elements.mmdPreviewContent.setAttribute(
           "aria-label",
-          "MMD content preview - scrollable region",
+          "Preview of the text - scrollable region",
         );
       }
     }

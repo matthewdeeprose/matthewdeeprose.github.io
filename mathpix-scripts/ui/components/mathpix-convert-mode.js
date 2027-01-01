@@ -95,6 +95,10 @@ function getIcon(name, options = {}) {
 /** AP-B3: the tick box's value. Not a Convert API format: it is built from the API's tex.zip. */
 const ACCESSIBLE_PDF_FORMAT = "accessible.pdf";
 
+/** MS-4: the order formats are sent in. The tick boxes are laid out differently; the request is not. */
+const SEND_ORDER = Object.freeze(["docx", "xlsx", "pdf", "tex.zip", "latex.pdf", "html", "md", "pptx", "mmd.zip", "md.zip", "html.zip"]);
+const sendRank = (format) => SEND_ORDER.indexOf(format) + 1 || SEND_ORDER.length + 1;
+
 /** AP-B3: the wrapper that the switch and the sign-in show and hide. */
 const ACCESSIBLE_PDF_WRAPPER_ID = "convert-mode-accessible-pdf-option";
 
@@ -120,7 +124,7 @@ function isHiddenAccessiblePdfBox(checkbox) {
   if (!checkbox || checkbox.value !== ACCESSIBLE_PDF_FORMAT) return false;
   // The wrapper only, never an ancestor: the whole export section is hidden before any text is loaded.
   const wrapper = checkbox.closest(`#${ACCESSIBLE_PDF_WRAPPER_ID}`);
-  return !wrapper || wrapper.hidden;
+  return !wrapper || wrapper.hidden || checkbox.disabled;
 }
 
 // ============================================================================
@@ -1552,6 +1556,7 @@ class MathPixConvertMode {
     if (progressList) progressList.innerHTML = "";
     if (downloadsList) downloadsList.innerHTML = "";
     if (errorsList) errorsList.innerHTML = "";
+    window.MathPixExportGroups?.refresh(); // MS-4: the boxes were unticked above
 
     // Reset buttons
     const convertBtn = document.getElementById("convert-mode-convert-btn");
@@ -1714,6 +1719,7 @@ class MathPixConvertMode {
    * Update convert button enabled state based on format selection
    */
   updateConvertButtonState() {
+    window.MathPixExportGroups?.refresh();
     // Parcel 10j: a tick during a conversion must not re-enable (or
     // natively disable) the held button; the end of the run decides.
     if (this.isConverting) return;
@@ -1782,7 +1788,7 @@ class MathPixConvertMode {
     const switchOn =
       window.MATHPIX_CONFIG?.MMD_PREVIEW?.isAccessiblePdfOn?.() === true;
     const module = window.MathPixAccessiblePdf;
-    const show = switchOn && module?.isAvailable?.() === true;
+    const signedIn = switchOn && module?.isAvailable?.() === true;
 
     // One listener for the page's life, added only once the switch is on. The remover is kept.
     if (switchOn && !this._accessiblePdfUnsubscribe && module?.onAvailabilityChange) {
@@ -1791,10 +1797,9 @@ class MathPixConvertMode {
       });
     }
 
-    const wasShown = !wrapper.hidden;
-    if (!show || !wasShown) box.checked = false;
-    wrapper.hidden = !show;
-    if (show === wasShown) return false;
+    const changed = window.MathPixExportGroups.setTaggedState(wrapper, box, { switchOn, signedIn });
+    window.MathPixExportGroups.refresh();
+    if (!changed) return false;
 
     this.updateSelectAllState();
     return true;
@@ -1974,6 +1979,32 @@ class MathPixConvertMode {
   }
 
   /**
+   * OF-1: hands the converter's PowerPoint file to the same step Resume Session uses. There is no
+   * picture registry here, so descriptions come from the text's own markup.
+   * @param {string} sentMMD - the text posted to the converter
+   * @param {Function} isCurrentRun - an abandoned run stores nothing
+   * @returns {Promise<string>} the clause for the run line, or ""
+   */
+  async _mendConvertedDeck(sentMMD, isCurrentRun) {
+    const titlesClause = " PowerPoint slide titles could not be set.";
+    if (!window.MathPixPptxMend) {
+      logWarn("PowerPoint step not loaded, file delivered as received");
+      return titlesClause;
+    }
+    const deck = this.completedDownloads.get("pptx");
+    const result = await window.MathPixPptxMend.mend(deck.blob, {
+      bodyMmd: sentMMD,
+      sourceMmd: sentMMD,
+      documentName: this.documentName,
+    });
+    if (!isCurrentRun()) return "";
+    this.completedDownloads.set("pptx", { ...deck, blob: result.blob });
+    if (result.failed) return " PowerPoint alt text could not be set.";
+    if (result.partial) return " Some PowerPoint alt text could not be set.";
+    return result.report.problems.length ? titlesClause : "";
+  }
+
+  /**
    * Start conversion process
    */
   async startConversion() {
@@ -2015,9 +2046,9 @@ class MathPixConvertMode {
     // AP-B3: accessible.pdf is not a Convert API format. The API part carries every other selected format
     // exactly as before; the accessible group runs after it, from its own tex.zip request.
     const accessibleSelected = selectedFormats.includes(ACCESSIBLE_PDF_FORMAT);
-    const apiFormats = selectedFormats.filter(
-      (format) => format !== ACCESSIBLE_PDF_FORMAT,
-    );
+    const apiFormats = selectedFormats
+      .filter((format) => format !== ACCESSIBLE_PDF_FORMAT)
+      .sort((a, b) => sendRank(a) - sendRank(b));
     this._accessiblePdfOutcome = null;
     this._accessiblePdfDetails = [];
     this._accessiblePdfBuildSent = false;
@@ -2087,12 +2118,17 @@ class MathPixConvertMode {
     let formatErrors = {};
     // WD-4 (WD-D3): the client's Word headings outcome, filled by onComplete
     let docxHeadingsFailed = false;
+    let docxDetailsFailed = false; // OF-1
+    // OF-1: the text this run sends, kept for the PowerPoint step whatever is typed meanwhile.
+    const sentMMD = this.currentMMDContent;
+    let needsAccount = false; // MS-4
+    window.MathPixExportGroups?.setAccountHelp("convert-mode-errors", false);
 
     try {
       // Convert all formats in one API call (more efficient)
       // AP-B3: with only the accessible box ticked there are no API formats, so no API call is made.
       const results = apiFormats.length === 0 ? new Map() : await apiClient.convertAndDownload(
-        this.currentMMDContent,
+        sentMMD,
         apiFormats, // Pass array of formats
         {
           documentName: this.documentName, // WX-1: as the page shows it
@@ -2146,6 +2182,7 @@ class MathPixConvertMode {
             docxHeadingsFailed = Boolean(
               completionResult.docx && completionResult.docx.failed,
             );
+            docxDetailsFailed = Boolean(completionResult.docx?.detailsFailed); // OF-1
             (completionResult.failed || []).forEach((format) => {
               this.updateProgressItem(
                 format,
@@ -2191,6 +2228,15 @@ class MathPixConvertMode {
       logError("Conversion failed:", error);
       if (!isCurrentRun()) return; // Parcel O-04
 
+      // MS-4: no working account details: say what to do, with a way there.
+      needsAccount = Boolean(window.MathPixExportGroups?.isAccountError(error));
+      const reason = needsAccount ? window.MathPixExportGroups.ACCOUNT_SENTENCE : error.message;
+      if (needsAccount) {
+        apiFormats.forEach((format) => {
+          if (!this.completedDownloads.has(format)) formatErrors[format] = reason;
+        });
+      }
+
       // Mark all incomplete formats as failed (a Cancel returned above: Parcel T-64)
       apiFormats.forEach((format) => {
         if (!this.completedDownloads.has(format)) {
@@ -2198,10 +2244,17 @@ class MathPixConvertMode {
             `convert-progress-${format.replace(/\./g, "-")}`,
           );
           const statusEl = progressItem?.querySelector(".mathpix-progress-status");
-          if (statusEl) statusEl.textContent = `Failed: ${error.message}`;
+          if (statusEl) statusEl.textContent = `Failed: ${reason}`;
           if (progressItem) progressItem.classList.add("error");
         }
       });
+    }
+
+    // OF-1: the converter's PowerPoint file gets its titles and the descriptions the text holds.
+    let pptxClause = "";
+    if (this.completedDownloads.has("pptx") && isCurrentRun()) {
+      pptxClause = await this._mendConvertedDeck(sentMMD, isCurrentRun);
+      if (!isCurrentRun()) return; // Parcel O-04
     }
 
     // AP-B3: the accessible group, after the API part and only if the run is still current (O-04).
@@ -2241,6 +2294,12 @@ class MathPixConvertMode {
     if (errors.length > 0 || (this._accessiblePdfDetails || []).length > 0) {
       this.showErrors(errors);
     }
+    window.MathPixExportGroups?.setAccountHelp("convert-mode-errors", needsAccount);
+    // MS-4: the account message goes once an export succeeds.
+    if (this.completedDownloads.size > 0 && !needsAccount && this._accountToastId) {
+      window.dismissNotification?.(this._accountToastId);
+      this._accountToastId = null;
+    }
 
     // Parcel O-03: each failed format's name and reason go into the one line
     // this mode already speaks, in the names the progress rows use.
@@ -2260,6 +2319,12 @@ class MathPixConvertMode {
     const headingsClause = docxHeadingsFailed
       ? " Word headings could not be set."
       : "";
+    // OF-1: the Word and PowerPoint clauses follow it, on the same line.
+    const detailsClause = docxDetailsFailed
+      ? " Word file details could not be set."
+      : "";
+    const officeClauses = `${headingsClause}${detailsClause}${pptxClause}`;
+    const officeLost = Boolean(officeClauses);
 
     // WD-5 (WD-D4): ONE line per code path (rule C10). The download sentence
     // leads every success and warning line; showDownloads no longer raises its
@@ -2281,20 +2346,24 @@ class MathPixConvertMode {
     if (this.completedDownloads.size > 0 && errors.length === 0) {
       // AP-B3: a warning a person has to read stays on screen; it replaces showNotification, never adds to it.
       let readyType = "success";
-      if (docxHeadingsFailed) readyType = "error";
+      if (officeLost) readyType = "error";
       else if (accessibleWarning) readyType = "warning";
       this._showRunLine(
-        `${downloadLead}${headingsClause}${accessibleClause}`,
+        `${downloadLead}${officeClauses}${accessibleClause}`,
         readyType,
       );
     } else if (this.completedDownloads.size > 0) {
       // AP-B3: with the accessible PDF in the run, some ready and some failed is an error that stays.
       this.showNotification(
-        `${downloadLead}${headingsClause}${accessibleClause} ${failures}`,
-        docxHeadingsFailed || accessibleSelected ? "error" : "warning",
+        `${downloadLead}${officeClauses}${accessibleClause} ${failures}`,
+        officeLost || accessibleSelected ? "error" : "warning",
       );
     } else {
-      this.showNotification(`All conversions failed. ${failures}`, "error");
+      if (needsAccount && errors.every((e) => e.error === window.MathPixExportGroups.ACCOUNT_SENTENCE)) {
+        this._accountToastId = window.notifyError?.(window.MathPixExportGroups.ACCOUNT_SENTENCE) || null;
+      } else {
+        this.showNotification(`All conversions failed. ${failures}`, "error");
+      }
     }
   }
 
@@ -2398,22 +2467,12 @@ class MathPixConvertMode {
    * @private
    */
   getFormatDisplayName(format) {
-    const displayNames = {
-      docx: "DOCX (Word)",
-      pdf: "PDF (HTML)",
-      "tex.zip": "LaTeX (ZIP)",
-      "latex.pdf": "PDF (LaTeX)",
-      // AP-B3: the module's own label, read at call time (the module may load after this file).
-      "accessible.pdf":
-        window.MathPixAccessiblePdf?.WORDS?.label || "Accessible tagged PDF",
-      html: "HTML",
-      md: "Markdown",
-      pptx: "PowerPoint",
-      "mmd.zip": "MMD Archive",
-      "md.zip": "MD Archive",
-      "html.zip": "HTML Archive",
-    };
-    return displayNames[format] || format.toUpperCase();
+    // AP-B3: the module's own label, read at call time (the module may load after this file).
+    if (format === ACCESSIBLE_PDF_FORMAT) {
+      return window.MathPixAccessiblePdf?.WORDS?.label || "Accessible tagged PDF";
+    }
+    // MS-4: every other name comes from the one table.
+    return window.MATHPIX_CONFIG?.CONVERT?.FORMATS?.[format]?.label || format.toUpperCase();
   }
 
   /**

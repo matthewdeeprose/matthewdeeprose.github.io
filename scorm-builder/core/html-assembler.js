@@ -21,6 +21,18 @@ import { processMathpixFigures, hasMathpixFigure } from "../enhancers/mathpix-fi
 import { processYoutubeEmbeds, hasYoutubeIframe } from "../enhancers/youtube-embed.js";
 import { renderToc } from "../enhancers/toc-generator.js";
 import { renderMathJaxHead } from "../generators/mathjax-config.js";
+import { documentHasMaths } from "../browser/offline-maths.js";
+
+// Quiz feedback is shown only after an answer, from the JSON answers block, so its maths is in no markup yet.
+// Each string is asked on its own: two prices in two fields are not one equation.
+function quizAnswersHaveMaths(html) {
+  const holdsMaths = (value) =>
+    typeof value === "string"
+      ? documentHasMaths(value)
+      : !!value && typeof value === "object" && Object.values(value).some(holdsMaths);
+  const blocks = html.matchAll(/<script type="application\/json" data-quiz-answers="[^"]*">([\s\S]*?)<\/script>/g);
+  return [...blocks].some(([, json]) => holdsMaths(JSON.parse(json)));
+}
 
 // The in-page save button reads the clean document back out of this element and
 // downloads it, so a saved copy is the pristine source (raw maths delimiters +
@@ -80,6 +92,12 @@ export function buildHtml(options = {}) {
   // feature and a cheap probe so non-quiz builds pay nothing.
   if (features.quiz && hasQuizBlock(content)) {
     content = processQuiz(content, { onWarning: options.onQuizWarning }).html;
+  }
+
+  // Register 87: the wide-equation scroll box ships only with a document that holds maths MathJax will draw.
+  // Asked AFTER the quiz blocks are rendered: a question arrives as JSON in a <script>, which the probe skips.
+  if (features.mathjaxControls && (documentHasMaths(content) || quizAnswersHaveMaths(content))) {
+    features.wideMaths = true;
   }
 
   // Normalise mathpix's figure markup (div.table / div.figure_img /
