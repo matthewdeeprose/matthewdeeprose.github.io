@@ -326,6 +326,8 @@ window.LatexPdfPicturesUI = (function () {
    * `added` says the copy holds it. A converted deck or a file that has the line is left as it is.
    */
   function withTagging(copy) {
+    // 2.19: a typed title goes in first, so "Build without tags" (`plain`) has it too.
+    if (window.LatexPdfTitleUI) copy = window.LatexPdfTitleUI.apply(copy);
     const tagging = window.LatexPdfTaggingUI;
     if (!tagging || !state.tex || state.beamer) return Object.assign(copy, { added: false });
     const line = tagging.addLine(copy.source, state.lang);

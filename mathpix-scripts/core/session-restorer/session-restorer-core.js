@@ -126,8 +126,8 @@
       SESSION_SAVED: "In this browser: kept",
       CONFIRM_NEW_SESSION:
         "You have unsaved changes. Start a new session anyway?",
-      DROP_HINT: "Drop ZIP file here",
-      BROWSE_HINT: "or select to browse",
+      DROP_HINT: "Drop your saved ZIP here",
+      BROWSE_HINT: "or choose it",
     },
     VALID_ZIP_TYPES: ["application/zip", "application/x-zip-compressed"],
     SESSION_KEY_PREFIX: "resume-",

@@ -378,7 +378,7 @@ const PDF_VISUALISER_CONFIG = {
     TOGGLE_OVERLAYS: "Toggle confidence overlays",
     TOGGLE_LABELS: "Toggle percentage labels",
     ENTER_FULLSCREEN: "Enter fullscreen mode",
-    EXIT_FULLSCREEN: "Exit fullscreen mode",
+    EXIT_FULLSCREEN: "Exit full screen",
     FIT_TO_SCREEN: "Fit PDF to screen",
 
     // Live region announcements

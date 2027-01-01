@@ -335,6 +335,14 @@ class MathPixFileHandler extends MathPixBaseModule {
       return { valid: false, message: "No file provided" };
     }
 
+    // MS-6: a saved ZIP belongs to the other door. It is named here, never opened.
+    if (/\.zip$/i.test(file.name || "") || /zip/i.test(file.type || "")) {
+      return {
+        valid: false,
+        message: 'This is a ZIP file. To open work you saved, choose "Open saved work".',
+      };
+    }
+
     if (!this.supportedTypes.includes(file.type)) {
       return {
         valid: false,

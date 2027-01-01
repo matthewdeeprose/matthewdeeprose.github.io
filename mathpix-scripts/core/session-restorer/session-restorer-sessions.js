@@ -1605,7 +1605,7 @@ if (context.eagerDiff) {
     // Belt-and-braces: explicit screen reader announcement on first show
     if (!wasAlreadyShowing) {
       this.announceToScreenReader(
-        "Warning: You have made changes to images. Save your work as a ZIP to keep the changes.",
+        "Warning: You have made changes to pictures. Save your work as a ZIP to keep the changes.",
       );
     }
     logDebug("Image save warning shown");

@@ -10838,7 +10838,7 @@ Native is recommended for mathematics documents. Mistral OCR suits scanned docum
       if (!provider || !window.isValidDataProvider(provider)) {
         logError("Failed to create valid upload data provider");
         if (window.notifyError) {
-          window.notifyError("Failed to create data provider for upload mode.");
+          window.notifyError("Failed to create data provider for this file.");
         }
         return;
       }

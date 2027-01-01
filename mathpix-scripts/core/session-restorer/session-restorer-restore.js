@@ -447,9 +447,9 @@
    */
   function imagesRestoredLine(count) {
     if (count === 1) {
-      return "Session restored. 1 image restored from archive.";
+      return "Session restored. 1 picture restored from archive.";
     }
-    return `Session restored. ${count} images restored from archive.`;
+    return `Session restored. ${count} pictures restored from archive.`;
   }
   MathPixSessionRestorer.imagesRestoredLine = imagesRestoredLine;
 
@@ -1309,10 +1309,18 @@
         ]);
       }
 
+      // MS-8: without room for two panes a restored session is already on Preview (set by
+      // configureUIForSourceType). The wide view is remembered, so room coming back brings it.
+      const onePane = this.measureMmdRoom?.() === false;
+      if (onePane) {
+        this._mmdViewChoice =
+          sourceFirst && parseResult.source.isPDF ? "pdf_split" : "split";
+      }
+
       // EX-34 (flag on): a restored PDF session opens in Compare (source, preview and
       // PDF), and focus goes to the pressed view button instead of the heading.
       if (sourceFirst) {
-        if (parseResult.source.isPDF) {
+        if (parseResult.source.isPDF && !onePane) {
           this.switchMmdView("pdf_split");
         }
         const pressedViewButton = [
@@ -3325,8 +3333,10 @@
       this.elements.splitPdfToggle.hidden = !isPDF;
     }
 
-    // Set default view to split
-    this.switchMmdView("split");
+    // Set default view: side by side, or (MS-8) Preview when there is no room for two panes
+    this.switchMmdView(
+      this.measureMmdRoom?.() === false ? "preview" : "split",
+    );
   };
 
   /**

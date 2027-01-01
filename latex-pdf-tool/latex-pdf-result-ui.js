@@ -8,8 +8,9 @@
  * the box shown when LaTeX stops. The words and the line mapping are pure functions in latex-pdf-utils.js.
  *
  * THE STOPPED-BUILD BOX says the cause once, keeps LaTeX's own words in a closed fold-away, never tells a
- * person to correct a file they did not give the page, offers the card that can stop a build, and offers
- * "Build without tags" where the copy can be built that way. A missing picture has its own words.
+ * person to correct a file they did not give the page, offers the card that can stop a build, offers "Type a
+ * title" for a stop that wants one, and offers "Build without tags" where the copy can be built that way. A
+ * missing picture has its own words.
  *
  * ANNOUNCEMENTS. Nothing here speaks. latex-pdf-ui.js says the one sentence for each event.
  *
@@ -52,6 +53,9 @@ window.LatexPdfResultUI = (function () {
   // 2.15: build.mjs's sentence for a stop with no file named, and what the page says in its place.
   const LOG_ABOVE = "See the log lines above.";
   const LOG_BELOW = "See the log lines below.";
+  // 2.20: LaTeX's words for \maketitle with no title. The cure is the title box.
+  const NO_TITLE_PATTERN = /No \\title given/;
+  const STOP_TITLE_BUTTON_ID = "latex-pdf-stop-title-btn";
 
   let ctx = null;
 
@@ -192,7 +196,10 @@ window.LatexPdfResultUI = (function () {
       }
       carded.push(rule);
       out.appendChild(ctx.el("p", { class: "latex-pdf-failed-card" }, [ctx.el("strong", { text: found.lead }), " " + found.rest]));
-      out.appendChild(ctx.el("p", { class: "latex-pdf-actions" }, [cardButton(card, "latex-pdf-failed-goto-btn-" + carded.length)]));
+      // 2.19: where step 4 has a box for this, the button goes to the box instead of the card.
+      const box = window.LatexPdfTitleUI && window.LatexPdfTitleUI.offeredFor(found.finding) ? window.LatexPdfTitleUI : null;
+      const id = "latex-pdf-failed-goto-btn-" + carded.length;
+      out.appendChild(ctx.el("p", { class: "latex-pdf-actions" }, [box ? box.button(id) : cardButton(card, id)]));
     });
     if (carded.length) out.appendChild(standardFold(carded, others.length ? "above" : "it failed"));
     if (others.length) out.appendChild(standardList(others));
@@ -423,6 +430,7 @@ window.LatexPdfResultUI = (function () {
     const applied = ctx.appliedFixKeys();
     return (ctx.state.check.findings || []).filter(function (f) {
       if (f.edit && window.LatexPdfFixes && applied.indexOf(window.LatexPdfFixes.editKey(f.edit)) !== -1) return false;
+      if (f.titleAdded) return false; // 2.19: the typed title is in the copy
       if (f.line && !f.file && ctx.texLine(f.line) === undefined) return false;
       return !(f.rule === 12 && !f.file && ctx.describableLines().indexOf(f.line) !== -1);
     });
@@ -553,6 +561,15 @@ window.LatexPdfResultUI = (function () {
     if (card) {
       box.appendChild(ctx.el("p", { class: "latex-pdf-stop-card" }, [card.matched ? "The check warned about this: " : "The check found something that can stop a build: ", ctx.el("strong", { text: card.title }), "."]));
       box.appendChild(ctx.el("p", { class: "latex-pdf-actions" }, [cardButton(card, "latex-pdf-goto-card-btn")]));
+    }
+
+    // 2.20: where step 4 has a title box for this file, a stop for want of a title offers it.
+    const title = window.LatexPdfTitleUI;
+    const noTitle = [err.latexMessage, err.cause].some(function (words) {
+      return NO_TITLE_PATTERN.test(words || "");
+    });
+    if (noTitle && title && title.isOffered()) {
+      box.appendChild(ctx.el("p", { class: "latex-pdf-actions" }, [title.button(STOP_TITLE_BUTTON_ID)]));
     }
 
     // Only where tagging is on, and so switching it off changes what is built (measured, research/2-11-build-results).

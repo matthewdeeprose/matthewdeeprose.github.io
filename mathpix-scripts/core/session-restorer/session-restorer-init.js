@@ -434,6 +434,7 @@
         "resume-fullscreen-exit-btn",
       ),
       mmdViewStatus: document.getElementById("resume-mmd-view-status"),
+      mmdRoomProbe: document.getElementById("resume-mmd-room-probe"),
 
       // Split PDF toggle (Phase 4.2 parity)
       splitPdfToggle: document.getElementById("resume-mmd-split-pdf-toggle"),
@@ -658,22 +659,22 @@
     // MMD view controls
     if (this.elements.mmdViewCodeBtn) {
       this.elements.mmdViewCodeBtn.addEventListener("click", () =>
-        this.switchMmdView("code"),
+        this.switchMmdView("code", { byPerson: true }),
       );
     }
     if (this.elements.mmdViewPreviewBtn) {
       this.elements.mmdViewPreviewBtn.addEventListener("click", () =>
-        this.switchMmdView("preview"),
+        this.switchMmdView("preview", { byPerson: true }),
       );
     }
     if (this.elements.mmdViewSplitBtn) {
       this.elements.mmdViewSplitBtn.addEventListener("click", () =>
-        this.switchMmdView("split"),
+        this.switchMmdView("split", { byPerson: true }),
       );
     }
     if (this.elements.mmdViewPdfSplitBtn) {
       this.elements.mmdViewPdfSplitBtn.addEventListener("click", () =>
-        this.switchMmdView("pdf_split"),
+        this.switchMmdView("pdf_split", { byPerson: true }),
       );
     }
 
@@ -683,6 +684,9 @@
       preview: this.elements.mmdPreviewContainer,
       pdf: this.elements.mmdPdfContainer,
     });
+
+    // MS-8: one pane at a time when there is no room for two
+    this.watchMmdRoom?.();
 
     // Split PDF toggle checkbox
     if (this.elements.splitPdfCheckbox) {

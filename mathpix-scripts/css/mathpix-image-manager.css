@@ -502,8 +502,93 @@
 .mmd-image-manager-coverage-counter {
   font-size: 0.8rem;
   line-height: 1.5;
-  font-weight: 600;
+  font-weight: 400;
   color: currentColor;
+}
+
+/* MS-7: the value is bold, not the label. */
+.mmd-image-manager-coverage-counter strong {
+  font-weight: 700;
+}
+
+/* MS-7: the longer names must stay on screen at large text. The toolbar wraps at any width (it
+   only does so when its items no longer fit), and a button label that takes two lines starts at
+   the left. */
+.image-manager-toolbar {
+  flex-wrap: wrap;
+}
+.image-manager-action-btn {
+  text-align: start;
+}
+
+/* MS-7: at phone width with large text, let the grid column, the key and the card buttons shrink
+   instead of running off the side of the box. */
+@media (max-width: 400px) {
+  .image-manager-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .image-manager-actions .image-manager-btn {
+    min-width: 0;
+    white-space: normal;
+    text-align: start;
+    overflow-wrap: anywhere;
+  }
+  .mmd-image-manager-icon-key-item {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  .mmd-image-manager-edit-view h2 {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  /* The shared box's side padding grows with the text size and leaves too little room. This box
+     only, found by what it holds. */
+  .universal-modal:has(.mmd-image-manager-grid-view) .universal-modal-header,
+  .universal-modal:has(.mmd-image-manager-grid-view) .universal-modal-body {
+    padding-left: 0.5rem;
+    padding-right: 0.5rem;
+  }
+  .universal-modal:has(.mmd-image-manager-grid-view) .universal-modal-header {
+    flex-wrap: wrap;
+  }
+  /* The decorative "i" beside the title would break the title word in two. */
+  .universal-modal:has(.mmd-image-manager-grid-view) .universal-modal-icon {
+    display: none;
+  }
+  /* The close button goes under the title rather than squeezing it. */
+  .universal-modal:has(.mmd-image-manager-grid-view) .universal-modal-close {
+    margin-left: auto;
+  }
+  .mmd-image-manager-icon-key {
+    max-width: 100%;
+    flex-wrap: wrap;
+    padding-left: 0;
+    padding-right: 0;
+  }
+  .image-manager-toolbar,
+  .image-manager-grid {
+    padding-left: 0;
+    padding-right: 0;
+  }
+  .image-manager-action-btn {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  .mmd-image-manager-edit-view-header {
+    flex-wrap: wrap;
+  }
+  .mmd-image-manager-edit-view,
+  .mmd-image-manager-edit-view-header,
+  .mmd-image-manager-edit-body {
+    padding-left: 0;
+    padding-right: 0;
+  }
+  /* The heading takes a whole row, under Back, so its words are not broken in two. */
+  .mmd-image-manager-edit-view-header .mmd-image-manager-edit-view-titles {
+    flex: 1 1 100%;
+    min-width: 0;
+    max-width: 100%;
+  }
 }
 
 /* ================================================================

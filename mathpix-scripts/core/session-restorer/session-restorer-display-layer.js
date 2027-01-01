@@ -204,7 +204,7 @@
 
   /**
    * Update the manage images toolbar button label based on image count.
-   * When images exist: "Manage images". When empty: "Add image".
+   * When pictures exist: "Pictures". When there are none: "Add a picture".
    * The button remains visible in both cases so users can always add images.
    * @private
    */
@@ -213,7 +213,7 @@
     if (!btn) return;
 
     const hasImages = this.imageRegistry && this.imageRegistry.getCount() > 0;
-    const label = hasImages ? "Manage images" : "Add image";
+    const label = hasImages ? "Pictures" : "Add a picture";
 
     const labelSpan = btn.querySelector(".btn-label");
     if (labelSpan) {
@@ -774,10 +774,17 @@
       const [entry] = pending.splice(pick.index, 1);
       entry.canvas.width = entry.viewport.width;
       entry.canvas.height = entry.viewport.height;
-      await entry.page.render({
+      // MS-8: a zoom cancels this page's drawing (supersedePdfDraw) and redraws every page itself
+      this._pdfRenderTask = entry.page.render({
         canvasContext: entry.canvas.getContext("2d"),
         viewport: entry.viewport,
-      }).promise;
+      });
+      try {
+        await this._pdfRenderTask.promise;
+      } catch (error) {
+        if (isSuperseded()) return false;
+        throw error;
+      }
       entry.placeholder.remove();
       entry.page = null;
       logDebug(`Rendered page ${entry.pageNum}/${totalPages}`);

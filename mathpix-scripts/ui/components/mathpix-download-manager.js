@@ -49,10 +49,10 @@ import MathPixBaseModule from "../../core/mathpix-base-module.js";
 import MathPixTotalDownloader from "../../core/mathpix-total-downloader.js";
 
 // S6-1e: the sentence that says where the person now is
-const RESUME_OPENED_SENTENCE = "Your document is now open in Resume mode.";
+const RESUME_OPENED_SENTENCE = "Your document is now under Open saved work.";
 
 // SV-1 (SV-D1): the decision shown after a successful hand-over
-const ARCHIVE_SAVE_TITLE = "Open in Resume mode";
+const ARCHIVE_SAVE_TITLE = "Now in Open saved work";
 const ARCHIVE_UNSAVED_SENTENCE =
   "It has not been saved. Save it now so you can come back later without running MathPix again.";
 const ARCHIVE_SAVE_NOW_TEXT = "Save my work (ZIP)";
@@ -287,13 +287,13 @@ class MathPixDownloadManager extends MathPixBaseModule {
     try {
       const restorer = window.getMathPixSessionRestorer?.();
       if (!restorer?.bridgeUploadResultToResume) {
-        throw new Error("Resume mode is not ready yet.");
+        throw new Error("Open saved work is not ready yet.");
       }
       const { report, health, restored, blob, filename } = await restorer.bridgeUploadResultToResume();
 
       if (!restored || restored.outcome === "error" || restored.outcome === "refused") {
         // The error line only, and the person stays where they were
-        line = (restored && restored.line) || "The document could not be opened in Resume mode.";
+        line = (restored && restored.line) || "The document could not be opened under Open saved work.";
         severity = "error";
       } else if (restored.outcome === "choice-required") {
         line = restored.line;
@@ -314,7 +314,7 @@ class MathPixDownloadManager extends MathPixBaseModule {
       }
     } catch (error) {
       logError("Open in Resume mode failed:", error);
-      line = error && error.message ? error.message : "The document could not be opened in Resume mode.";
+      line = error && error.message ? error.message : "The document could not be opened under Open saved work.";
       severity = "error";
     } finally {
       buttons.forEach((b) => {

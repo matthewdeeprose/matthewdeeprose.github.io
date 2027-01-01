@@ -243,7 +243,7 @@ class MathPixPrivacyManager {
     return `
     <div class="mathpix-privacy-consent">
       <div class="consent-file-info">
-        <p><strong>Process "${fileName}" (${fileSize}) with MathPix Mathematics OCR?</strong></p>
+        <p><strong>Process "${fileName}" (${fileSize}) with MathPix?</strong></p>
       </div>
 
       <div class="consent-section">
@@ -361,7 +361,7 @@ Our integration is configured for maximum privacy protection with guaranteed EU 
 - Full data sovereignty within EU jurisdiction
 - No cross-border transfer of your document data outside the EU
 - The server region is selectable, and the European Union endpoint is the
-  default. Check "MathPix Server Location" to confirm which region is in use:
+  default. Check "Where MathPix processes files", in MathPix settings, to confirm the region:
   choosing United States or Asia Pacific processes your data outside the EU.
 
 📋 WHAT IS PROCESSED:

@@ -3400,3 +3400,131 @@ body.resume-focus-mode .resume-image-save-warning {
     outline-offset: 0.2rem !important;
   }
 }
+
+/* ============================================================================
+   MS-8: the "Show" group, and one pane at a time when there is no room for two.
+   JS sets data-room="false" on the content area (measured from the space the panes
+   have and the text size), so with room none of the pane rules below match.
+   ============================================================================ */
+
+.mmd-view-choices {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem;
+  max-width: 100%;
+}
+
+.mmd-view-label {
+  font-size: 0.7rem;
+}
+
+/* "Stop Editing" runs to two lines, and wrapping text is never centred */
+#resume-panel-mmd .mmd-view-btn {
+  text-align: start;
+}
+
+.mmd-view-choices > [hidden] {
+  display: none;
+}
+
+/* Never seen: 40rem wide so a change of text size is a change of size to watch.
+   Keep the width in step with MMD_ROOM_MIN_REM in session-restorer-pdf.js. */
+.mmd-room-probe {
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: 40rem;
+  height: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+/* The panel grows with its one pane, and the page scrolls to it */
+#resume-panel-mmd:has(#resume-mmd-content-area[data-room="false"]) {
+  min-height: 0;
+  max-height: none;
+  overflow: visible;
+}
+
+#resume-mmd-content-area[data-room="false"] {
+  display: flex;
+  flex-direction: column;
+  height: auto;
+  max-height: none;
+  overflow: visible;
+}
+
+/* The one pane: full width, no taller than the window */
+#resume-mmd-content-area[data-room="false"][data-current-view]
+  :is(
+    #resume-mmd-code-container:not(.fullscreen),
+    #resume-mmd-preview-container,
+    #resume-mmd-pdf-container
+  ) {
+  flex: 0 0 auto;
+  width: 100%;
+  max-width: 100%;
+  min-height: 0;
+  max-height: 85vh;
+}
+
+#resume-mmd-content-area[data-room="false"][data-current-view="code"]
+  #resume-mmd-code-container:not(.fullscreen),
+#resume-mmd-content-area[data-room="false"][data-current-view="preview"]
+  #resume-mmd-preview-container {
+  display: flex;
+  flex-direction: column;
+  /* the file buttons under the text can be tall at large text: the pane scrolls to them */
+  overflow: auto;
+}
+
+/* The box that scrolls inside the pane */
+#resume-mmd-content-area[data-room="false"][data-current-view]
+  #resume-mmd-code-container:not(.fullscreen)
+  .mathpix-format-content {
+  flex: 1 1 auto;
+  height: auto;
+  min-height: min(12rem, 50vh);
+  max-height: none;
+  overflow: auto;
+}
+
+#resume-mmd-content-area[data-room="false"][data-current-view]
+  #resume-mmd-preview-container
+  #resume-mmd-preview-content {
+  flex: 1 1 auto;
+  height: auto;
+  min-height: min(12rem, 50vh);
+  max-height: none;
+  overflow: auto;
+}
+
+/* The preview's own focus mark is only a border going from 1px to 2px */
+#resume-mmd-content-area[data-room="false"]
+  #resume-mmd-preview-content:focus-visible {
+  outline: 3px solid currentcolor !important;
+  outline-offset: -3px;
+}
+
+/* "Original page" alone */
+#resume-mmd-content-area[data-room="false"][data-current-view="pdf_split"]
+  :is(#resume-mmd-code-container, #resume-mmd-preview-container) {
+  display: none !important;
+}
+
+#resume-mmd-content-area[data-room="false"][data-current-view="pdf_split"]
+  #resume-mmd-pdf-container {
+  display: flex !important;
+  flex-direction: column;
+  height: 85vh;
+  overflow: auto;
+}
+
+#resume-mmd-content-area[data-room="false"][data-current-view="pdf_split"]
+  #resume-mmd-pdf-scroll-container {
+  flex: 1 1 auto;
+  min-height: min(12rem, 50vh);
+  max-height: none;
+  overflow: auto;
+}

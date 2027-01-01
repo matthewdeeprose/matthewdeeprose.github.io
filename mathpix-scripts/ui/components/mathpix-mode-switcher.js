@@ -391,7 +391,7 @@ class MathPixModeSwitcher extends MathPixBaseModule {
     if (this.resumeRadio) this.resumeRadio.checked = false;
 
     // Notify user (S6-1c: a quiet switch raises no line of its own)
-    if (!quiet) this.showNotification("Upload mode active", "info");
+    if (!quiet) this.showNotification("Start with a file", "info");
 
     // Trigger mode change callback if available
     this.triggerModeChangeCallback("upload");
@@ -446,7 +446,7 @@ class MathPixModeSwitcher extends MathPixBaseModule {
     // Notify user (T-68a: a quiet switch raises no line of its own)
     if (!quiet) {
       this.showNotification(
-        "Draw mode active. Use mouse or touch to draw mathematics.",
+        "Draw. Use mouse or touch to draw mathematics.",
         "info"
       );
     }
@@ -503,7 +503,7 @@ class MathPixModeSwitcher extends MathPixBaseModule {
 
     // Notify user
     this.showNotification(
-      "Camera mode active. Click 'Start Camera' to begin.",
+      "Camera. Click 'Start Camera' to begin.",
       "info"
     );
 
@@ -560,7 +560,7 @@ class MathPixModeSwitcher extends MathPixBaseModule {
     // Notify user (T-68a: a quiet switch raises no line of its own)
     if (!quiet) {
       this.showNotification(
-        "Convert mode active. Paste or upload MMD content to convert.",
+        "Convert text I already have. Paste or upload your text to convert it.",
         "info"
       );
     }
@@ -647,7 +647,7 @@ class MathPixModeSwitcher extends MathPixBaseModule {
     // Notify user (S6-1c: a quiet switch raises no line of its own)
     if (!quiet) {
       this.showNotification(
-        "Resume mode active. Upload a ZIP archive to restore a previous session.",
+        "Open saved work. Choose the ZIP you saved from this tool.",
         "info"
       );
     }

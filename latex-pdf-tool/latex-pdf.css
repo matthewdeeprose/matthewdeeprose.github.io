@@ -534,6 +534,21 @@ pre.latex-pdf-context.code-block-container {
   overflow-wrap: anywhere;
 }
 
+/* Roadmap 2.19: the title box is as wide as a long title, and narrows with the page. Colours are the theme's own. */
+.latex-pdf #latex-pdf-title {
+  display: block;
+  box-sizing: border-box;
+  width: min(100%, 40rem);
+  margin-block-start: 0.8rem; /* the theme's focus ring is drawn outside the box, and must not cover the label */
+  font: inherit;
+}
+.latex-pdf #latex-pdf-title[aria-invalid="true"] {
+  border-width: 0.2rem;
+}
+.latex-pdf-title-error {
+  font-weight: 600;
+}
+
 /* A fold-away (details): a border and the summary's own marker, no colour. */
 .latex-pdf-fold {
   margin-block: 0.8rem;
@@ -770,6 +785,11 @@ pre.latex-pdf-context.code-block-container {
   .latex-pdf-describe-picture,
   .latex-pdf-draft-picture {
     forced-color-adjust: none;
+  }
+  /* 2.20: main.css's rule for focused text boxes turns the outline off, and beats its forced-colours ring. */
+  #latex-pdf-app #latex-pdf-title:focus-visible {
+    outline: 0.2rem solid Highlight !important;
+    outline-offset: 0.15rem;
   }
 }
 

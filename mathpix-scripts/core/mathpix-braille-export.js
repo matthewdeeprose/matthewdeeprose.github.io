@@ -13,9 +13,11 @@
  * revoked when the next run starts or the session changes.
  * It makes no AI call, no OCR and no Convert request: everything runs in the browser.
  *
- * Announcement contract (announcement-placement-contract.md): nothing here is a live region. The outcome is the text focus
- * lands on. The status paragraph is focusable and not live; the text is written first and focus is moved to it, and every
- * later write carries the run's sequence number, so an older run can never overwrite a newer one. One line per outcome.
+ * Announcement contract (announcement-placement-contract.md): nothing here is a live region. The status paragraph is
+ * focusable and not live; the working line is written first and focus is moved to it, so focus speaks it. Every later write
+ * carries the run's sequence number, so an older run can never overwrite a newer one. One line per outcome.
+ * The outcome replaces the text of a line that already has focus, which a screen reader does not re-read (listen, register
+ * row 79), so each outcome that is written is also sent once, politely, through the shared announcer (BR-13).
  * The link list is not live either.
  */
 (function () {
@@ -96,6 +98,8 @@
     engine: null, // null: the formatter uses the shared engine
     createUrl: (text, mime) => URL.createObjectURL(new Blob([text], { type: mime })),
     revokeUrl: (url) => URL.revokeObjectURL(url),
+    // Looked up at the moment of the call, never cached; null when the page has no announcer.
+    announcer: () => window.accessibilityHelpers || null,
     // The object that stands for the restored session; a different object means the session changed.
     sessionToken: () => {
       const restorer = typeof window.getMathPixSessionRestorer === "function" ? window.getMathPixSessionRestorer() : null;
@@ -180,6 +184,13 @@
     return true;
   }
 
+  /** Speak one outcome line, politely. The working line is never sent here: focus already speaks it. */
+  function announceOutcome(text) {
+    const announcer = deps.announcer();
+    if (!announcer || typeof announcer.announce !== "function") return;
+    announcer.announce(text, "polite");
+  }
+
   function readOptions() {
     const value = (id, fallback) => (byId(id) && byId(id).value) || fallback;
     const box = byId(ELEMENT_IDS.textInImage);
@@ -249,9 +260,10 @@
       logError("braille export failed", error);
       outcome = LINES.failed;
     } finally {
-      writeStatus(mine, outcome);
+      const written = writeStatus(mine, outcome);
       state.running = false;
       button.disabled = false;
+      if (written) announceOutcome(outcome);
     }
     return outcome;
   }

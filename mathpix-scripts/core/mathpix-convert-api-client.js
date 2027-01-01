@@ -202,7 +202,7 @@ const CONVERT_ERRORS = {
   },
   AUTH_ERROR: {
     code: "AUTH_ERROR",
-    message: "API credentials invalid or missing",
+    message: "Your MathPix account details are missing or were not accepted",
     recoverable: false,
   },
   DOWNLOAD_ERROR: {

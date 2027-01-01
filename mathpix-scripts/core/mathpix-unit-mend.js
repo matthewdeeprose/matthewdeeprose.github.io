@@ -99,7 +99,7 @@
 
   /** The note's two sentences, and the pattern that knows either of them (noteKindOf asks isNote). */
   const NOTE_PATTERN =
-    /^(?:\d+ units \([A-Za-z, ]+\) were typed as maths letters and are now written as units\. This is the first\. The Compare view shows each one\. Check none of them is a variable\.|A unit \([A-Za-z]+\) was typed as maths letters and is now written as a unit\. Check it is not a variable\.)$/;
+    /^(?:\d+ units \([A-Za-z, ]+\) were typed as maths letters and are now written as units\. This is the first\. The (?:Compare|PDF page) view shows each one\. Check none of them is a variable\.|A unit \([A-Za-z]+\) was typed as maths letters and is now written as a unit\. Check it is not a variable\.)$/;
 
   // ============================================================================
   // WHERE NOTHING IS TOUCHED
@@ -257,7 +257,7 @@
     const units = [...new Set(changes.map((c) => c.unit))].join(", ");
     return changes.length === 1
       ? `A unit (${units}) was typed as maths letters and is now written as a unit. Check it is not a variable.`
-      : `${changes.length} units (${units}) were typed as maths letters and are now written as units. This is the first. The Compare view shows each one. Check none of them is a variable.`;
+      : `${changes.length} units (${units}) were typed as maths letters and are now written as units. This is the first. The PDF page view shows each one. Check none of them is a variable.`;
   }
 
   /** True when a note's words are `composeNote`'s. */

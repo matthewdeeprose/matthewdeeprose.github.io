@@ -22,12 +22,168 @@
   // =========================================================================
 
   /**
-   * Switch MMD view mode
-   * @param {string} view - View to switch to ('code', 'preview', 'split', 'pdf_split')
+   * MS-8: two panes need this many rem of width between them. The text size is part of the measure,
+   * so 1280 pixels wide at 200% text has no room, and a browser window at 100% text does from 640.
+   */
+  const MMD_ROOM_MIN_REM = 40;
+  // MS-8: after a change of room, how long before the text box has its new size (its own resize waits 100ms)
+  const MMD_CARET_SETTLE_MS = 200;
+  // MS-8: how far down the pane and the window the cursor's row is put
+  const MMD_CARET_DEPTH = 1 / 3;
+
+  /**
+   * MS-8: is there room for two panes side by side? Measured from the space the panes have (the
+   * resume container before they are shown) and the root text size, not the window's width.
+   * @returns {boolean|undefined} undefined while nothing is rendered: the last answer stands
    * @private
    */
-  proto.switchMmdView = function (view) {
+  proto.measureMmdRoom = function () {
+    const space =
+      this.elements.mmdContentArea?.clientWidth ||
+      document.getElementById("mathpix-resume-mode-container")?.clientWidth;
+    const rem = parseFloat(getComputedStyle(document.documentElement).fontSize);
+    if (space && rem) this._mmdHasRoom = space >= MMD_ROOM_MIN_REM * rem;
+    return this._mmdHasRoom;
+  };
+
+  /**
+   * MS-8: the space or the text size changed. Without room a person in a view with two panes moves to
+   * one, the one they were in; with room again their own choice comes back. Focus never drops.
+   * @private
+   */
+  proto.handleMmdRoomChange = function () {
+    const area = this.elements.mmdContentArea;
+    if (!area || !this.restoredSession) return;
+
+    const room = this.measureMmdRoom() !== false;
+    const hadRoom = area.dataset.room !== "false";
+    if (room === hadRoom) return;
+
+    const current = area.dataset.currentView;
+    const active = document.activeElement;
+    const focusPane = [
+      [this.elements.mmdCodeContainer, "code"],
+      [this.elements.mmdPreviewContainer, "preview"],
+      [this.elements.mmdPdfContainer, "pdf_split"],
+    ].find(([pane]) => pane?.contains(active))?.[1];
+
+    let target = current;
+    if (room) {
+      target = this._mmdViewChoice || current;
+    } else if (current === "split") {
+      target = focusPane || this._mmdLastPane || this._mmdNarrowView || "preview";
+    } else if (current === "pdf_split") {
+      target =
+        focusPane ||
+        (this._mmdChosePage
+          ? "pdf_split"
+          : this._mmdLastPane || this._mmdNarrowView || "preview");
+    }
+
+    this.switchMmdView(target, { fromRoomChange: true });
+
+    // The focused control went with the room (Side by side, Show PDF): go to the pressed view button
+    const lost =
+      area.closest("[role='tabpanel']")?.contains(active) &&
+      active.getClientRects().length === 0;
+    if (lost) {
+      area
+        .closest("[role='tabpanel']")
+        .querySelector(".mmd-view-choices [aria-pressed='true']")
+        ?.focus();
+    }
+
+    // A page drawn for a column is the wrong width for a whole pane, unless the person chose the zoom
+    if (!this._pdfZoomChosen && this.elements.mmdPdfContainer?.getClientRects().length) {
+      this.fitPDFToWidth();
+    }
+
+    // The text rewraps at its new width: once the box has been resized, show the cursor again
+    clearTimeout(this._mmdCaretTimer);
+    this._mmdCaretTimer = setTimeout(() => {
+      this.autoResizeTextarea?.();
+      this.revealMmdCaret();
+    }, MMD_CARET_SETTLE_MS);
+  };
+
+  /**
+   * MS-8: with the cursor in the text, bring its row back into the pane and the window.
+   * Moves scroll positions only.
+   * @private
+   */
+  proto.revealMmdCaret = function () {
+    const textarea = this.elements.mmdEditorTextarea;
+    const rowBoxIn = window.MathPixNotesStore?.rowBoxIn;
+    const box = textarea?.closest(".mathpix-format-content");
+    if (!box || document.activeElement !== textarea || !rowBoxIn) return;
+
+    const row = rowBoxIn(textarea, textarea.selectionStart);
+    const rowTop = () =>
+      textarea.getBoundingClientRect().top +
+      textarea.clientTop +
+      row.top -
+      textarea.scrollTop;
+
+    const boxTop = box.getBoundingClientRect().top;
+    if (rowTop() < boxTop || rowTop() + row.height > boxTop + box.clientHeight) {
+      box.scrollTop += rowTop() - boxTop - box.clientHeight * MMD_CARET_DEPTH;
+    }
+    if (rowTop() < 0 || rowTop() + row.height > window.innerHeight) {
+      window.scrollBy({
+        top: rowTop() - window.innerHeight * MMD_CARET_DEPTH,
+        behavior: "instant",
+      });
+    }
+  };
+
+  /**
+   * MS-8: watch the space and the text size (the probe is 40rem wide, so it changes with the text),
+   * and remember which pane the person was last in. Called once, at init.
+   * @private
+   */
+  proto.watchMmdRoom = function () {
+    const area = this.elements.mmdContentArea;
+    const probe = document.getElementById("resume-mmd-room-probe");
+    if (!area || !probe || typeof ResizeObserver !== "function") return;
+
+    let frame = null;
+    const observer = new ResizeObserver(() => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => this.handleMmdRoomChange());
+    });
+    observer.observe(area);
+    observer.observe(probe);
+
+    area.addEventListener("focusin", (event) => {
+      if (this.elements.mmdCodeContainer?.contains(event.target)) {
+        this._mmdLastPane = "code";
+      } else if (this.elements.mmdPreviewContainer?.contains(event.target)) {
+        this._mmdLastPane = "preview";
+      }
+    });
+  };
+
+  /**
+   * Switch MMD view mode
+   * @param {string} view - View to switch to ('code', 'preview', 'split', 'pdf_split')
+   * @param {Object} [options]
+   * @param {boolean} [options.fromRoomChange] - MS-8: the room moved them, so their choice is kept
+   * @private
+   */
+  proto.switchMmdView = function (view, options = {}) {
     logDebug("Switching MMD view to:", view);
+
+    // MS-8: rows that drive a restorer-shaped object have no probe and are treated as having room
+    if (!options.fromRoomChange) this._mmdViewChoice = view;
+    const measured =
+      this.elements.mmdRoomProbe && proto.measureMmdRoom.call(this);
+    const room = measured !== false;
+    // Side by side is not offered without room, so only code that wants the text shown asks for it
+    if (!room && view === "split") view = "code";
+    // MS-6: the pane last shown without room, for when the room goes again
+    if (!room) this._mmdNarrowView = view;
+    // MS-6: "PDF page" pressed by the person, not picked for them by a restore
+    if (options.byPerson) this._mmdChosePage = view === "pdf_split";
 
     // Update button states
     const viewButtons = [
@@ -48,6 +204,11 @@
     // Update containers
     if (this.elements.mmdContentArea) {
       this.elements.mmdContentArea.dataset.currentView = view;
+      if (room) delete this.elements.mmdContentArea.dataset.room;
+      else this.elements.mmdContentArea.dataset.room = "false";
+    }
+    if (this.elements.mmdViewSplitBtn) {
+      this.elements.mmdViewSplitBtn.hidden = !room;
     }
 
     // Show/hide containers based on view
@@ -55,6 +216,8 @@
     const isPreview = view === "preview";
     const isSplit = view === "split";
     const isPdfSplit = view === "pdf_split";
+    // MS-8: without room "Original page" is the page alone
+    const pageAlone = isPdfSplit && !room;
 
     // EX-34: with the source-first flag on, Compare shows the source too. The attribute
     // gates every EX-34 CSS rule, so with the flag off the page is as before.
@@ -69,12 +232,9 @@
     }
 
     if (this.elements.mmdCodeContainer) {
-      this.elements.mmdCodeContainer.classList.toggle(
-        "active",
-        isCode || isSplit || isPdfSplit,
-      );
-      this.elements.mmdCodeContainer.hidden =
-        !isCode && !isSplit && !isPdfSplit;
+      const showCode = isCode || isSplit || (isPdfSplit && !pageAlone);
+      this.elements.mmdCodeContainer.classList.toggle("active", showCode);
+      this.elements.mmdCodeContainer.hidden = !showCode;
     }
 
     if (this.elements.mmdPreviewContainer) {
@@ -106,19 +266,25 @@
     }
 
     if (this.elements.mmdViewDivider) {
-      this.elements.mmdViewDivider.hidden = !isSplit && !isPdfSplit;
+      this.elements.mmdViewDivider.hidden =
+        (!isSplit && !isPdfSplit) || pageAlone;
     }
 
     // Update status
     const statusText = {
-      code: "Viewing code",
+      code: "Viewing text",
       preview: "Viewing preview",
-      split: "Split view",
-      pdf_split: "Comparing with PDF",
+      split: "Side by side view",
+      pdf_split: "Viewing PDF page",
     };
 
-    if (this.elements.mmdViewStatus) {
-      this.elements.mmdViewStatus.textContent = statusText[view] || "Viewing";
+    // MS-8: written only when the words change, so a change of room that moves nothing says nothing
+    const words = statusText[view] || "Viewing";
+    if (
+      this.elements.mmdViewStatus &&
+      this.elements.mmdViewStatus.textContent !== words
+    ) {
+      this.elements.mmdViewStatus.textContent = words;
     }
 
     // Show/hide Split PDF toggle based on view mode
@@ -136,7 +302,10 @@
     // EX-37: with the source-first flag on, the three Compare panes scroll together.
     // Attached on entering Compare, removed on leaving it or with the flag off. Called
     // through the prototype, so a restorer-shaped object (the Stage 8 rows use one) works.
-    proto.updateCompareScrollSync.call(this, sourceFirst && isPdfSplit);
+    proto.updateCompareScrollSync.call(
+      this,
+      sourceFirst && isPdfSplit && room,
+    );
 
     // Update Resume file controls visibility (show in Code/Split views only)
     if (typeof updateResumeFileControlsVisibility === "function") {
@@ -479,6 +648,10 @@
       return; // No change needed
     }
 
+    // MS-8: before the page boxes exist there is nothing to redraw, and stopping the first draw here would leave none
+    if (!this.elements.pdfPagesContainer?.querySelector("canvas")) return;
+
+    this._pdfZoomChosen = true;
     this.currentPdfScale = newScale;
     this.rerenderPDFAtScale(newScale);
 
@@ -511,6 +684,7 @@
         const fitScale = (containerWidth - 40) / unscaledViewport.width;
 
         this.currentPdfScale = fitScale;
+        this._pdfZoomChosen = false;
         this.rerenderPDFAtScale(fitScale);
 
         // Update zoom level display
@@ -525,6 +699,19 @@
       .catch((error) => {
         logError("Failed to fit PDF to width:", error);
       });
+  };
+
+  /**
+   * MS-8: one drawing per canvas. Whatever is drawing (the first draw or an earlier zoom) is told it
+   * has been replaced and its page is cancelled, which frees the canvas at once.
+   * @returns {number} the id of the draw that now owns the canvases
+   * @private
+   */
+  proto.supersedePdfDraw = function () {
+    this._pdfRenderTask?.cancel?.();
+    this._pdfRenderTask = null;
+    this._pdfDrawRunId = (this._pdfDrawRunId || 0) + 1;
+    return this._pdfDrawRunId;
   };
 
   /**
@@ -546,6 +733,10 @@
     const scrollHeight = this.elements.pdfScrollContainer?.scrollHeight || 1;
     const scrollRatio = scrollTop / scrollHeight;
 
+    // MS-8: this draw replaces any other, and draws every page itself
+    const runId = proto.supersedePdfDraw.call(this);
+    this.pdfRenderedForComparison = true;
+
     // Re-render each page
     for (let pageNum = 1; pageNum <= totalPages; pageNum++) {
       const pageWrapper = pagesContainer.querySelector(
@@ -557,6 +748,7 @@
 
       try {
         const page = await this.pdfDocument.getPage(pageNum);
+        if (runId !== this._pdfDrawRunId) return;
         const viewport = page.getViewport({ scale: scale * devicePixelRatio });
 
         canvas.width = viewport.width;
@@ -569,8 +761,13 @@
           viewport: viewport,
         };
 
-        await page.render(renderContext).promise;
+        this._pdfRenderTask = page.render(renderContext);
+        await this._pdfRenderTask.promise;
+        if (runId !== this._pdfDrawRunId) return;
+        // A first draw that was replaced may have left its "drawing…" placeholder
+        pageWrapper.querySelector(".mmd-pdf-page-placeholder")?.remove();
       } catch (error) {
+        if (runId !== this._pdfDrawRunId) return;
         logError(`Failed to re-render page ${pageNum}:`, error);
       }
     }
@@ -620,8 +817,8 @@
 
     // Announce to screen readers
     const announcement = show
-      ? "PDF column now visible in split view"
-      : "PDF column hidden from split view";
+      ? "PDF column now visible in Side by side view"
+      : "PDF column hidden from Side by side view";
     this.announceToScreenReader(announcement);
 
     logInfo("Split view PDF toggled", { show });

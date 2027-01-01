@@ -119,14 +119,15 @@ window.LatexPdfTaggingUI = (function () {
   });
 
   // ── Reading the source (pure) ─────────────────────────────────────────────
-  /** The source with its comments taken off, line for line. An escaped % stays. */
+  /** The source with its comments taken off, line for line. An escaped % stays, and so does every line ending. */
   function code(text) {
+    // [line, ending, line, ...]: a "\r" left on a line would stop the pattern from matching (2.20).
     return String(text)
-      .split("\n")
-      .map(function (line) {
-        return line.replace(/(^|[^\\])(\\\\)*%.*$/, "$1$2");
+      .split(/(\r\n|\r|\n)/)
+      .map(function (part, i) {
+        return i % 2 ? part : part.replace(/(^|[^\\])(\\\\)*%.*$/, "$1$2");
       })
-      .join("\n");
+      .join("");
   }
 
   function documentClassOf(text) {
@@ -269,6 +270,7 @@ window.LatexPdfTaggingUI = (function () {
 
   function init(context) {
     ctx = context;
+    if (window.LatexPdfTitleUI) window.LatexPdfTitleUI.init(context); // 2.19: the title box uses the same state and changed()
     const select = byId(IDS.SELECT);
     if (select && !select.dataset.taggingWired) {
       select.dataset.taggingWired = "true";
@@ -380,12 +382,13 @@ window.LatexPdfTaggingUI = (function () {
     const note = byId(ctx.IDS.ALT_COPY_NOTE);
     if (!note) return;
     const fixCount = copy.fixes ? copy.fixes.applied.length : 0;
-    const signature = JSON.stringify([untagged, copy.added, copy.altCount, fixCount]);
+    const signature = JSON.stringify([untagged, copy.added, copy.altCount, fixCount, Boolean(copy.title)]);
     if (signature === noteDrawn && note.children.length) return;
     noteDrawn = signature;
 
     const holds = [];
     if (copy.added) holds.push(factLine("tag", "", "the line that switches tagging on"));
+    if (copy.title) holds.push(factLine("pencil", "", "the title you typed")); // 2.19
     if (copy.altCount > 0) holds.push(factLine("image", "", "alt text for " + ctx.plural(copy.altCount, "picture", "pictures")));
     if (fixCount > 0) holds.push(factLine("wrench", "", ctx.plural(fixCount, "automatic fix", "automatic fixes")));
 

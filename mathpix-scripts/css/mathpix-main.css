@@ -3246,6 +3246,7 @@ input#custom-height {
   margin-bottom: 0;
 }
 
+.debug-section h3,
 .debug-section h4 {
   margin: 0 0 1rem 0;
   font-size: 1.1rem;
@@ -5974,4 +5975,124 @@ mjx-container[data-mathpix-enhanced]:focus-visible {
   padding-inline-start: 0.5rem;
   border-inline-start: 0.3rem solid currentColor;
   font-weight: 600;
+}
+
+/* MS-6: two doors first, each with its line of help, then the other three ways to start. */
+.mathpix-mode-switcher .mathpix-mode-options {
+  align-items: stretch;
+}
+
+.mathpix-mode-option,
+.mathpix-mode-option .mode-label {
+  white-space: normal;
+  text-align: start;
+}
+
+.mathpix-mode-option.mathpix-door {
+  flex: 1 1 16rem;
+  display: grid;
+  grid-template-columns: auto auto minmax(0, 1fr);
+  align-content: center;
+  align-items: center;
+  column-gap: 0.75rem;
+  padding: 1rem 1.25rem;
+  min-width: 0;
+}
+
+.mathpix-door .mode-label {
+  font-size: 1.25rem;
+  font-weight: 700;
+  line-height: 1.4;
+}
+
+.mathpix-door .mode-help {
+  grid-column: 3;
+  text-align: start;
+}
+
+.mathpix-other-ways {
+  flex-basis: 100%;
+  text-align: start;
+}
+
+@media (max-width: 400px) {
+  .mathpix-mode-option.mathpix-door {
+    grid-template-columns: auto minmax(0, 1fr);
+    padding: 0.75rem;
+  }
+
+  .mathpix-door .mode-icon {
+    display: none;
+  }
+
+  .mathpix-door .mode-help {
+    grid-column: 2;
+  }
+
+  .mathpix-mode-option {
+    overflow-wrap: anywhere;
+  }
+}
+
+/* MS-6: words in the drop areas start at the left. */
+#mathpix-drop-zone,
+#resume-drop-zone,
+#resume-drop-zone .drop-zone-content,
+#resume-drop-help {
+  text-align: start;
+  justify-content: flex-start;
+}
+
+/* MS-6: the one settings box. */
+.mathpix-settings > section {
+  margin-top: 1.5rem;
+}
+
+.mathpix-settings .mathpix-debug-panel {
+  padding: 1rem;
+}
+
+/* MS-6: at phone width with large text, headings break rather than run off the screen. */
+@media (max-width: 400px) {
+  #mathpix-app h1,
+  #mathpix-app h2,
+  #mathpix-app summary {
+    overflow-wrap: anywhere;
+    min-width: 0;
+  }
+}
+
+/* MS-6: stacked, the two large choices take the height of their words. In a column the row's
+   16rem basis would be read as a height. */
+@media (max-width: 640px) {
+  .mathpix-mode-option.mathpix-door {
+    flex: 0 0 auto;
+  }
+}
+
+/* MS-6: a choice's name can now wrap, so its lines grow with the text instead of staying 24px apart. */
+.mathpix-mode-switcher .mathpix-mode-option .mode-label {
+  line-height: 1.5;
+}
+
+/* MS-6: a region's name and place wrap inside the settings box. A fieldset otherwise keeps its longest line. */
+.mathpix-settings .endpoint-selector {
+  min-width: 0;
+}
+
+/* The three regions sit in a row where they fit, and drop to the next line where they do not. */
+.mathpix-settings .endpoint-options {
+  flex-wrap: wrap;
+}
+
+.mathpix-settings .endpoint-option {
+  flex: 1 1 11rem;
+  min-width: 0;
+}
+
+.mathpix-settings .endpoint-option label,
+.mathpix-settings .endpoint-location {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  min-width: 0;
 }

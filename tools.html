@@ -6413,7 +6413,7 @@ Science,91</pre
           style="display: none"
           aria-hidden="true"
         >
-          <h1>MathPix Mathematics OCR</h1>
+          <h1>MathPix: read maths from a file</h1>
 
           <!-- Global ARIA Live Region for Screen Reader Announcements -->
           <div
@@ -6428,12 +6428,14 @@ Science,91</pre
             <fieldset class="mathpix-mode-switcher">
               <legend class="sr-only">Select MathPix Operation</legend>
               <div class="mathpix-mode-options">
-                <label class="mathpix-mode-option">
+                <label class="mathpix-mode-option mathpix-door">
                   <input
                     type="radio"
                     name="mathpix-input-mode"
                     value="upload"
                     id="mathpix-upload-mode-radio"
+                    aria-labelledby="mathpix-upload-mode-name"
+                    aria-describedby="mathpix-upload-mode-help"
                     checked
                   />
 
@@ -6443,8 +6445,54 @@ Science,91</pre
                     data-icon="upload"
                     data-icon-class="mathpix-inline-icon"
                   ></span>
-                  <span class="mode-label">Upload File</span>
+                  <span class="mode-label" id="mathpix-upload-mode-name"
+                    >Start with a file</span
+                  >
+                  <span class="mode-help" id="mathpix-upload-mode-help"
+                    >A PDF, Word or PowerPoint file, or a picture.</span
+                  >
                 </label>
+
+                <!-- MS-6: Open saved work (resume), the second door -->
+                <label class="mathpix-mode-option mathpix-door">
+                  <input
+                    type="radio"
+                    name="mathpix-input-mode"
+                    value="resume"
+                    id="mathpix-resume-mode-radio"
+                    aria-labelledby="mathpix-resume-mode-name"
+                    aria-describedby="mathpix-resume-mode-help"
+                  />
+                  <svg
+                    class="mode-icon"
+                    aria-hidden="true"
+                    height="21"
+                    viewBox="0 0 21 21"
+                    width="21"
+                    xmlns="http://www.w3.org/2000/svg"
+                  >
+                    <g
+                      fill="none"
+                      fill-rule="evenodd"
+                      stroke="currentColor"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                      transform="translate(3 3)"
+                    >
+                      <path
+                        d="m.5 2.5v10c0 1.1045695.8954305 2 2 2h10c1.1045695 0 2-.8954305 2-2v-7c0-1.1045695-.8954305-2-2-2h-4l-2-3h-4c-1.1045695 0-2 .8954305-2 2z"
+                      />
+                      <path d="m.5 4.5h14" />
+                    </g>
+                  </svg>
+                  <span class="mode-label" id="mathpix-resume-mode-name"
+                    >Open saved work</span
+                  >
+                  <span class="mode-help" id="mathpix-resume-mode-help"
+                    >The ZIP you saved from this tool with "Save my work".</span
+                  >
+                </label>
+                <span class="mathpix-other-ways">Other ways to start</span>
 
                 <label class="mathpix-mode-option">
                   <input
@@ -6459,7 +6507,7 @@ Science,91</pre
                     data-icon="write"
                     data-icon-class="mathpix-inline-icon"
                   ></span>
-                  <span class="mode-label">Draw Mathematics</span>
+                  <span class="mode-label">Draw</span>
                 </label>
 
                 <label class="mathpix-mode-option">
@@ -6492,7 +6540,7 @@ Science,91</pre
                       <path d="m.5 4.5 2-2h2.5" />
                     </g>
                   </svg>
-                  <span class="mode-label">Camera Capture</span>
+                  <span class="mode-label">Camera</span>
                 </label>
 
                 <!-- Convert MMD Mode (Phase 6.3) -->
@@ -6524,41 +6572,9 @@ Science,91</pre
                       <path d="m9.5 6.5-2 7" />
                     </g>
                   </svg>
-                  <span class="mode-label">Convert MMD</span>
+                  <span class="mode-label">Convert text I already have</span>
                 </label>
 
-                <!-- Resume Session Mode (Phase 8.2) -->
-                <label class="mathpix-mode-option">
-                  <input
-                    type="radio"
-                    name="mathpix-input-mode"
-                    value="resume"
-                    id="mathpix-resume-mode-radio"
-                  />
-                  <svg
-                    class="mode-icon"
-                    aria-hidden="true"
-                    height="21"
-                    viewBox="0 0 21 21"
-                    width="21"
-                    xmlns="http://www.w3.org/2000/svg"
-                  >
-                    <g
-                      fill="none"
-                      fill-rule="evenodd"
-                      stroke="currentColor"
-                      stroke-linecap="round"
-                      stroke-linejoin="round"
-                      transform="translate(3 3)"
-                    >
-                      <path
-                        d="m.5 2.5v10c0 1.1045695.8954305 2 2 2h10c1.1045695 0 2-.8954305 2-2v-7c0-1.1045695-.8954305-2-2-2h-4l-2-3h-4c-1.1045695 0-2 .8954305-2 2z"
-                      />
-                      <path d="m.5 4.5h14" />
-                    </g>
-                  </svg>
-                  <span class="mode-label">Resume Session</span>
-                </label>
               </div>
             </fieldset>
             <!-- MathPix Status Indicator -->
@@ -6637,7 +6653,7 @@ Science,91</pre
 
           <!-- Upload Container (wraps existing upload zone) -->
           <div id="mathpix-upload-container" class="mathpix-upload-container">
-            <h2>Upload Mathematics</h2>
+            <h2>Start with a file</h2>
             <!-- MS-5: shown while there are no account details. Not a live region. -->
             <div id="mathpix-account-notice" class="mathpix-account-notice" hidden>
               <p>
@@ -6675,11 +6691,10 @@ Science,91</pre
             >
               <p id="upload-instructions">
                 <span aria-hidden="true" data-icon="folder"></span>
-                Drop file here, or select to browse.
+                Drop a file here, or choose one.
                 <br />
                 <span class="help-text"
-                  >Supports: Images (JPEG, PNG, WebP), Documents (PDF, DOCX,
-                  PPTX)</span
+                  >PDF, Word (DOCX), PowerPoint (PPTX), JPEG, PNG or WebP.</span
                 >
               </p>
             </div>
@@ -6688,15 +6703,14 @@ Science,91</pre
             <p
               id="paste-instructions"
               class="help-text"
-              style="margin-top: 0.75rem; text-align: center"
+              style="margin-top: 0.75rem"
             >
               <span
                 aria-hidden="true"
                 data-icon="clipboard"
                 data-icon-class="icon-16"
               ></span>
-              <strong>Quick tip:</strong> You can paste images directly from
-              your clipboard (Ctrl+V or Cmd+V)
+              You can also paste a picture (Ctrl+V or Cmd+V).
             </p>
           </div>
           <!-- End Upload Container -->
@@ -6707,7 +6721,7 @@ Science,91</pre
             class="mathpix-draw-container"
             style="display: none"
           >
-            <h2 class="sr-only">Draw Mathematics</h2>
+            <h2 class="sr-only">Draw</h2>
 
             <div class="mathpix-canvas-wrapper">
               <p class="mathpix-canvas-instructions">
@@ -6875,8 +6889,8 @@ Science,91</pre
               <p class="mathpix-canvas-help help-text">
                 <strong>Alternative:</strong> Drawing is only supported using
                 stylus / mouse / touchpad / touch or other pointing devices. For
-                other modes of input, please use the Upload mode to process
-                images instead.
+                other modes of input, please use "Start with a file" to read
+                a picture instead.
               </p>
             </div>
           </div>
@@ -6888,6 +6902,7 @@ Science,91</pre
             class="mathpix-input-section"
             style="display: none"
           >
+            <h2 class="sr-only">Camera</h2>
             <div class="mathpix-camera-wrapper">
               <div class="mathpix-camera-preview">
                 <!-- Mirror wrapper for CSS transform (browser compatibility) -->
@@ -7111,6 +7126,7 @@ Science,91</pre
             class="mathpix-input-section mathpix-convert-mode-container"
             style="display: none"
           >
+            <h2 class="sr-only">Convert text I already have</h2>
             <!-- Editor Section - Split View (Always Visible) -->
             <div
               id="convert-mode-preview-section"
@@ -7828,13 +7844,12 @@ Science,91</pre
           >
             <!-- ZIP UPLOAD SECTION - Initial state before ZIP loaded -->
             <div id="resume-upload-section" class="resume-upload-section">
-              <h3>
-                <span aria-hidden="true" data-icon="folder"></span> Resume
-                Previous Session
-              </h3>
+              <h2>
+                <span aria-hidden="true" data-icon="folder"></span> Open saved
+                work
+              </h2>
               <p class="resume-instructions">
-                Upload a ZIP archive from a previous MathPix session to continue
-                working.
+                Carry on with work you saved earlier.
               </p>
 
               <!-- Drop Zone -->
@@ -7859,8 +7874,8 @@ Science,91</pre
                     />
                   </svg>
                   <p class="drop-zone-text">
-                    <strong>Drop ZIP file here</strong>
-                    <span>or select to browse</span>
+                    <strong>Drop your saved ZIP here</strong>
+                    <span>or choose it</span>
                   </p>
                 </div>
                 <input
@@ -8068,7 +8083,7 @@ Science,91</pre
                 <div class="resume-image-save-warning-content">
                   <span aria-hidden="true" data-icon="warning"></span>
                   <p>
-                    You have made changes to images. Save your work and open
+                    You have made changes to pictures. Save your work and open
                     that ZIP next time to keep the changes.
                   </p>
                 </div>
@@ -8212,38 +8227,50 @@ Science,91</pre
                     role="group"
                     aria-label="Text view options"
                   >
-                    <button
-                      type="button"
-                      id="resume-mmd-view-code-btn"
-                      class="mmd-view-btn"
-                      aria-pressed="false"
+                    <!-- MS-8: the four views, one group named "Show". Side by side is hidden when there is no room for two panes. -->
+                    <div
+                      class="mmd-view-choices"
+                      role="group"
+                      aria-labelledby="resume-mmd-view-label"
                     >
-                      <span aria-hidden="true" data-icon="document"></span> Code
-                    </button>
-                    <button
-                      type="button"
-                      id="resume-mmd-view-preview-btn"
-                      class="mmd-view-btn"
-                      aria-pressed="false"
-                    >
-                      <span aria-hidden="true" data-icon="eye"></span> Preview
-                    </button>
-                    <button
-                      type="button"
-                      id="resume-mmd-view-split-btn"
-                      class="mmd-view-btn active"
-                      aria-pressed="true"
-                    >
-                      <span aria-hidden="true" data-icon="split"></span> Split
-                    </button>
-                    <button
-                      type="button"
-                      id="resume-mmd-view-pdf-split-btn"
-                      class="mmd-view-btn"
-                      aria-pressed="false"
-                    >
-                      <span aria-hidden="true" data-icon="pdf"></span> Compare
-                    </button>
+                      <span id="resume-mmd-view-label" class="mmd-view-label"
+                        >Show</span
+                      >
+                      <button
+                        type="button"
+                        id="resume-mmd-view-preview-btn"
+                        class="mmd-view-btn"
+                        aria-pressed="false"
+                      >
+                        <span aria-hidden="true" data-icon="eye"></span> Preview
+                      </button>
+                      <button
+                        type="button"
+                        id="resume-mmd-view-code-btn"
+                        class="mmd-view-btn"
+                        aria-pressed="false"
+                      >
+                        <span aria-hidden="true" data-icon="document"></span>
+                        Text
+                      </button>
+                      <button
+                        type="button"
+                        id="resume-mmd-view-pdf-split-btn"
+                        class="mmd-view-btn"
+                        aria-pressed="false"
+                      >
+                        <span aria-hidden="true" data-icon="pdf"></span> PDF page
+                      </button>
+                      <button
+                        type="button"
+                        id="resume-mmd-view-split-btn"
+                        class="mmd-view-btn active"
+                        aria-pressed="true"
+                      >
+                        <span aria-hidden="true" data-icon="split"></span> Side
+                        by side
+                      </button>
+                    </div>
                     <button
                       type="button"
                       id="resume-mmd-edit-btn"
@@ -8332,9 +8359,16 @@ Science,91</pre
                       id="resume-mmd-view-status"
                       class="mmd-view-status"
                       aria-live="polite"
-                      >Split view</span
+                      >Side by side view</span
                     >
                   </div>
+
+                  <!-- MS-8: as wide as two readable panes at the current text size; never seen -->
+                  <span
+                    id="resume-mmd-room-probe"
+                    class="mmd-room-probe"
+                    aria-hidden="true"
+                  ></span>
 
                   <!-- MMD Content Area -->
                   <div
@@ -8377,13 +8411,13 @@ Science,91</pre
                           id="resume-fullscreen-exit-btn"
                           class="mmd-fullscreen-btn"
                           onclick="toggleResumeMMDFullscreen()"
-                          aria-label="Exit fullscreen"
+                          aria-label="Exit full screen"
                         >
                           <span
                             aria-hidden="true"
                             data-icon="fullscreenExit"
                           ></span>
-                          Exit Fullscreen
+                          Exit full screen
                         </button>
                       </div>
                       <h4 class="mmd-panel-heading visually-hidden">
@@ -8499,18 +8533,18 @@ Science,91</pre
                           id="resume-manage-images-btn"
                           class="mmd-toolbar-btn"
                           onclick="openImageManager()"
-                          aria-label="Manage images"
+                          aria-label="Pictures"
                           hidden
                           aria-describedby="manage-images-btn-desc"
                         >
                           <span aria-hidden="true" data-icon="image"></span>
-                          <span class="btn-label">Manage images</span>
+                          <span class="btn-label">Pictures</span>
                         </button>
                         <span
                           id="manage-images-btn-desc"
                           class="visually-hidden"
                         >
-                          View, replace, add, or remove images in the document
+                          View, replace, add or remove pictures in the document
                         </span>
                         <!-- AI Enhancement Button (Phase 7.1) -->
                         <button
@@ -13193,7 +13227,7 @@ Science,91</pre
               class="mathpix-pdf-progress"
               style="display: none"
             >
-              <h3>Processing Document</h3>
+              <h3>Reading your file</h3>
 
               <div class="mathpix-progress-bar-container">
                 <div
@@ -13242,7 +13276,7 @@ Science,91</pre
                       class="progress-icon"
                       aria-hidden="true"
                     ></span>
-                    <span id="pdf-progress-title">Processing Document</span>
+                    <span id="pdf-progress-title">Reading your file</span>
                   </h3>
                   <div id="pdf-progress-subtitle" class="progress-subtitle">
                     Preparing your document for analysis...
@@ -13556,8 +13590,8 @@ Science,91</pre
                   id="mathpix-open-in-resume-btn-pdf"
                   class="mathpix-btn mathpix-btn-secondary"
                 >
-                  <span aria-hidden="true" data-icon="folder"></span> Open in
-                  Resume mode to describe pictures
+                  <span aria-hidden="true" data-icon="folder"></span> Move to
+                  Open saved work to describe pictures
                 </button>
 
                 <div
@@ -13792,16 +13826,8 @@ Science,91</pre
                       role="group"
                       aria-label="Text view options"
                     >
-                      <button
-                        type="button"
-                        id="mmd-view-code-btn"
-                        class="mmd-view-btn active"
-                        aria-pressed="true"
-                        onclick="switchMMDView('code')"
-                      >
-                        <span aria-hidden="true" data-icon="document"></span>
-                        Code
-                      </button>
+                      <!-- MS-6: the Text tab's names and order. display:contents, so the layout is unchanged. -->
+                      <div role="group" aria-label="Show" style="display: contents">
                       <button
                         type="button"
                         id="mmd-view-preview-btn"
@@ -13811,15 +13837,15 @@ Science,91</pre
                       >
                         <span aria-hidden="true" data-icon="eye"></span> Preview
                       </button>
-                      <!-- Split View Button (Phase 4.1) -->
                       <button
                         type="button"
-                        id="mmd-view-split-btn"
-                        class="mmd-view-btn"
-                        aria-pressed="false"
-                        onclick="switchMMDView('split')"
+                        id="mmd-view-code-btn"
+                        class="mmd-view-btn active"
+                        aria-pressed="true"
+                        onclick="switchMMDView('code')"
                       >
-                        <span aria-hidden="true" data-icon="split"></span> Split
+                        <span aria-hidden="true" data-icon="document"></span>
+                        Text
                       </button>
                       <!-- PDF Compare Button (Phase 4.2) -->
                       <button
@@ -13829,8 +13855,19 @@ Science,91</pre
                         aria-pressed="false"
                         onclick="switchMMDView('pdf_split')"
                       >
-                        <span aria-hidden="true" data-icon="pdf"></span> Compare
+                        <span aria-hidden="true" data-icon="pdf"></span> PDF page
                       </button>
+                      <!-- Split View Button (Phase 4.1) -->
+                      <button
+                        type="button"
+                        id="mmd-view-split-btn"
+                        class="mmd-view-btn"
+                        aria-pressed="false"
+                        onclick="switchMMDView('split')"
+                      >
+                        <span aria-hidden="true" data-icon="split"></span> Side by side
+                      </button>
+                      </div>
                       <!-- Edit MMD Button (Phase 5.1) -->
                       <button
                         type="button"
@@ -13881,7 +13918,7 @@ Science,91</pre
                         class="mmd-view-status"
                         aria-live="polite"
                       >
-                        Viewing code
+                        Viewing text
                       </span>
                     </div>
 
@@ -14181,13 +14218,13 @@ Science,91</pre
                           id="mmd-fullscreen-exit-btn"
                           class="mmd-fullscreen-btn"
                           onclick="toggleMMDFullscreen()"
-                          aria-label="Exit fullscreen"
+                          aria-label="Exit full screen"
                         >
                           <span
                             aria-hidden="true"
                             data-icon="fullscreenExit"
                           ></span>
-                          Exit Fullscreen
+                          Exit full screen
                         </button>
                       </div>
                       <h4 class="mmd-panel-heading" hidden>Text</h4>
@@ -14360,7 +14397,7 @@ Science,91</pre
                           class="mmd-skip-link"
                           onclick="skipToSection('mmd-code-container')"
                         >
-                          <span aria-hidden="true">↑</span> Skip to Code
+                          <span aria-hidden="true">↑</span> Skip to Text
                         </button>
                         <button
                           type="button"
@@ -14445,7 +14482,7 @@ Science,91</pre
                           class="mmd-skip-link"
                           onclick="skipToSection('mmd-code-container')"
                         >
-                          <span aria-hidden="true">↑</span> Skip to Code
+                          <span aria-hidden="true">↑</span> Skip to Text
                         </button>
                         <button
                           type="button"
@@ -15406,151 +15443,6 @@ Science,91</pre
               </div>
             </div>
           </div>
-          <!-- Debug Information Panel - Below results section -->
-          <details class="mathpix-debug-panel" id="mathpix-debug-panel">
-            <summary class="debug-panel-summary">Developer Information</summary>
-
-            <div class="debug-panel-content">
-              <!-- Transaction Summary -->
-              <section
-                class="debug-section"
-                aria-labelledby="debug-summary-heading"
-              >
-                <h4 id="debug-summary-heading">Transaction Summary</h4>
-                <dl class="debug-stats">
-                  <dt>Endpoint:</dt>
-                  <dd id="debug-endpoint" aria-live="polite">
-                    Not yet processed
-                  </dd>
-
-                  <dt>Operation Type:</dt>
-                  <dd id="debug-operation">Not yet processed</dd>
-
-                  <dt>Request Timing:</dt>
-                  <dd id="debug-timing">Not yet processed</dd>
-
-                  <dt>Confidence:</dt>
-                  <dd id="debug-confidence">Not yet processed</dd>
-
-                  <dt>Content Type:</dt>
-                  <dd id="debug-content-type">Not yet processed</dd>
-                </dl>
-              </section>
-
-              <!-- Request Data -->
-              <section
-                class="debug-section"
-                aria-labelledby="debug-request-heading"
-              >
-                <h4 id="debug-request-heading">Request Data</h4>
-                <div class="debug-code-container">
-                  <button
-                    class="code-copy-button"
-                    aria-label="Copy request to clipboard"
-                    onclick="copyMathPixDebugData('request')"
-                  >
-                    <svg
-                      width="16"
-                      height="16"
-                      viewBox="0 0 16 16"
-                      fill="none"
-                      aria-hidden="true"
-                    >
-                      <rect
-                        x="2"
-                        y="2"
-                        width="9"
-                        height="9"
-                        rx="1"
-                        stroke="currentColor"
-                        stroke-width="1.5"
-                      />
-                      <path
-                        d="M5 5V3a1 1 0 0 1 1-1h7a1 1 0 0 1 1 1v7a1 1 0 0 1-1 1h-2"
-                        stroke="currentColor"
-                        stroke-width="1.5"
-                      />
-                    </svg>
-                    Copy
-                  </button>
-                  <pre
-                    class="language-json code-block-container"
-                    tabindex="0"
-                  ><code id="debug-request-data" class="language-json">No request data available yet</code></pre>
-                </div>
-              </section>
-
-              <!-- Response Data -->
-              <section
-                class="debug-section"
-                aria-labelledby="debug-response-heading"
-              >
-                <h4 id="debug-response-heading">Response Data</h4>
-                <div class="debug-code-container">
-                  <button
-                    class="code-copy-button"
-                    aria-label="Copy response to clipboard"
-                    onclick="copyMathPixDebugData('response')"
-                  >
-                    <svg
-                      width="16"
-                      height="16"
-                      viewBox="0 0 16 16"
-                      fill="none"
-                      aria-hidden="true"
-                    >
-                      <rect
-                        x="2"
-                        y="2"
-                        width="9"
-                        height="9"
-                        rx="1"
-                        stroke="currentColor"
-                        stroke-width="1.5"
-                      />
-                      <path
-                        d="M5 5V3a1 1 0 0 1 1-1h7a1 1 0 0 1 1 1v7a1 1 0 0 1-1 1h-2"
-                        stroke="currentColor"
-                        stroke-width="1.5"
-                      />
-                    </svg>
-                    Copy
-                  </button>
-                  <pre
-                    class="language-json code-block-container"
-                    tabindex="0"
-                  ><code id="debug-response-data" class="language-json">No response data available yet</code></pre>
-                </div>
-              </section>
-
-              <!-- API Metadata -->
-              <section
-                class="debug-section"
-                aria-labelledby="debug-metadata-heading"
-              >
-                <h4 id="debug-metadata-heading">API Metadata</h4>
-                <dl class="debug-stats">
-                  <dt>Request ID:</dt>
-                  <dd id="debug-request-id">Not yet processed</dd>
-
-                  <dt>Processing Model:</dt>
-                  <dd id="debug-processing-model">Not yet processed</dd>
-
-                  <dt>API Version:</dt>
-                  <dd id="debug-api-version">v3</dd>
-
-                  <dt>Image Dimensions:</dt>
-                  <dd id="debug-image-dimensions">Not yet processed</dd>
-
-                  <dt>Auto-Rotation:</dt>
-                  <dd id="debug-auto-rotation">Not yet processed</dd>
-
-                  <dt>Confidence Rate:</dt>
-                  <dd id="debug-confidence-rate">Not yet processed</dd>
-                </dl>
-              </section>
-            </div>
-          </details>
           <!-- MathPix Context Menu (accessible copy menu for rendered mathematics) -->
           <ul
             id="mathpix-math-context-menu"
@@ -15678,134 +15570,284 @@ Science,91</pre
             aria-live="assertive"
             aria-atomic="true"
           ></div>
-          <!-- API Configuration (Development Only) -->
-          <details class="mathpix-config">
-            <summary>API Configuration</summary>
-            <form
-              class="config-inputs"
-              onsubmit="return false;"
-              autocomplete="off"
-            >
-              <label id="mathpix-app-id-label" for="mathpix-app-id"
-                >App ID:</label
+          <!-- MS-6: one settings box at the very foot. No script moves anything into it. -->
+          <details class="mathpix-config mathpix-settings" id="mathpix-settings">
+            <summary>MathPix settings</summary>
+            <section aria-labelledby="mathpix-account-heading">
+              <h2 id="mathpix-account-heading">Account details</h2>
+              <form
+                class="config-inputs"
+                onsubmit="return false;"
+                autocomplete="off"
               >
-              <input
-                type="text"
-                id="mathpix-app-id"
-                name="mathpix_credential_app_id_legacy"
-                aria-labelledby="mathpix-app-id-label"
-                autocomplete="new-password"
-                spellcheck="false"
-                data-form-type="other"
-              />
-
-              <label id="mathpix-app-key-label" for="mathpix-app-key"
-                >App Key:</label
-              >
-              <div class="api-key-input-group">
+                <label id="mathpix-app-id-label" for="mathpix-app-id"
+                  >App ID:</label
+                >
                 <input
-                  type="password"
-                  id="mathpix-app-key"
-                  name="mathpix_credential_app_key_legacy"
-                  aria-labelledby="mathpix-app-key-label"
+                  type="text"
+                  id="mathpix-app-id"
+                  name="mathpix_credential_app_id_legacy"
+                  aria-labelledby="mathpix-app-id-label"
                   autocomplete="new-password"
                   spellcheck="false"
                   data-form-type="other"
                 />
-                <button
-                  type="button"
-                  id="mathpix-app-key-toggle-btn"
-                  class="toggle-visibility-btn"
-                  aria-label="Show App Key"
+
+                <label id="mathpix-app-key-label" for="mathpix-app-key"
+                  >App Key:</label
                 >
-                  <span aria-hidden="true" data-icon="eye"></span> Show
+                <div class="api-key-input-group">
+                  <input
+                    type="password"
+                    id="mathpix-app-key"
+                    name="mathpix_credential_app_key_legacy"
+                    aria-labelledby="mathpix-app-key-label"
+                    autocomplete="new-password"
+                    spellcheck="false"
+                    data-form-type="other"
+                  />
+                  <button
+                    type="button"
+                    id="mathpix-app-key-toggle-btn"
+                    class="toggle-visibility-btn"
+                    aria-label="Show App Key"
+                  >
+                    <span aria-hidden="true" data-icon="eye"></span> Show
+                  </button>
+                </div>
+
+                <button id="mathpix-save-config" type="button">
+                  Save
                 </button>
-              </div>
+              </form>
+              <p class="setup-redirect-hint">
+                <a
+                  href="#"
+                  onclick="
+                    showSetUp();
+                    return false;
+                  "
+                  >Manage your account details in Set Up</a
+                >
+              </p>
+            </section>
 
-              <button id="mathpix-save-config" type="button">
-                Save Configuration
-              </button>
-            </form>
-            <p class="setup-redirect-hint">
-              <a
-                href="#"
-                onclick="
-                  showSetUp();
-                  return false;
-                "
-                >Manage all API credentials in Set Up</a
-              >
-            </p>
-          </details>
+            <section aria-labelledby="mathpix-region-heading">
+              <h2 id="mathpix-region-heading">Where MathPix processes files</h2>
+              <fieldset id="mathpix-endpoint-selection" class="endpoint-selector">
+                <legend class="sr-only">Select API Server Region</legend>
 
-          <!-- Regional Endpoint Selection -->
-          <details class="mathpix-config">
-            <summary>MathPix Server Location</summary>
-            <fieldset id="mathpix-endpoint-selection" class="endpoint-selector">
-              <legend class="sr-only">Select API Server Region</legend>
+                <div class="endpoint-options">
+                  <div class="endpoint-option">
+                    <input
+                      type="radio"
+                      id="endpoint-us"
+                      name="mathpix-endpoint"
+                      value="US"
+                      aria-describedby="endpoint-us-info"
+                    />
+                    <label for="endpoint-us" class="radio">
+                      <strong>United States</strong>
+                      <span class="endpoint-location"
+                        >US East 1 (N. Virginia)</span
+                      >
+                    </label>
+                    <p id="endpoint-us-info" class="endpoint-description">
+                      Full feature support. Best for users in Americas. Data
+                      processed in US.
+                    </p>
+                  </div>
 
-              <div class="endpoint-options">
-                <div class="endpoint-option">
-                  <input
-                    type="radio"
-                    id="endpoint-us"
-                    name="mathpix-endpoint"
-                    value="US"
-                    aria-describedby="endpoint-us-info"
-                  />
-                  <label for="endpoint-us" class="radio">
-                    <strong>United States</strong>
-                    <span class="endpoint-location"
-                      >US East 1 (N. Virginia)</span
+                  <div class="endpoint-option">
+                    <input
+                      type="radio"
+                      id="endpoint-eu"
+                      name="mathpix-endpoint"
+                      value="EU"
+                      checked
+                      aria-describedby="endpoint-eu-info"
+                    />
+                    <label for="endpoint-eu" class="radio">
+                      <strong>European Union</strong>
+                      <span class="endpoint-location"
+                        >EU (Frankfurt / Falkenstein)</span
+                      >
+                    </label>
+                    <p id="endpoint-eu-info" class="endpoint-description">
+                      <strong>GDPR Compliant.</strong> Best for EU/UK users. Your
+                      documents, results and derivatives stay in the EU. All
+                      output formats are available.
+                    </p>
+                  </div>
+
+                  <div class="endpoint-option">
+                    <input
+                      type="radio"
+                      id="endpoint-asia"
+                      name="mathpix-endpoint"
+                      value="ASIA"
+                      aria-describedby="endpoint-asia-info"
+                    />
+                    <label for="endpoint-asia" class="radio">
+                      <strong>Asia Pacific</strong>
+                      <span class="endpoint-location">SE Asia (Singapore)</span>
+                    </label>
+                    <p id="endpoint-asia-info" class="endpoint-description">
+                      Best for users in Asia Pacific region. Data processed in
+                      Singapore.
+                    </p>
+                  </div>
+                </div>
+              </fieldset>
+            </section>
+            <section
+              class="mathpix-debug-panel"
+              id="mathpix-debug-panel"
+              aria-labelledby="mathpix-developer-heading"
+            >
+              <h2 id="mathpix-developer-heading">Developer information</h2>
+
+              <div class="debug-panel-content">
+                <!-- Transaction Summary -->
+                <section
+                  class="debug-section"
+                  aria-labelledby="debug-summary-heading"
+                >
+                  <h3 id="debug-summary-heading">Transaction Summary</h3>
+                  <dl class="debug-stats">
+                    <dt>Endpoint:</dt>
+                    <dd id="debug-endpoint" aria-live="polite">
+                      Not yet processed
+                    </dd>
+
+                    <dt>Operation Type:</dt>
+                    <dd id="debug-operation">Not yet processed</dd>
+
+                    <dt>Request Timing:</dt>
+                    <dd id="debug-timing">Not yet processed</dd>
+
+                    <dt>Confidence:</dt>
+                    <dd id="debug-confidence">Not yet processed</dd>
+
+                    <dt>Content Type:</dt>
+                    <dd id="debug-content-type">Not yet processed</dd>
+                  </dl>
+                </section>
+
+                <!-- Request Data -->
+                <section
+                  class="debug-section"
+                  aria-labelledby="debug-request-heading"
+                >
+                  <h3 id="debug-request-heading">Request Data</h3>
+                  <div class="debug-code-container">
+                    <button
+                      class="code-copy-button"
+                      aria-label="Copy request to clipboard"
+                      onclick="copyMathPixDebugData('request')"
                     >
-                  </label>
-                  <p id="endpoint-us-info" class="endpoint-description">
-                    Full feature support. Best for users in Americas. Data
-                    processed in US.
-                  </p>
-                </div>
+                      <svg
+                        width="16"
+                        height="16"
+                        viewBox="0 0 16 16"
+                        fill="none"
+                        aria-hidden="true"
+                      >
+                        <rect
+                          x="2"
+                          y="2"
+                          width="9"
+                          height="9"
+                          rx="1"
+                          stroke="currentColor"
+                          stroke-width="1.5"
+                        />
+                        <path
+                          d="M5 5V3a1 1 0 0 1 1-1h7a1 1 0 0 1 1 1v7a1 1 0 0 1-1 1h-2"
+                          stroke="currentColor"
+                          stroke-width="1.5"
+                        />
+                      </svg>
+                      Copy
+                    </button>
+                    <pre
+                      class="language-json code-block-container"
+                      tabindex="0"
+                    ><code id="debug-request-data" class="language-json">No request data available yet</code></pre>
+                  </div>
+                </section>
 
-                <div class="endpoint-option">
-                  <input
-                    type="radio"
-                    id="endpoint-eu"
-                    name="mathpix-endpoint"
-                    value="EU"
-                    checked
-                    aria-describedby="endpoint-eu-info"
-                  />
-                  <label for="endpoint-eu" class="radio">
-                    <strong>European Union</strong>
-                    <span class="endpoint-location"
-                      >EU (Frankfurt / Falkenstein)</span
+                <!-- Response Data -->
+                <section
+                  class="debug-section"
+                  aria-labelledby="debug-response-heading"
+                >
+                  <h3 id="debug-response-heading">Response Data</h3>
+                  <div class="debug-code-container">
+                    <button
+                      class="code-copy-button"
+                      aria-label="Copy response to clipboard"
+                      onclick="copyMathPixDebugData('response')"
                     >
-                  </label>
-                  <p id="endpoint-eu-info" class="endpoint-description">
-                    <strong>GDPR Compliant.</strong> Best for EU/UK users. Your
-                    documents, results and derivatives stay in the EU. All
-                    output formats are available.
-                  </p>
-                </div>
+                      <svg
+                        width="16"
+                        height="16"
+                        viewBox="0 0 16 16"
+                        fill="none"
+                        aria-hidden="true"
+                      >
+                        <rect
+                          x="2"
+                          y="2"
+                          width="9"
+                          height="9"
+                          rx="1"
+                          stroke="currentColor"
+                          stroke-width="1.5"
+                        />
+                        <path
+                          d="M5 5V3a1 1 0 0 1 1-1h7a1 1 0 0 1 1 1v7a1 1 0 0 1-1 1h-2"
+                          stroke="currentColor"
+                          stroke-width="1.5"
+                        />
+                      </svg>
+                      Copy
+                    </button>
+                    <pre
+                      class="language-json code-block-container"
+                      tabindex="0"
+                    ><code id="debug-response-data" class="language-json">No response data available yet</code></pre>
+                  </div>
+                </section>
 
-                <div class="endpoint-option">
-                  <input
-                    type="radio"
-                    id="endpoint-asia"
-                    name="mathpix-endpoint"
-                    value="ASIA"
-                    aria-describedby="endpoint-asia-info"
-                  />
-                  <label for="endpoint-asia" class="radio">
-                    <strong>Asia Pacific</strong>
-                    <span class="endpoint-location">SE Asia (Singapore)</span>
-                  </label>
-                  <p id="endpoint-asia-info" class="endpoint-description">
-                    Best for users in Asia Pacific region. Data processed in
-                    Singapore.
-                  </p>
-                </div>
+                <!-- API Metadata -->
+                <section
+                  class="debug-section"
+                  aria-labelledby="debug-metadata-heading"
+                >
+                  <h3 id="debug-metadata-heading">API Metadata</h3>
+                  <dl class="debug-stats">
+                    <dt>Request ID:</dt>
+                    <dd id="debug-request-id">Not yet processed</dd>
+
+                    <dt>Processing Model:</dt>
+                    <dd id="debug-processing-model">Not yet processed</dd>
+
+                    <dt>API Version:</dt>
+                    <dd id="debug-api-version">v3</dd>
+
+                    <dt>Image Dimensions:</dt>
+                    <dd id="debug-image-dimensions">Not yet processed</dd>
+
+                    <dt>Auto-Rotation:</dt>
+                    <dd id="debug-auto-rotation">Not yet processed</dd>
+
+                    <dt>Confidence Rate:</dt>
+                    <dd id="debug-confidence-rate">Not yet processed</dd>
+                  </dl>
+                </section>
               </div>
-            </fieldset>
+            </section>
           </details>
         </article>
 
@@ -24050,6 +24092,28 @@ Science,91</pre
                 </select>
               </p>
             </div>
+            <!-- Roadmap 2.19: a box for a title the file does not have. Shown by
+                 latex-pdf-title-ui.js. Plain text and a native input, no live region. -->
+            <div id="latex-pdf-title-block" hidden>
+              <p class="latex-pdf-title-row">
+                <label for="latex-pdf-title">Title of your document</label>
+                <input
+                  type="text"
+                  id="latex-pdf-title"
+                  autocomplete="off"
+                  aria-describedby="latex-pdf-title-help"
+                />
+              </p>
+              <p id="latex-pdf-title-error" class="latex-pdf-title-error" hidden>
+                <span aria-hidden="true" data-icon="error"></span>
+                Take out the \ sign. Use plain words, not LaTeX.
+              </p>
+              <p id="latex-pdf-title-help" class="latex-pdf-help">
+                Your file has no title. A screen reader reads the title when the
+                PDF opens. The page adds it in a copy. Use plain words, not
+                LaTeX.
+              </p>
+            </div>
             <!-- 2.4f parcel 5 (UX-PLAN.md § 3, step 4): what is and is not ready, one line for each
                  thing that applies. A plain list, not a live region. -->
             <ul id="latex-pdf-ready-list" class="latex-pdf-needs-list" hidden></ul>
@@ -25004,6 +25068,7 @@ Science,91</pre
     <script src="latex-pdf-tool/latex-pdf-wordmaths.js"></script>
     <script src="latex-pdf-tool/latex-pdf-result-ui.js"></script>
     <script src="latex-pdf-tool/latex-pdf-summary-ui.js"></script>
+    <script src="latex-pdf-tool/latex-pdf-title-ui.js"></script>
     <script src="latex-pdf-tool/latex-pdf-tagging-ui.js"></script>
     <script src="latex-pdf-tool/latex-pdf-ui.js"></script>
     <script src="latex-pdf-tool/latex-pdf-index.js"></script>
@@ -28263,8 +28328,8 @@ Science,91</pre
 
         MathPix: {
           articleId: "mathpix-app",
-          displayName: "MathPix Mathematics OCR",
-          announceText: "Switched to MathPix Mathematics OCR tool",
+          displayName: "MathPix",
+          announceText: "Switched to MathPix tool",
           init: async function () {
             try {
               // Load MathPix main controller

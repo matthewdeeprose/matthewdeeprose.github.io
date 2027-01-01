@@ -68,7 +68,7 @@
   const GRADES = Object.freeze({ g2: "en-ueb-g2", g1: "en-ueb-g1" });
   const DEFAULT_GRADE = "g2";
 
-  const BREAK_RULES = Object.freeze({ RELATION: "relation", OPERATION: "operation", CELL_LIMIT: "cell-limit" });
+  const BREAK_RULES = Object.freeze({ RELATION: "relation", OPERATION: "operation", UNIT: "unit", CELL_LIMIT: "cell-limit" });
 
   // BR-3c: emphasis kept as UEB typeform. The tree's strong and em become the engine's bold and italic runs, and liblouis
   // adds the typeform indicators itself. Anything else the tree names is not carried, and that is counted and listed.
@@ -106,6 +106,30 @@
   const ROW_WRAPPERS = Object.freeze(["mrow", "mstyle", "semantics"]);
   const WARNING_ROWS = "Some maths is set out in rows. Ask a braille reader to check it.";
 
+  // BR-14: matrices and a brace over several lines, in UEB only. ICEB, Guidelines for Technical Material (2014): the
+  // enlarged signs are the usual ones after dot 6, one directly under another (15.1); columns start at the left, one
+  // blank cell between them, minus signs standing out (15.2); what stands outside goes on the top line (15.2).
+  // Only these opening signs are covered, each with its own partner, or a left brace alone. Bars are not: 15.3 and
+  // 15.4 close a determinant two different ways.
+  const TALL_SIGNS = Object.freeze({
+    "(": Object.freeze({ close: ")", openCells: "⠠⠐⠣", closeCells: "⠠⠐⠜" }),
+    "[": Object.freeze({ close: "]", openCells: "⠠⠨⠣", closeCells: "⠠⠨⠜" }),
+    "{": Object.freeze({ close: "}", openCells: "⠠⠸⠣", closeCells: "⠠⠸⠜" }),
+  });
+  const TALL_KINDS = Object.freeze({ MATRIX: "matrix", CASES: "cases", ALIGNED: "aligned" });
+  const DRAWN_LINES = Object.freeze(["columnlines", "rowlines", "frame"]); // a line through a matrix: no sign is given
+  const MINUS_CELLS = "⠐⠤";
+  const MARK_AFTER_ROWS = Object.freeze({ ".": "⠲" });
+  const PRINT_MARKS = Object.freeze([".", ",", ";", ":", "!", "?"]);
+  const SIDE_BY_SIDE_GAP = 1; // print's own space between two arrangements
+
+  // BR-11: in a Nemeth file the words are UEB and the maths is Nemeth, so a sign stands each side of the maths
+  // (BANA Nemeth 2022, 4.2). Braille ASCII "_%" opens and "_:" closes. UEB files never get them.
+  const SWITCH = Object.freeze({ open: "⠸⠩", close: "⠸⠱" });
+  const OPENS_BEFORE_MATHS = /[([{“‘]$/; // print's own bracket or quote: the opening sign stays joined to it
+  const OUTER_BLANKS = /^⠀+|⠀+$/g;
+  const OUTER_END_BLANKS = /⠀+$/;
+
   /** What kind of line each layout entry is, for stats.linesByKind. */
   const LINE_KINDS = Object.freeze({
     HEADING: "heading", PARAGRAPH: "paragraph", LIST: "list", TABLE: "table", MATHS: "maths",
@@ -116,7 +140,7 @@
   });
 
   // What each cell of a laid-out line is, kept beside the line so the proof file can tell maths from text.
-  const MASK = Object.freeze({ TEXT: "t", MATHS: "m", RAW: "r", SPACE: "s" });
+  const MASK = Object.freeze({ TEXT: "t", MATHS: "m", RAW: "r", SPACE: "s", SWITCH: "w" });
 
   /** Fixed plain English; raw engine errors never reach a person. */
   const REASONS = Object.freeze({
@@ -148,10 +172,10 @@
   const COMPARISON_SIGNS = Object.freeze(RELATION_SIGNS.map((s) => s.replace("&lt;", "<").replace("&gt;", ">")));
   const CAL_FIRST_CELL = "⠁"; // the cell for the operand a
   const CAL_LAST_CELLS = Object.freeze(["⠃", "⠰⠃"]); // the operand b, bare or after a grade 1 indicator
-  const GROUP_OPEN = Object.freeze(["⠷", "⠣"]); // fraction open, group open
-  const GROUP_CLOSE = Object.freeze(["⠾", "⠜"]);
-  const LESS_THAN_LEAD = "⠈";
-  const NO_BREAK_AFTER = Object.freeze(["⠔", "⠢", "⠣", "⠷", "⠌", "⠰"]);
+  const LEADING_GRADE_1 = /^⠰/;
+  // BR-12: signs that only matter to line breaking, where they stay with what follows as a comparison sign does. Kept
+  // out of RELATION_SIGNS, which also decides how a set of rows is set out.
+  const BREAK_ONLY_SIGNS = Object.freeze(["→", "⇒", "⇌", "∈", "⊂", "⊆", "≪", "≫", "↦"]);
 
   // ============================================================================
   // PROFILES (plain data; every value traced to a source or marked DRAFT DEFAULT)
@@ -608,14 +632,247 @@
     return rowNodes.get(node);
   }
 
+  // ---- BR-14: the same cut for an arrangement with tall signs --------------
+
+  const rowsOfTable = (table) => [...table.children].filter((r) => r.localName === "mtr");
+  const hasTallTable = (el) => [el, ...el.querySelectorAll("mtable")].some((t) => t.localName === "mtable" && rowsOfTable(t).length > 1);
+  const hasRelation = (el) => [...el.querySelectorAll("mo")].some((mo) => COMPARISON_SIGNS.includes(mo.textContent.trim()));
+
+  /** One table between tall signs as the pieces to send, or null when it is not covered. */
+  function tallTableOf(open, table, close) {
+    const sign = TALL_SIGNS[open];
+    if (!sign || (close !== sign.close && !(open === "{" && close === ""))) return null;
+    if (table.querySelector("mtable, mlabeledtr")) return null;
+    const drawn = (name) => (table.getAttribute(name) || "").split(/\s+/).some((v) => v && v !== "none");
+    if (DRAWN_LINES.some(drawn)) return null;
+
+    const cellRows = rowsOfTable(table).map((tr) => [...tr.children].filter((c) => c.localName === "mtd"));
+    const isEmpty = (c) => [...c.children].every(isBlankElement) && c.textContent.trim() === "";
+    const columns = Math.max(...cellRows.map((cells) => cells.length));
+    const aligned = table.getAttribute("displaystyle") === "true" && /^right left/.test(table.getAttribute("columnalign") || "");
+    const pieces = { openCells: sign.openCells, closeCells: close ? sign.closeCells : "" };
+    const whole = (cells) => mathmlOf(cells.map((c) => c.innerHTML).join(""));
+
+    // A system of equations: cut as BR-10 cuts a row, so its comparison signs can be lined up.
+    if (aligned) {
+      const rows = [];
+      for (const cells of cellRows) {
+        const empty = cells.map(isEmpty);
+        if (empty.every(Boolean)) continue;
+        if (cells.length > 2) return null;
+        if (cells.some((c, i) => i > 0 && !empty[i] && !empty[i - 1] && wordsMeet(cells[i - 1], c))) return null;
+        const bothSides = cells.length === 2 && !empty[0] && !empty[1];
+        rows.push({ whole: whole(cells), right: bothSides ? mathmlOf(cells[1].innerHTML) : null });
+      }
+      return rows.length > 1 ? { ...pieces, kind: TALL_KINDS.ALIGNED, rows } : null;
+    }
+
+    if (cellRows.some((cells) => cells.length !== columns || cells.some(isEmpty))) return null;
+    const oneColumnOfEquations = columns === 1 && hasRelation(table);
+    const kind = !close || oneColumnOfEquations ? TALL_KINDS.CASES : TALL_KINDS.MATRIX;
+    return { ...pieces, kind, rows: cellRows.map((cells) => ({ cells: cells.map((c) => mathmlOf(c.innerHTML)) })) };
+  }
+
+  /** A stretch of the expression that stands outside the tall signs. */
+  function outsideRun(elements) {
+    const leaves = elements.flatMap((el) => (el.children.length ? [...el.querySelectorAll("*")].filter((e) => !e.children.length) : [el]));
+    const inked = leaves.filter((e) => e.localName !== "mspace" && e.textContent.trim() !== "");
+    const soleMark = inked.length === 1 && inked[0].localName === "mo" ? inked[0].textContent.trim() : null;
+    return { run: mathmlOf(elements.map((el) => el.outerHTML).join("")), spaceOnly: !inked.length, soleMark };
+  }
+
   /**
-   * The lines of a set of rows, or null when they are not covered (the equation then comes out as it did before).
-   * Each line is { indent, text, runover }: cells before it, its cells, and the cells before a run-over line
-   * (null when the line must not be run over).
+   * An expression as runs and tall tables, left to right, or null: no tall table, rows inside another sign, or a table
+   * that is not covered. `numbered` steps into the one-cell table MathJax puts round a numbered equation.
+   */
+  function tallOfMathml(mathml, numbered) {
+    const math = new DOMParser().parseFromString(mathml, "text/html").querySelector("math");
+    if (!math || math.querySelector("mlabeledtr")) return null;
+    let root = math;
+    const wrapper = numbered ? loneTable(math) : null;
+    if (wrapper) {
+      const rows = rowsOfTable(wrapper);
+      const cells = rows.length === 1 ? [...rows[0].children] : [];
+      if (cells.length === 1) root = cells[0];
+    }
+
+    const segments = [];
+    let run = [];
+    let covered = true;
+    let tables = 0;
+    const flush = () => { if (run.length) segments.push(outsideRun(run)); run = []; };
+    const walk = (parent) => {
+      for (const el of parent.children) {
+        const fence = fencedTable(el);
+        // One row has no tall sign in print, so it stays part of the run round it.
+        if (fence && rowsOfTable(fence.table).length > 1) {
+          flush();
+          const table = tallTableOf(el.children[0].textContent, fence.table, el.children[2].textContent);
+          if (!table) covered = false;
+          else { segments.push({ table }); tables += 1; }
+        } else if (!fence && ROW_WRAPPERS.includes(el.localName) && el.querySelector("mtable")) walk(el);
+        else {
+          if (hasTallTable(el)) covered = false; // under a brace, in a fraction, a power or a limit, or with no signs
+          run.push(el);
+        }
+      }
+    };
+    walk(root);
+    flush();
+    return covered && tables ? segments : null;
+  }
+
+  const tallNodes = new WeakMap();
+  /** The tall arrangement of one set-apart maths node, worked out once. UEB only: a Nemeth file does not use it. */
+  function tallOf(node, code) {
+    if (code !== MATH_CODES.UEB || !node.display || rowsOf(node)) return null;
+    if (!tallNodes.has(node)) {
+      let found = null;
+      try {
+        const prepared = preparedOf(node);
+        if (!prepared.rows) found = tallOfMathml(prepared.send, false);
+        else if (prepared.rows.length === 1) found = tallOfMathml(prepared.rows[0].send, true);
+        if (found) found = { segments: found, number: prepared.rows ? prepared.rows[0].number : "" };
+      } catch (e) {
+        logDebug("A matrix could not be cut, so the equation is sent whole", String((e && e.message) || e).slice(0, 200));
+        found = null;
+      }
+      tallNodes.set(node, found);
+    }
+    return tallNodes.get(node);
+  }
+
+  /** Every piece of one set-apart maths node that a layout may ask the engine for. */
+  function piecesOf(node, code) {
+    const out = [];
+    for (const row of rowsOf(node) || []) out.push(row.whole, row.right);
+    for (const segment of tallOf(node, code)?.segments || []) {
+      if (segment.run) out.push(segment.run);
+      else for (const row of segment.table.rows) out.push(...(row.cells || [row.whole, row.right]));
+    }
+    return out.filter(Boolean);
+  }
+
+  /** A row's two sides, cut out of the row's own answer because a side asked for alone can come back differently. */
+  function sidesOf(row, answer) {
+    const whole = answer(row.whole);
+    if (whole === null) return null;
+    const right = row.right ? answer(row.right) : null;
+    const cut = right !== null && whole.endsWith(BLANK + right);
+    return { whole, left: cut ? whole.slice(0, whole.length - right.length - 1) : null, right: cut ? right : null };
+  }
+
+  const padEnd = (text, width) => text + blanks(width - text.length);
+  const padStart = (text, width) => blanks(width - text.length) + text;
+  const widestOf = (texts) => Math.max(...texts.map(lenOf));
+
+  /** The lines of one table between its tall signs, or null when a piece cannot be written. */
+  function tallBlock(table, answer) {
+    let texts;
+    if (table.kind === TALL_KINDS.ALIGNED) {
+      const sides = table.rows.map((row) => sidesOf(row, answer));
+      if (sides.includes(null)) return null;
+      const lined = sides.every((s) => s.left !== null);
+      const width = lined ? widestOf(sides.map((s) => s.left)) : 0;
+      texts = sides.map((s) => (lined ? padStart(s.left, width) + BLANK + s.right : s.whole));
+    } else {
+      const cells = table.rows.map((row) => row.cells.map(answer));
+      if (cells.some((line) => line.includes(null))) return null;
+      if (table.kind === TALL_KINDS.CASES) texts = cells.map((line) => line.join(BLANK));
+      else {
+        // 15.2: in a column holding a minus sign, an entry without one starts two cells further right.
+        const columns = cells[0].map((_, c) => {
+          const column = cells.map((line) => line[c]);
+          const standsOut = column.some((entry) => entry.startsWith(MINUS_CELLS));
+          const moved = column.map((entry) => (!standsOut || entry.startsWith(MINUS_CELLS) ? entry : blanks(MINUS_CELLS.length) + entry));
+          const width = widestOf(moved);
+          return moved.map((entry) => padEnd(entry, width));
+        });
+        texts = cells.map((_, r) => columns.map((column) => column[r]).join(BLANK));
+      }
+    }
+    // 15.1: the signs stand directly under one another, so every line has both and shorter ones are padded.
+    const width = widestOf(texts);
+    return texts.map((text) => table.openCells + (table.closeCells ? padEnd(text, width) + table.closeCells : text));
+  }
+
+  /** The lines of an expression with tall signs, what stands outside them on the top line. Null when not covered. */
+  function tallLines(segments, answer, startsWithRelation, endsWithRelation) {
+    const lines = [""];
+    let previous = null; // the segment before, once placed
+    for (let i = 0; i < segments.length; i++) {
+      const segment = segments[i];
+      const next = segments[i + 1];
+      if (segment.run) {
+        if (segment.spaceOnly) {
+          if (previous?.table && next?.table) { lines[0] = padEnd(lines[0], lines[0].length + SIDE_BY_SIDE_GAP); previous = { gap: true }; }
+          continue;
+        }
+        let cells;
+        if (previous?.table && PRINT_MARKS.includes(segment.soleMark)) cells = MARK_AFTER_ROWS[segment.soleMark] || null;
+        else {
+          cells = answer(segment.run);
+          // After rows with no closing sign only a full stop can be told apart from the last row.
+          if (cells !== null && previous?.table && !previous.closed) return null;
+          if (cells !== null && previous?.table && startsWithRelation(cells)) cells = BLANK + cells;
+        }
+        if (cells === null) return null;
+        if (next?.table && endsWithRelation(cells)) cells += BLANK;
+        lines[0] += cells;
+        previous = { run: true };
+        continue;
+      }
+      const block = tallBlock(segment.table, answer);
+      if (!block) return null;
+      const column = lines[0].length;
+      block.forEach((text, r) => { lines[r] = padEnd(lines[r] || "", column) + text; });
+      previous = { table: true, closed: !!segment.table.closeCells };
+    }
+    return lines.map((line) => line.replace(OUTER_END_BLANKS, ""));
+  }
+
+  /**
+   * Where a tall arrangement goes: from the display cell, else from cell 1, else not at all. A number stands before
+   * the top line (as BR-9 writes it); when the two do not fit, it stands alone above.
+   */
+  function placeTall(found, ctx, answer, startsWithRelation) {
+    const endsWithRelation = (cells) => ctx.patterns.relations.some((p) => cells.endsWith(p));
+    const texts = tallLines(found.segments, answer, startsWithRelation, endsWithRelation);
+    if (!texts) return null;
+    let number = "";
+    if (found.number) {
+      const r = ctx.cache.text.get(textKey(ctx.grade, found.number));
+      if (!usable(r) || r.marks) return null;
+      number = r.braille;
+    }
+
+    const base = ctx.profile.displayMaths.first - 1;
+    const cells = ctx.profile.cellsPerLine;
+    const indentFor = (width) => [base, 0].find((indent) => indent + width <= cells);
+    const line = (indent, text, extra) => ({ indent, text, runover: null, ...extra });
+    const widest = widestOf(texts);
+    if (number) {
+      const step = number.length + 1;
+      const beside = indentFor(step + widest);
+      if (beside !== undefined) {
+        return { spatial: true, lines: texts.map((text, i) => (i ? line(beside + step, text) : line(beside, text, { number }))) };
+      }
+    }
+    const indent = indentFor(widest);
+    if (indent === undefined || (number && base + number.length > cells)) return null;
+    const head = number ? [line(base, "", { number })] : [];
+    return { spatial: true, lines: [...head, ...texts.map((text) => line(indent, text))] };
+  }
+
+  /**
+   * The lines of a set of rows or of a tall arrangement, or null when not covered (the equation then comes out as it
+   * did before). Each line is { indent, text, runover }: cells before it, its cells, and the cells before a run-over
+   * line (null when the line must not be run over); a numbered top line also has its number's cells.
    */
   function layRows(node, ctx) {
     const found = rowsOf(node);
-    if (!found) return null;
+    const tall = found ? null : tallOf(node, ctx.code);
+    if (!found && !tall) return null;
     const answer = (mathml) => {
       const r = ctx.cache.math.get(mathKey(ctx.code, mathml));
       return usable(r) ? r.braille : null;
@@ -626,19 +883,13 @@
       return ctx.patterns.relations.some((p) => sign.startsWith(p));
     };
 
+    if (tall) return placeTall(tall, ctx, answer, startsWithLink);
+
     const rows = [];
     for (const row of found) {
-      const whole = answer(row.whole);
-      if (whole === null) return null;
-      // The two sides are cut out of the row's own answer, because a side asked for alone can come back differently.
-      const right = row.right ? answer(row.right) : null;
-      const cut = right !== null && whole.endsWith(BLANK + right);
-      rows.push({
-        whole,
-        left: cut ? whole.slice(0, whole.length - right.length - 1) : null,
-        right: cut ? right : null,
-        emptyLeft: row.emptyLeft,
-      });
+      const sides = sidesOf(row, answer);
+      if (!sides) return null;
+      rows.push({ ...sides, emptyLeft: row.emptyLeft });
     }
 
     const d = ctx.profile.displayMaths;
@@ -685,13 +936,10 @@
       } else if (n.type === "math") {
         if (!n.mathml) continue;
         const prepared = preparedOf(n);
+        // BR-10, BR-14: the pieces of a set of rows or of a tall arrangement ride in the same maths call.
+        piecesOf(n, code).forEach((piece) => maths.add(piece));
         if (!prepared.rows) {
           maths.add(prepared.send);
-          // BR-10: the pieces of a set of rows ride in the same maths call.
-          for (const row of rowsOf(n) || []) {
-            maths.add(row.whole);
-            if (row.right) maths.add(row.right);
-          }
           continue;
         }
         maths.add(prepared.today);
@@ -818,7 +1066,12 @@
       if (mid && !mid.includes(BLANK)) operations.push(mid);
     }
     const byLength = (a, b) => b.length - a.length;
-    return { relations: [...new Set(relations)].sort(byLength), operations: [...new Set(operations)].sort(byLength) };
+    const arrows = BREAK_ONLY_SIGNS.map((sign) => cache.math.get(mathKey(code, calibrationMathml(sign))))
+      .map((r) => (r && r.ok ? r.braille.split(BLANK)[1] : ""))
+      .filter(Boolean)
+      .map((sign) => sign.replace(LEADING_GRADE_1, "")); // UEB adds it beside a lone letter, not inside a real expression
+    const sorted = (list) => [...new Set(list)].sort(byLength);
+    return { code, relations: sorted(relations), breakRelations: sorted([...relations, ...arrows]), operations: sorted(operations) };
   }
 
   const calibrationMathml = (sign) => mathmlOf(`<mi>a</mi><mo>${sign}</mo><mi>b</mi>`);
@@ -853,8 +1106,22 @@
   }
 
   /**
-   * Walk an inline list into tokens: { braille, spaceBefore, kind } with kind text | math | raw | display | break.
-   * Failed entries become FAILED_CELLS with a warning, never an exception.
+   * BR-11: one expression in a sentence with its two switch signs. A blank follows the opening sign and comes before
+   * the closing one; text that follows the maths with no space in the source joins the closing sign.
+   */
+  function pushSwitched(tokens, braille, ctx, state) {
+    const before = tokens[tokens.length - 1];
+    const joined = !state.pendingSpace && !!before && before.kind === "text" && before.opensBracket;
+    tokens.push({ kind: "switch", braille: SWITCH.open, opens: true, spaceBefore: !joined });
+    tokens.push({ kind: "math", braille, spaceBefore: true });
+    tokens.push({ kind: "switch", braille: SWITCH.close, spaceBefore: true });
+    state.pendingSpace = false;
+    ctx.stats.nemethSwitches += 1;
+  }
+
+  /**
+   * Walk an inline list into tokens: { braille, spaceBefore, kind } with kind text | math | switch | raw | display |
+   * break. Failed entries become FAILED_CELLS with a warning, never an exception.
    */
   function tokensOf(inlines, ctx, state) {
     const tokens = [];
@@ -873,7 +1140,7 @@
           if (marks) { ctx.stats.failedText += marks; ctx.warnings.push("Some text could not be converted to braille and is marked with full cells."); }
           if (usable(r) && r.translated !== 0 && emphasis.forms.length) ctx.stats.emphasisCarried += 1;
           if (emphasis.dropped) { ctx.stats.emphasisDropped += 1; ctx.warnings.push(WARNING_EMPHASIS); }
-          tokens.push({ kind: "text", braille, spaceBefore: leading || state.pendingSpace });
+          tokens.push({ kind: "text", braille, spaceBefore: leading || state.pendingSpace, opensBracket: OPENS_BEFORE_MATHS.test(n.text) });
           state.pendingSpace = trailing;
         } else if (n.type === "raw") {
           tokens.push({ kind: "raw", braille: n.braille, spaceBefore: n.spaceBefore === true || state.pendingSpace });
@@ -882,7 +1149,9 @@
           let ml = n.type === "math" ? n.mathml : subSupMathml(n);
           if (n.type === "math" && ml) {
             const prepared = preparedOf(n);
-            const rows = prepared.rows ? numberedRows(prepared, ctx) : null;
+            // BR-14: a numbered matrix is an arrangement too, so the arrangement is tried before the numbered line.
+            const arrangement = layRows(n, ctx);
+            const rows = !arrangement && prepared.rows ? numberedRows(prepared, ctx) : null;
             if (rows) {
               rows.forEach((row) => countSpelled(row.braille, ctx));
               tokens.push({ kind: "display", rows });
@@ -890,7 +1159,6 @@
               state.pendingSpace = false;
               continue;
             }
-            const arrangement = layRows(n, ctx);
             if (arrangement) {
               arrangement.lines.forEach((line) => countSpelled(line.text, ctx));
               tokens.push({ kind: "display", arrangement });
@@ -914,8 +1182,14 @@
             countSpelled(braille, ctx);
           }
           else { ctx.stats.failedMath += 1; ctx.warnings.push("Some maths could not be converted to braille and is marked with full cells."); }
-          if (n.type === "math" && n.display) { tokens.push({ kind: "display", braille }); ctx.stats.mathDisplay += 1; state.pendingSpace = false; }
-          else {
+          // BR-11: only maths the engine could write is Nemeth. Three full cells take no signs, nor does ordinary
+          // text's own sub or sup.
+          const switched = n.type === "math" && ctx.code === MATH_CODES.NEMETH && usable(r) && braille.replace(OUTER_BLANKS, "") !== "";
+          if (n.type === "math" && n.display) { tokens.push({ kind: "display", braille, switched }); ctx.stats.mathDisplay += 1; state.pendingSpace = false; }
+          else if (switched) {
+            pushSwitched(tokens, braille.replace(OUTER_BLANKS, ""), ctx, state);
+            ctx.stats.mathInline += 1;
+          } else {
             tokens.push({ kind: "math", braille, spaceBefore: state.pendingSpace });
             state.pendingSpace = false;
             if (n.type === "math") ctx.stats.mathInline += 1;
@@ -932,10 +1206,19 @@
   function wordsOf(tokens) {
     const words = [];
     let current = null;
+    let opening = null; // the word holding the last opening switch sign, until its closing sign is met
     const startWord = () => { current = { text: "", mask: "", mathy: false }; words.push(current); };
     for (const t of tokens) {
       if (t.kind === "break" || t.kind === "display") continue;
       if (!current || t.spaceBefore) startWord();
+      if (t.kind === "switch") {
+        current.text += t.braille;
+        current.mask += MASK.SWITCH.repeat(t.braille.length);
+        // unitLast marks a word that opens a unit (sign, maths, sign) and names the word that ends it.
+        if (t.opens) opening = current;
+        else if (opening) { opening.unitLast = current; opening = null; }
+        continue;
+      }
       if (t.kind === "math") { current.text += t.braille; current.mask += MASK.MATHS.repeat(t.braille.length); current.mathy = true; continue; }
       const cellMask = t.kind === "raw" ? MASK.RAW : MASK.TEXT;
       const pieces = t.braille.split(BLANK);
@@ -966,62 +1249,258 @@
   // MATHS BREAKS
   // ============================================================================
 
-  function groupDepthAt(text, index) {
-    let depth = 0;
-    for (let i = 0; i < index; i++) {
-      const c = text[i];
-      const prev = text[i - 1];
-      if (GROUP_OPEN.includes(c)) {
-        if (c === "⠣" && prev === LESS_THAN_LEAD) continue;
-        depth += 1;
-      } else if (GROUP_CLOSE.includes(c)) depth = Math.max(0, depth - 1);
+  // BR-12: where a long expression may be divided. The order is BANA Nemeth 2022, 26.2 a to e, and BANA's 2026 UEB
+  // guidance (after GTM 1.4.2): before a comparison sign; before an operation sign; before a whole unit (a fraction or a
+  // bracketed group, then a fraction line); after a closing indicator; between items inside brackets. A cut never falls
+  // inside a sign, never leaves a comparison sign alone, and never moves a closing bracket on to the next line.
+
+  const cellSet = (s) => new Set(s);
+  /**
+   * prefix: cells that govern the cell after them. holds: cells a line may not end on. level: a change of level, never
+   * parted from its item. open and close: bracket, fraction and radical ends, for depth.
+   */
+  const CUT_CELLS = Object.freeze({
+    UEB: {
+      prefix: cellSet("⠈⠘⠸⠐⠨⠰⠠⠼"), holds: cellSet("⠔⠢⠌⠷⠣⠩"), level: cellSet("⠔⠢"),
+      open: cellSet("⠣⠷⠩"), close: cellSet("⠜⠾⠬"), comma: "⠂", digits: cellSet("⠚⠁⠃⠉⠙⠑⠋⠛⠓⠊"), point: "⠲",
+      numberEnd: "⠐", numberStart: "",
+    },
+    Nemeth: {
+      prefix: cellSet("⠐⠨⠈⠸⠠⠰⠘⠫"), holds: cellSet("⠹⠷⠜⠌⠘⠰"), level: cellSet("⠘⠰"),
+      open: cellSet("⠷⠹⠜"), close: cellSet("⠾⠻"), comma: "⠠", digits: cellSet("⠴⠂⠆⠒⠲⠢⠖⠶⠦⠔"), point: "⠨",
+      numberEnd: "⠤", numberStart: NUMERIC_INDICATOR,
+    },
+  });
+  const FRACTION_LINE = "⠌";
+  const TERMINATION_NEMETH = "⠻";
+  const RADICAL_NEMETH = "⠜";
+  const MODIFIER_NEMETH = /[⠩⠣]/; // directly under, directly over
+  const OFF_BASELINE = 10;
+  const FRACTION_CLOSE_NEMETH = "⠼"; // the same cell as the numeric indicator; a digit after it tells them apart
+  const BASELINE_NEMETH = "⠐";
+  const LETTER_CELLS = cellSet("⠁⠃⠉⠙⠑⠋⠛⠓⠊⠚⠅⠇⠍⠝⠕⠏⠟⠗⠎⠞⠥⠧⠺⠭⠽⠵");
+  const LEVELS = Object.freeze({ COMPARISON: 0, OPERATION: 1, UNIT: 2, FRACTION_LINE: 3, AFTER_CLOSE: 4, INSIDE: 5 });
+  const WARNING_POINT = "An expression was split before an operation sign with no space; a braille reader should check it.";
+  const WARNING_UNIT = "An expression was split at a bracket, fraction or comma; a braille reader should check it.";
+  const WARNING_LIMIT = "An expression had to be cut at the end of the line; a braille reader should check it.";
+
+  /** Everything about each position of one expression that does not depend on the line width. */
+  function readExpression(text, patterns) {
+    const set = CUT_CELLS[patterns.code];
+    const nemeth = patterns.code === MATH_CODES.NEMETH;
+    const n = text.length;
+    const isDigit = (i) => set.digits.has(text[i]);
+    const closesFraction = (i) => nemeth && text[i] === FRACTION_CLOSE_NEMETH && !isDigit(i + 1) && text[i + 1] !== set.point;
+    // UEB "<" and ">" end in the group cells but follow dot 4, and open or close nothing.
+    const comparisonCell = (i) => !nemeth && text[i - 1] === "⠈";
+    const opens = (i) => set.open.has(text[i]) && !comparisonCell(i);
+    const closes = (i) => (set.close.has(text[i]) && !comparisonCell(i)) || closesFraction(i);
+    /** The first cell from i that is not a prefix: what a sign starting at i turns out to be. */
+    const rootOf = (i) => {
+      let j = i;
+      while (j < n - 1 && !closes(j) && !opens(j) && (set.prefix.has(text[j]) || (text[j] === NUMERIC_INDICATOR && !closesFraction(j)))) j += 1;
+      return j;
+    };
+
+    const depth = new Array(n + 1).fill(0);
+    let radicals = 0;
+    for (let i = 0; i < n; i++) {
+      // Nemeth's termination indicator ends a radical or a modified expression. Only the first closes a level here.
+      const ends = closes(i) && !(nemeth && text[i] === TERMINATION_NEMETH && !radicals);
+      if (nemeth && text[i] === RADICAL_NEMETH) radicals += 1;
+      else if (ends && text[i] === TERMINATION_NEMETH) radicals -= 1;
+      depth[i + 1] = Math.max(0, depth[i] + (opens(i) ? 1 : ends ? -1 : 0));
     }
-    return depth;
+    if (nemeth) markModified(text, depth);
+    // Nemeth writes a superscript or subscript level once: it lasts until the baseline indicator or a space.
+    const raised = new Array(n + 1).fill(false);
+    for (let i = 0, off = false; i < n; i++) {
+      if (text[i] === BLANK || text[i] === BASELINE_NEMETH) off = false;
+      raised[i] = nemeth && off;
+      if (set.level.has(text[i])) off = true;
+    }
+
+    // Digits of one number. UEB digits are letters, so only those after a numeric indicator count.
+    const inNumber = new Array(n).fill(false);
+    let numeric = false;
+    for (let i = 0; i < n; i++) {
+      if (text[i] === NUMERIC_INDICATOR && !closesFraction(i)) { numeric = true; continue; }
+      const separator = (text[i] === set.comma || text[i] === set.point) && isDigit(i + 1) && inNumber[i - 1];
+      inNumber[i] = (nemeth ? isDigit(i) : numeric && isDigit(i)) || separator;
+      if (!inNumber[i]) numeric = false;
+    }
+
+    const inside = new Array(n + 1).fill(false); // strictly inside one of the engine's own comparison or operation signs
+    const signs = [...patterns.breakRelations, ...patterns.operations];
+    for (const sign of signs) {
+      for (let at = text.indexOf(sign); at >= 0; at = text.indexOf(sign, at + 1)) {
+        for (let i = at + 1; i < at + sign.length; i++) inside[i] = true;
+      }
+    }
+
+    const relationAt = (i) => patterns.breakRelations.some((p) => text.startsWith(p, i));
+    const operationAt = (i) =>
+      patterns.operations.some((p) => text.startsWith(p, i)) ||
+      (nemeth && text[i] === BASELINE_NEMETH && patterns.operations.some((p) => text.startsWith(p, i + 1)));
+    const endsWithRelation = (end) => patterns.breakRelations.some((p) => text.slice(0, end).endsWith(p));
+    const endsWithOperation = (end) => patterns.operations.some((p) => text.slice(0, end).endsWith(p));
+    return {
+      text, set, nemeth, depth, raised, inNumber, inside, opens, closes, closesFraction, rootOf, relationAt, operationAt,
+      endsWithRelation, endsWithOperation,
+    };
+  }
+
+  /** A modified expression (a limit under a sum, say) runs from its indicator to its end, and is off the baseline. */
+  function markModified(text, depth) {
+    let from = 0;
+    for (let end = text.indexOf(TERMINATION_NEMETH); end >= 0; end = text.indexOf(TERMINATION_NEMETH, end + 1)) {
+      const part = text.slice(from, end);
+      const mark = part.search(MODIFIER_NEMETH);
+      const start = mark < 0 ? -1 : part.lastIndexOf(BASELINE_NEMETH, mark);
+      if (start >= 0 && !part.includes(RADICAL_NEMETH)) for (let i = from + start + 1; i <= end; i++) depth[i] += 1;
+      from = end + 1;
+    }
+  }
+
+  /** True when text[start, i] holds nothing but one comparison or operation sign. */
+  function signAlone(x, patterns, start, i) {
+    const line = x.text.slice(start, i).replace(OUTER_BLANKS, "");
+    return patterns.breakRelations.includes(line) || patterns.operations.includes(line);
+  }
+
+  /** The level of a cut at i (the line would be text[start, i]), or null when no rule allows one there. */
+  function cutAt(x, patterns, start, i) {
+    const { text, set, depth } = x;
+    // Off the baseline counts as far inside: an exponent is divided only when nothing else will do.
+    const deep = depth[i] + (x.raised[i] && text[i] !== BLANK ? OFF_BASELINE : 0);
+    if (signAlone(x, patterns, start, i)) return null;
+    if (text[i] === BLANK) {
+      if (x.endsWithRelation(i)) return null; // the sign stays with what follows it
+      if (x.closes(x.rootOf(i + 1))) return null;
+      if (x.relationAt(i + 1)) return { level: deep ? LEVELS.INSIDE : LEVELS.COMPARISON, deep, skip: 1 };
+      if (text[i - 1] === set.comma) return { level: LEVELS.INSIDE, deep, skip: 1 };
+      // Any other space (after a function name, say) is not a sign, so it ranks with "after a closing indicator".
+      const plain = x.operationAt(i + 1) ? LEVELS.OPERATION : LEVELS.AFTER_CLOSE;
+      return { level: deep ? LEVELS.INSIDE : plain, deep, skip: 1 };
+    }
+    const before = text[i - 1];
+    if (before === BLANK || x.inside[i] || set.prefix.has(before) || set.holds.has(before)) return null;
+    if (before === NUMERIC_INDICATOR && !x.closesFraction(i - 1)) return null;
+    if (x.endsWithOperation(i)) return null; // an operation sign goes with what follows it
+    if (x.inNumber[i - 1] && x.inNumber[i]) return null;
+    const root = x.rootOf(i);
+    if (x.closes(root) || set.level.has(text[root])) return null;
+
+    const found = (level) => ({ level, deep, skip: 0, point: level === LEVELS.OPERATION || (level === LEVELS.INSIDE && x.operationAt(i)) });
+    if (x.operationAt(i)) return found(deep ? LEVELS.INSIDE : LEVELS.OPERATION);
+    // A bracket straight after a letter is that letter's argument, as in f(x), so it counts only as an inner place.
+    if (x.opens(root)) return found(deep || LETTER_CELLS.has(before) ? LEVELS.INSIDE : LEVELS.UNIT);
+    if (deep && text[root] === FRACTION_LINE) return found(LEVELS.FRACTION_LINE);
+    const terminated = x.nemeth ? x.closesFraction(i - 1) || before === "⠻" : before === "⠾";
+    if (terminated) return found(deep ? LEVELS.INSIDE : LEVELS.AFTER_CLOSE);
+    return null;
+  }
+
+  const ruleOf = (level) =>
+    level === LEVELS.COMPARISON ? BREAK_RULES.RELATION : level === LEVELS.OPERATION ? BREAK_RULES.OPERATION : BREAK_RULES.UNIT;
+
+  /** The best cut for a line starting at `start` that may end no later than `limit`. */
+  function chooseCut(x, patterns, start, limit) {
+    const { text, set } = x;
+    let best = null;
+    for (let i = start + 1; i <= limit && i < text.length; i++) {
+      const c = cutAt(x, patterns, start, i);
+      if (!c) continue;
+      // An earlier rule wins; inside brackets the shallower place wins; then the one furthest along the line.
+      if (!best || c.level < best.level || (c.level === best.level && (c.level < LEVELS.FRACTION_LINE || c.deep <= best.deep))) {
+        best = { cut: i, level: c.level, deep: c.deep, skip: c.skip, point: c.point };
+      }
+    }
+    if (best) return { cut: best.cut, skip: best.skip, rule: ruleOf(best.level), point: best.point };
+
+    // No rule gives a place: the end of the line, still between whole signs.
+    const indicates = (i) => text[i] === NUMERIC_INDICATOR && !x.closesFraction(i); // a number's indicator
+    const whole = (i) =>
+      !x.inside[i] && !set.prefix.has(text[i - 1]) && !indicates(i - 1) && !(x.inNumber[i - 1] && x.inNumber[i]) &&
+      !signAlone(x, patterns, start, i);
+    const tidy = (i) =>
+      whole(i) && !set.holds.has(text[i - 1]) && !x.closes(x.rootOf(i)) && !set.level.has(text[i]) &&
+      !(LETTER_CELLS.has(text[i - 1]) && LETTER_CELLS.has(text[i])) && !x.endsWithRelation(i) && !x.endsWithOperation(i);
+    for (const allowed of [tidy, whole]) {
+      for (let i = Math.min(limit, text.length - 1); i > start; i--) {
+        if (allowed(i)) return { cut: i, skip: text[i] === BLANK ? 1 : 0, rule: BREAK_RULES.CELL_LIMIT };
+      }
+    }
+    // Only a number longer than the line is left. Divide it after a comma if one is there, with the code's own mark.
+    const end = limit - set.numberEnd.length;
+    for (let i = end; i > start + 1; i--) {
+      if (x.inNumber[i] && text[i - 1] === set.comma) return { cut: i, skip: 0, rule: BREAK_RULES.CELL_LIMIT, number: true };
+    }
+    const number = x.inNumber[end - 1] && x.inNumber[end];
+    // A number that starts on this line starts on the next instead, when that leaves this line more than a sign.
+    if (number) {
+      for (let i = end - 1; i > start; i--) {
+        if (indicates(i) && whole(i) && !x.endsWithRelation(i)) return { cut: i, skip: text[i - 1] === BLANK ? 1 : 0, rule: BREAK_RULES.CELL_LIMIT };
+      }
+    }
+    return { cut: number ? end : limit, skip: 0, rule: BREAK_RULES.CELL_LIMIT, number };
+  }
+
+  /** The cuts for one expression. `everyLink` divides before every comparison sign, not only where a line is full. */
+  function divide(x, patterns, firstAvail, runAvail, everyLink) {
+    const { text, set } = x;
+    const pieces = [];
+    let start = 0;
+    let lead = "";
+    for (;;) {
+      const avail = (pieces.length ? runAvail : firstAvail) - lead.length;
+      let found = null;
+      if (everyLink) {
+        for (let i = start + 1; i <= start + avail && i < text.length && !found; i++) {
+          const c = cutAt(x, patterns, start, i);
+          if (c && c.level === LEVELS.COMPARISON) found = { cut: i, skip: c.skip, rule: BREAK_RULES.RELATION };
+        }
+      }
+      if (!found) {
+        if (text.length - start <= avail) break;
+        found = chooseCut(x, patterns, start, start + avail);
+      }
+      const tail = found.number ? set.numberEnd : "";
+      pieces.push({ from: start, to: found.cut, lead, tail, rule: found.rule, point: found.point });
+      lead = found.number ? set.numberStart : "";
+      start = found.cut + found.skip;
+    }
+    pieces.push({ from: start, to: text.length, lead, tail: "" });
+    return pieces;
   }
 
   /**
-   * Break a long expression into lines. Rule order: a space before a relation sign; else a space or a point before an
-   * operation sign; else the cell limit. The space at a break is dropped. Returns { lines, rules } (one rule per break).
+   * Break a long expression into lines. The space at a break is dropped. Returns { lines, ranges, rules, added }: one
+   * rule per break, and for each line how many cells were added before and after its range (a divided number only).
    */
   function breakMaths(text, firstAvail, runAvail, patterns, stats, warnings, where) {
-    const lines = [];
-    const ranges = [];
-    const rules = [];
-    let start = 0;
-    let first = true;
-    while (text.length - start > (first ? firstAvail : runAvail)) {
-      const avail = first ? firstAvail : runAvail;
-      const limit = start + avail;
-      let relation = -1;
-      let other = -1;
-      let otherIsPoint = false;
-      for (let i = start + 1; i <= limit && i < text.length; i++) {
-        if (text[i] === BLANK) {
-          const rest = text.slice(i + 1);
-          if (patterns.relations.some((p) => rest.startsWith(p))) relation = i;
-          else other = i;
-        } else if (patterns.operations.some((p) => text.startsWith(p, i)) && text[i - 1] !== BLANK && !NO_BREAK_AFTER.includes(text[i - 1]) && groupDepthAt(text, i) === 0 && i < limit) {
-          other = i;
-          otherIsPoint = true;
-        }
-      }
-      let cut;
-      let skip = 0;
-      let rule;
-      if (relation > start) { cut = relation; skip = 1; rule = BREAK_RULES.RELATION; }
-      else if (other > start) { cut = other; skip = text[other] === BLANK ? 1 : 0; rule = BREAK_RULES.OPERATION; if (otherIsPoint) warnings.push("An expression was split before an operation sign with no space; a braille reader should check it."); }
-      else { cut = limit; rule = BREAK_RULES.CELL_LIMIT; warnings.push("An expression had to be cut at the end of the line; a braille reader should check it."); }
-      lines.push(text.slice(start, cut));
-      ranges.push([start, cut]);
-      rules.push(rule);
-      stats.breaks[rule] += 1;
-      stats.breakLog.push({ where, rule, exprCells: text.length, lineCells: cut - start });
-      start = cut + skip;
-      first = false;
+    if (text.length <= firstAvail) return { lines: [text], ranges: [[0, text.length]], rules: [], added: [[0, 0]] };
+    const x = readExpression(text, patterns);
+    let pieces = divide(x, patterns, firstAvail, runAvail, false);
+    // Nemeth 26.5.3: once an expression in a sentence is divided inside a link, it is divided before every link too.
+    if (x.nemeth && where === "inline" && pieces.some((p) => p.rule && p.rule !== BREAK_RULES.RELATION)) {
+      pieces = divide(x, patterns, firstAvail, runAvail, true);
     }
-    lines.push(text.slice(start));
-    ranges.push([start, text.length]);
-    return { lines, ranges, rules };
+    const rules = [];
+    for (const p of pieces.slice(0, -1)) {
+      rules.push(p.rule);
+      stats.breaks[p.rule] += 1;
+      stats.breakLog.push({ where, rule: p.rule, exprCells: text.length, lineCells: p.to - p.from });
+      if (p.rule === BREAK_RULES.CELL_LIMIT) warnings.push(WARNING_LIMIT);
+      else if (p.rule === BREAK_RULES.UNIT) warnings.push(WARNING_UNIT);
+      else if (p.point) warnings.push(WARNING_POINT);
+    }
+    return {
+      lines: pieces.map((p) => p.lead + text.slice(p.from, p.to) + p.tail),
+      ranges: pieces.map((p) => [p.from, p.to]),
+      rules,
+      added: pieces.map((p) => [p.lead.length, p.tail.length]),
+    };
   }
 
   // ============================================================================
@@ -1038,6 +1517,14 @@
     const cells = profile.cellsPerLine;
     let lastKind = null;
     let currentKind = LINE_KINDS.PARAGRAPH;
+    // BR-11: whose text a line is, so an opening switch sign only joins the line above when it is the same owner's.
+    let scope = "top";
+    let scopes = 0;
+    const inScope = (name, run) => {
+      const outer = scope;
+      scope = name;
+      try { run(); } finally { scope = outer; }
+    };
 
     const blank = (n) => { pendingBlank = Math.max(pendingBlank, n); };
     const flushBlank = () => {
@@ -1050,7 +1537,11 @@
       const text = typeof line === "string" ? line : line.text;
       const mask = typeof line === "string" ? MASK.TEXT.repeat(text.length) : line.mask;
       const kind = forcedKind || (opts && opts.kind) || currentKind;
-      entries.push({ text, mask, kind, keepNext: !!(opts && opts.keepNext), group: (opts && opts.group) || 0 });
+      // glue: never the last line of a page (BR-11, a switch sign stays with its maths). owner: see openAbove.
+      entries.push({
+        text, mask, kind, keepNext: !!(opts && opts.keepNext), group: (opts && opts.group) || 0,
+        glue: !!(line.glue || (opts && opts.glue)), owner: (opts && opts.owner) || null,
+      });
     };
     let arrangements = 0;
 
@@ -1061,20 +1552,32 @@
       let curMask = "";
       let indent = firstCell - 1;
       const push = () => { lines.push(lineOf(blanks(indent) + cur, indentMask(indent) + curMask)); cur = ""; curMask = ""; indent = runCell - 1; };
-      for (const w of words) {
+      const spans = []; // per word, the first and last line it landed on
+      for (let at = 0; at < words.length; at++) {
+        const w = words[at];
+        // BR-11: maths and both its signs start a new line together when that line can hold all three.
+        if (cur && w.unitLast) {
+          const unit = unitLength(words, at);
+          if (indent + cur.length + 1 + unit > cells && runCell - 1 + unit <= cells) push();
+        }
         const need = cur ? cur.length + 1 + w.text.length : w.text.length;
         if (indent + need <= cells) {
           cur = cur ? cur + BLANK + w.text : w.text;
           curMask = curMask ? curMask + MASK.SPACE + w.mask : w.mask;
+          spans.push([lines.length, lines.length]);
           continue;
         }
         if (cur) push();
-        if (indent + w.text.length <= cells) { cur = w.text; curMask = w.mask; continue; }
+        if (indent + w.text.length <= cells) { cur = w.text; curMask = w.mask; spans.push([lines.length, lines.length]); continue; }
+        const startLine = lines.length;
         // The word alone is longer than the line.
         let pieces;
         if (w.mathy) {
           const r = breakMaths(w.text, cells - indent, cells - (runCell - 1), ctx.patterns, ctx.stats, ctx.warnings, "inline");
-          pieces = r.lines.map((t, i) => lineOf(t, w.mask.slice(r.ranges[i][0], r.ranges[i][1])));
+          pieces = r.lines.map((t, i) => {
+            const [lead, tail] = r.added[i]; // cells a divided number gained
+            return lineOf(t, MASK.MATHS.repeat(lead) + w.mask.slice(r.ranges[i][0], r.ranges[i][1]) + MASK.MATHS.repeat(tail));
+          });
         } else {
           pieces = [];
           let rest = w.text;
@@ -1093,9 +1596,27 @@
         pieces.slice(0, -1).forEach((p) => { cur = p.text; curMask = p.mask; push(); });
         cur = pieces[pieces.length - 1].text;
         curMask = pieces[pieces.length - 1].mask;
+        spans.push([startLine, lines.length]);
       }
       if (cur) push();
+      glueUnits(words, spans, lines);
       return lines;
+    }
+
+    /** BR-11: the cells of an opening sign's word, the maths and the closing sign's word, with their spaces. */
+    function unitLength(words, from) {
+      const unit = words.slice(from, words.indexOf(words[from].unitLast, from) + 1);
+      return unit.reduce((n, w) => n + w.text.length, unit.length - 1);
+    }
+
+    /** BR-11: where a sign and its maths fell on two lines, a page may not turn between them. */
+    function glueUnits(words, spans, lines) {
+      words.forEach((w, from) => {
+        if (!w.unitLast) return;
+        const to = words.indexOf(w.unitLast, from);
+        if (spans[from][1] < spans[from + 1][0]) lines[spans[from][1]].glue = true;
+        if (spans[to - 1][1] < spans[to][0]) lines[spans[to][0] - 1].glue = true;
+      });
     }
 
     /**
@@ -1131,24 +1652,154 @@
       });
     }
 
-    /** A set of rows (BR-10): each row on its own line, all marked as one group so a page break does not split them. */
-    function emitArrangement({ lines, spatial }) {
-      const d = profile.displayMaths;
-      const around = (n) => blank(spatial ? Math.max(1, n) : n);
-      const group = ++arrangements;
-      const mathsLine = (indent, text) => {
+    /** Writes each row of a set, run over where it may be. Returns how many lines were written. */
+    function emitRowLines(lines, group) {
+      const mathsLine = (indent, text, number) => {
         const lead = text.length - text.replace(/^⠀+/, "").length; // padding that lines rows up is space, not maths
-        return lineOf(blanks(indent) + text, indentMask(indent + lead) + MASK.MATHS.repeat(text.length - lead));
+        const mask = indentMask(lead) + MASK.MATHS.repeat(text.length - lead);
+        if (!number) return lineOf(blanks(indent) + text, indentMask(indent) + mask);
+        // BR-14: an equation number is text, so the proof file shows it in print.
+        const gap = text ? BLANK : "";
+        return lineOf(
+          blanks(indent) + number + gap + text,
+          indentMask(indent) + MASK.TEXT.repeat(number.length) + indentMask(gap.length) + mask
+        );
       };
-      around(d.blankBefore);
-      for (const { indent, text, runover } of lines) {
+      let written = 0;
+      for (const { indent, text, runover, number } of lines) {
         const broken =
           runover === null
             ? [text]
             : breakMaths(text, cells - indent, cells - runover, ctx.patterns, ctx.stats, ctx.warnings, "display").lines;
-        broken.forEach((part, i) => emit(mathsLine(i === 0 ? indent : runover, part), { kind: LINE_KINDS.MATHS, group }));
+        broken.forEach((part, i) => emit(mathsLine(i === 0 ? indent : runover, part, i === 0 ? number : ""), { kind: LINE_KINDS.MATHS, group }));
+        written += broken.length;
       }
+      return written;
+    }
+
+    /** A set of rows (BR-10): each row on its own line, all marked as one group so a page break does not split them. */
+    function emitArrangement({ lines, spatial }) {
+      const d = profile.displayMaths;
+      const around = (n) => blank(spatial ? Math.max(1, n) : n);
+      around(d.blankBefore);
+      emitRowLines(lines, ++arrangements);
       around(d.blankAfter);
+    }
+
+    // ---- BR-11: Nemeth set-apart maths with its switch signs -----------------
+
+    const signLine = (cell, sign) => lineOf(blanks(cell - 1) + sign, indentMask(cell - 1) + MASK.SWITCH.repeat(sign.length));
+    const fitsAfter = (text, sign) => text.length + 1 + sign.length <= cells;
+    const appendSign = (line, sign) => {
+      line.text += BLANK + sign;
+      line.mask += MASK.SPACE + MASK.SWITCH.repeat(sign.length);
+    };
+    const glue = (from, to) => { for (let i = from; i < to; i++) entries[i].glue = true; };
+
+    /**
+     * The opening sign goes at the end of the line of text above when that line is the same owner's and has room
+     * (4.8.3, 4.8.5). Otherwise it stands alone: never on a heading, another list item or table cell, or across a
+     * blank line. Returns the index of the line that holds it.
+     */
+    function openAbove(owner, aloneCell) {
+      const last = entries[entries.length - 1];
+      const mine = !pendingBlank && !!last && !!last.owner && last.owner.scope === owner.scope &&
+        !last.text.endsWith(profile.table.cellSeparator); // the line above ends with the separator: another cell's
+      if (mine && fitsAfter(last.text, SWITCH.open)) appendSign(last, SWITCH.open);
+      else emit(signLine(aloneCell || (mine ? last.owner.runCell : owner.runCell), SWITCH.open), { kind: LINE_KINDS.MATHS });
+      entries[entries.length - 1].glue = true;
+      return entries.length - 1;
+    }
+
+    /**
+     * One set-apart expression with its signs. All on one line when it fits. If not, the opening sign goes on the
+     * text above and the closing sign ends the last maths line, or stands alone in the display runover cell. A
+     * numbered equation keeps its number first, then the opening sign (example 26-37).
+     */
+    function emitSwitched({ braille, number }, owner) {
+      const d = profile.displayMaths;
+      const indent = d.first - 1;
+      const maths = braille.replace(OUTER_BLANKS, "");
+      if (!maths) { // a row that is only a number: nothing to switch
+        numberedLines([{ braille, number }]).forEach((l) => emit(l, { kind: LINE_KINDS.MATHS }));
+        return;
+      }
+      ctx.stats.nemethSwitches += 1;
+      const head = number ? number + BLANK : "";
+      const before = head + SWITCH.open + BLANK;
+      const mathsLine = (start, text, mask) => lineOf(blanks(start) + text, indentMask(start) + mask);
+      const beforeMask = (number ? MASK.TEXT.repeat(number.length) + MASK.SPACE : "") + MASK.SWITCH.repeat(SWITCH.open.length) + MASK.SPACE;
+      const first = mathsLine(indent, before + maths, beforeMask + MASK.MATHS.repeat(maths.length));
+
+      if (fitsAfter(first.text, SWITCH.close)) {
+        appendSign(first, SWITCH.close);
+        emit(first, { kind: LINE_KINDS.MATHS });
+        return;
+      }
+      let lines;
+      if (number && first.text.length <= cells) lines = [first];
+      else if (number) {
+        const words = number.split(BLANK).map((text) => ({ text, mask: MASK.TEXT.repeat(text.length), mathy: false }));
+        words.push({ text: SWITCH.open, mask: MASK.SWITCH.repeat(SWITCH.open.length), mathy: false });
+        fill(words, d.first, d.runover).forEach((l, i, all) => emit(l, { kind: LINE_KINDS.MATHS, glue: i === all.length - 1 }));
+        const runover = d.runover - 1;
+        lines = breakMaths(maths, cells - runover, cells - runover, ctx.patterns, ctx.stats, ctx.warnings, "display").lines
+          .map((t) => mathsLine(runover, t, MASK.MATHS.repeat(t.length)));
+      } else {
+        openAbove(owner, 0);
+        lines = displayLines(maths);
+      }
+      const last = lines[lines.length - 1];
+      if (fitsAfter(last.text, SWITCH.close)) appendSign(last, SWITCH.close);
+      else {
+        last.glue = true;
+        lines.push(signLine(d.runover, SWITCH.close));
+      }
+      lines.forEach((l) => emit(l, { kind: LINE_KINDS.MATHS }));
+    }
+
+    /**
+     * A set of rows with one pair round the whole (never one a row). Separate equations (spatial, 4.8.5): the sign,
+     * a blank line, the rows, a blank line, the closing sign alone in cell 1. One equation carried on: as a long
+     * expression. The signs and their blank lines are part of the group a page keeps together.
+     */
+    function emitSwitchedRows({ lines, spatial }, owner) {
+      const d = profile.displayMaths;
+      const open = openAbove(owner, spatial ? 1 : 0);
+      if (spatial) blank(Math.max(1, d.blankBefore));
+      const written = emitRowLines(lines, 0);
+      const firstRow = entries.length - written;
+      const lastRow = entries.length - 1;
+      if (!spatial && fitsAfter(entries[lastRow].text, SWITCH.close)) appendSign(entries[lastRow], SWITCH.close);
+      else {
+        if (spatial) blank(1);
+        emit(signLine(spatial ? 1 : d.runover, SWITCH.close), { kind: LINE_KINDS.MATHS });
+      }
+      glue(open, firstRow);
+      glue(lastRow, entries.length - 1);
+      const group = ++arrangements;
+      for (let i = open; i < entries.length; i++) entries[i].group = group;
+      ctx.stats.nemethSwitches += 1;
+    }
+
+    /** One set-apart token, whatever it holds. `owner` is the text it belongs to: { scope, runCell }. */
+    function emitDisplay(token, owner) {
+      const d = profile.displayMaths;
+      const nemeth = ctx.code === MATH_CODES.NEMETH;
+      if (token.arrangement) {
+        if (!nemeth) { emitArrangement(token.arrangement); return; }
+        emitSwitchedRows(token.arrangement, owner);
+        blank(d.blankAfter);
+        return;
+      }
+      blank(d.blankBefore);
+      if (nemeth && token.rows) token.rows.forEach((row) => emitSwitched(row, owner)); // each row has its own number and pair
+      else if (token.switched) emitSwitched({ braille: token.braille, number: "" }, owner);
+      else {
+        const made = token.rows ? numberedLines(token.rows) : displayLines(token.braille);
+        made.forEach((l) => emit(l, { kind: LINE_KINDS.MATHS }));
+      }
+      blank(d.blankAfter);
     }
 
     function paragraphLike(inlines, firstCell, runCell, blankAround) {
@@ -1156,21 +1807,15 @@
       const segs = segmentsOf(tokens);
       let first = true;
       if (blankAround) blank(blankAround.before || 0);
+      const owner = { scope, runCell };
       for (const seg of segs) {
-        if (seg.display !== undefined && seg.display.arrangement) {
-          emitArrangement(seg.display.arrangement);
-          first = false;
-        } else if (seg.display !== undefined) {
-          const d = profile.displayMaths;
-          blank(d.blankBefore);
-          const made = seg.display.rows ? numberedLines(seg.display.rows) : displayLines(seg.display.braille);
-          made.forEach((l) => emit(l, { kind: LINE_KINDS.MATHS }));
-          blank(d.blankAfter);
+        if (seg.display !== undefined) {
+          emitDisplay(seg.display, owner);
           first = false;
         } else if (seg.hardBreak) {
           first = false;
         } else {
-          fill(seg.words, first ? firstCell : runCell, runCell).forEach((l) => emit(l));
+          fill(seg.words, first ? firstCell : runCell, runCell).forEach((l) => emit(l, { owner }));
           first = false;
         }
       }
@@ -1183,18 +1828,22 @@
       const form = forms[Math.min(b.rank, maxRank)];
       if (!(lastKind === "heading" && profile.blankLines.betweenHeadings === 0)) blank(form.blankBefore);
       const tokens = tokensOf(b.inlines, ctx, { pendingSpace: false });
-      const words = segmentsOf(tokens).flatMap((s) => s.words || []);
+      const segs = segmentsOf(tokens);
+      const words = segs.flatMap((s) => s.words || []);
       if (form.align === "centre") {
         const width = cells - 2 * form.margin;
         const lines = wrapPlain(words, width);
         lines.forEach((l, i) => {
           const pad = Math.floor((cells - l.text.length) / 2);
-          emit(lineOf(blanks(pad) + l.text, indentMask(pad) + l.mask), { keepNext: i === lines.length - 1 });
+          emit(lineOf(blanks(pad) + l.text, indentMask(pad) + l.mask), { keepNext: i === lines.length - 1, glue: l.glue });
         });
       } else {
         const lines = fill(words, form.first, form.runover);
         lines.forEach((l, i) => emit(l, { keepNext: i === lines.length - 1 }));
       }
+      // BR-11: an equation set apart inside a heading comes out after the heading's words (it was dropped before).
+      const owner = { scope: `heading${++scopes}`, runCell: form.runover };
+      segs.filter((s) => s.display !== undefined).forEach((s) => emitDisplay(s.display, owner));
       blank(profile.blankLines.afterHeading);
     }
 
@@ -1202,8 +1851,13 @@
       const lines = [];
       let cur = "";
       let curMask = "";
-      for (const w of words) {
+      const spans = []; // per word, the first and last line it landed on (as fill)
+      for (let at = 0; at < words.length; at++) {
+        const w = words[at];
+        const unit = w.unitLast ? unitLength(words, at) : 0;
+        if (cur && unit && unit <= width && cur.length + 1 + unit > width) { lines.push(lineOf(cur, curMask)); cur = ""; curMask = ""; }
         if (cur && cur.length + 1 + w.text.length > width) { lines.push(lineOf(cur, curMask)); cur = ""; curMask = ""; }
+        const startLine = lines.length;
         cur = cur ? cur + BLANK + w.text : w.text;
         curMask = curMask ? curMask + MASK.SPACE + w.mask : w.mask;
         while (cur.length > width) {
@@ -1211,8 +1865,10 @@
           cur = cur.slice(width);
           curMask = curMask.slice(width);
         }
+        spans.push([startLine, lines.length]);
       }
       if (cur) lines.push(lineOf(cur, curMask));
+      glueUnits(words, spans, lines);
       return lines;
     }
 
@@ -1221,13 +1877,15 @@
       const lv = Math.min(level, l.first.length - 1);
       if (level === 0) blank(l.blankBefore);
       for (const item of b.items) {
-        item.blocks.forEach((blk, i) => {
-          if (blk.kind === "paragraph" && i === 0) paragraphLike([item.marker, ...blk.inlines], l.first[lv], l.runover[lv]);
-          else if (blk.kind === "list") list(blk, level + 1);
-          else if (blk.kind === "paragraph") paragraphLike(blk.inlines, l.runover[lv], l.runover[lv]);
-          else block(blk);
+        inScope(`item${++scopes}`, () => {
+          item.blocks.forEach((blk, i) => {
+            if (blk.kind === "paragraph" && i === 0) paragraphLike([item.marker, ...blk.inlines], l.first[lv], l.runover[lv]);
+            else if (blk.kind === "list") list(blk, level + 1);
+            else if (blk.kind === "paragraph") paragraphLike(blk.inlines, l.runover[lv], l.runover[lv]);
+            else block(blk);
+          });
+          if (!item.blocks.length) paragraphLike([item.marker], l.first[lv], l.runover[lv]);
         });
-        if (!item.blocks.length) paragraphLike([item.marker], l.first[lv], l.runover[lv]);
       }
       if (level === 0) blank(l.blankAfter);
     }
@@ -1247,18 +1905,19 @@
       if (b.kind === "heading") heading(b);
       else if (b.kind === "paragraph") {
         const p = b.quote ? profile.blockquote : profile.paragraph;
-        paragraphLike(b.inlines, p.first, p.runover);
+        if (b.quote) inScope("quote", () => paragraphLike(b.inlines, p.first, p.runover));
+        else paragraphLike(b.inlines, p.first, p.runover);
         blank(profile.blankLines.betweenParagraphs);
       } else if (b.kind === "list") list(b, 0);
       else if (b.kind === "table") {
         const t = profile.table;
         blank(t.blankBefore);
-        b.rows.forEach((row) => paragraphLike(row, t.first, t.runover));
+        b.rows.forEach((row) => inScope(`row${++scopes}`, () => paragraphLike(row, t.first, t.runover)));
         blank(t.blankAfter);
       } else if (b.kind === "note") {
         const n = profile.note;
         blank(n.blankBefore);
-        paragraphLike(b.inlines, n.first, n.runover);
+        inScope(`note${++scopes}`, () => paragraphLike(b.inlines, n.first, n.runover));
         blank(n.blankAfter);
       }
     }
@@ -1287,9 +1946,7 @@
     entries.forEach((e) => { if (e.group) groupSizes.set(e.group, (groupSizes.get(e.group) || 0) + 1); });
     // BR-10: a set of rows that would be split, and fits on one page, starts the next page. A heading (or other line
     // kept with what follows) at the foot of the page goes with it.
-    const keepTogether = (e, i) => {
-      if (!e.group || (i > 0 && entries[i - 1].group === e.group)) return;
-      const size = groupSizes.get(e.group);
+    const startNewPageFor = (size) => {
       if (size > rows || page.length + size <= rows) return;
       let from = page.length;
       while (from > 0 && (page[from - 1].blank || page[from - 1].keepNext)) from -= 1;
@@ -1300,12 +1957,24 @@
       closePage();
       page = carried;
     };
+    const keepTogether = (e, i) => {
+      if (!e.group || (i > 0 && entries[i - 1].group === e.group)) return;
+      startNewPageFor(groupSizes.get(e.group));
+    };
+    // BR-11: a run of glued lines and the line after it (a switch sign, any blank line, the maths) share a page.
+    const keepGlued = (e, i) => {
+      if (!e.glue || (i > 0 && entries[i - 1].glue)) return;
+      let size = 1;
+      while (i + size < entries.length && entries[i + size - 1].glue) size += 1;
+      startNewPageFor(size);
+    };
     entries.forEach((e, i) => {
       if (page.length === 0 && e.blank) return;
       keepTogether(e, i);
+      keepGlued(e, i);
       const lastRow = page.length === rows - 1;
       const hasMore = i < entries.length - 1;
-      if (page.length >= rows || (lastRow && e.keepNext && hasMore)) closePage();
+      if (page.length >= rows || (lastRow && (e.keepNext || e.glue) && hasMore)) closePage();
       if (page.length === 0 && e.blank) return;
       page.push(e);
     });
@@ -1332,9 +2001,9 @@
   const newStats = () => ({
     pages: 0, lines: 0, maxLineLength: 0, mathInline: 0, mathDisplay: 0, subSup: 0, failedMath: 0, failedText: 0,
     textCalls: 0, mathCalls: 0, textTranslated: 0, mathTranslated: 0, figureNotes: 0, decorativeSkipped: 0, tables: 0,
-    emphasisCarried: 0, emphasisDropped: 0, textInImageOmitted: 0, wordsCut: 0, spelledSymbols: 0, mathRows: 0,
+    emphasisCarried: 0, emphasisDropped: 0, textInImageOmitted: 0, wordsCut: 0, spelledSymbols: 0, mathRows: 0, nemethSwitches: 0,
     linesByKind: Object.fromEntries(Object.values(LINE_KINDS).map((k) => [k, 0])),
-    breaks: { relation: 0, operation: 0, "cell-limit": 0 }, breakLog: [], warnings: [], warningTotal: 0,
+    breaks: { relation: 0, operation: 0, unit: 0, "cell-limit": 0 }, breakLog: [], warnings: [], warningTotal: 0,
   });
 
   const todayIso = () => new Date().toISOString().slice(0, 10);
@@ -1374,7 +2043,7 @@
       const maths = new Set();
       collectPlan(plan, texts, maths, mathCode);
       collectPlan(prelim, texts, maths, mathCode);
-      [...RELATION_SIGNS, ...OPERATION_SIGNS].forEach((s) => maths.add(calibrationMathml(s)));
+      [...RELATION_SIGNS, ...OPERATION_SIGNS, ...BREAK_ONLY_SIGNS].forEach((s) => maths.add(calibrationMathml(s)));
 
       const cache = cacheFor(tree);
       await translateMissing(engine, cache, texts, maths, grade, mathCode, stats);
@@ -1454,6 +2123,8 @@
     noteStart: "[transcriber's note start]",
     noteEnd: "[transcriber's note end]",
     tableSeparator: "[table cell separator]",
+    switchOpen: "[Nemeth code start]",
+    switchClose: "[Nemeth code end]",
   });
 
   /** Page-number cells back to a number, or null when the run is not a numeric indicator and digits. */
@@ -1476,7 +2147,9 @@
     for (let i = 0; i < text.length; i++) {
       const cls = mask[i] || MASK.TEXT;
       if (cls === MASK.SPACE) { if (current) pendingSpaces += text[i]; continue; }
-      if (current && current.cls === cls) { current.cells += pendingSpaces + text[i]; pendingSpaces = ""; continue; }
+      // A closing sign and the next opening sign stay two runs, so each is named.
+      const merges = !!current && current.cls === cls && !(cls === MASK.SWITCH && pendingSpaces);
+      if (merges) { current.cells += pendingSpaces + text[i]; pendingSpaces = ""; continue; }
       const joined = !!current && pendingSpaces === ""; // two runs with no space between them stay joined in the proof
       if (current) runs.push(current);
       current = { cls, cells: text[i], joined };
@@ -1515,7 +2188,7 @@
 
     // The indicators the layout wrote itself, named so a sighted checker can read them.
     const profile = profiles[pages.profile];
-    const named = new Map([[BULLET_CELLS, PROOF.bullet]]);
+    const named = new Map([[BULLET_CELLS, PROOF.bullet], [SWITCH.open, PROOF.switchOpen], [SWITCH.close, PROOF.switchClose]]);
     if (profile) {
       named.set(cellAscii(profile.note.open), PROOF.noteStart);
       named.set(cellAscii(profile.note.close), PROOF.noteEnd);
@@ -1537,8 +2210,9 @@
       return n !== null ? `${PROOF.pageNumber} ${n}]` : `${PROOF.other} ${run.cells}]`;
     };
     // A run with no space before it stays joined to the one before, except beside an indicator, which is always set apart to read.
+    const indicator = (run) => run.cls === MASK.RAW || run.cls === MASK.SWITCH;
     const renderLine = (runs) =>
-      runs.reduce((line, run, i) => line + (i > 0 && (!run.joined || run.cls === MASK.RAW || runs[i - 1].cls === MASK.RAW) ? " " : "") + render(run), "");
+      runs.reduce((line, run, i) => line + (i > 0 && (!run.joined || indicator(run) || indicator(runs[i - 1])) ? " " : "") + render(run), "");
 
     const out = [];
     lineRuns.forEach((page, p) => {

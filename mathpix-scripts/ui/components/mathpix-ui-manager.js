@@ -1029,7 +1029,7 @@ class MathPixUIManager extends MathPixBaseModule {
           logDebug("Switched to camera mode via UI");
         } else {
           logError("Mode switcher not available after initialization");
-          this.showNotification("Camera mode unavailable", "error");
+          this.showNotification("Camera is unavailable", "error");
         }
       };
 
@@ -1068,7 +1068,7 @@ class MathPixUIManager extends MathPixBaseModule {
             logDebug("Convert mode activated directly (fallback)");
           } else {
             logError("Convert mode controller not available");
-            this.showNotification("Convert mode unavailable", "error");
+            this.showNotification("Convert text I already have is unavailable", "error");
           }
         }
       };
@@ -1107,7 +1107,7 @@ class MathPixUIManager extends MathPixBaseModule {
             logDebug("Resume mode activated directly (fallback)");
           } else {
             logError("Session restorer not available");
-            this.showNotification("Resume mode unavailable", "error");
+            this.showNotification("Open saved work is unavailable", "error");
           }
         }
       };
@@ -1804,7 +1804,7 @@ class MathPixUIManager extends MathPixBaseModule {
     this.configLoaded = true;
     updateAccountNotice(this.controller.apiClient);
     clearAccountFailure(this.controller.pdfHandler?.currentPDFFile);
-    this.showNotification("Configuration saved successfully", "success");
+    this.showNotification("Account details saved", "success");
     logInfo("API configuration saved");
   }
 

@@ -3155,9 +3155,10 @@ class MathPixMMDPreview {
     this.callbacks.onViewChange?.(viewMode, previousView);
 
     // Announce to screen readers
+    const viewNames = { code: "Text", preview: "Preview", split: "Side by side", pdf_split: "PDF page" };
     const announcement = this.config.ARIA.VIEW_CHANGED_ANNOUNCEMENT.replace(
       "{view}",
-      viewMode,
+      viewNames[viewMode] || viewMode,
     );
     this.announceToScreenReader(announcement);
 
@@ -3210,10 +3211,10 @@ class MathPixMMDPreview {
     if (!this.elements.viewStatus) return;
 
     const statusText = {
-      code: "Viewing code",
+      code: "Viewing text",
       preview: "Viewing preview",
-      split: showPdf ? "Viewing split with PDF" : "Viewing split",
-      pdf_split: "Comparing PDF",
+      split: showPdf ? "Side by side view with PDF page" : "Side by side view",
+      pdf_split: "Viewing PDF page",
       edit: "Editing",
     };
 

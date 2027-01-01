@@ -398,7 +398,7 @@ class MathPixStrokesCanvas extends MathPixBaseModule {
     } catch (error) {
       logError("Canvas initialisation failed:", error);
       this.showNotification(
-        "Drawing canvas unavailable. Please try Upload mode.",
+        'Drawing canvas unavailable. Please try "Start with a file".',
         "error"
       );
       throw error;

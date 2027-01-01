@@ -685,7 +685,7 @@ class MathPixPDFProcessor extends MathPixBaseModule {
               // PHASE 3: Update progress for MMD download
               if (this.controller?.progressDisplay) {
                 this.controller.progressDisplay.updateStatusDetail(
-                  `Downloading format 1 of ${totalFormats}: MMD...`
+                  `Downloading format 1 of ${totalFormats}: text...`
                 );
               }
 
@@ -1118,10 +1118,10 @@ class MathPixPDFProcessor extends MathPixBaseModule {
       error.message.includes("credentials") ||
       error.message.includes("API")
     ) {
-      userMessage = "API configuration issue";
+      userMessage = "Problem with your account details";
       errorType = "error";
       suggestedActions = [
-        "Check your MathPix API credentials",
+        "Check your MathPix account details",
         "Ensure your account has PDF processing access",
         "Contact support if the issue persists",
       ];

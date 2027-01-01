@@ -1575,7 +1575,7 @@ class MathPixConvertMode {
 
     if (showNotification) {
       this.showNotification(
-        "Convert mode cleared and ready for new content",
+        "Cleared and ready for new text",
         "info",
       );
     }

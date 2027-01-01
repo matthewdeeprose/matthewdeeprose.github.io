@@ -245,6 +245,7 @@ window.LatexPdfUI = (function () {
     builtTagging: false, // tagging was switched on for the PDF on the page
     lateNeeded: [], // [{ target, line }]: pictures LaTeX asked for that the check could not list
     lang: null, // 2.13: the language the person chose for the tagging line; null means the file's own
+    title: "", // 2.19: the title typed in step 4, for a file with none
   };
 
   let listeners = [];
@@ -684,7 +685,7 @@ window.LatexPdfUI = (function () {
     Object.keys(state.alts).forEach(function (key) {
       if (state.alts[key] && state.alts[key].confirmed) confirmed[key] = state.alts[key];
     });
-    return { name: state.tex.identity || state.tex.name, refs: state.refs.slice(), pool: state.pool, direct: state.direct, chosen: state.chosen, alts: confirmed, lang: state.lang };
+    return { name: state.tex.identity || state.tex.name, refs: state.refs.slice(), pool: state.pool, direct: state.direct, chosen: state.chosen, alts: confirmed, lang: state.lang, title: state.title };
   }
 
   /**
@@ -697,6 +698,7 @@ window.LatexPdfUI = (function () {
     state.carry = null;
     if (!carry) return { pictures: 0, alts: 0 };
     state.lang = carry.lang || null; // 2.13: kept as the alt text is
+    state.title = carry.title || ""; // 2.19: the typed title too
     state.pool = carry.pool;
     state.direct = utils().mapByRef(carry.refs, state.refs, carry.direct);
     state.chosen = utils().mapByRef(carry.refs, state.refs, carry.chosen);
@@ -718,6 +720,7 @@ window.LatexPdfUI = (function () {
     state.chosen = {};
     state.alts = {};
     state.lang = null;
+    state.title = "";
     state.carry = null;
     renderImages();
     updateLimitsAndBuild();
@@ -758,6 +761,7 @@ window.LatexPdfUI = (function () {
     state.tex = null;
     state.alts = {};
     state.lang = null; // 2.13: a language chosen for one file is not the next one's (a same-named file gets it back with its alt text)
+    state.title = ""; // 2.19: nor a typed title
     state.conv = null; // a conversion belongs to the file it made, not to the next one (6.6b)
     if (!file) {
       setFileName(NO_FILE_TEXT);

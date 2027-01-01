@@ -19,7 +19,7 @@
 
   // S6-1g: the one line spoken when the Upload result has no document to hand over
   const BRIDGE_NO_DOCUMENT_LINE =
-    "This result has no document to open in Resume mode.";
+    "This result has no document to open under Open saved work.";
 
   // =========================================================================
   // DRAG AND DROP HANDLING

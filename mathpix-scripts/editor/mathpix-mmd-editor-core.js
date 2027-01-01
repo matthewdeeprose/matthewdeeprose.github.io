@@ -158,7 +158,7 @@ const EDITOR_CONFIG = {
     EDIT_MODE_ENABLED: "Edit mode enabled",
     EDIT_MODE_DISABLED: "Edit mode disabled",
     NO_CONTENT: "No MMD content available to edit",
-    EDIT_NOT_AVAILABLE: "Edit mode is only available in Code and Split views",
+    EDIT_NOT_AVAILABLE: "Edit mode is only available in the Text and Side by side views",
     CONTENT_SYNCED: "Content updated",
   },
   BUTTON_TEXT: {
@@ -972,7 +972,7 @@ class MMDEditorCore {
     // Update button label and icon
     if (fullscreenBtn) {
       const label = this.isFullscreen
-        ? "Exit fullscreen"
+        ? "Exit full screen"
         : "Full screen";
       fullscreenBtn.setAttribute("aria-label", label);
       fullscreenBtn.innerHTML = this.isFullscreen

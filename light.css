@@ -7642,6 +7642,11 @@ button#toggle-highlighting-btn:not([disabled]):not(
 #latex-pdf-app .latex-pdf-upload-area:focus-within {
   outline-color: #005c84;
 }
+/* 2.20: the title box's focus ring. main.css turns the outline off for every focused text box, and the light
+   theme's own glow is cream on a cream page. The same glow as the tool's language menu. */
+#latex-pdf-app #latex-pdf-title:focus-visible {
+  box-shadow: 0 0 0 0.4rem #005c84;
+}
 /* The rule above each step takes the accent. */
 #latex-pdf-app .latex-pdf-step:not(.latex-pdf-drop) {
   border-block-start-color: #005c84;

@@ -1340,14 +1340,14 @@
 
   /** "three images to do" for the pictures row (the count the estimate and the hint use). */
   function imagesToDoText() {
-    return `${countWords(uncoveredPictures().length, "image", "images", { words: true })} to do`;
+    return `${countWords(uncoveredPictures().length, "picture", "pictures", { words: true })} to do`;
   }
 
   /** RP-3c: "three images to do, one done" while running, "three images done" at the end (words below ten). */
   function picturesCountText(total, done, { finished }) {
-    const doneText = countWords(done, "image", "images", { words: true });
+    const doneText = countWords(done, "picture", "pictures", { words: true });
     if (finished) return `${doneText} done`;
-    return `${countWords(total, "image", "images", { words: true })} to do, ${NUMBER_WORDS[done] || String(done)} done`;
+    return `${countWords(total, "picture", "pictures", { words: true })} to do, ${NUMBER_WORDS[done] || String(done)} done`;
   }
 
   /** RP-3c: "Picture 3 of 11: leyden-jar.png", or "Picture 3 of 11" when the entry carries no file name. */

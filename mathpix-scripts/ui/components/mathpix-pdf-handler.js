@@ -282,9 +282,14 @@ class MathPixPDFHandler extends MathPixBaseModule {
     console.log("🔧 setupSelectAllFormats called - checking DOM elements");
 
     const selectAllCheckbox = document.getElementById("select-all-formats");
-    const formatCheckboxes = document.querySelectorAll(
-      '.mathpix-format-checkbox input[type="checkbox"]:not(#select-all-formats)',
-    );
+    // MS-7: this screen's group only. A page-wide query also ticked the export boxes
+    // on the Resume, Convert and Upload result screens.
+    const formatFieldset = selectAllCheckbox?.closest(".mathpix-option-group");
+    const formatCheckboxes = formatFieldset
+      ? formatFieldset.querySelectorAll(
+          '.mathpix-format-checkbox input[type="checkbox"]:not(#select-all-formats)',
+        )
+      : [];
 
     console.log("📋 Elements found:", {
       selectAllCheckbox: !!selectAllCheckbox,

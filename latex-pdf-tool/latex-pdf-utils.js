@@ -523,6 +523,8 @@ window.LatexPdfUtils = (function () {
   /**
    * 2.18: the rules converting a beamer deck deals with: each was gone after every conversion that had it (measured on
    * the decks in fixtures/slides, research/2-18-counts-buttons-lists). 102, 103 and 113 sometimes stay, so they are not here.
+   * 2.19 (D-415): on more awkward decks 17, 105, 106, 108 and 117 were sometimes still there too. They stay in the list,
+   * because they usually go and the converter lists every one it leaves; the words only say converting "should".
    */
   const CONVERT_DEALS_RULES = Object.freeze([17, 101, 104, 105, 106, 107, 108, 109, 112, 114, 117]);
 
@@ -553,6 +555,7 @@ window.LatexPdfUtils = (function () {
 
   /** True for a finding whose fix is made in the copy. A finding in an added file is never fixed by the page. */
   function isFixed(finding, madeKeys, keyOf) {
+    if (finding.titleAdded) return true; // 2.19: the title the person typed is in the copy (latex-pdf-title-ui.js)
     return Boolean(finding.edit && !finding.file && madeKeys && madeKeys.length && madeKeys.indexOf(keyOf(finding.edit)) !== -1);
   }
 
@@ -592,9 +595,9 @@ window.LatexPdfUtils = (function () {
     return { deals: deals, rest: rest };
   }
 
-  /** "7 things about Beamer. Converting deals with them." */
+  /** "7 things about Beamer. Converting should deal with them." */
   function convertDealsSentence(n) {
-    return countPhrase(n, "thing", "things") + " about Beamer. Converting deals with " + (n === 1 ? "it" : "them") + ".";
+    return countPhrase(n, "thing", "things") + " about Beamer. Converting should deal with " + (n === 1 ? "it" : "them") + ".";
   }
 
   /** "1 fixed in a copy." and the sentence that follows it. */

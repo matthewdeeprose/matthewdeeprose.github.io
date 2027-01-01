@@ -338,7 +338,7 @@
     // Update button label and icon
     if (mmdFullscreenBtn) {
       const label = this.isFullscreen
-        ? "Exit fullscreen"
+        ? "Exit full screen"
         : "Full screen";
       mmdFullscreenBtn.setAttribute("aria-label", label);
       mmdFullscreenBtn.innerHTML = this.isFullscreen

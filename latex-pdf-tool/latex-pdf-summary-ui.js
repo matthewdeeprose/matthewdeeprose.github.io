@@ -166,6 +166,7 @@ window.LatexPdfSummaryUI = (function () {
     const keyOf = function (edit) {
       return window.LatexPdfFixes.editKey(edit);
     };
+    if (window.LatexPdfTitleUI) window.LatexPdfTitleUI.mark(listed); // 2.19: a typed title counts its card as fixed
     const stale = byId(ctx.IDS.STALE);
     return {
       pictures: placed.wanting.length + placed.ambiguous.length, // kept pictures (D-66) are already added
@@ -245,6 +246,7 @@ window.LatexPdfSummaryUI = (function () {
     renderFound(counts);
     renderNext(counts);
     renderFilled(counts);
+    if (window.LatexPdfTitleUI) window.LatexPdfTitleUI.render(); // 2.19: step 4's title box and its card
     const slides = window.LatexPdfSlidesUI;
     if (slides && typeof slides.renderLeft === "function") slides.renderLeft();
   }

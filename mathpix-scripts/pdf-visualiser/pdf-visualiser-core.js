@@ -1262,7 +1262,7 @@ class PDFConfidenceVisualiser {
         ".pdf-vis-fullscreen-text",
       );
       if (textSpan) {
-        textSpan.textContent = "Exit Fullscreen";
+        textSpan.textContent = "Exit full screen";
       }
       const iconSpan = this.elements.fullscreenButton.querySelector(
         ".pdf-vis-fullscreen-icon",

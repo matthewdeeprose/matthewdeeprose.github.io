@@ -2463,7 +2463,7 @@ class MathPixController {
     }
 
     if (!this.strokesAPIClient.hasCredentials()) {
-      this.showNotification("Please configure API credentials first", "error");
+      this.showNotification("Add your MathPix account details in Set Up first", "error");
       logError("Strokes submission attempted without API credentials");
       return;
     }

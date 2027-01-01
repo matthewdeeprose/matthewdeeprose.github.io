@@ -2341,7 +2341,7 @@
     this.scheduleAutoSave(this.restoredSession.currentMMD);
 
     // Screen reader announcement
-    this.announceToScreenReader("Image replaced successfully");
+    this.announceToScreenReader("Picture replaced successfully");
     logInfo(`Image ${imageId} swapped successfully`);
 
     // Phase 9 Feature 1C: Warn about unsaved image changes
@@ -2419,7 +2419,7 @@
 
     // Screen reader announcement
     this.announceToScreenReader(
-      "Image added at end of document. Move to desired position in the MMD.",
+      "Picture added at end of document. Move to desired position in the text.",
     );
     logInfo(`Image ${addedEntry.id} added to document`);
 
@@ -2614,7 +2614,7 @@
     this.scheduleAutoSave(this.restoredSession.currentMMD);
 
     // Screen reader announcement
-    this.announceToScreenReader("Image removed from document");
+    this.announceToScreenReader("Picture removed from document");
     logInfo(`Image ${imageId} deleted from document`);
 
     // Phase 9 Feature 1C: Warn about unsaved image changes

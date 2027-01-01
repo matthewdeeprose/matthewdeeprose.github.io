@@ -88,7 +88,7 @@
 
   /** The note's two sentences, and the pattern that knows either of them. */
   const NOTE_PATTERN =
-    /^(?:\d+ columns of sums were typed as several columns and are now one column each\. This is the first\. The Compare view shows each one\. Check none of them is a matrix\.|A column of sums was typed as several columns and is now one column\. Check it is not a matrix\.)$/;
+    /^(?:\d+ columns of sums were typed as several columns and are now one column each\. This is the first\. The (?:Compare|PDF page) view shows each one\. Check none of them is a matrix\.|A column of sums was typed as several columns and is now one column\. Check it is not a matrix\.)$/;
 
   // ============================================================================
   // HELPERS
@@ -204,7 +204,7 @@
     if (!Array.isArray(changes) || changes.length === 0) return "";
     return changes.length === 1
       ? "A column of sums was typed as several columns and is now one column. Check it is not a matrix."
-      : `${changes.length} columns of sums were typed as several columns and are now one column each. This is the first. The Compare view shows each one. Check none of them is a matrix.`;
+      : `${changes.length} columns of sums were typed as several columns and are now one column each. This is the first. The PDF page view shows each one. Check none of them is a matrix.`;
   }
 
   /** True when a note's words are `composeNote`'s. */

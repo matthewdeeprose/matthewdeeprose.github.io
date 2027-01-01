@@ -172,7 +172,7 @@ const MathPixAltTextOrchestrator = (function () {
     title: "Caption",
     alt: "Alt text",
     long: "Long description",
-    text: "Text in image",
+    text: "Text in picture",
   });
 
   /**

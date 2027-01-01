@@ -111,7 +111,7 @@ const MathPixImageManagerUI = (function () {
   // (openrouter-embed-file.js) accepts SUPPORTED_TYPES and MAX_FILE_SIZE only,
   // so an entry whose type cannot be established as one of those is rejected
   // here rather than at the API boundary.
-  const MATERIALISE_ERROR_PREFIX = "Image unavailable: ";
+  const MATERIALISE_ERROR_PREFIX = "Picture unavailable: ";
   const MATERIALISE_FETCH_TIMEOUT_MS = 30000; // matches the image downloader
 
   // Blob types that assert nothing about the bytes, so a known extension may
@@ -145,9 +145,14 @@ const MathPixImageManagerUI = (function () {
   // Stage 4 — image manager metadata cluster and counter configuration.
   // All copy and icon choices are isolated here so wording or icon swaps
   // are a one-line edit.
-  const COUNTER_LABEL = "covered";
+  // MS-7: "Described: 2 of 11". A picture marked decorative counts towards the first
+  // number, so the words say so as soon as one does.
+  const COUNTER_LABEL = "Described:";
+  const COUNTER_LABEL_WITH_DECORATIVE = "Described or decorative:";
   const COUNTER_DESCRIPTION =
-    "Counts images with alt text or marked decorative.";
+    "Counts pictures with a description, and pictures marked decorative.";
+  const COVERAGE_STATE_WORD = "described";
+  const COVERAGE_STATE_WORD_WITH_DECORATIVE = "described or decorative";
   const BADGE_ICONS = {
     caption: "message",
     alt: "missingAlt",
@@ -397,15 +402,16 @@ const MathPixImageManagerUI = (function () {
   // counter reads, never a second equivalent-looking filter. Part 2 did not move
   // that, and the merge guard row depends on it not moving.
   const EDIT_ALT_RUN_COMPLETE_WRAP =
-    "For {name}, {covered} of {total} covered: {core}";
+    "For {name}, {covered} of {total} {state}: {core}";
   const EDIT_ALT_RUN_COMPLETE_WRAP_NO_NAME =
-    "{covered} of {total} covered: {core}";
+    "{covered} of {total} {state}: {core}";
   const EDIT_ALT_RUN_COMPLETE_WRAP_NO_COVERAGE = "For {name}: {core}";
   const EDIT_ALT_RUN_COMPLETE_WRAP_CORE_ONLY = "{core}";
   const EDIT_ALT_RUN_COMPLETE_NAME_TOKEN = "{name}";
   const EDIT_ALT_RUN_COMPLETE_COVERED_TOKEN = "{covered}";
   const EDIT_ALT_RUN_COMPLETE_TOTAL_TOKEN = "{total}";
   const EDIT_ALT_RUN_COMPLETE_CORE_TOKEN = "{core}";
+  const EDIT_ALT_RUN_COMPLETE_STATE_TOKEN = "{state}";
   // ALL FOUR TOKENS IN ONE PASS, matching the 8d-err machinery below. This
   // parcel RETIRED a chained `.replace(...).replace(...)` plus a third separate
   // replace for the name, which were safe only by accident of ordering: none of
@@ -417,7 +423,7 @@ const MathPixImageManagerUI = (function () {
   // by luck, and the function form also stops String.replace treating `$&` or
   // `$1` inside a display name or a core sentence as a substitution pattern.
   const EDIT_ALT_RUN_COMPLETE_TOKEN_PATTERN =
-    /\{name\}|\{covered\}|\{total\}|\{core\}/g;
+    /\{name\}|\{covered\}|\{total\}|\{state\}|\{core\}/g;
   const EDIT_ALT_RUN_COMPLETE_STATUS_TYPE = "success";
 
   // Parcel 8d-err: the run's FAILURE line, for the same out-of-view journeys the
@@ -494,7 +500,7 @@ const MathPixImageManagerUI = (function () {
   // The suffix appears exactly ONCE in this file, here, so a reword is a
   // one-place edit. Both the build path and the refresh path assemble the label
   // through _altButtonAriaLabel() from these two constants.
-  const ALT_BTN_LABEL_PREFIX = "Edit alt text for image ";
+  const ALT_BTN_LABEL_PREFIX = "Description for picture ";
   const ALT_BTN_NEEDS_ATTENTION_LABEL_SUFFIX = ", needs attention";
 
   // --- Field labels ---
@@ -502,36 +508,36 @@ const MathPixImageManagerUI = (function () {
     caption: "Caption", // Q1
     altText: "Alt text", // Q7
     longDescription: "Long description", // Q7
-    textInImage: "Text in image", // Q7
-    decorative: "Mark image as decorative", // Q3
+    textInImage: "Text in picture", // Q7
+    decorative: "Mark picture as decorative", // Q3
   };
 
   // --- Field help text ---
   // Q1 (caption), Q7 (alt text "two sentences usually works well"; long
   // description and text in image strings approved Stage 5 Chunk 2 Phase B).
   const FIELD_HELP_TEXT = {
-    caption: "Adds a visible caption shown beneath the image.",
+    caption: "Adds a visible caption shown beneath the picture.",
     altText: "Two sentences usually works well.",
     longDescription:
-      "Use this for diagrams, charts, or images that need a fuller explanation than alt text can carry.",
+      "Use this for diagrams, charts, or pictures that need a fuller explanation than alt text can carry.",
     textInImage:
-      "List any text visible inside the image (labels, captions, signs).",
+      "List any text visible inside the picture (labels, captions, signs).",
   };
 
   // --- Hints (shown conditionally; initially hidden) ---
   // Q2 — appears when the user clears a non-empty caption on an
   // includegraphics-origin image. Visibility logic lives in Chunk 3.
   const INCLUDEGRAPHICS_CLEAR_HINT =
-    "This image had a figure wrapper in the source document. Clearing the caption will keep the wrapper in place in the MMD. To remove it entirely, edit the MMD directly.";
+    "This picture had a figure wrapper in the source document. Clearing the caption will keep the wrapper in place in the text. To remove it entirely, edit the text directly.";
 
   // Q3 — appears above Alt Text + Long Description when decorative is ticked.
   // Visibility logic lives in Chunk 3.
   const DISABLE_HINT =
-    "Decorative images don't need alt text or long description.";
+    "Decorative pictures don't need alt text or long description.";
 
   // --- Legacy-conflict banner (Q6a) ---
   const LEGACY_CONFLICT_BANNER_TEXT =
-    "Decorative is on, and this image has stored alt text and long description. Those values won't be used while decorative is on. Untick decorative to use them, or save without changes to keep things as they are.";
+    "Decorative is on, and this picture has stored alt text and long description. Those values won't be used while decorative is on. Untick decorative to use them, or save without changes to keep things as they are.";
 
   // --- Decorative-toggle announcements (Stage 10 H-7 / Flag 1) ---
   // Three state-aware messages written to the dedicated polite region by
@@ -550,7 +556,7 @@ const MathPixImageManagerUI = (function () {
   // the Q2 includegraphics-source asymmetry) so the toggletip carries both
   // directions. Used by Chunk 3's UniversalToggletip.create({ content }) call.
   const CAPTION_TOGGLETIP_CONTENT =
-    "Adding a caption wraps the image in a figure environment in the MMD so the caption renders below it. If you clear a caption later, an image that started life without a wrapper unwraps back to a plain image; an image whose original document already had a figure wrapper keeps the wrapper in place with an empty caption.";
+    "Adding a caption wraps the picture in a figure environment in the text so the caption renders below it. If you clear a caption later, a picture that started life without a wrapper unwraps back to a plain picture; a picture whose original document already had a figure wrapper keeps the wrapper in place with an empty caption.";
 
   // --- Button labels ---
   const BACK_BUTTON_LABEL = "Back"; // Q8a
@@ -572,7 +578,7 @@ const MathPixImageManagerUI = (function () {
   // aria-hidden — which means a visually-hidden span inside it DOES contribute.
   // That is the opposite of a control whose name comes from an aria-label, where
   // the label would have to carry the state instead. Never a title attribute.
-  const GENERATE_BLOCKED_NAME_SUFFIX = ", another image is generating";
+  const GENERATE_BLOCKED_NAME_SUFFIX = ", another picture is generating";
   // The marker the reset finds its own span by. A class alone would also match
   // any other visually-hidden span a future parcel puts in this button.
   const GENERATE_BLOCKED_SUFFIX_ATTR = "data-generate-blocked";
@@ -580,7 +586,7 @@ const MathPixImageManagerUI = (function () {
   // Deliberately does NOT name the other image: a filename read aloud
   // mid-sentence is noise when the action is simply to wait.
   const GENERATE_BLOCKED_STATUS_LINE =
-    "Another image is still generating. Wait for it to finish.";
+    "Another picture is still generating. Wait for it to finish.";
   const GENERATE_BLOCKED_STATUS_TYPE = "info";
 
   // ============================================================================
@@ -602,10 +608,10 @@ const MathPixImageManagerUI = (function () {
   // controller would put N lines into the spoken stream for one gesture.
   // ============================================================================
 
-  const BATCH_DIALOG_TITLE = "Describe all images";
+  const BATCH_DIALOG_TITLE = "Describe all pictures";
   const BATCH_DIALOG_CLASS = "mmd-image-manager-batch";
   const BATCH_DESCRIBE_ALL_BTN_ID = "image-manager-describe-all-btn";
-  const BATCH_DESCRIBE_ALL_LABEL = "Describe All";
+  const BATCH_DESCRIBE_ALL_LABEL = "Describe all pictures";
 
   // The three views (A3). Exactly one is visible at a time; the others carry
   // the `hidden` property, so nothing in a non-current view is reachable.
@@ -638,9 +644,9 @@ const MathPixImageManagerUI = (function () {
   // The two spoken lines. The OUTCOME line is never composed here — it is the
   // runner's own composed line, passed through verbatim, so the taxonomy lives
   // in one place (plan decisions A8, A9).
-  const BATCH_START_LINE_SINGULAR = "Describing one image. Please wait.";
+  const BATCH_START_LINE_SINGULAR = "Describing one picture. Please wait.";
   const BATCH_START_LINE_PLURAL =
-    "Describing {count} images. Please wait.";
+    "Describing {count} pictures. Please wait.";
   const BATCH_START_COUNT_TOKEN = "{count}";
   const BATCH_START_STATUS_TYPE = "info";
   const BATCH_OUTCOME_STATUS_TYPE = "success";
@@ -650,15 +656,15 @@ const MathPixImageManagerUI = (function () {
   // UT-D7: shown on a card whose picture file is missing (plain visible text).
   const FILE_MISSING_CARD_TEXT = "Picture file missing";
   const BATCH_NO_TARGETS_TEXT =
-    "Every image already has alt text, or is marked decorative. There is nothing to describe.";
+    "Every picture already has a description, or is marked decorative. There is nothing to describe.";
   // UT-D7a: the same sentence when some pictures were left out for a missing file.
   const BATCH_NO_TARGETS_TEXT_SKIPPED =
-    "Every picture with a file already has alt text, or is marked decorative. There is nothing to describe.";
+    "Every picture with a file already has a description, or is marked decorative. There is nothing to describe.";
   const BATCH_START_INTRO_SINGULAR =
-    "One image has no alt text and is not decorative. It will be described using AI.";
+    "One picture has no description and is not decorative. It will be described using AI.";
   const BATCH_START_INTRO_PLURAL =
-    "{count} images have no alt text and are not decorative. They will be described using AI.";
-  const BATCH_RUNNING_STAGE_TEXT = "Describing image {index} of {total}…";
+    "{count} pictures have no description and are not decorative. They will be described using AI.";
+  const BATCH_RUNNING_STAGE_TEXT = "Describing picture {index} of {total}…";
 
   // THE BLOCKED DIRECTION (A11, reverse). Mirrors the g-10 arrangement exactly:
   // aria-disabled rather than the disabled property, the control never removed,
@@ -666,14 +672,14 @@ const MathPixImageManagerUI = (function () {
   // blocked press writing ONE line on ONE channel with no announcer beside it.
   const DESCRIBE_ALL_BLOCKED_SUFFIX_ATTR = "data-describe-all-blocked";
   const DESCRIBE_ALL_BLOCKED_SUFFIX_CLASS = "visually-hidden";
-  const DESCRIBE_ALL_BLOCKED_BY_RUN_SUFFIX = ", an image is generating";
+  const DESCRIBE_ALL_BLOCKED_BY_RUN_SUFFIX = ", a picture is generating";
   const DESCRIBE_ALL_BLOCKED_BY_EDIT_SUFFIX = ", close the edit view first";
   const DESCRIBE_ALL_BLOCKED_BY_RUN_LINE =
-    "An image is still generating. Wait for it to finish.";
+    "A picture is still generating. Wait for it to finish.";
   // A2 is a LOCK, not a preference: a batch write into an open edit view leaves
   // _valuesAtOpen stale, and a later Save then reverts the batch's work.
   const DESCRIBE_ALL_BLOCKED_BY_EDIT_LINE =
-    "Close the edit view before describing all images.";
+    "Close the edit view before describing all pictures.";
   const DESCRIBE_ALL_BLOCKED_STATUS_TYPE = "info";
 
   // ============================================================================
@@ -904,7 +910,7 @@ const MathPixImageManagerUI = (function () {
   //     is one — "One of 11 images has", but also "Zero of one image has"
   // Hence 0/11 takes plural verbs while 0/1 does not.
   const COVERAGE_CLAUSE_TEMPLATE =
-    "{covered} of {total} {noun} {have} alt text or {are} marked decorative.";
+    "{covered} of {total} {noun} {have} a description or {are} marked decorative.";
   const COVERAGE_CLAUSE_TOKENS = /\{covered\}|\{total\}|\{noun\}|\{have\}|\{are\}/g;
 
   // The single space that joins a gesture's outcome sentence to the clause.
@@ -928,15 +934,15 @@ const MathPixImageManagerUI = (function () {
   //
   // The retired string is deliberately NOT spelled out anywhere in this file,
   // so a marker count of it here is a true zero rather than a prose hit.
-  const STATUS_ADD_TEXT = "Image added to document.";
-  const STATUS_SWAP_TEXT = "Image replaced.";
+  const STATUS_ADD_TEXT = "Picture added to document.";
+  const STATUS_SWAP_TEXT = "Picture replaced.";
 
   // --- UT-10: the empty state when the restore found missing pictures ---
   // The archive's text points to pictures the file does not carry (entry 37).
   // No next-step sentence: UT-11 made Add image work here, but it adds a new,
   // separate picture and does not fill a missing crop, so the message keeps no
   // next-step sentence.
-  const EMPTY_STATE_DEFAULT_TEXT = "No images in this document.";
+  const EMPTY_STATE_DEFAULT_TEXT = "No pictures in this document.";
   function composeEmptyStateText(missingCount) {
     if (!(missingCount > 0)) return EMPTY_STATE_DEFAULT_TEXT;
     const pictures = missingCount === 1 ? "1 picture that is" : `${missingCount} pictures that are`;
@@ -960,7 +966,7 @@ const MathPixImageManagerUI = (function () {
   const STATUS_ADD_FAILED_TEXT =
     "The picture could not be added. Try a different picture file.";
   const STATUS_REMOVE_FAILED_TEXT =
-    "The picture could not be removed. Close the manager and try again.";
+    "The picture could not be removed. Close Pictures and try again.";
 
   // --- UT-11: the dialog description in the missing-pictures state ---
   // The manager body holds controls, so UniversalModal refuses to describe the
@@ -983,7 +989,7 @@ const MathPixImageManagerUI = (function () {
   // --- Parcel g-4: the remove outcome sentence, and the stack-top wait ---
   // Same full-stop rule as the two above: the clause joins with a single
   // space, so the terminator is what keeps it two sentences.
-  const STATUS_REMOVE_TEXT = "Image removed from document.";
+  const STATUS_REMOVE_TEXT = "Picture removed from document.";
 
   // The bounded wait that keeps remove's line out of the confirm dialog.
   // 600ms is three times the 200ms close animation it exists to outlast
@@ -1082,9 +1088,9 @@ const MathPixImageManagerUI = (function () {
 
   // --- Heading and subtitle ---
   // Static prefix in Chunk 2; Chunk 3 overwrites with "Edit alt text for {filename}".
-  const EDIT_VIEW_HEADING_PREFIX = "Edit alt text";
+  const EDIT_VIEW_HEADING_PREFIX = "Description";
   // Grid-region heading (visually-hidden) — focus fallback per Q8e step 3.
-  const GRID_REGION_HEADING_TEXT = "Document images";
+  const GRID_REGION_HEADING_TEXT = "Document pictures";
 
   // --- Count-element format (Q7) ---
   function formatCharacterCount(n) {
@@ -1202,7 +1208,7 @@ const MathPixImageManagerUI = (function () {
 
       try {
         this.currentModal = openedModal = new UniversalModal.Modal({
-          title: "Manage Images",
+          title: "Pictures",
           content: content,
           size: "fullscreen",
           className: "image-manager-modal-wrapper",
@@ -1734,7 +1740,7 @@ const MathPixImageManagerUI = (function () {
               onclick="addImageToDocument()"
             >
               <span aria-hidden="true" data-icon="plus"></span>
-              Add Image
+              Add a picture
             </button>
             <!-- Parcel BG-P2 — Describe All. Visible text, never an icon-only
                  control, so its accessible name comes from its contents; the
@@ -1767,12 +1773,12 @@ const MathPixImageManagerUI = (function () {
           <ul
             id="image-manager-grid"
             class="image-manager-grid"
-            aria-label="Document images"
+            aria-label="Document pictures"
           >
           </ul>
 
           <p id="image-manager-empty" class="image-manager-empty" hidden>
-            No images in this document.
+            No pictures in this document.
           </p>
 
           <input type="file" id="image-manager-file-input" accept="image/jpeg,image/png,image/webp" hidden />
@@ -1806,8 +1812,8 @@ const MathPixImageManagerUI = (function () {
 
       // Build meaningful alt text: prefer user/OCR alt text, fall back to identifiable description
       const altText = entry.altText
-        ? `Image ${index + 1} of ${total}: ${entry.altText}`
-        : `Image ${index + 1} of ${total} (${safeId}, ${sizeDisplay})`;
+        ? `Picture ${index + 1} of ${total}: ${entry.altText}`
+        : `Picture ${index + 1} of ${total} (${safeId}, ${sizeDisplay})`;
 
       // Look up friendly filename from the ZIP's filenameMap (if available)
       const filenameMap = this.restorer.imageFilenameMap || {};
@@ -1854,7 +1860,7 @@ ${
 }
           </div>
           <dl class="image-manager-meta">
-<dt class="visually-hidden">Image name</dt>
+<dt class="visually-hidden">Picture name</dt>
             <dd class="image-manager-id" id="${idAttr}">${this._escapeHTML(friendlyName || entry.id)}</dd>
             <dt class="visually-hidden">File details</dt>
             <dd class="image-manager-size">${this._escapeHTML(sizeDisplay)}</dd>
@@ -1866,17 +1872,17 @@ ${
           <div class="image-manager-actions">
             <button type="button" class="image-manager-btn image-manager-swap-btn"
                     onclick="swapImage('${escapeForOnclick(entry.id)}')"
-aria-label="Replace image ${this._escapeAttr(displayName)}">
+aria-label="Replace picture ${this._escapeAttr(displayName)}">
               <span aria-hidden="true" data-icon="refresh"></span> Replace
             </button>
             <button type="button" class="image-manager-btn image-manager-recreate-btn"
                     onclick="recreateImage('${escapeForOnclick(entry.id)}')"
-aria-label="Recreate image ${this._escapeAttr(displayName)}">
-              <span aria-hidden="true" data-icon="image"></span> Recreate
+aria-label="Redraw picture ${this._escapeAttr(displayName)}">
+              <span aria-hidden="true" data-icon="image"></span> Redraw
             </button>
             <button type="button" class="image-manager-btn image-manager-delete-btn"
                     onclick="deleteImage('${escapeForOnclick(entry.id)}')"
-aria-label="Remove image ${this._escapeAttr(displayName)}">
+aria-label="Remove picture ${this._escapeAttr(displayName)}">
               <span aria-hidden="true" data-icon="trash"></span> Remove
             </button>
             ${altButtonHTML}
@@ -2108,7 +2114,7 @@ aria-label="Remove image ${this._escapeAttr(displayName)}">
                     data-image-id="${safeId}"
                     onclick="openEditAltText('${escapeForOnclick(rawId)}')"
                     aria-label="${this._escapeAttr(this._altButtonAriaLabel(displayName, needsAttention))}">
-              <span aria-hidden="true" data-icon="pencil"></span> Alt${warningIcon}
+              <span aria-hidden="true" data-icon="pencil"></span> Description${warningIcon}
             </button>`;
     }
 
@@ -2213,7 +2219,7 @@ aria-label="Remove image ${this._escapeAttr(displayName)}">
                     <p id="${EDIT_VIEW_MODEL_OVERRIDE_HINT_ID}"
                        class="field-help">
                       The list shows only models the AI provider you have
-                      selected can use to process an image.
+                      selected can use to process a picture.
                     </p>
                     <p id="${EDIT_VIEW_MODEL_NONE_ID}"
                        class="field-help"
@@ -5934,7 +5940,12 @@ aria-label="Remove image ${this._escapeAttr(displayName)}">
           MathPixImageRegistry.getAltCompletionStatus(entry) !== "no-alt",
       ).length;
 
-      return { covered, total: registry.getCount() };
+      const decorative = images.filter(
+        (entry) =>
+          MathPixImageRegistry.getAltCompletionStatus(entry) === "decorative",
+      ).length;
+
+      return { covered, total: registry.getCount(), decorative };
     }
 
     /**
@@ -5994,7 +6005,7 @@ aria-label="Remove image ${this._escapeAttr(displayName)}">
       const fills = {
         "{covered}": coverageCountWord(covered, true),
         "{total}": coverageCountWord(total, false),
-        "{noun}": singularNoun ? "image" : "images",
+        "{noun}": singularNoun ? "picture" : "pictures",
         "{have}": singularVerb ? "has" : "have",
         "{are}": singularVerb ? "is" : "are",
       };
@@ -6255,8 +6266,11 @@ aria-label="Remove image ${this._escapeAttr(displayName)}">
         return;
       }
 
-      const { covered, total } = coverage;
-      counter.textContent = `${covered}/${total} ${COUNTER_LABEL}`;
+      const { covered, total, decorative } = coverage;
+      counter.textContent = `${decorative > 0 ? COUNTER_LABEL_WITH_DECORATIVE : COUNTER_LABEL} `;
+      const value = document.createElement("strong");
+      value.textContent = `${covered} of ${total}`;
+      counter.appendChild(value);
 
       if (total > 0 && covered === total) {
         counter.classList.add("mmd-image-manager-coverage-counter--complete");
@@ -6817,6 +6831,10 @@ aria-label="Remove image ${this._escapeAttr(displayName)}">
               return String(coverage.covered);
             case EDIT_ALT_RUN_COMPLETE_TOTAL_TOKEN:
               return String(coverage.total);
+            case EDIT_ALT_RUN_COMPLETE_STATE_TOKEN:
+              return coverage.decorative > 0
+                ? COVERAGE_STATE_WORD_WITH_DECORATIVE
+                : COVERAGE_STATE_WORD;
             case EDIT_ALT_RUN_COMPLETE_CORE_TOKEN:
               return core;
             default:
@@ -7522,7 +7540,7 @@ aria-label="Remove image ${this._escapeAttr(displayName)}">
           `_materialiseImageFile: no acceptable type for ${entryId} (candidate "${candidateType}")`,
         );
         throw new Error(
-          `${MATERIALISE_ERROR_PREFIX}unsupported or unknown image type`,
+          `${MATERIALISE_ERROR_PREFIX}unsupported or unknown picture type`,
         );
       }
 
@@ -7543,7 +7561,7 @@ aria-label="Remove image ${this._escapeAttr(displayName)}">
             `_materialiseImageFile: no blob and no blob: URL for ${entryId}`,
           );
           throw new Error(
-            `${MATERIALISE_ERROR_PREFIX}no image data could be reached (a re-import of the session ZIP may be needed)`,
+            `${MATERIALISE_ERROR_PREFIX}no picture data could be reached (a re-import of the session ZIP may be needed)`,
           );
         }
 
@@ -7575,7 +7593,7 @@ aria-label="Remove image ${this._escapeAttr(displayName)}">
               `_materialiseImageFile: timeout reading blob URL for ${entryId}`,
             );
             throw new Error(
-              `${MATERIALISE_ERROR_PREFIX}timed out after ${MATERIALISE_FETCH_TIMEOUT_MS}ms reading the stored image`,
+              `${MATERIALISE_ERROR_PREFIX}timed out after ${MATERIALISE_FETCH_TIMEOUT_MS}ms reading the stored picture`,
             );
           }
 
@@ -7589,7 +7607,7 @@ aria-label="Remove image ${this._escapeAttr(displayName)}">
               `_materialiseImageFile: blob URL no longer resolves for ${entryId}`,
             );
             throw new Error(
-              `${MATERIALISE_ERROR_PREFIX}no image data could be reached (a re-import of the session ZIP may be needed)`,
+              `${MATERIALISE_ERROR_PREFIX}no picture data could be reached (a re-import of the session ZIP may be needed)`,
             );
           }
 
@@ -7599,7 +7617,7 @@ aria-label="Remove image ${this._escapeAttr(displayName)}">
           );
           // UT-11: the program text stays in the log above, not in the status.
           throw new Error(
-            `${MATERIALISE_ERROR_PREFIX}the stored image could not be read`,
+            `${MATERIALISE_ERROR_PREFIX}the stored picture could not be read`,
           );
         } finally {
           clearTimeout(timeoutId);
@@ -7613,19 +7631,19 @@ aria-label="Remove image ${this._escapeAttr(displayName)}">
 
       if (!(file instanceof File) || !SUPPORTED_TYPES.includes(file.type)) {
         throw new Error(
-          `${MATERIALISE_ERROR_PREFIX}unsupported or unknown image type`,
+          `${MATERIALISE_ERROR_PREFIX}unsupported or unknown picture type`,
         );
       }
 
       if (file.size === 0) {
         throw new Error(
-          `${MATERIALISE_ERROR_PREFIX}no image data could be reached (a re-import of the session ZIP may be needed)`,
+          `${MATERIALISE_ERROR_PREFIX}no picture data could be reached (a re-import of the session ZIP may be needed)`,
         );
       }
 
       if (file.size > MAX_FILE_SIZE) {
         throw new Error(
-          `${MATERIALISE_ERROR_PREFIX}image exceeds the 10MB limit`,
+          `${MATERIALISE_ERROR_PREFIX}picture exceeds the 10MB limit`,
         );
       }
 
@@ -7684,7 +7702,7 @@ aria-label="Remove image ${this._escapeAttr(displayName)}">
           this.currentModal?.modal,
           !!emptyMsg && this.restorer.missingFigureCount > 0,
         );
-        if (countEl) countEl.textContent = "0 images";
+        if (countEl) countEl.textContent = "0 pictures";
         this._updateCoverageCounter();
         return;
       }
@@ -7694,7 +7712,7 @@ aria-label="Remove image ${this._escapeAttr(displayName)}">
       // UT-10: the registry holds pictures now, so the missing-pictures count is spent.
       this.restorer.missingFigureCount = 0;
       if (countEl) {
-        countEl.textContent = `${total} image${total !== 1 ? "s" : ""}`;
+        countEl.textContent = `${total} picture${total !== 1 ? "s" : ""}`;
       }
 
       const cardsHTML = images
@@ -7804,7 +7822,7 @@ aria-label="Remove image ${this._escapeAttr(displayName)}">
 
       const registry = this.restorer.imageRegistry;
       if (!registry || !registry.hasImage(imageId)) {
-        this._showStatus("Image not found in registry", "error");
+        this._showStatus("Picture not found in registry", "error");
         return;
       }
 
@@ -7831,7 +7849,7 @@ aria-label="Remove image ${this._escapeAttr(displayName)}">
       try {
         const registry = this.restorer.imageRegistry;
         if (!registry || !registry.hasImage(imageId)) {
-          const message = "Image not found in registry";
+          const message = "Picture not found in registry";
           this._showStatus(message, "error");
           return { ok: false, error: message };
         }
@@ -7963,7 +7981,7 @@ aria-label="Remove image ${this._escapeAttr(displayName)}">
 
       const registry = this.restorer.imageRegistry;
       if (!registry || !registry.hasImage(imageId)) {
-        this._showStatus("Image not found in registry", "error");
+        this._showStatus("Picture not found in registry", "error");
         return;
       }
 
@@ -8076,12 +8094,12 @@ aria-label="Remove image ${this._escapeAttr(displayName)}">
     async _confirmDelete() {
       if (typeof safeConfirm === "function") {
         return await safeConfirm(
-          "Remove this image from the document?",
-          "Remove Image",
+          "Remove this picture from the document?",
+          "Remove picture",
         );
       }
       // Fallback
-      return confirm("Remove this image from the document?");
+      return confirm("Remove this picture from the document?");
     }
 
     // ========================================================================

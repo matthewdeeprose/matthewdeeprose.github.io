@@ -165,7 +165,7 @@
   const ROUTE_NAME = `${ID_PREFIX}route`;
 
   const TEXT = Object.freeze({
-    TITLE: "Recreate picture",
+    TITLE: "Redraw picture",
     MAKING: "Making the picture…",
     DRAWING: "Drawing the picture…",
     DRAWING_AGAIN: "Drawing the picture… The first drawing did not work, so it is being drawn again.",
@@ -184,14 +184,14 @@
     // FI-25: said instead of NO_MODELS when the Drawing route can still be used.
     NO_MODELS_DRAWING: "No image model is available for this provider. Choose Drawing to make a TikZ drawing instead.",
     PROVIDER_CHANGED: "The provider was changed, so this dialog was closed and nothing was sent.",
-    NOT_AVAILABLE: "Recreate is not available: the image tools have not loaded.",
+    NOT_AVAILABLE: "Redraw is not available: the picture tools have not loaded.",
     USE_FAILED: "The new picture could not be put in place. Nothing was changed.",
     KEPT_ALT_NOTE: "The alt text was kept. Check it still matches the new picture.",
-    NO_MANAGER: "Recreate is not available: the Image Manager has not loaded.",
-    SWAP_FALLBACK_LINE: "Image replaced.",
+    NO_MANAGER: "Redraw is not available: Pictures has not loaded.",
+    SWAP_FALLBACK_LINE: "Picture replaced.",
     // FI-19a: appended to the ONE closing line, never spoken as a second line.
     CODE_TOO_LONG: "The drawing's code was too long to keep with the picture.",
-    CONFIRM_TITLE: "Make this image?",
+    CONFIRM_TITLE: "Make this picture?",
     NO_PREVIEW: "No preview available.",
     TIKZ_COPIED: "TikZ code copied.",
     TIKZ_COPY_FAILED: "The TikZ code could not be copied.",
@@ -204,10 +204,10 @@
     // FI-36b: "Colours to check".
     COLOURS_HEADING: "Colours to check",
     COLOURS_NOW_PASS: "The colours now pass.",
-    COLOURS_BY_HAND: 'Change it yourself under "Edit the TikZ code", then press Redraw.',
+    COLOURS_BY_HAND: 'Change it yourself under "Edit the TikZ code", then press Update drawing.',
     COLOURS_NO_SUGGESTION: "No colour of this shade reaches that, so none is suggested.",
     COLOURS_SWAP_HINT: "Changes one line of the code, then redraws. Costs nothing.",
-    COLOURS_SWAP_GONE: 'That colour is no longer set in one place in the code, so nothing was changed. Change it yourself under "Edit the TikZ code", then press Redraw.',
+    COLOURS_SWAP_GONE: 'That colour is no longer set in one place in the code, so nothing was changed. Change it yourself under "Edit the TikZ code", then press Update drawing.',
     REDRAW_FAILED: "That code does not compile, so the drawing was not changed.",
     REDRAW_EMPTY: "There is no code to draw.",
     REDRAW_COST: "nothing (redrawn from your code)",
@@ -395,7 +395,7 @@
     if (typeof confirm !== "function") return true;
     const maker = window.ImageMaker;
     const price = maker && typeof maker.formatPrice === "function" ? maker.formatPrice(model.usdPerImage) : formatPrice(model.usdPerImage);
-    return confirm(`${model.displayName} costs about ${price} for each image. Make this image?`, TEXT.CONFIRM_TITLE, {
+    return confirm(`${model.displayName} costs about ${price} for each picture. Make this picture?`, TEXT.CONFIRM_TITLE, {
       // The confirm opens over this dialog, so focus goes back to its Make button, never <body>.
       returnFocusTo: () => byId("make"),
     });
@@ -728,7 +728,7 @@
       <div class="image-recreate-body">
        <div class="image-recreate-columns">
         <div class="image-recreate-form">
-        <p id="${ID_PREFIX}intro">Recreating <strong>${escapeHTML(shownName)}</strong>. The alt text, caption and long description stay as they are.</p>
+        <p id="${ID_PREFIX}intro">Redrawing <strong>${escapeHTML(shownName)}</strong>. The alt text, caption and long description stay as they are.</p>
         <div class="image-recreate-current">
           <p><span class="image-recreate-current-label">Current alt text:</span> ${escapeHTML(entry.altText || "none")}</p>
         </div>
@@ -820,9 +820,9 @@
                 <textarea id="${ID_PREFIX}code" class="image-recreate-code" rows="12" wrap="off" spellcheck="false" aria-describedby="${ID_PREFIX}code-problems"></textarea>
               </div>
               <div class="image-recreate-actions">
-                <button type="button" id="${ID_PREFIX}redraw" class="image-manager-btn">Redraw</button>
+                <button type="button" id="${ID_PREFIX}redraw" class="image-manager-btn">Update drawing</button>
               </div>
-              <p class="image-recreate-hint">Redrawing costs nothing.</p>
+              <p class="image-recreate-hint">Updating the drawing costs nothing.</p>
               <ul id="${ID_PREFIX}code-problems" class="image-recreate-problems" hidden></ul>
             </details>
           </div>
@@ -884,7 +884,7 @@
       ? ""
       : model.costIsCredit
         ? FOUNDRY_CREDIT_TEXT
-        : `About ${formatPrice(model.usdPerImage)} per image (measured)`;
+        : `About ${formatPrice(model.usdPerImage)} per picture (measured)`;
   }
 
   /** `buttonId` is the button that was pressed (FI-16: Make, or Change it); it carries aria-busy. */
@@ -1063,7 +1063,7 @@
     }
 
     if (!outcome || !outcome.ok || !outcome.images || outcome.images.length === 0) {
-      say("notifyError", (outcome && outcome.error) || "The image could not be made.", { duration: 0 });
+      say("notifyError", (outcome && outcome.error) || "The picture could not be made.", { duration: 0 });
       byId(buttonId).focus();
       return;
     }

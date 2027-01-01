@@ -2779,7 +2779,7 @@ class MathPixPDFResultRenderer extends MathPixBaseModule {
       const pptxInfo = document.createElement("div");
       pptxInfo.className = "mathpix-pptx-info";
       pptxInfo.innerHTML = `
-        <h3>Microsoft PowerPoint Presentation</h3>
+        <h3>PowerPoint (PPTX)</h3>
         <p><strong>Binary Format:</strong> PPTX files cannot be previewed here. Click "Download PPTX" below to save the file to your device.</p>
         <p class="format-description">PowerPoint format preserves slides, layouts, and formatting. Compatible with Microsoft PowerPoint, Google Slides, and other presentation software.</p>
       `;
@@ -2841,7 +2841,7 @@ class MathPixPDFResultRenderer extends MathPixBaseModule {
       const xlsxInfo = document.createElement("div");
       xlsxInfo.className = "mathpix-xlsx-info";
       xlsxInfo.innerHTML = `
-        <h3>Microsoft Excel Workbook</h3>
+        <h3>Excel (XLSX)</h3>
         <p><strong>Binary Format:</strong> XLSX files cannot be previewed here. Click "Download XLSX" below to save the file to your device.</p>
         <p class="format-description">Excel format carries the tabular content of the document as spreadsheet cells. Compatible with Microsoft Excel, Google Sheets, and other spreadsheet software.</p>
       `;
@@ -3903,7 +3903,7 @@ class MathPixPDFResultRenderer extends MathPixBaseModule {
     // 11. Reset view status text
     const viewStatus = document.getElementById("mmd-view-status");
     if (viewStatus) {
-      viewStatus.textContent = "Viewing code";
+      viewStatus.textContent = "Viewing text";
     }
 
     // 12. Hide upload AI Enhance button (Phase 8 - Conv AD)
