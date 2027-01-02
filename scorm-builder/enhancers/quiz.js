@@ -30,7 +30,7 @@
 // (id/for/name/data-*, plain-string labels) still goes through escapeXML.
 
 import { escapeXML } from "../util/escape-xml.js";
-import { convertDelimited } from "./tex-label.js";
+import { convertDelimited, texHasText, texToText } from "./tex-label.js";
 
 // One inline authored question. [\s\S]*? is non-greedy so adjacent blocks don't
 // merge. `data-quiz-question` may carry a value or stand alone.
@@ -52,7 +52,21 @@ const CHECK_ICON =
 // any "<") inside authored feedback text cannot break out of the block. The
 // result is still valid JSON (< is a legal JSON escape).
 function toInlineJson(obj) {
-  return JSON.stringify(obj).replace(/</g, "\\u003c");
+  return JSON.stringify(withMathsWords(obj, false)).replace(/</g, "\\u003c");
+}
+
+// Each feedback message holding maths keeps its equations as plain text (RA-197, register 89): what is
+// announced when the speech engine is not there. An equation with no plain-text form is called "equation".
+function withMathsWords(value, inFeedback) {
+  if (Array.isArray(value)) return value.map((v) => withMathsWords(v, inFeedback));
+  if (!value || typeof value !== "object") return value;
+  const out = {};
+  for (const [key, v] of Object.entries(value)) out[key] = withMathsWords(v, inFeedback || /feedback/i.test(key));
+  if (inFeedback && typeof out.html === "string") {
+    const spans = [...decodeEntities(detag(out)).matchAll(/\$\$([\s\S]+?)\$\$|\\\(([\s\S]+?)\\\)|\\\[([\s\S]+?)\\\]/g)];
+    if (spans.length) out.mathsWords = spans.map((m) => m[1] ?? m[2] ?? m[3]).map((tex) => (texHasText(tex) ? texToText(tex) : "equation"));
+  }
+  return out;
 }
 
 // Insert prompt/option rich text. A single wrapping <p>…</p> is unwrapped so it
@@ -613,7 +627,8 @@ function renderQuestion(q, number) {
     `<div class="quiz-actions">` +
     `<button type="button" class="quiz-check" data-quiz-check="${id}">${CHECK_ICON}Check answer</button>` +
     `</div>\n` +
-    `<div class="quiz-feedback" data-quiz-feedback="${id}" role="status" aria-live="polite"></div>\n` +
+    `<div class="quiz-feedback" data-quiz-feedback="${id}"></div>\n` +
+    `<div class="quiz-visually-hidden" data-quiz-announce="${id}" role="status" aria-live="polite"></div>\n` +
     `<script type="application/json" data-quiz-answers="${id}">${answers}</script>\n` +
     `</section>`
   );

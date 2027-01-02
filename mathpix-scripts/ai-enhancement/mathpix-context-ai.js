@@ -524,7 +524,7 @@ const MathPixContextAI = (function () {
    * fields is the thing that did not happen.
    */
   const ABSENT_REGISTRY_REFUSAL =
-    "No AI model is set up for the AI provider you have selected, so context auto-fill cannot run.";
+    "No AI model is set up for the AI provider you have selected, so the context cannot be filled in.";
 
   // ---------------------------------------------------------------------------
   // Internal helpers (pure)
@@ -1838,7 +1838,7 @@ const MathPixContextAI = (function () {
     }
 
     const timeoutMessage =
-      `Context auto-fill timed out after ${Math.round(timeoutMs / 1000)} seconds. ` +
+      `Filling in the context timed out after ${Math.round(timeoutMs / 1000)} seconds. ` +
       "The document may be too large or complex for the selected model. " +
       "Try a smaller document, fewer pages, or a faster model.";
 
@@ -2010,7 +2010,7 @@ const MathPixContextAI = (function () {
     return (
       `This PDF is ${sizeMB} MB (about ${base64MB} MB once base64-encoded), ` +
       "close to the OpenRouter upload limit. Consider a smaller document or " +
-      "fewer pages before running context auto-fill."
+      "fewer pages before filling in the context."
     );
   }
 
@@ -2590,14 +2590,14 @@ const MathPixContextAI = (function () {
 
     const provider = this.provider;
     if (!provider) {
-      fail("Context auto-fill is not available.");
+      fail("Filling in the context is not available.");
       return;
     }
 
     const pdf = provider.getSourcePDF();
     const mmd = provider.getMMDContent();
     if (!pdf) {
-      fail("Load a PDF before running context auto-fill.");
+      fail("Load a PDF before filling in the context.");
       this.refreshAvailability();
       return;
     }
@@ -2655,7 +2655,7 @@ const MathPixContextAI = (function () {
         "Context auto-fill refused: active provider has no PDF-capable model."
       );
       fail(
-        "This provider cannot read PDF files. Choose a different provider to run context auto-fill."
+        "This provider cannot read PDF files. Choose a different provider to fill in the context."
       );
       this.refreshAvailability();
       return;
@@ -2773,7 +2773,7 @@ const MathPixContextAI = (function () {
       fail(
         error && error.message
           ? error.message
-          : "Context auto-fill failed. Please try again."
+          : "Filling in the context failed. Please try again."
       );
     } finally {
       // Release BEFORE refreshAvailability, which returns early while `_busy`

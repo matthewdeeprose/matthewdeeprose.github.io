@@ -4401,6 +4401,12 @@ a:hover {
     width: 100%;
     justify-content: flex-start;
     white-space: normal; /* the pill is now only as wide as the nav, so a long name wraps inside it rather than past its border */
+    flex-wrap: wrap; /* MS-11: an Alpha or Beta badge with no room goes under the name, not off the page (SC 1.4.10) */
+  }
+
+  /* MS-11: the name stays beside its icon and wraps its words there. */
+  #toolSelection .tool-option-wrapper .radio {
+    flex: 1 1 0;
   }
 }
 

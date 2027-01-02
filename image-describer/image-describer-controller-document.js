@@ -112,6 +112,35 @@
     ONLY_DONE: "It is done.",
   });
 
+  /**
+   * OA-53: remarks on alt text that came with the file. The rule is image-describer-alt-remarks.js; the words are here, keyed by
+   * its reasons and listed in its order. Nothing here changes alt text.
+   */
+  const REMARK_LINE = Object.freeze({
+    "file-name": "This looks like a file name.",
+    "office-name": "This is the name Office gave the picture.",
+    program: "This was written by Office, not by a person.",
+    search: "This came from an image search.",
+    "cut-off": "This stops part way through.",
+    short: "This is very short.",
+  });
+  const REMARK_ITEM = Object.freeze({
+    "file-name": (n) => `${n} ${n === 1 ? "looks" : "look"} like a file name.`,
+    "office-name": (n) => (n === 1 ? "1 is the name Office gave the picture." : `${n} are names Office gave the pictures.`),
+    program: (n) => `${n} ${n === 1 ? "was" : "were"} written by Office, not by a person.`,
+    search: (n) => `${n} came from an image search.`,
+    "cut-off": (n) => `${n} ${n === 1 ? "stops" : "stop"} part way through.`,
+    short: (n) => `${n} ${n === 1 ? "is" : "are"} very short.`,
+  });
+  const REMARK_WORDS = Object.freeze({
+    HEAD_ALL: (n) => `${n} ${n === 1 ? "picture" : "pictures"} came with alt text.`,
+    HEAD_LEFT: (n) => (n === 1 ? "1 picture that came with alt text is not checked yet." : `${n} pictures that came with alt text are not checked yet.`),
+    CHECK: (n) => (n === 1 ? "Check that one." : `Check those ${n}.`),
+    KEEP_OTHER: (n) => `Keep the other ${n}`,
+    KEEP_ALL: (n) => (n === 1 ? "Keep this 1" : `Keep all ${n}`),
+    DONE: (n) => `Kept the alt text on ${n} ${n === 1 ? "picture" : "pictures"}.`,
+  });
+
   /** The files loaded the first time a document is chosen, in this order. */
   const OFFICE_LOAD_ORDER = Object.freeze([
     { src: "office-files/office-package.js", ready: () => !!(window.OfficeFiles && typeof window.OfficeFiles.open === "function") },
@@ -517,6 +546,9 @@
         });
       }
 
+      const keepRest = byId("imgdesc-alt-remarks-keep");
+      if (keepRest) keepRest.addEventListener("click", () => this._docKeepUnremarked());
+
       const previous = byId("imgdesc-doc-prev");
       if (previous) previous.addEventListener("click", () => this._docStep(STEP.PREVIOUS));
       const nextToDo = byId("imgdesc-doc-next");
@@ -848,6 +880,97 @@
         const text = String(numbers[b.getAttribute("data-doc-filter")]);
         if (node && node.textContent !== text) node.textContent = text;
       });
+      // OA-53: the block above the cards counts the same entries, so it is written wherever these numbers are.
+      this._docWriteAltRemarks();
+    },
+
+    /** OA-53: why this picture's own alt text asks for a look, or null. Only while it is the file's and not yet kept. */
+    _docRemarkReason(pic, e) {
+      const rule = window.ImageDescriberAltRemarks;
+      if (!rule || e.kept || this._docStatusOf(pic, e) !== STATUS.HAS) return null;
+      return rule.reasonFor(pic.alt);
+    },
+
+    /**
+     * OA-53: the one place every number in the block comes from. "open" came with alt text and is not dealt with; "flagged" are
+     * those with a remark; "keepable" are the rest. Without the rule nothing is offered, so nothing is ever kept unjudged.
+     */
+    _docAltRemarkTally() {
+      const d = this._doc;
+      const tally = { open: [], flagged: [], keepable: [], had: 0 };
+      if (!d || !window.ImageDescriberAltRemarks) return tally;
+      for (const pic of d.pictures) {
+        const e = d.entries.get(pic.key);
+        if (pic.alt && !pic.decorative) tally.had += 1;
+        if (e.kept || this._docStatusOf(pic, e) !== STATUS.HAS) continue;
+        const reason = this._docRemarkReason(pic, e);
+        tally.open.push(pic);
+        if (reason) tally.flagged.push({ pic, reason });
+        else tally.keepable.push(pic);
+      }
+      return tally;
+    },
+
+    /** OA-53: writes the block, or empties and hides it when there is nothing left it could keep. Not a live region. */
+    _docWriteAltRemarks() {
+      const block = byId("imgdesc-alt-remarks");
+      const head = byId("imgdesc-alt-remarks-head");
+      const list = byId("imgdesc-alt-remarks-list");
+      const check = byId("imgdesc-alt-remarks-check");
+      const button = byId("imgdesc-alt-remarks-keep");
+      const label = button && button.querySelector("[data-role='label']");
+      if (!block || !head || !list || !check || !label) return;
+
+      const tally = this._docAltRemarkTally();
+      const shown = tally.keepable.length > 0;
+      block.hidden = !shown;
+      list.textContent = "";
+      const flagged = shown ? tally.flagged.length : 0;
+      if (flagged) {
+        for (const [reason, words] of Object.entries(REMARK_ITEM)) {
+          const n = tally.flagged.filter((f) => f.reason === reason).length;
+          if (n) list.appendChild(el("li", null, words(n)));
+        }
+      }
+      list.hidden = !flagged;
+      check.hidden = !flagged;
+      const write = (node, text) => {
+        if (node.textContent !== text) node.textContent = text;
+      };
+      const total = tally.open.length;
+      write(head, !shown ? "" : total === tally.had ? REMARK_WORDS.HEAD_ALL(total) : REMARK_WORDS.HEAD_LEFT(total));
+      write(check, flagged ? REMARK_WORDS.CHECK(flagged) : "");
+      write(label, !shown ? "" : flagged ? REMARK_WORDS.KEEP_OTHER(tally.keepable.length) : REMARK_WORDS.KEEP_ALL(tally.keepable.length));
+    },
+
+    /**
+     * OA-53: keeps every picture with no remark, each as "Keep this alt text" does, with one refresh at the end. The button is
+     * about to hide, so focus moves first: to the first flagged card's heading if it shows, else to the pressed "Show" button.
+     * Speech (AGENTS.md § Announcements, question 1): the toast is the one voice.
+     */
+    _docKeepUnremarked() {
+      const d = this._doc;
+      if (!d) return false;
+      const { keepable, flagged } = this._docAltRemarkTally();
+      if (!keepable.length) return false;
+
+      const first = flagged.length ? this._docCardFor(flagged[0].pic.key) : null;
+      const heading = first && !first.hidden ? first.querySelector("[data-role='heading']") : null;
+      const target = heading || document.querySelector(`#imgdesc-doc-filter [data-doc-filter='${d.filter}']`);
+      if (target) target.focus();
+
+      for (const pic of keepable) d.entries.get(pic.key).kept = true;
+      d.unsaved = true;
+      this._docRefillCards();
+      const summary = byId("imgdesc-doc-bar-summary");
+      if (summary) this._docWriteSummary(summary);
+      this._docApplyFilter(null);
+      this._docRefreshSave();
+      // Cards above it may have gone, which moves the focused one.
+      if (heading) heading.scrollIntoView({ block: "nearest" });
+
+      notify("notifySuccess", REMARK_WORDS.DONE(keepable.length));
+      return true;
     },
 
     /**
@@ -928,6 +1051,12 @@
       addFact("infile", "In the file");
       addFact("newalt", "New alt text");
       addFact("long", "Long description");
+      // OA-53: a second value under "In the file", read straight after the alt text.
+      const remark = el("dd", { class: "imgdesc-doc-remark", "data-role": "remark", hidden: true });
+      remark.appendChild(el("span", { "aria-hidden": "true", "data-icon": "infoCircle" }));
+      remark.appendChild(el("span", { "data-role": "remark-text" }));
+      facts.querySelector("[data-fact='infile']").appendChild(remark);
+      if (window.IconLibrary && window.IconLibrary.populateIcons) window.IconLibrary.populateIcons(remark);
       body.appendChild(facts);
 
       body.appendChild(el("ul", { class: "imgdesc-doc-notes", "data-role": "notes" }));
@@ -989,6 +1118,12 @@
         }
       }
       set("infile", pic.decorative ? "Marked decorative" : pic.alt || "none");
+      const remark = li.querySelector("[data-role='remark']");
+      if (remark) {
+        const reason = this._docRemarkReason(pic, e);
+        set("remark-text", reason ? REMARK_LINE[reason] : "");
+        remark.hidden = !reason;
+      }
       set("newalt", e.source && e.alt ? e.alt : "");
       set("long", e.source ? (e.longDescription ? "yes" : "no") : "");
       const newRow = li.querySelector("[data-fact='newalt']");
@@ -2467,6 +2602,7 @@
       this._docDropLargePicture();
       d.thumbs.forEach((url) => URL.revokeObjectURL(url));
       this._doc = null;
+      this._docWriteAltRemarks(); // OA-53: with no document, the block is emptied and hidden
       // OA-14: the checks section goes with the document, and drops any answer still on its way.
       if (window.ImageDescriberChecksPanel) window.ImageDescriberChecksPanel.clear(byId("imgdesc-checks"));
 

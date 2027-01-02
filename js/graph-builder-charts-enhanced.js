@@ -52,6 +52,13 @@ const GraphBuilderChartsEnhanced = (function () {
     return SCALE_FREE_TYPES.indexOf(chartType) !== -1;
   }
 
+  // Chart types whose legend names each slice, not each series.
+  const SLICE_TYPES = ["pie", "doughnut", "polarArea"];
+
+  function isSliceChart(chartType) {
+    return SLICE_TYPES.indexOf(chartType) !== -1;
+  }
+
   function hasDateAdapter() {
     // Stable signal that chartjs-adapter-date-fns is loaded.
     const C = typeof window !== "undefined" ? window.Chart : undefined;
@@ -106,9 +113,10 @@ const GraphBuilderChartsEnhanced = (function () {
   }
 
   // ─── BASE CONFIG SCAFFOLD ───
-  // Stub data; only the layout/padding/title/plugin scaffold survives.
-  function getBaseScaffold(chartType, options) {
-    const stubData = { headers: ["X", "Y"], rows: [["stub", 0]] };
+  // Stub data; only the layout/padding/title/plugin scaffold survives, and for
+  // slice charts its colours: one stub row for each slice.
+  function getBaseScaffold(chartType, options, rowCount = 1) {
+    const stubData = { headers: ["X", "Y"], rows: Array.from({ length: rowCount }, () => ["stub", 0]) };
     if (!window.GraphBuilderCharts || typeof window.GraphBuilderCharts.buildConfig !== "function") {
       logError("GraphBuilderCharts.buildConfig not available — cannot build scaffold");
       return null;
@@ -129,14 +137,19 @@ const GraphBuilderChartsEnhanced = (function () {
     const stackedLine = chartType === "line" && !!(options && options.stacked === true);
     const isCombo = chartType === "combo";
 
+    // A slice chart takes the scaffold's colour for each slice (as simple mode
+    // does), not the one colour the processor gives each series.
+    const sliceColours = isSliceChart(chartType) ? config.data.datasets[0].backgroundColor : null;
+
     config.data.datasets = processedData.datasets.map((ds) => {
-      const out = {
-        label: ds.label,
-        data: ds.data.slice(),
-        backgroundColor: ds.backgroundColor,
-        borderColor: ds.borderColor || ds.backgroundColor,
-        borderWidth: typeof ds.borderWidth === "number" ? ds.borderWidth : 1,
-      };
+      const out = { label: ds.label, data: ds.data.slice() };
+      if (sliceColours) {
+        out.backgroundColor = sliceColours.slice();
+      } else {
+        out.backgroundColor = ds.backgroundColor;
+        out.borderColor = ds.borderColor || ds.backgroundColor;
+        out.borderWidth = typeof ds.borderWidth === "number" ? ds.borderWidth : 1;
+      }
       // Combo: per-dataset .type override, default "bar" baseline.
       let effectiveType;
       if (isCombo) {
@@ -158,15 +171,16 @@ const GraphBuilderChartsEnhanced = (function () {
     });
   }
 
-  function applyLegend(config, processedData) {
+  function applyLegend(config, processedData, chartType) {
     if (!config.options.plugins) config.options.plugins = {};
     if (!config.options.plugins.legend) config.options.plugins.legend = {};
     // Force legend ON for multi-series. Single-series respects existing default.
     if (processedData.datasets.length > 1) {
       config.options.plugins.legend.display = true;
     }
-    // 3.2.b-1: legend symbol suffix policy.
-    if (shouldApplySymbolSuffix(processedData)) {
+    // 3.2.b-1: legend symbol suffix policy. Slice charts keep Chart.js's own
+    // legend, which names each slice; the function below lists series only.
+    if (!isSliceChart(chartType) && shouldApplySymbolSuffix(processedData)) {
       const labels = config.options.plugins.legend.labels = config.options.plugins.legend.labels || {};
       labels.generateLabels = makeSymbolSuffixGenerateLabels();
     }
@@ -377,11 +391,12 @@ const GraphBuilderChartsEnhanced = (function () {
     logDebug("Building enhanced chart config", { chartType, scaffoldChartType,
       datasets: processedData.datasets.length, xAxisType: processedData.xAxisType });
 
-    const config = getBaseScaffold(scaffoldChartType, safeOptions);
+    const rowCount = isSliceChart(chartType) ? processedData.labels.length : 1;
+    const config = getBaseScaffold(scaffoldChartType, safeOptions, rowCount);
     if (!config) return null;
 
     applyDatasets(config, processedData, chartType, safeOptions);
-    applyLegend(config, processedData);
+    applyLegend(config, processedData, chartType);
 
     // Scale-bearing chart types only get axis / tooltip overrides.
     if (!isScaleFree(chartType)) {
@@ -419,7 +434,7 @@ const GraphBuilderChartsEnhanced = (function () {
     if (multiSeries) opts.plugins.legend.display = true;
 
     // 3.2.b-1: legend generateLabels (suffix policy) — Chart.js strips it.
-    if (shouldApplySymbolSuffix(processed)) {
+    if (!isSliceChart(config.type) && shouldApplySymbolSuffix(processed)) {
       opts.plugins.legend.labels = opts.plugins.legend.labels || {};
       opts.plugins.legend.labels.generateLabels = makeSymbolSuffixGenerateLabels();
     }

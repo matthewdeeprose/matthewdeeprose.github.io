@@ -426,7 +426,10 @@ class MathPixStrokesAPIClient {
         );
       }
 
-      const result = await response.json();
+      // Named here so the screen can say so; browsers word a bad reply differently.
+      const result = await response.json().catch(() => {
+        throw new Error("MathPix reply could not be read");
+      });
 
       // Update progress with confidence information
       if (

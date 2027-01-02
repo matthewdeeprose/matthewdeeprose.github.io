@@ -94,6 +94,44 @@ function wrapIfCompound(text) {
   return /[\s+\-−±]/.test(text.trim()) ? `(${text.trim()})` : text.trim();
 }
 
+// Simple mhchem ("2H2 + O2 -> 2H2O", "SO4^2-", "Na+") as Unicode, or null for anything richer.
+const CHEM_ARROWS = [["<=>", "⇌"], ["<->", "↔"], ["->", "→"], ["<-", "←"]];
+const CHEM_ALONE = Object.freeze({ "+": "+", "^": "↑", v: "↓", "→": "→", "←": "←", "↔": "↔", "⇌": "⇌" });
+
+function chemTerm(term) {
+  if (CHEM_ALONE[term]) return CHEM_ALONE[term];
+  const lead = /^(?:\d+\/\d+|\d+(?:\.\d+)?)(?=[A-Za-z([])/.exec(term);
+  let out = lead ? lead[0] : "";
+  let i = out.length;
+  while (i < term.length) {
+    const rest = term.slice(i);
+    const script = /^([\^_])(?:\{([^{}]*)\}|(\d*[+-]|\d+))/.exec(rest);
+    const charge = /^[+-]$/.exec(rest);
+    const count = /^\d+/.exec(rest);
+    if (script || charge) {
+      const mapped = mapAll(script ? script[2] ?? script[3] : rest, script && script[1] === "_" ? SUBSCRIPT : SUPERSCRIPT);
+      if (!mapped) return null;
+      out += mapped;
+      i += script ? script[0].length : 1;
+    } else if (count) {
+      if (!/[A-Za-z)\]]$/.test(term.slice(0, i))) return null;
+      out += mapAll(count[0], SUBSCRIPT);
+      i += count[0].length;
+    } else if (/[A-Za-z()[\]]/.test(term[i])) {
+      out += term[i];
+      i += 1;
+    } else return null;
+  }
+  return out;
+}
+
+function chemToText(source) {
+  let s = source;
+  for (const [arrow, sign] of CHEM_ARROWS) s = s.split(arrow).join(` ${sign} `);
+  const terms = s.trim().split(/\s+/).map(chemTerm);
+  return terms.length && terms.every((t) => t) ? terms.join(" ") : null;
+}
+
 function convert(s) {
   let out = "";
   let i = 0;
@@ -139,6 +177,12 @@ function convert(s) {
         out += convert(a);
         continue;
       }
+      if (name === "ce") {
+        const [a, ia] = readAtom(s, i);
+        i = ia;
+        out += chemToText(a) ?? convert(a);
+        continue;
+      }
       if (SILENT.has(name)) continue;
       if (Object.prototype.hasOwnProperty.call(SYMBOLS, name)) { out += SYMBOLS[name]; continue; }
 
@@ -172,6 +216,21 @@ function convert(s) {
 /** Convert the inside of one maths span (delimiters already removed) to plain text. */
 export function texToText(tex) {
   return convert(String(tex)).replace(/\s+/g, " ").trim();
+}
+
+const STRUCTURAL = new Set(["\\", "frac", "dfrac", "tfrac", "sqrt", "mathbb"]);
+
+/** True when texToText gives real text for this TeX, not leftover code (a matrix, cases, rich chemistry). */
+export function texHasText(tex) {
+  const s = String(tex);
+  if (/&/.test(s.replace(/\\&/g, ""))) return false;
+  for (const m of s.matchAll(/\\([A-Za-z]+|[\s\S])/g)) {
+    const name = m[1];
+    if (name === "ce") {
+      if (chemToText(readAtom(s, m.index + m[0].length)[0]) === null) return false;
+    } else if (!STRUCTURAL.has(name) && !WRAPPERS.has(name) && !SILENT.has(name) && !Object.prototype.hasOwnProperty.call(SYMBOLS, name)) return false;
+  }
+  return texToText(s) !== "";
 }
 
 const DELIMITED = [

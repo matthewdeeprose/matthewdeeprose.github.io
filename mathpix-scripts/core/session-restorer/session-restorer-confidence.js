@@ -1415,6 +1415,11 @@
             : undefined;
         if (lineTiesRecord) sessionData.lineTies = lineTiesRecord;
 
+        // MS-16: the correction steps, so the mark still follows undo after a reload.
+        // Omitted when none, so an uncorrected session writes the keys it always did.
+        const aiMarkSteps = this.restoredSession.aiMarkSteps;
+        if (aiMarkSteps?.length) sessionData.aiMarkSteps = aiMarkSteps;
+
         localStorage.setItem(storageKey, JSON.stringify(sessionData));
         // Guarded: some harnesses call this method on a stub without the helper
         if (typeof this._noteSessionStoreWrite === "function") {
@@ -1525,6 +1530,8 @@
     this.updateSessionStatus("saved");
     this.hasUnsavedChanges = false;
 
+    // MS-16: before the step is saved, so the saved copy carries the right mark
+    this.followAIMark?.(current, previousContent, "undo");
     this._afterHistoryStep();
     this.showNotification(
       historyStepLine(HISTORY_STEP_LINES.UNDONE, this.undoStack.length),
@@ -1569,6 +1576,7 @@
     this.updateSessionStatus("saved");
     this.hasUnsavedChanges = false;
 
+    this.followAIMark?.(current, nextContent, "redo");
     this._afterHistoryStep();
     this.showNotification(
       historyStepLine(HISTORY_STEP_LINES.REDONE, this.redoStack.length),

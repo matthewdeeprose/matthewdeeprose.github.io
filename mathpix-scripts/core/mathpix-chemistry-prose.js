@@ -937,7 +937,12 @@
 
   // Phase 17-F155: the joined-rings sentence spells its numbers. _numberWord stops at eight.
   // Phase 17-F42b (KD-42): a link between two rings that is a whole sulfone or disulfide is said by its group word.
-  const JOINED_RING_LINK_GROUP_WORDS = Object.freeze({ sulfone: "a sulfone group", disulfide: "a disulfide group" });
+  // Phase 17-F42c (KD-42): a sulfoxide link, and a sulfonamide's sulfur as the one link atom (its nitrogen is then a ring
+  // atom, said by the ring), are said as groups too. The sulfonamide's own shorthand names its nitrogen, so the link takes "–SO₂–".
+  const JOINED_RING_LINK_GROUP_WORDS = Object.freeze({ sulfone: "a sulfone group", disulfide: "a disulfide group", sulfoxide: "a sulfoxide group", sulfonamide: "a sulfonyl group" });
+  const JOINED_RING_LINK_GROUP_SHORTHAND = Object.freeze({ sulfonamide: "–SO₂–" });
+  // A sulfonamide whose nitrogen is a link atom as well (Ar–SO₂–NH–Ar) keeps "a chain of two atoms, with a sulfonamide".
+  const JOINED_RING_LINK_ONE_ATOM_ONLY = Object.freeze({ sulfonamide: true });
 
   const JOINED_RING_NUMBER_WORDS = Object.freeze({
     9: "nine", 10: "ten", 11: "eleven", 12: "twelve", 13: "thirteen", 14: "fourteen",
@@ -1301,13 +1306,79 @@
       }
     }
 
+    // Phase 17-F171 (KD-171): three or more rings that each hold a bond to the same one atom, and no ring-to-ring bond. The
+    // rings are joined to that atom, not to each other, so "joined by bonds" was false and left the atom unsaid.
+    if (rings.length >= 3 && direct.length === 0 && via.length > 0 && via.every(v => v.path.length === 1 && v.path[0] === via[0].path[0])) {
+      const centre = via[0].path[0];
+      const ringsOnCentre = new Set(nbOf(centre).filter(m => ringOf.has(m.vertex.id)).map(m => ringOf.get(m.vertex.id)));
+      if (ringsOnCentre.size === rings.length) {
+        linkAtoms = new Set([centre]);
+        joinWord = "to";
+        linkPhrase = "one " + _elementName(elementOf(centre)) + " atom";
+      }
+    }
+
+    // Phase 17-F173 (KD-173): three or more rings, each bonded to its own one atom (an oxygen, a sulfur, an NH, a CH₂: the
+    // same for every ring), and all of those bonded to the same one atom (triphenyl phosphate, triphenyl borate,
+    // tribenzylamine). "Joined by bonds" was false and left both the arm atoms and the centre atom unsaid.
+    // A group found on an arm (a thioether, an amine) is still said after the sentence, so COMPREHENSIVE's group list does not move.
+    if (!linkAtoms && rings.length >= 3 && direct.length === 0 && via.length > 0 && via.every(v => v.path.length === 3 && v.path[1] === via[0].path[1])) {
+      const centre = via[0].path[1];
+      const isArm = id => !ringOf.has(id) && nbOf(id).length === 2 && nbOf(id).every(m => m.edge.bondType === "-") && nbOf(id).some(m => ringOf.has(m.vertex.id));
+      const arms = nbOf(centre).map(m => m.vertex.id).filter(isArm);
+      const ringsOnArms = new Set(arms.map(id => ringOf.get(nbOf(id).find(m => ringOf.has(m.vertex.id)).vertex.id)));
+      const armElements = [...new Set(arms.map(elementOf))];
+      if (arms.length === rings.length && ringsOnArms.size === rings.length && armElements.length === 1) {
+        const armName = _elementName(armElements[0]);
+        linkAtoms = new Set([centre]);
+        joinWord = "through";
+        linkPhrase = (armElements[0] === "C" ? "a CH₂ group" : _aOrAnElement(armName) + " " + armName + " atom") + " each to one " + _elementName(elementOf(centre)) + " atom";
+      }
+    }
+
+    // Phase 17-F175 (KD-175): three or more rings with no ring-to-ring bond, where each link between two rings is one atom of its
+    // own (rings in a line or around a ring: 1,4-diphenoxybenzene). "Joined by bonds" was false; the link atoms are said and counted.
+    // A group found on a link atom (an ether, a ketone) is still said after the sentence, so COMPREHENSIVE's group list does not move.
+    if (!linkAtoms && rings.length >= 3 && direct.length === 0 && via.length === rings.length - 1 && via.every(v => v.path.length === 1) && new Set(via.map(v => v.path[0])).size === via.length) {
+      const linkWords = id => {
+        const el = elementOf(id);
+        const nb = nbOf(id);
+        if (el !== "C") return [_elementName(el) + " atom", _elementName(el) + " atoms"];
+        if (nb.some(m => m.edge.bondType === "=" && elementOf(m.vertex.id) === "O")) return ["carbonyl group", "carbonyl groups"];
+        if (nb.length === 2 && nb.every(m => m.edge.bondType === "-")) return ["CH₂ group", "CH₂ groups"];
+        return ["carbon atom", "carbon atoms"];
+      };
+      const linkTally = new Map();
+      for (const v of via) {
+        const [one, many] = linkWords(v.path[0]);
+        if (!linkTally.has(one)) linkTally.set(one, { one, many, count: 0 });
+        linkTally.get(one).count++;
+      }
+      const linkParts = [...linkTally.values()].sort((a, b) => (a.one < b.one ? -1 : a.one > b.one ? 1 : 0))
+        .map(t => (t.count === 1 ? _aOrAnElement(t.one) + " " + t.one : _numberWord(t.count) + " " + t.many));
+      joinWord = "through";
+      linkPhrase = linkParts.length === 2 ? linkParts[0] + " and " + linkParts[1] : _formatList(linkParts);
+    }
+
     // Phase 17-F42b (KD-42): every link atom inside one sulfone or disulfide group: the link is that group, said once, with
     // its shorthand in STANDARD. "A sulfur atom" left a sulfone's two oxygens unsaid.
     const linkGroup = linkAtoms
-      ? (groups || []).find(g => JOINED_RING_LINK_GROUP_WORDS[g.shortName] && [...linkAtoms].every(id => (g.atoms || []).includes(id))) || null
+      ? (groups || []).find(g => JOINED_RING_LINK_GROUP_WORDS[g.shortName] && !(JOINED_RING_LINK_ONE_ATOM_ONLY[g.shortName] && linkAtoms.size !== 1) && [...linkAtoms].every(id => (g.atoms || []).includes(id))) || null
       : null;
     if (linkGroup) {
-      linkPhrase = JOINED_RING_LINK_GROUP_WORDS[linkGroup.shortName] + (tier === "std" && linkGroup.shorthand ? " (" + linkGroup.shorthand + ")" : "");
+      const linkShorthand = JOINED_RING_LINK_GROUP_SHORTHAND[linkGroup.shortName] || linkGroup.shorthand;
+      linkPhrase = JOINED_RING_LINK_GROUP_WORDS[linkGroup.shortName] + (tier === "std" && linkShorthand ? " (" + linkShorthand + ")" : "");
+    }
+
+    // Phase 17-F172 (KD-172): the one atom between the rings is not carbon and holds a double bond to an atom outside the rings
+    // (a phosphine oxide, a phosphine sulfide, a selenoxide, a sulfinamide), and no group word says it: that atom is said here.
+    if (!linkGroup && linkAtoms && linkAtoms.size === 1) {
+      const linkAtom = [...linkAtoms][0];
+      const doubleBonded = elementOf(linkAtom) === "C" ? [] : nbOf(linkAtom).filter(m => m.edge.bondType === "=" && !ringOf.has(m.vertex.id)).map(m => elementOf(m.vertex.id));
+      if (doubleBonded.length === 1) linkPhrase += " that carries a double-bonded " + _elementName(doubleBonded[0]) + " atom";
+      else if (doubleBonded.length > 1 && new Set(doubleBonded).size === 1) linkPhrase += " that carries " + _numberWord(doubleBonded.length) + " double-bonded " + _elementName(doubleBonded[0]) + " atoms";
+      // Phase 17-F174 (KD-174): two double-bonded atoms of different elements (a sulfoximine: S(=O)(=N)), each said, in name order.
+      else if (doubleBonded.length === 2) linkPhrase += " that carries " + doubleBonded.map(_elementName).sort().map(nm => "a double-bonded " + nm + " atom").join(" and ");
     }
 
     // Ring names: counted when identical, ordered by the ring's own name.

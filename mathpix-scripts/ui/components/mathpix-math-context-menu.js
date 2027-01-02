@@ -657,6 +657,9 @@ class MathPixMathContextMenu {
       plainText = plainText.replace(/\.\s*Press Enter.*$/, "").trim();
     }
 
+    // M4-4a: a box whose MathML is readable has no label now; say it from its LaTeX.
+    if (!plainText && latex) plainText = window.latexToSpeech?.(latex) || null;
+
     // Return null if nothing was found at all
     if (!latex && !mathml && !asciimath && !plainText) {
       return null;

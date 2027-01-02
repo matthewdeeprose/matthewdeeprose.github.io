@@ -241,29 +241,37 @@ The MMD content below ONLY covers these pages. When reviewing the PDF:
           throw new Error("Session restorer not available for apply");
         }
 
+        // MS-16: typing still waiting for its save keeps an undo level of its own
+        restorer._takeInTyping?.();
+
         // Get current content for undo stack
         const currentContent = this.getMMDContent();
+        const previousMark = restorer.restoredSession?.aiEnhanced || null;
 
-        // Push to undo stack
-        if (restorer.undoStack && restorer.pushUndo) {
-          restorer.pushUndo(currentContent);
-        } else if (Array.isArray(restorer.undoStack)) {
-          restorer.undoStack.push(currentContent);
-          if (Array.isArray(restorer.redoStack)) {
-            restorer.redoStack.length = 0;
-          }
-        }
+        // One correction is one undo step, within the editor's own limit
+        restorer.pushToUndoStack?.(currentContent);
 
         // Update textarea
         const textarea = restorer.elements?.mmdEditorTextarea;
         if (textarea) {
           textarea.value = enhancedMMD;
           textarea.dispatchEvent(new Event("input", { bubbles: true }));
+          // The input handler has just noted the old text as "before typing". Left
+          // there, the one-second save would push it as a second undo step.
+          restorer._typingBaseMMD = undefined;
         }
 
         // Update session data
         if (restorer.restoredSession) {
           restorer.restoredSession.currentMMD = enhancedMMD;
+          if (restorer.isDisplayCollapsed) {
+            restorer.restoredSession.workingMMD = enhancedMMD;
+          }
+        }
+
+        // MS-16: remember this step, so the mark can follow undo and redo
+        if (metadata) {
+          restorer.recordAIMarkStep?.(currentContent, enhancedMMD, metadata, previousMark);
         }
 
         // Store AI enhancement metadata (enables sparkle icon, special ZIP naming)
@@ -994,6 +1002,10 @@ The MMD content below ONLY covers these pages. When reviewing the PDF:
       hasUnsavedChanges: false,
       _aiMetadata: null,
       _aiMMD: null,
+      pushToUndoStack(content) {
+        this.undoStack.push(content);
+        this.redoStack = [];
+      },
       setAIEnhancementMetadata(meta, mmd) {
         this._aiMetadata = meta;
         this._aiMMD = mmd;

@@ -98,7 +98,7 @@ function logDebug(message, ...args) {
 import MathPixBaseModule from "../../core/mathpix-base-module.js";
 import MATHPIX_CONFIG from "../../core/mathpix-config.js";
 import MathPixImageTransformer from "../../core/mathpix-image-transformer.js";
-import { reportMissingAccount } from "./mathpix-pdf-failure.js";
+import { reportMissingAccount, clearReadFailure } from "./mathpix-pdf-failure.js";
 
 // Static cost notice in tools.html that describes "Process with MathPix"
 const IMAGE_COST_NOTICE_ID = "mathpix-image-cost-notice";
@@ -257,6 +257,9 @@ class MathPixFileHandler extends MathPixBaseModule {
 
       // Reset transform state for new file
       this.resetTransformState();
+
+      // MS-11: a new picture does not keep the last one's failure message.
+      clearReadFailure("mathpix-image");
 
       // UNIFIED DROP ZONE: Hide PDF interface when switching to image processing
       this.hidePDFInterfaceForImageUpload();
@@ -646,9 +649,9 @@ class MathPixFileHandler extends MathPixBaseModule {
     // accessible name starts with the visible label (WCAG 2.5.3 Label in
     // Name) and still names the file for screen-reader users. The file
     // name goes in via textContent so it is never parsed as HTML.
-    // The hidden span is absolutely positioned, so Chromium inserts a space
-    // before its text; a trailing space on the label and a "for" phrase keep
-    // the name reading "Process with MathPix for <file>" in every browser.
+    // MS-16: an ordinary space at the end of the label is collapsed (the button is
+    // inline-flex and the hidden span is out of the flow), so a screen reader's
+    // reading view joined the words ("MathPixfor"). A no-break space is kept.
     const iconSpan = document.createElement("span");
     iconSpan.setAttribute("aria-hidden", "true");
     iconSpan.dataset.icon = PROCESS_BUTTON_ICON;
@@ -660,7 +663,7 @@ class MathPixFileHandler extends MathPixBaseModule {
     confirmBtn.removeAttribute("aria-label");
     confirmBtn.replaceChildren(
       iconSpan,
-      ` ${PROCESS_BUTTON_LABEL} `,
+      ` ${PROCESS_BUTTON_LABEL}\u00a0`,
       fileNameSpan,
     );
     window.IconLibrary?.populateIcons(iconSpan);

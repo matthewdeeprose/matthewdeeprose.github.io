@@ -2589,6 +2589,17 @@ if (context.eagerDiff) {
       this.undoStack = (data.undoStack || []).map(reconstituteUndoEntry);
       this.redoStack = (data.redoStack || []).map(reconstituteUndoEntry);
 
+      // MS-16: the version's "corrected by AI" mark and its correction steps. Without
+      // this the mark was empty in memory and the next save wrote it away. A mark
+      // that named the stored text is pointed at the same text as it now reads.
+      const storedMark = data.aiEnhanced || null;
+      const mark =
+        storedMark && storedMark.content === data.current
+          ? { ...storedMark, content: this.restoredSession.currentMMD }
+          : storedMark;
+      this.restoredSession.aiMarkSteps = data.aiMarkSteps || [];
+      MathPixSessionRestorer.prototype._setAIMark?.call(this, mark);
+
       // Load the recovered content into UI
       // Use rewritten currentMMD (blob URLs), not raw localStorage data (CDN URLs)
       this.loadMMDContent(

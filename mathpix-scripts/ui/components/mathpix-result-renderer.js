@@ -415,6 +415,9 @@ class MathPixResultRenderer extends MathPixBaseModule {
       hasLineData: !!this.currentResult?.line_data,
     });
 
+    // MS-14: nothing of the last result may stay in a box this one does not fill
+    this._clearResultContent();
+
     // Reset all format options to available state first
     this.resetFormatOptions();
 
@@ -477,21 +480,6 @@ class MathPixResultRenderer extends MathPixBaseModule {
         hasTableMarkdown: !!result.tableMarkdown,
         hasTsv: !!result.tsv,
       });
-
-      // Notify user of table detection
-      const formatList = [];
-      if (result.tableHtml) formatList.push("HTML");
-      if (result.tableMarkdown) formatList.push("Markdown");
-      if (result.tsv) formatList.push("TSV");
-
-      if (formatList.length > 0) {
-        this.showNotification(
-          `Table detected! Available in ${formatList.join(", ")} format${
-            formatList.length > 1 ? "s" : ""
-          }.`,
-          "success",
-        );
-      }
 
       // Smart hide: Only hide markdown if it contains ONLY table LaTeX
       const markdownPanel = this.controller.elements.formatPanels["markdown"];
@@ -632,13 +620,66 @@ class MathPixResultRenderer extends MathPixBaseModule {
     if (outputContainer) {
       outputContainer.style.display = "block";
     }
-    this.showFormat("latex");
+    // A reply with no LaTeX has no LaTeX tab, so leave the first tab chosen
+    if (result.latex) this.showFormat("latex");
 
     logInfo("Multi-format result displayed successfully", {
       postProcessingCleanup:
         MATHPIX_CONFIG.USER_EXPERIENCE?.CLEANUP_AFTER_PROCESSING !== false,
       lineDataDisplayed: !!(result.line_data && result.line_data.length > 0), // CHANGE 3: Add to final logging
     });
+  }
+
+  /**
+   * MS-14: before the next send, take the last result off the screen, so a
+   * failed send never shows another picture's maths.
+   */
+  clearShownResult() {
+    this._clearResultContent();
+    this.currentResult = null;
+    this.hideResponsiveComparison();
+    this._refreshRenderedOutputTts();
+    const outputContainer = this.elements["output-container"];
+    if (outputContainer) outputContainer.style.display = "none";
+  }
+
+  /**
+   * Empty every box a result can fill, including what its Copy buttons hold.
+   * The chemistry panel fills itself and is hidden when there is no chemistry.
+   * @private
+   */
+  _clearResultContent() {
+    Object.entries(this.elements.formatContents || {}).forEach(
+      ([format, code]) => {
+        if (!code || format === "smiles") return;
+        code.textContent = "";
+        const pre = code.parentElement;
+        if (pre?.tagName !== "PRE") return;
+        delete pre.dataset.originalCode;
+        pre.parentElement
+          .querySelectorAll('[data-latex-addition="true"], [data-table-addition="true"]')
+          .forEach((added) => added.remove());
+      },
+    );
+
+    // A table-only result hides the Markdown panel by style
+    const markdownPanel = this.elements.formatPanels?.markdown;
+    if (markdownPanel) markdownPanel.style.display = "";
+    this.controller.originalTableHtml = null;
+
+    if (this.elements.htmlPreview) this.elements.htmlPreview.innerHTML = "";
+
+    const lineData = document.getElementById("mathpix-line-data-section");
+    if (lineData) lineData.hidden = true;
+    const lineDataContent = document.getElementById("mathpix-line-data-content");
+    if (lineDataContent) lineDataContent.innerHTML = "";
+
+    const captured = document.getElementById("mathpix-captured-text-content");
+    if (captured) captured.textContent = "";
+
+    // Shown again by the picture path; a drawing has no original file
+    const openButton = document.getElementById("mathpix-comparison-open-btn");
+    if (openButton) openButton.style.display = "none";
   }
 
   /**
@@ -3686,6 +3727,16 @@ class MathPixResultRenderer extends MathPixBaseModule {
         mathElement.setAttribute("data-mathpix-enhanced", "true");
         mathElement.setAttribute("data-math-index", index);
 
+        // M4-4a: where the equation's MathML is readable, write no label or role
+        // on it, its parts or the panel.
+        const hiddenMathml = (
+          mathElement.closest("mjx-container") || mathElement
+        ).querySelector(":scope > mjx-assistive-mml");
+        if (hiddenMathml && hiddenMathml.getAttribute("aria-hidden") !== "true") {
+          mathElement.style.cursor = "pointer";
+          return;
+        }
+
         // Handle accessibility properly for MathJax elements
         if (mathElement.hasAttribute("aria-hidden")) {
           // If MathJax set aria-hidden, don't add tabindex to avoid focus conflicts
@@ -4086,7 +4137,8 @@ class MathPixResultRenderer extends MathPixBaseModule {
     const copyBtn = document.getElementById("copy-captured-text");
     if (copyBtn && !copyBtn.dataset.wired) {
       copyBtn.addEventListener("click", () => {
-        navigator.clipboard.writeText(readable).then(
+        // Read at click time: the button is wired once, for every result
+        navigator.clipboard.writeText(contentEl.textContent).then(
           () => {
             this._announceChemistry("Human-readable text copied to clipboard");
           },

@@ -106,6 +106,12 @@
   });
   const COMPANION_SUFFIX = "-long-descriptions.docx";
   const DOWNLOAD_REVOKE_DELAY_MS = 4000;
+  /** OA-55: "Slide 4", "Slides 4 and 9", "Slides 4, 9 and 12". */
+  const slideList = (numbers) =>
+    numbers.length === 1 ? `Slide ${numbers[0]}` : `Slides ${numbers.slice(0, -1).join(", ")} and ${numbers[numbers.length - 1]}`;
+  /** The module's `fix` and `reason` codes for slide titles. */
+  const SLIDE_TITLES_FIX = "slideTitles";
+  const HARMFUL_REASON = "CHANGES_ANOTHER_CHECK";
   /** OA-11: how long a Word save waits for the page's MathJax before it keeps maths as text. */
   const MATHJAX_READY_TIMEOUT_MS = 5000;
   /**
@@ -166,6 +172,14 @@
     TITLE_COULD_NOT: "The title could not be added, so it was left as it was. Everything else was saved.",
     // OA-49: the same, for the chosen language.
     LANGUAGE_COULD_NOT: "The language could not be set, so it was left as it was. Everything else was saved.",
+    // OA-54: ticked tables that could not be marked; the file was saved without them.
+    TABLES_COULD_NOT: (n) =>
+      `${n} ${n === 1 ? "table" : "tables"} could not be given a header row, so ${n === 1 ? "it was left as it was" : "they were left as they were"}. Everything else was saved.`,
+    // OA-55: a slide title not added, by why. `slides` is the slide numbers.
+    SLIDE_TITLES_HARMFUL: (slides) =>
+      `${slideList(slides)} ${slides.length === 1 ? "was not given its title" : "were not given their titles"}, because that would cause another problem. Everything else was saved.`,
+    SLIDE_TITLES_COULD_NOT: (slides) =>
+      `${slideList(slides)} could not be given ${slides.length === 1 ? "its title, so it was left as it was" : "their titles, so they were left as they were"}. Everything else was saved.`,
     RELOAD_FOUND: "Your earlier work was found in this file and restored.",
     RELOAD_UNREADABLE: "Your earlier work in this file could not be read, so it has opened as a fresh file.",
     // OA-47: the two short lists at Save.
@@ -199,6 +213,8 @@
     COLOUR: "pieHalf",
     TITLE: "tag",
     LANGUAGE: "translate",
+    TABLES: "tableHeader",
+    SLIDE_TITLES: "projector",
     UNCHECKED: "eye",
     NO_ALT: "missingAlt",
     OWN_ALT: "eye",
@@ -717,6 +733,8 @@
         colours: painted.colours ? painted.places : 0,
         title: this._docTitleAnswer(),
         language: this._docLanguageAnswer(),
+        slideTitles: Object.keys(this._docSlideAnswers()).length,
+        tables: this._docTableAnswers().length,
         placeWords: PLACE_WORDS[this._docPlaceChosen()] || LONG_DESCRIPTIONS_PLACE[d.kind],
       };
     },
@@ -731,6 +749,61 @@
     _docLanguageAnswer() {
       const panel = window.ImageDescriberChecksPanel;
       return panel && typeof panel.languageAnswer === "function" ? panel.languageAnswer(byId("imgdesc-checks")) : "";
+    },
+
+    /** OA-54: the ticked tables in Part 1, or []. */
+    _docTableAnswers() {
+      const panel = window.ImageDescriberChecksPanel;
+      return panel && typeof panel.tableAnswers === "function" ? panel.tableAnswers(byId("imgdesc-checks")) : [];
+    },
+
+    /** OA-55: the accepted slide titles in Part 1, by slide number, or {}. */
+    _docSlideAnswers() {
+      const panel = window.ImageDescriberChecksPanel;
+      return panel && typeof panel.slideAnswers === "function" ? panel.slideAnswers(byId("imgdesc-checks")) : {};
+    },
+
+    /** OA-55: the slide-title line of the two lists. */
+    _docSlideTitleLine(count, past) {
+      if (!count) return null;
+      const one = count === 1;
+      const shows = past ? `${one ? "It shows on its slide" : "They show on their slides"}.` : `${one ? "It will show on its slide" : "They will show on their slides"}.`;
+      return fact(FACT_ICON.SLIDE_TITLES, { b: `${count} slide ${one ? "title" : "titles"}` }, `. ${shows}`);
+    },
+
+    /**
+     * OA-55: writes the typed slide titles into the file as it now stands, in a call of their own. A language goes with them
+     * only when these bytes need one for a title: the one this save has just written, else the deck's own. Given a language at
+     * any other time the module would set it on the whole deck, which nobody asked for.
+     * @returns {Promise<{ bytes: Uint8Array|null, added: number, harmful: number[], other: number[] }>} never throws
+     */
+    async _docAddSlideTitles(bytes, date, slideTitles, written) {
+      let language = null;
+      try {
+        const OF = window.OfficeFiles;
+        const plan = await OF.answerFixes.plan(await OF.open(bytes));
+        const part = plan && plan.slideTitles;
+        if (part && part.needsLanguage) language = written || part.deckLanguage;
+      } catch (e) {
+        logWarn("The slide titles could not be planned:", e && e.code, e && e.message);
+      }
+      const done = await this._docApplyAnswer(bytes, date, language ? { slideTitles, language } : { slideTitles });
+      const added = done && done.bytes ? done.fixed.filter((f) => f.fix === SLIDE_TITLES_FIX).map((f) => f.slide) : [];
+      const harmful = done ? done.kept.filter((k) => k.fix === SLIDE_TITLES_FIX && k.reason === HARMFUL_REASON).map((k) => k.slide) : [];
+      const other = Object.keys(slideTitles).map(Number).filter((n) => !added.includes(n) && !harmful.includes(n));
+      return { bytes: added.length ? done.bytes : null, added: added.length, harmful, other };
+    },
+
+    /** OA-54: the header-row line of the two lists. A slide's table may look different once its first row is a header row. */
+    _docTableLine(count, past) {
+      if (!count) return null;
+      const one = count === 1;
+      const words = [{ b: `${count} header ${one ? "row" : "rows"}` }, ` in ${one ? "a table" : "tables"}.`];
+      if (this._doc.kind === KIND.PPTX) {
+        // OA-55: a table with no style does not change at all, so this is the same before and after a save.
+        words.push(` ${one ? "It" : "They"} may look different on ${one ? "its slide" : "their slides"}.`);
+      }
+      return fact(FACT_ICON.TABLES, ...words);
     },
 
     /** The same facts as list items, in the future tense or, after a save, the past. */
@@ -748,7 +821,7 @@
       const titleLine = facts.title ? fact(FACT_ICON.TITLE, "The title ", b(facts.title), ".") : null;
       // OA-49: by the name the list shows.
       const languageLine = facts.language ? fact(FACT_ICON.LANGUAGE, "The language ", b(window.ImageDescriberChecksPanel.languageName(facts.language)), ".") : null;
-      return [altLine, longLine, decorativeLine, headingLine, colourLine, titleLine, languageLine].filter(Boolean);
+      return [altLine, longLine, decorativeLine, headingLine, colourLine, titleLine, languageLine, this._docSlideTitleLine(facts.slideTitles, past), this._docTableLine(facts.tables, past)].filter(Boolean);
     },
 
     /** OA-47: writes the lists, only when they say something new, so a focused "Copy the list" button keeps its focus. */
@@ -904,19 +977,25 @@
     },
 
     /**
-     * OA-48, OA-49: writes one typed or chosen answer into the file as it now stands. null on any failure, so a save is
-     * never lost to it. One answer a call: given two, a throw on the second would lose the first.
+     * OA-48, OA-49, OA-54: writes one typed, chosen or ticked answer into the file as it now stands, and gives back the module's
+     * whole result ({ bytes, fixed, kept }). null on any failure, so a save is never lost to it. One kind of answer a call: given
+     * two, a throw on the second would lose the first.
      */
-    async _docAddAnswer(bytes, date, answer) {
+    async _docApplyAnswer(bytes, date, answer) {
       try {
         const OF = window.OfficeFiles;
         const pkg = await OF.open(bytes);
-        const out = await OF.answerFixes.apply(pkg, answer, { date });
-        return (out && out.bytes) || null;
+        return (await OF.answerFixes.apply(pkg, answer, { date })) || null;
       } catch (e) {
         logWarn("An answer could not be written:", Object.keys(answer)[0], e && e.code, e && e.message);
         return null;
       }
+    },
+
+    /** The bytes of _docApplyAnswer, or null when nothing was written. */
+    async _docAddAnswer(bytes, date, answer) {
+      const out = await this._docApplyAnswer(bytes, date, answer);
+      return (out && out.bytes) || null;
     },
 
     /** Shows the Save button and its summary for a Word file or a deck, hides them with no document, and keeps the line current. */
@@ -980,6 +1059,8 @@
       return JSON.stringify({
         heading: !!(panel && root && panel.fixWanted(root)),
         colours: panel && root && typeof panel.colourChoices === "function" ? panel.colourChoices(root) : [],
+        slideTitles: this._docSlideAnswers(),
+        tables: this._docTableAnswers(),
         language: this._docLanguageAnswer(),
         title: this._docTitleAnswer(),
         link: this._doc && this._doc.kind === KIND.DOCX && link ? link.checked : null,
@@ -1170,7 +1251,7 @@
     },
 
     /** OA-47: the save as it really went: a picture that could not be written, and a description that was not added, are not counted. */
-    _docSavedFacts(result, plan, planned, { date, name, companionName, place, headingsFixed, languageAdded, coloursFixed, titleAdded }) {
+    _docSavedFacts(result, plan, planned, { date, name, companionName, place, headingsFixed, slideTitlesAdded, languageAdded, coloursFixed, titleAdded, tablesMarked }) {
       const skipped = new Set((result.skipped || []).map((x) => x.key));
       let long = 0;
       if (place === PLACE.DOCUMENT) long = result.companion ? result.companion.counts.longDescriptions : 0;
@@ -1187,6 +1268,8 @@
         colours: coloursFixed,
         title: titleAdded,
         language: languageAdded,
+        slideTitles: slideTitlesAdded,
+        tables: tablesMarked,
         placeWords: planned.placeWords,
       };
     },
@@ -1282,6 +1365,8 @@
         const planned = this._docSaveFacts(plan);
         const title = planned.title; // OA-48: the title this press saves, whatever is typed while it writes
         const language = planned.language; // OA-49: the same for the language
+        const tables = this._docTableAnswers(); // OA-54: the same for the ticked tables
+        const slideTitles = this._docSlideAnswers(); // OA-55: and for the slide titles
         let result;
         try {
           result = await OF.write(d.pkg, options);
@@ -1364,6 +1449,32 @@
           }
         }
 
+        // OA-55: the typed slide titles, after the language and before the tables. The module may keep one back and add the others.
+        let slideTitlesAdded = 0;
+        const slidesAsked = Object.keys(slideTitles).length;
+        if (slidesAsked) {
+          const titles = await this._docAddSlideTitles(download, options.date, slideTitles, languageAdded);
+          if (this._doc !== d) return false;
+          if (titles.bytes) download = titles.bytes;
+          slideTitlesAdded = titles.added;
+          if (slideTitlesAdded) fixedLine += ` ${slideTitlesAdded} slide ${slideTitlesAdded === 1 ? "title" : "titles"} added.`;
+          if (titles.harmful.length) warnings.push(WORDS.SLIDE_TITLES_HARMFUL(titles.harmful));
+          if (titles.other.length) warnings.push(WORDS.SLIDE_TITLES_COULD_NOT(titles.other));
+        }
+
+        // OA-54: the ticked tables, last of all, in a call of their own. The module may refuse one and mark the others.
+        let tablesMarked = 0;
+        if (tables.length) {
+          const done = await this._docApplyAnswer(download, options.date, { tables });
+          if (this._doc !== d) return false;
+          if (done && done.bytes) {
+            download = done.bytes;
+            tablesMarked = done.fixed.filter((f) => f.fix === "tables").length;
+          }
+          if (tablesMarked) fixedLine += ` ${tablesMarked} header ${tablesMarked === 1 ? "row" : "rows"} marked.`;
+          if (tablesMarked < tables.length) warnings.push(WORDS.TABLES_COULD_NOT(tables.length - tablesMarked));
+        }
+
         const name = this._docSavedName(d.fileName);
         this._docDownload(download, name);
         this._docCopyNote(d, name); // OA-52: only once the file has been handed over
@@ -1373,11 +1484,13 @@
         if (companion) this._docDownload(companion.bytes, companionName, SAVED_MIME.docx);
         // OA-48: a title changed while the file was being written is still not in any file.
         // OA-49: nor is a language changed then, nor an answer this save could not write.
-        const unwritten = (!!title && !titleAdded) || (!!language && !languageAdded);
-        d.unwritten = unwritten ? stateTaken : null;
-        d.unsaved = this._docTitleAnswer() !== title || this._docLanguageAnswer() !== language || unwritten;
+        const unwritten = (!!title && !titleAdded) || (!!language && !languageAdded) || tablesMarked < tables.length;
+        const slidesUnwritten = slideTitlesAdded < slidesAsked; // OA-55
+        d.unwritten = unwritten || slidesUnwritten ? stateTaken : null;
+        d.unsaved = this._docTitleAnswer() !== title || this._docLanguageAnswer() !== language || JSON.stringify(this._docTableAnswers()) !== JSON.stringify(tables) || unwritten;
         d.savedSignature = signature;
-        d.savedFacts = this._docSavedFacts(result, plan, planned, { date: options.date, name, companionName, place: appendix.place, headingsFixed, languageAdded, coloursFixed, titleAdded });
+        d.unsaved = d.unsaved || slidesUnwritten || JSON.stringify(this._docSlideAnswers()) !== JSON.stringify(slideTitles); // OA-55
+        d.savedFacts = this._docSavedFacts(result, plan, planned, { date: options.date, name, companionName, place: appendix.place, headingsFixed, slideTitlesAdded, languageAdded, coloursFixed, titleAdded, tablesMarked });
         this._docRefreshBar();
         notify("notifySuccess", companion ? `Saved ${name} and ${companionName}.${fixedLine}` : `Saved ${name}.${fixedLine}`);
         // Kept for "download again", unless slides were chosen while the file was being written.

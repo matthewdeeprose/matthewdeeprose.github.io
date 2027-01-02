@@ -39,11 +39,16 @@
  *
  * Grown from three prototypes: .claude/measurements/oa-34-four-more-fixes, oa-38-add-a-title-box and
  * oa-42-use-these-words-as-title.
- * NO PAGE LOADS THIS FILE YET. Requires office-package.js, office-pictures.js, office-write.js (writeKit, textKit and parts) and
- * office-checks.js (checks and checksKit); if one is missing, nothing is published.
+ * PREVIEW OF A TABLE (OA-56): each entry of plan().tables has { place, cells, cannot, preview }. `preview` is
+ * { rowCount, columnCount, rows } for the table's first five rows, or null (no row, or it could not be read); see
+ * "A TABLE'S FIRST ROWS" below. It changes nothing apply() writes.
  *
- * @version 1.1.0 (OA-43)
- * @date 28 December 2026
+ * Loaded by the Image Describer's document panel and by MathPix's Word finishing step. Requires office-package.js,
+ * office-pictures.js, office-write.js (writeKit, textKit and parts) and office-checks.js (checks and checksKit); if one is
+ * missing, nothing is published.
+ *
+ * @version 1.2.0 (OA-56)
+ * @date 1 January 2027
  */
 
 (function () {
@@ -137,7 +142,7 @@
   const LANGUAGES_DECK_ONLY = Object.freeze(["ar-SA", "zh-CN", "ja-JP"]);
   const LANGUAGES_DECK = Object.freeze(LANGUAGES_BOTH.concat(LANGUAGES_DECK_ONLY));
 
-  const LIMITS = Object.freeze({ CELL: 80, FIRST_WORDS: 120, SUGGESTION: 100, LONG_TITLE: 60, ELLIPSIS: "…" });
+  const LIMITS = Object.freeze({ CELL: 80, FIRST_WORDS: 120, SUGGESTION: 100, LONG_TITLE: 60, PREVIEW_ROWS: 5, ELLIPSIS: "…" });
   const FIX = Object.freeze({ TITLE: "title", LANGUAGE: "language", TABLES: "tables", SLIDE_TITLES: "slideTitles", USE_WORDS: "useWords" });
   const FROM = Object.freeze({ FIRST_HEADING: "FIRST_HEADING", SLIDE_1: "SLIDE_1" });
 
@@ -987,9 +992,13 @@
     return null;
   }
 
-  /** The words of each cell of the table's first visible row (which may sit inside a content control), an empty cell as "". */
-  function wordCellWords(tbl) {
-    const row = descendants(tbl, NS.W, "tr").find((r) => closest(r, NS.W, "tbl") === tbl);
+  /** A cell's words as given out, in `cells` and in a preview alike: spaces run together, cut at LIMITS.CELL. */
+  const shortWords = (text) => cutAtWord(norm(text), LIMITS.CELL);
+
+  /** The table's own rows in order, those inside a content control too, never a nested table's. */
+  const wordRowsOf = (tbl) => descendants(tbl, NS.W, "tr").filter((r) => closest(r, NS.W, "tbl") === tbl);
+
+  function wordRowCells(row) {
     const cells = [];
     const walk = (node) => {
       for (const n of children(node, NS.W, null)) {
@@ -997,11 +1006,21 @@
         else if (ROW_HOLDERS.includes(n.localName) || n.localName === "sdtContent") walk(n);
       }
     };
-    if (row) walk(row);
-    return cells.map((tc) => {
-      const paras = descendants(tc, NS.W, "p").filter((p) => closest(p, NS.W, "tc") === tc && !inFallback(p) && !hasAncestor(p, NS.W, "txbxContent"));
-      return cutAtWord(norm(paras.map(paragraphText).join(" ")), LIMITS.CELL);
-    });
+    walk(row);
+    return cells;
+  }
+
+  /** A cell's own paragraphs: not a nested table's, not a text box's. */
+  const wordCellText = (tc) =>
+    descendants(tc, NS.W, "p")
+      .filter((p) => closest(p, NS.W, "tc") === tc && !inFallback(p) && !hasAncestor(p, NS.W, "txbxContent"))
+      .map(paragraphText)
+      .join(" ");
+
+  /** The words of each cell of the table's first visible row (which may sit inside a content control), an empty cell as "". */
+  function wordCellWords(tbl) {
+    const row = wordRowsOf(tbl)[0];
+    return row ? wordRowCells(row).map((tc) => shortWords(wordCellText(tc))) : [];
   }
 
   const deckMarked = (tbl) => {
@@ -1009,8 +1028,144 @@
     return v !== null && !isOff(v);
   };
   const deckRowMerged = (row) => children(row, NS.A, "tc").some((c) => Number(attr(c, "rowSpan")) > 1);
-  const deckCellWords = (row) =>
-    children(row, NS.A, "tc").map((tc) => cutAtWord(norm(descendants(tc, NS.A, "p").map(paragraphWords).join(" ")), LIMITS.CELL));
+  const deckCellText = (tc) => descendants(tc, NS.A, "p").map(paragraphWords).join(" ");
+  const deckCellWords = (row) => children(row, NS.A, "tc").map((tc) => shortWords(deckCellText(tc)));
+
+  // ============================================================================
+  // A TABLE'S FIRST ROWS, for a page to draw
+  // ============================================================================
+  //
+  // preview: { rowCount, columnCount, rows } or null (no row, or it could not be read). `rows` holds the first LIMITS.PREVIEW_ROWS
+  // rows, each a list of { words, across, down, holds, gap }. A cell covered by a joined one is left out; `down` counts only the
+  // rows shown. So in every row, the `across` of its cells plus the columns covered from above equals columnCount.
+  //
+  // A layout is every row of the table as { before, cells: [{ el, across, down }], after, width }: `before` and `after` are the
+  // columns a Word row leaves out, `width` the columns the row accounts for.
+
+  const wholeAtLeast = (value, least, otherwise) => {
+    const n = Number(value);
+    return Number.isInteger(n) && n >= least ? n : otherwise;
+  };
+
+  /** Word: joined across by gridSpan, down by vMerge ("restart", then cells that continue it). */
+  function wordLayout(tbl) {
+    let open = new Map(); // start column -> the cell that may be continued from the row above
+    return wordRowsOf(tbl)
+      .filter((row) => !inFallback(row))
+      .map((row) => {
+        const trPr = child(row, NS.W, "trPr");
+        const skipped = (name) => wholeAtLeast(wAttr(child(trPr, NS.W, name), "val"), 1, 0);
+        const before = skipped("gridBefore");
+        const after = skipped("gridAfter");
+        const next = new Map();
+        const kept = [];
+        let column = before;
+        for (const tc of wordRowCells(row)) {
+          const tcPr = child(tc, NS.W, "tcPr");
+          const across = wholeAtLeast(wAttr(child(tcPr, NS.W, "gridSpan"), "val"), 1, 1);
+          const merge = child(tcPr, NS.W, "vMerge");
+          const continues = !!merge && wAttr(merge, "val") !== "restart";
+          const above = continues ? open.get(column) : undefined;
+          if (above && above.across === across) {
+            above.down += 1;
+            next.set(column, above);
+          } else {
+            // Nothing above to continue: a cell of its own.
+            const own = { el: tc, across, down: 1 };
+            kept.push(own);
+            if (merge) next.set(column, own);
+          }
+          column += across;
+        }
+        open = next;
+        return { before, cells: kept, after, width: column + after };
+      });
+  }
+
+  const joined = (tc, name) => {
+    const v = attr(tc, name);
+    return v !== null && !isOff(v);
+  };
+
+  /** PowerPoint: every column has its a:tc; a covered one says hMerge or vMerge and its anchor says gridSpan or rowSpan. */
+  function deckLayout(tbl) {
+    const rows = children(tbl, NS.A, "tr").map((row) => children(row, NS.A, "tc"));
+    const covered = new Set();
+    return rows.map((cells, r) => {
+      const kept = [];
+      cells.forEach((tc, c) => {
+        if (covered.has(tc)) return;
+        const wide = wholeAtLeast(attr(tc, "gridSpan"), 1, 1);
+        const deep = wholeAtLeast(attr(tc, "rowSpan"), 1, 1);
+        let across = 1;
+        while (across < wide && joined(cells[c + across], "hMerge")) across += 1;
+        const below = (j) => rows[r + j] && Array.from({ length: across }, (_, i) => rows[r + j][c + i]);
+        let down = 1;
+        while (down < deep && below(down)?.every((t) => joined(t, "vMerge"))) down += 1;
+        for (let j = 0; j < down; j++) for (let i = 0; i < across; i++) if (i || j) covered.add(rows[r + j][c + i]);
+        kept.push({ el: tc, across, down });
+      });
+      return { before: 0, cells: kept, after: 0, width: cells.length };
+    });
+  }
+
+  const HOLDS = Object.freeze({ PICTURE: "picture", TABLE: "table" });
+
+  const wordHasTable = (tc) => descendants(tc, NS.W, "tbl").some((t) => !inFallback(t));
+
+  /** A picture of the cell's own: not a nested table's, not deleted or moved away, not an embedded object's. */
+  function wordHasPicture(tc) {
+    const own = (el) => closest(el, NS.W, "tc") === tc && !inFallback(el) && !["del", "moveFrom", "object"].some((l) => hasAncestor(el, NS.W, l));
+    return (
+      descendants(tc, NS.W, "drawing").some((d) => own(d) && descendants(d, NS.PIC, "pic").length > 0) ||
+      descendants(tc, NS.W, "pict").some((p) => own(p) && descendants(p, NS.V, "imagedata").length > 0)
+    );
+  }
+
+  const WORD_READ = Object.freeze({
+    text: wordCellText,
+    holds: (tc) => {
+      if (wordHasTable(tc)) return HOLDS.TABLE;
+      return wordHasPicture(tc) ? HOLDS.PICTURE : null;
+    },
+  });
+
+  /** A PowerPoint cell holds no table and no picture shape; the one picture it can have is its fill. */
+  const DECK_READ = Object.freeze({
+    text: deckCellText,
+    holds: (tc) => (child(child(tc, NS.A, "tcPr"), NS.A, "blipFill") ? HOLDS.PICTURE : null),
+  });
+
+  function previewOf(layout, read) {
+    if (!layout.length) return null;
+    const shown = layout.slice(0, LIMITS.PREVIEW_ROWS);
+    const columnCount = layout.reduce((most, row) => Math.max(most, row.width), 0);
+    const gap = (across) => ({ words: "", across, down: 1, holds: null, gap: true });
+    const rows = shown.map((row, r) => {
+      const out = row.cells.map((cell) => ({
+        words: shortWords(read.text(cell.el)),
+        across: cell.across,
+        down: Math.min(cell.down, shown.length - r),
+        holds: read.holds(cell.el),
+        gap: false,
+      }));
+      if (row.before) out.unshift(gap(row.before));
+      const end = row.after + (columnCount - row.width); // a row the file leaves short ends in a gap too
+      if (end > 0) out.push(gap(end));
+      return out;
+    });
+    return { rowCount: layout.length, columnCount, rows };
+  }
+
+  /** A preview must never cost the person the tick box: whatever goes wrong in it, the table is still offered. */
+  function safePreview(layoutOf, tbl, read) {
+    try {
+      return previewOf(layoutOf(tbl), read);
+    } catch (e) {
+      logWarn("a table's preview could not be read", e);
+      return null;
+    }
+  }
 
   /** Every table without a header row, numbered as the checks number them. */
   async function listTables(s) {
@@ -1020,7 +1175,7 @@
       liveWordTables(body.dom).forEach((tbl, n) => {
         const row = children(tbl, NS.W, "tr")[0];
         if (!row || isMarkedRow(row)) return;
-        out.push({ place: { table: n + 1 }, cells: wordCellWords(tbl), cannot: wordRowReason(tbl, row) });
+        out.push({ place: { table: n + 1 }, cells: wordCellWords(tbl), cannot: wordRowReason(tbl, row), preview: safePreview(wordLayout, tbl, WORD_READ) });
       });
       return out;
     }
@@ -1033,7 +1188,7 @@
         const row = children(tbl, NS.A, "tr")[0];
         const cells = row ? deckCellWords(row) : [];
         const cannot = !row ? KEPT.NOT_FOUND : deckRowMerged(row) ? KEPT.DOWNWARD_MERGE : null;
-        out.push({ place: { slide: i + 1, table: n + 1 }, cells, cannot });
+        out.push({ place: { slide: i + 1, table: n + 1 }, cells, cannot, preview: safePreview(deckLayout, tbl, DECK_READ) });
       });
     }
     return out;

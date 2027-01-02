@@ -380,322 +380,138 @@
   font-size: 1.375rem;
 }
 
-/* ---- the summary bar ---- */
-#resume-ai-form .ai-summary {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 0.75rem 1.5rem;
-  align-items: center;
-  padding: 1rem 1.25rem;
-  border: 2px solid currentColor;
+/* MS-13: the AI tab as lists. Everything starts at the left edge: nothing that can wrap is centred. */
+#resume-ai-form {
+  text-align: start;
+}
+
+/* ---- the steps: one a line, each with its cost in bold ---- */
+#resume-ai-form .ai-steps-set {
+  display: block;
+  min-width: 0;
+  margin: 0;
+  padding: 0.5rem 1rem 1rem;
+  border: 1px solid currentColor;
   border-radius: 8px;
-  background: color-mix(in srgb, currentColor 7%, transparent);
 }
 
-#resume-ai-form .ai-summary > * {
-  margin: 0;
-}
-
-#resume-ai-form .ai-summary-chips {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.5rem 1rem;
-}
-
-/* Block, not flex: the label and its chip are one inline run, so they read as one line. */
-#resume-ai-form .ai-summary-chips > p {
-  margin: 0;
-  font-size: 1rem;
-}
-
-#resume-ai-form .ai-summary #resume-ai-estimate {
-  font-size: 1.125rem;
-}
-
-#resume-ai-form .ai-summary #resume-ai-run {
-  font-size: 1.125rem;
-  font-weight: 700;
-  min-height: 3rem;
-  width: 100%;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 0.5rem;
-}
-
-/* RP-3d: Run and Cancel share the summary cell. Cancel is hidden until a run starts. */
-#resume-ai-form .ai-summary .ai-run-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.5rem;
-}
-
-#resume-ai-form .ai-summary .ai-run-actions #resume-ai-run {
-  flex: 1 1 12rem;
+#resume-ai-form .ai-steps-set legend {
   width: auto;
-}
-
-#resume-ai-form .ai-summary .ai-run-actions #resume-ai-cancel {
-  flex: 0 1 auto;
+  margin: 0;
+  padding: 0 0.5rem;
+  background: transparent;
+  color: inherit;
+  border: 0;
   font-size: 1.125rem;
   font-weight: 700;
-  min-height: 3rem;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 0.5rem;
 }
 
-#resume-ai-form .ai-summary .ai-run-actions #resume-ai-cancel[hidden] {
-  display: none;
-}
-
-/* RP-5 (RP-D9): the dev-only Rehearse button sits after Run and looks like Cancel's size. Hidden outside dev mode. */
-#resume-ai-form .ai-summary .ai-run-actions #resume-ai-rehearse {
-  flex: 0 1 auto;
-  font-size: 1.125rem;
-  font-weight: 700;
-  min-height: 3rem;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 0.5rem;
-}
-
-#resume-ai-form .ai-summary .ai-run-actions #resume-ai-rehearse[hidden] {
-  display: none;
-}
-
-/* With Rehearse showing the buttons need the whole width of the bar, so the estimate takes a row of its own
-   (beside three buttons it is squeezed to one word a line). */
-#resume-ai-form .ai-summary:has(#resume-ai-rehearse:not([hidden])) > #resume-ai-estimate {
-  grid-column: 1 / -1;
-}
-
-#resume-ai-form .ai-summary #resume-ai-status {
-  font-weight: 700;
-  font-size: 1.125rem;
-}
-
-@container (min-width: 48rem) {
-  #resume-ai-form .ai-summary {
-    grid-template-columns: minmax(0, 1fr) auto;
-  }
-
-  #resume-ai-form .ai-summary > .ai-summary-chips,
-  #resume-ai-form .ai-summary > #resume-ai-status,
-  #resume-ai-form .ai-summary > #resume-ai-correction-diff,
-  #resume-ai-form .ai-summary > #resume-ai-save-log {
-    grid-column: 1 / -1;
-  }
-
-  #resume-ai-form .ai-summary #resume-ai-run {
-    width: auto;
-    min-width: 16rem;
-  }
-}
-
-/* QZ-18: on a narrow screen (the form is under 16rem wide, about a 320px screen or 400% zoom) the bar's
-   content is 98px wide and "Rehearse" alone is 94px, so the bar gives up some side padding, and Run,
-   Rehearse and Cancel put the icon above the words and keep whole words where the width allows. */
-@container (max-width: 16rem) {
-  #resume-ai-form .ai-summary {
-    padding-inline: 0.5rem;
-  }
-
-  #resume-ai-form .ai-summary .ai-run-actions button {
-    flex-wrap: wrap;
-    min-width: 0;
-    max-width: 100%;
-    padding-inline: 0.5rem;
-    text-align: center;
-    overflow-wrap: anywhere;
-  }
-}
-
-/* ---- chips (the badge pill pattern, at the 16px small size) ---- */
-#resume-ai-form .ai-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.25rem;
-  padding: 0.125rem 0.625rem;
-  font-size: 1rem;
-  font-weight: 600;
-  border-radius: 1rem;
-  white-space: nowrap;
-}
-
-#resume-ai-form .ai-chip [data-icon],
-#resume-ai-form .ai-chip [data-icon] svg {
-  display: inline-flex;
-  width: 1em;
-  height: 1em;
-}
-
-/* The words are stored in lower case so the accessible phrase reads
-   "recommended, cost not measured"; the chip shows them capitalised. */
-#resume-ai-form .ai-chip-text {
-  display: inline-block;
-}
-
-#resume-ai-form .ai-chip-text::first-letter {
-  text-transform: uppercase;
-}
-
-/* AV-4: the provider line is ONE inline run. NVDA browse mode starts a new line at every
-   element whose display is not inline, so an inline-flex chip and an inline-block name read
-   as two lines. Here the chip, its icon and the name are all display: inline. The name is a
-   proper noun already capitalised, so it does not need the first-letter rule above. */
-#resume-ai-form .ai-summary-provider .ai-chip,
-#resume-ai-form .ai-summary-provider .ai-chip-text,
-#resume-ai-form .ai-summary-provider .ai-chip [data-icon] {
-  display: inline;
-}
-
-#resume-ai-form .ai-summary-provider .ai-chip [data-icon] svg {
-  display: inline-block;
-  vertical-align: -0.125em;
-  margin-inline-end: 0.25rem;
-}
-
-/* QZ-18: the summary bar's chips may wrap inside the bar, as QZ-17 did for the step cards. The bar's
-   content is 98px wide at a 320px screen and "3 of 4 steps ticked" is 165px on one line. Scoped to
-   .ai-summary so QZ-17's .ai-step rules and every other use of .ai-chip are untouched. */
-#resume-ai-form .ai-summary .ai-chip {
-  white-space: normal;
-  max-width: 100%;
-  overflow-wrap: anywhere;
-}
-
-#resume-ai-form .ai-summary .ai-chip-text {
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-
-/* The two chip lines are flex items of the chips row; without this a long chip keeps its line at its one-line width. */
-#resume-ai-form .ai-summary-chips > p {
-  min-width: 0;
-  max-width: 100%;
-}
-
-/* QZ-21 / QZ-28: the provider's name sits under its "Provider:" label on NARROW screens only (the rule is in the
-   max-width: 25rem block at the end of this sheet); above that width the chip sits beside its label, as before QZ-21. */
-
-/* ---- the step cards: each takes its own height ---- */
 #resume-ai-form .ai-steps {
   list-style: none;
   margin: 0;
   padding: 0;
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr));
+  grid-template-columns: minmax(0, 1fr);
   gap: 1rem;
-  align-items: start;
 }
 
 #resume-ai-form .ai-step {
-  display: flex;
-  flex-direction: column;
-  gap: 0.75rem;
   min-width: 0;
-  padding: 1rem;
-  border: 1px solid currentColor;
-  border-radius: 8px;
-  background: color-mix(in srgb, currentColor 4%, transparent);
 }
 
-#resume-ai-form .ai-step-head label {
+#resume-ai-form .ai-step label,
+#resume-ai-form .ai-sub label {
   display: flex;
   align-items: flex-start;
-  gap: 0.5rem;
-  font-size: 1.375rem;
+  gap: 0.75rem;
+  width: auto;
+  max-width: 100%;
+  margin: 0;
+  font-size: 1.125rem;
+  font-weight: 400;
   line-height: 1.5;
-  font-weight: 700;
+  text-align: start;
+  overflow-wrap: anywhere;
 }
 
-#resume-ai-form .ai-step-head input[type="checkbox"],
-#resume-ai-form .ai-sub input[type="checkbox"] {
+#resume-ai-form .ai-step input[type="checkbox"] {
   width: var(--ai-box);
   height: var(--ai-box);
   flex: none;
   margin: 0;
 }
 
-/* The step icon is the checkbox's size, and box and icon sit centred on the first line of the name. */
-#resume-ai-form .ai-step-head label [data-icon],
-#resume-ai-form .ai-step-head label [data-icon] svg {
-  display: block;
-  width: var(--ai-box);
-  height: var(--ai-box);
-  flex: none;
+#resume-ai-form .ai-step label > span {
+  min-width: 0;
 }
 
-#resume-ai-form .ai-step-head input[type="checkbox"],
-#resume-ai-form .ai-step-head label > [data-icon] {
-  margin-block-start: calc((var(--ai-name-line) - var(--ai-box)) / 2);
+#resume-ai-form .ai-step-cost {
+  font-weight: 700;
 }
 
 #resume-ai-form .ai-step .field-hint {
-  margin: 0;
-  padding: 0.25rem 0.75rem;
+  max-width: 100%;
+  margin: 0.25rem 0 0;
+  padding: 0;
+  padding-inline-start: calc(var(--ai-box) + 0.75rem);
   font-size: 1rem;
+  text-align: start;
+  overflow-wrap: anywhere;
 }
 
-/* The model line is one inline run (name, then chips) so it reads as one line. */
-#resume-ai-form .ai-model {
+#resume-ai-form .ai-sub {
+  margin: 0.5rem 0 0;
+  padding-inline-start: calc(var(--ai-box) + 0.75rem);
+}
+
+/* ---- the total and what happens next: icon, then words that wrap under themselves ---- */
+#resume-ai-form .ai-facts {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 0.5rem;
+}
+
+#resume-ai-form .ai-facts li {
+  display: grid;
+  grid-template-columns: 1.5rem minmax(0, 1fr);
+  gap: 0.5rem;
+  align-items: start;
+  font-size: 1.125rem;
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+
+/* ---- the buttons: Run, the dev-only Rehearse, and Cancel during a run ---- */
+#resume-ai-form .ai-run-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+#resume-ai-form .ai-run-actions button {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-width: 0;
+  max-width: 100%;
+  min-height: 3rem;
   margin: 0;
   font-size: 1.125rem;
-}
-
-/* The hidden separators carry a real space after each comma. .sr-only is nowrap, which collapses a
-   trailing space, so the tree and a braille display ran the words together; pre keeps it. */
-#resume-ai-form .ai-model .ai-sep {
-  white-space: pre;
-}
-
-/* QZ-26: "Model for …:" ends its line, so the model's name starts its own line in every card at every
-   width (a short step name let the quiz card's name sit beside it). Layout only: no text or colour changes. */
-#resume-ai-form .ai-model-lead {
-  display: block;
-  font-size: 1rem;
-}
-
-#resume-ai-form .ai-model-name {
   font-weight: 700;
-}
-
-#resume-ai-form .ai-model .ai-chip {
-  margin-inline-start: 0.375rem;
-  margin-block-start: 0.25rem;
-}
-
-/* QZ-17: on a narrow screen a step card is about 108px wide inside, so a chip (nowrap above) and a long
-   step name ran past the card's border. Inside a card a chip may wrap and a name may break a long word.
-   Both rules change a box only when the text would not otherwise fit, so a wide screen is untouched. */
-#resume-ai-form .ai-step .ai-chip {
-  white-space: normal;
-  max-width: 100%;
+  text-align: start;
   overflow-wrap: anywhere;
 }
 
-/* The chip's words are a flex item that sets its own break-word, so they need to be allowed to shrink. */
-#resume-ai-form .ai-step .ai-chip-text {
-  min-width: 0;
-  overflow-wrap: anywhere;
+#resume-ai-form .ai-run-actions button[hidden] {
+  display: none;
 }
 
-#resume-ai-form .ai-step-head label,
-#resume-ai-form .ai-sub label {
-  overflow-wrap: anywhere;
-}
-
-/* Below about 26rem the checkbox and icon leave the name a column a few letters wide, so let the name
-   drop to its own line under them (and a chip's words under its icon) instead of breaking letter by letter. */
-@media (max-width: 26rem) {
-  #resume-ai-form .ai-step-head label,
-  #resume-ai-form .ai-step .ai-chip {
-    flex-wrap: wrap;
-  }
+#resume-ai-form #resume-ai-status {
+  margin: 0;
+  font-weight: 700;
+  font-size: 1.125rem;
 }
 
 /* RP-3b (RP-D5): the run as a queue. The rows reuse Convert's already-styled .mathpix-progress-*
@@ -716,13 +532,17 @@
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
-  justify-content: space-between;
+  justify-content: flex-start;
   gap: 0.25rem 1rem;
   margin-block-end: 0.75rem;
 }
 
 #resume-ai-form .ai-queue-heading,
 #resume-ai-form .ai-queue-total {
+  /* MS-13: at 320px and 200% text the tab is about 130px wide, so a long word has to break */
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
   margin: 0;
   font-size: 1rem;
 }
@@ -782,32 +602,38 @@
   text-align: start;
 }
 
-/* LK-2: at narrow widths a row is a no-wrap flex line, so its label, status and clock each shrank to a word wide and the
-   status ran past the card. Stack them instead: the icon beside the label, the status and the clock under it, all
-   starting at the label's edge. Source order is untouched, so the reading order and the hidden separator are too.
-   Scoped to the AI tab's queue; the same row classes elsewhere (Convert tab) are not matched. */
+/* LK-2, MS-13: every row is stacked at every width: the icon beside what ran, and under it how it went, the count
+   and the clock, all starting at the label's edge, so nothing sits at the far right. Source order is untouched, so
+   the reading order and the hidden separator are too. Scoped to the AI tab's queue; the same row classes elsewhere
+   (Convert tab) are not matched. */
+#resume-ai-form .ai-queue .mathpix-progress-item {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: start;
+  column-gap: 0.75rem;
+  row-gap: 0.125rem;
+}
+
+#resume-ai-form .ai-queue .mathpix-progress-icon {
+  grid-column: 1;
+}
+
+#resume-ai-form .ai-queue .mathpix-progress-label,
+#resume-ai-form .ai-queue .mathpix-progress-status,
+#resume-ai-form .ai-queue .ai-queue-detail,
+#resume-ai-form .ai-queue .ai-queue-clock {
+  grid-column: 2;
+  justify-self: start;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  text-align: start;
+}
+
+#resume-ai-form .ai-queue .mathpix-progress-status {
+  font-weight: 700;
+}
+
 @media (max-width: 480px) {
-  #resume-ai-form .ai-queue .mathpix-progress-item {
-    display: grid;
-    grid-template-columns: auto minmax(0, 1fr);
-    align-items: start;
-    column-gap: 0.75rem;
-    row-gap: 0.125rem;
-  }
-
-  #resume-ai-form .ai-queue .mathpix-progress-icon {
-    grid-column: 1;
-  }
-
-  #resume-ai-form .ai-queue .mathpix-progress-label,
-  #resume-ai-form .ai-queue .mathpix-progress-status,
-  #resume-ai-form .ai-queue .ai-queue-clock {
-    grid-column: 2;
-    min-width: 0;
-    overflow-wrap: anywhere;
-    text-align: start;
-  }
-
   #resume-ai-form .ai-queue-sublist {
     margin-inline-start: 0.75rem;
   }
@@ -823,10 +649,166 @@
   font-size: 0.85rem;
 }
 
+/* MS-13: a narrow form (about a 320px screen or 400% zoom): less padding, the icon over the words, and the help
+   lines and the second tick start at the left edge. It comes after the rules it changes, which are as specific. */
+@container (max-width: 20rem) {
+  #resume-ai-form .ai-steps-set {
+    padding-inline: 0.5rem;
+  }
+
+  /* the padding grows with the text size, so at this width it would leave the words no room */
+  #resume-ai-form .ai-queue {
+    padding-inline: 0.25rem;
+  }
+
+  #resume-ai-form .ai-queue .mathpix-progress-item {
+    grid-template-columns: minmax(0, 1fr);
+    padding-inline: 0;
+  }
+
+  #resume-ai-form .ai-queue .mathpix-progress-item > * {
+    grid-column: 1;
+  }
+
+  #resume-ai-form .ai-queue .ai-queue-sublist {
+    margin-inline-start: 0;
+    padding-inline-start: 0;
+  }
+
+  #resume-ai-form .ai-steps-set legend,
+  #resume-ai-form .ai-queue-head,
+  #resume-ai-form .ai-queue-head * {
+    max-width: 100%;
+    min-width: 0;
+    overflow-wrap: anywhere;
+    white-space: normal;
+  }
+
+  #resume-ai-form .ai-step label,
+  #resume-ai-form .ai-sub label,
+  #resume-ai-form .ai-run-actions button {
+    flex-wrap: wrap;
+  }
+
+  #resume-ai-form .ai-step .field-hint,
+  #resume-ai-form .ai-sub {
+    padding-inline-start: 0;
+  }
+}
+
+/* MS-13: narrower still (a 320px screen with text at 200%, about 130px of room): the list's own box and padding
+   go, so the words have the whole width, and the heading's icon sits over its words instead of squeezing them. */
+@container (max-width: 8rem) {
+  #resume-ai-form .ai-steps-set {
+    padding-inline: 0;
+    border-inline: 0;
+  }
+
+  #resume-ai-form .ai-steps-set legend {
+    padding-inline: 0;
+  }
+
+  #resume-ai-form .ai-heading {
+    flex-wrap: wrap;
+    overflow-wrap: anywhere;
+  }
+}
+
 /* RP-D8: the hidden comma and space between a row's label, status and count. .sr-only is nowrap, which
    collapses a trailing space, so the tree ran the words together; pre keeps it (as .ai-sep does above). */
 #resume-ai-form .ai-queue-sep {
   white-space: pre;
+}
+
+/* MS-16: "Undo the correction" under the correction's row, and the words that take its place */
+#resume-ai-form .ai-undo {
+  min-width: 0;
+  margin-block-start: 0.5rem;
+}
+
+#resume-ai-form .ai-undo p {
+  margin: 0 0 0.5rem;
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+
+#resume-ai-form .ai-undo button {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  /* its words can run to two lines, so they start-align; less padding when the screen is narrow */
+  text-align: start;
+  padding-inline: min(1rem, 3vw);
+}
+
+/* the panel is very narrow at 320px with large text, so the box around the lists gives up its padding */
+#resume-ai-correction-diff {
+  padding-inline: min(1.25rem, 2vw);
+}
+
+#resume-ai-form .ai-undo [hidden],
+#resume-ai-form .ai-undo[hidden] {
+  display: none;
+}
+
+/* MS-16: what changed, before and after beside each other where there is room, one above
+   the other when narrow. Each side scrolls in its own box. */
+#resume-ai-correction-diff .ai-diff-sides {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr));
+  gap: 0.75rem;
+}
+
+#resume-ai-correction-diff .ai-diff-side {
+  min-width: 0;
+}
+
+#resume-ai-correction-diff .ai-diff-side > p {
+  margin: 0.25rem 0;
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+
+#resume-ai-correction-diff .ai-diff-scroll {
+  max-height: 24rem;
+  overflow: auto;
+  border: 1px solid color-mix(in srgb, currentColor 60%, transparent);
+  border-radius: 4px;
+}
+
+/* A line number column of 3em takes too much of a narrow box at large text */
+#resume-ai-correction-diff .diff-line-number {
+  width: auto;
+  min-width: 2ch;
+  margin-inline-end: 0;
+  padding-inline-end: min(0.75rem, 2vw);
+}
+
+/* where a line's words would get less than a few letters, they go under its number */
+#resume-ai-correction-diff .diff-line {
+  flex-wrap: wrap;
+}
+
+#resume-ai-correction-diff .diff-line-content {
+  flex: 1 1 6ch;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* Neither is a button or a field, so the global focus treatment does not reach them; an
+   outline also survives a contrast theme */
+#resume-ai-correction-diff .ai-diff-scroll:focus-visible,
+#resume-ai-form .ai-undo-words:focus {
+  outline: 0.2rem solid currentColor !important;
+  outline-offset: 0.15rem;
+}
+
+/* the words fill their row, so their ring is drawn just inside it, where nothing can cut it off */
+#resume-ai-form .ai-undo-words {
+  padding: 0.35rem 0.5rem;
+}
+
+#resume-ai-form .ai-undo-words:focus {
+  outline-offset: -0.2rem;
 }
 
 #resume-ai-form .ai-change {
@@ -843,9 +825,16 @@
   padding: 0.375rem 0;
   min-height: 1.5rem;
   cursor: pointer;
+  text-align: start;
+  overflow-wrap: anywhere;
 }
 
-#resume-ai-form .ai-change > label {
+#resume-ai-form .ai-model-field {
+  min-width: 0;
+  margin-block-end: 0.75rem;
+}
+
+#resume-ai-form .ai-model-field > label {
   display: block;
   margin-top: 0.25rem;
   margin-bottom: 0.375rem;
@@ -858,7 +847,7 @@
    transparent one leaves the open list at 1.24:1 in dark theme). Full width
    of the disclosure, box-sizing border-box, so a long model name has the room the 95 per cent
    there would take away. */
-#resume-ai-form .ai-change > select {
+#resume-ai-form .ai-model-field > select {
   box-sizing: border-box;
   width: 100%;
   max-width: 100%;
@@ -871,25 +860,6 @@
   margin-left: 0;
 }
 
-#resume-ai-form .ai-sub {
-  padding-top: 0.75rem;
-  border-top: 1px dashed currentColor;
-  display: flex;
-  flex-direction: column;
-  gap: 0.25rem;
-}
-
-#resume-ai-form .ai-sub label {
-  display: flex;
-  align-items: flex-start;
-  gap: 0.5rem;
-  font-size: 1.125rem;
-  font-weight: 600;
-}
-
-#resume-ai-form .ai-sub .field-hint {
-  font-size: 1rem;
-}
 
 /* ============================================================================
    QUIZ TAB (QZ-8) — radios sized like the tick boxes, and the question editor
@@ -1066,21 +1036,8 @@
    rule so the equal-specificity rule below wins by order.
    ============================================================================ */
 @media (max-width: 25rem) {
-  /* QZ-28 (moved here from the unconditional sheet, Matthew 26 Nov 2026: "only needed to happen on smaller
-     viewports"): the AI tab's provider name sits UNDER its "Provider:" label. The chip stays display: inline, so
-     AV-4's one-inline-run reading is untouched (row av4-1 pins it). tools.html already breaks the line after
-     "Provider:" (the chip is on the next source line); pre-line keeps that one break and collapses the other
-     spaces. The paragraph also OPENS with a newline in the source, which pre-line shows as a blank first line, so
-     the top margin takes one line back. If a formatter ever joins the source lines, row q21-1's narrow arm turns
-     red. The chip's own white-space stays normal (QZ-18 rule), so its name can still wrap. */
-  #resume-ai-form .ai-summary-chips > .ai-summary-provider {
-    white-space: pre-line;
-    margin-block-start: -1lh;
-  }
-
   #mathpix-resume-mode-container .resume-working-area,
-  #mathpix-resume-mode-container .mathpix-tab-panel,
-  #resume-ai-form .ai-step {
+  #mathpix-resume-mode-container .mathpix-tab-panel {
     padding-inline: 0.5rem;
   }
 

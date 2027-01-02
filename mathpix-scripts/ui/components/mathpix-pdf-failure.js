@@ -156,6 +156,231 @@ function duringUpload(message) {
   };
 }
 
+/** MathPix's own ids for "I looked and found nothing". */
+const NOTHING_FOUND_IDS = ["image_no_content", "strokes_no_content"];
+
+/**
+ * MS-14: MathPix can answer 200 with an error and nothing to show. A reply with
+ * an error AND words, maths, chemistry or a table is still a result.
+ *
+ * @param {Object} reply - MathPix's reply as received
+ * @returns {string|null} The error's id, or null when there is something to show
+ */
+export function emptyReplyError(reply) {
+  if (!reply?.error && !reply?.error_info) return null;
+  const words = [reply.text, reply.latex_styled, reply.html];
+  if (Array.isArray(reply.data)) words.push(...reply.data.map((item) => item?.value));
+  const hasContent = words.some((w) => typeof w === "string" && w.trim());
+  return hasContent ? null : String(reply.error_info?.id || "unknown");
+}
+
+/**
+ * MS-11: why a picture or a drawing could not be read. Same rules as the PDF
+ * words above. The error's own message is shown only for the two file checks,
+ * which are written for people.
+ *
+ * @param {Object} facts
+ * @param {string} facts.message - The error's message, or its id when stage is "empty"
+ * @param {"picture"|"drawing"} facts.noun
+ * @param {"before"|"sending"|"empty"|"after"} facts.stage - "empty" for an answer
+ *   with an error and nothing to show, "after" once there is a result
+ * @returns {{kind: string, title: string, detail: string}}
+ */
+export function describeReadFailure({ message = "", noun = "picture", stage = "sending" } = {}) {
+  const kept = `Your ${noun} is still here.`;
+  const notCharged = `Nothing was charged. ${kept}`;
+  const sendsAgain = `Trying again sends it again and may be charged again. ${kept}`;
+  const check = `We cannot tell whether it arrived. Check your MathPix account before you try again. ${kept}`;
+
+  // MathPix publishes nothing on charges for these, so no promise either way.
+  if (stage === "empty") {
+    if (NOTHING_FOUND_IDS.includes(message)) {
+      const advice = noun === "drawing" ? "Try writing larger and more clearly." : "Try a clearer or closer picture.";
+      return {
+        kind: "nothing-found",
+        title: `MathPix found no maths or words in your ${noun}.`,
+        detail: `${advice} It may have been charged. ${kept}`,
+      };
+    }
+    return {
+      kind: "no-content",
+      title: `MathPix could not read your ${noun}.`,
+      detail: `It may have been charged. ${sendsAgain}`,
+    };
+  }
+
+  if (stage === "after") {
+    return {
+      kind: "no-result",
+      title: `MathPix read your ${noun}, but this page could not show the result.`,
+      detail: `Expect to be charged for it. ${sendsAgain}`,
+    };
+  }
+
+  // The API clients wrap everything that happens once they start sending.
+  const sent = /^(?:Strokes p|P)rocessing failed: /.test(message);
+  if (stage === "before" || !sent) {
+    const reason = /^(Unsupported file type|File too large):/.test(message)
+      ? `${message}.`
+      : "Something went wrong on this page before it could be sent.";
+    return {
+      kind: "not-sent",
+      title: `Your ${noun} was not sent to MathPix.`,
+      detail: `${reason} ${notCharged}`,
+    };
+  }
+
+  const status = Number(/API request failed: (\d{3})/.exec(message)?.[1]);
+  if (status === 401 || status === 403) {
+    return {
+      kind: "account",
+      title: `MathPix did not accept your account details, so your ${noun} was not read.`,
+      detail: notCharged,
+    };
+  }
+  if (status === 413) {
+    return {
+      kind: "too-large",
+      title: `Your ${noun} is too large for MathPix, so it was not read.`,
+      detail: `Try a smaller one. ${notCharged}`,
+    };
+  }
+  if (status === 429) {
+    return {
+      kind: "busy",
+      title: `MathPix turned the request away, so your ${noun} was not read.`,
+      detail: `Too many requests were sent, or your account has reached its limit. ${notCharged}`,
+    };
+  }
+  if (status >= 400 && status < 500) {
+    return {
+      kind: "refused",
+      title: `MathPix refused your ${noun} (error ${status}), so it was not read.`,
+      detail: notCharged,
+    };
+  }
+  if (status >= 500) {
+    return {
+      kind: "server",
+      title: `MathPix had a problem when your ${noun} was sent (error ${status}).`,
+      detail: check,
+    };
+  }
+  if (/failed to fetch|networkerror|load failed/i.test(message)) {
+    return {
+      kind: "unreachable",
+      title: `MathPix could not be reached, so there is no result for your ${noun}.`,
+      detail: `It probably did not arrive, so a charge is unlikely. To be sure, check your MathPix account before you try again. ${kept}`,
+    };
+  }
+  if (/reply could not be read/.test(message)) {
+    return {
+      kind: "bad-reply",
+      title: "MathPix sent back a reply this page could not read.",
+      detail: `It may have charged for your ${noun}. ${sendsAgain}`,
+    };
+  }
+  return {
+    kind: "unknown",
+    title: `Something went wrong while your ${noun} was being sent to MathPix.`,
+    detail: check,
+  };
+}
+
+const setWords = (id, words) => {
+  const element = document.getElementById(id);
+  if (element && element.textContent !== words) element.textContent = words;
+};
+
+/**
+ * Fill one failure panel: "mathpix-pdf", "mathpix-image" or "mathpix-draw".
+ * The panels are not live regions.
+ * @returns {string} What to say aloud, once
+ */
+export function showFailurePanel(prefix, failure) {
+  setWords(`${prefix}-failure-title`, failure.title);
+  setWords(`${prefix}-failure-detail`, failure.detail);
+  const setUp = document.getElementById(`${prefix}-failure-setup`);
+  if (setUp) setUp.hidden = failure.kind !== "account";
+  const panel = document.getElementById(`${prefix}-failure`);
+  if (panel) {
+    panel.hidden = false;
+    panel.dataset.kind = failure.kind;
+  }
+  const setUpWords = failure.kind === "account" ? " Add them in Set Up." : "";
+  return `${failure.title} ${failure.detail}${setUpWords}`;
+}
+
+const readTries = new Map();
+const readRuns = new Map();
+const SAY_DELAY_MS = 350;
+const DIALOG_POLL_MS = 100;
+const DIALOG_WAIT_LIMIT_MS = 2000;
+
+/** A new run, a new file or a cleared drawing: the last message goes. */
+export function clearReadFailure(prefix) {
+  readRuns.set(prefix, (readRuns.get(prefix) || 0) + 1);
+  const panel = document.getElementById(`${prefix}-failure`);
+  if (!panel || panel.hidden) return;
+  panel.hidden = true;
+  delete panel.dataset.kind;
+}
+
+/** A read that worked ends the count of failed tries. */
+export function resetReadTries(prefix) {
+  readTries.delete(prefix);
+}
+
+/** The consent box is still closing after a quick failure, and would hide the words. */
+function afterDialogsClose(then) {
+  const started = Date.now();
+  const wait = () => {
+    if (document.querySelector("dialog[open]") && Date.now() - started < DIALOG_WAIT_LIMIT_MS) {
+      setTimeout(wait, DIALOG_POLL_MS);
+      return;
+    }
+    setTimeout(then, SAY_DELAY_MS);
+  };
+  wait();
+}
+
+/**
+ * One message on the screen, one announcement, focus on the button to try again.
+ * From the second failure in a row the words begin with the number of the try.
+ *
+ * @param {Object} facts
+ * @param {string} facts.prefix - "mathpix-image" or "mathpix-draw"
+ * @param {string} facts.message
+ * @param {"picture"|"drawing"} facts.noun
+ * @param {"before"|"sending"|"after"} facts.stage
+ * @param {string} facts.key - What is being read; a new key starts the count again
+ * @param {HTMLElement|null} facts.button - The button that tries again
+ */
+export function reportReadFailure({ prefix, message, noun, stage, key, button }) {
+  const described = describeReadFailure({ message, noun, stage });
+  const last = readTries.get(prefix);
+  const count = last?.key === key ? last.count + 1 : 1;
+  readTries.set(prefix, { key, count });
+  const title = count > 1 ? `Try ${count} failed. ${described.title}` : described.title;
+  const words = showFailurePanel(prefix, { ...described, title });
+
+  const run = readRuns.get(prefix) || 0;
+  afterDialogsClose(() => {
+    if ((readRuns.get(prefix) || 0) !== run) return;
+    // Only take focus if it was lost when the button or the box went.
+    const focus = document.activeElement;
+    if (button?.getClientRects().length && (!focus || focus === document.body || focus === button)) {
+      button.focus();
+    }
+    const announcer = window.accessibilityHelpers;
+    if (typeof announcer?.announce !== "function") {
+      logWarn("Announcer not available for a failed read");
+      return;
+    }
+    announcer.announce(words, "assertive");
+  });
+}
+
 /** The notice's own words, so there is one copy of them. */
 export function accountWords() {
   const words = document.getElementById(`${ACCOUNT_NOTICE_ID}-words`);

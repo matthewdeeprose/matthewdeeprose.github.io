@@ -30,6 +30,7 @@
  */
 
 import MathPixBaseModule from "./mathpix-base-module.js";
+import { clearReadFailure } from "../ui/components/mathpix-pdf-failure.js";
 
 // Logging configuration (module level)
 const LOG_LEVELS = { ERROR: 0, WARN: 1, INFO: 2, DEBUG: 3 };
@@ -785,6 +786,8 @@ class MathPixStrokesCanvas extends MathPixBaseModule {
     }
 
     this.updateButtonStates();
+    // A message about a drawing that has gone would mislead.
+    clearReadFailure("mathpix-draw");
     logDebug("All strokes cleared");
   }
 

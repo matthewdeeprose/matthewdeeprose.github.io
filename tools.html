@@ -2773,6 +2773,24 @@
             </details>
           </section>
 
+          <!-- Equations (M4-4a): js/explore-equations.js -->
+          <section class="setup-credentials-section">
+            <h2>Equations</h2>
+            <div class="setup-checkbox-group">
+              <input
+                type="checkbox"
+                id="setup-explore-equations"
+                aria-describedby="setup-explore-equations-help"
+              />
+              <label for="setup-explore-equations">Explore equations</label>
+              <p class="setup-help-text" id="setup-explore-equations-help">
+                Move through an equation with the arrow keys. Turn this on if
+                your screen reader cannot explore equations itself, or if you do
+                not use one. Changing this reloads the page.
+              </p>
+            </div>
+          </section>
+
           <!-- Local AI Models (Phase SU-4a) -->
           <section class="setup-models-section">
             <h2>Local AI Models</h2>
@@ -5382,6 +5400,7 @@
                 </button>
               </span>
             </div>
+            <p class="visually-hidden" data-equation-hint="output" hidden></p>
             <div id="output" class="output" role="region" aria-live="off"></div>
           </section>
 
@@ -6690,8 +6709,8 @@ Science,91</pre
               aria-controls="mathpix-file-input"
             >
               <p id="upload-instructions">
-                <span aria-hidden="true" data-icon="folder"></span>
-                Drop a file here, or choose one.
+                <!-- MS-11: no space after the icon, or the area's name starts with one. --><span aria-hidden="true" data-icon="folder"></span
+                >Drop a file here, or choose one.
                 <br />
                 <span class="help-text"
                   >PDF, Word (DOCX), PowerPoint (PPTX), JPEG, PNG or WebP.</span
@@ -6871,6 +6890,34 @@ Science,91</pre
                     — recognises the handwritten mathematics you have drawn
                   </span>
                 </button>
+              </div>
+
+              <!-- MS-11: why the last read failed. Not a live region. -->
+              <div
+                id="mathpix-draw-failure"
+                class="mathpix-pdf-failure"
+                hidden
+              >
+                <ul class="mathpix-fact-list" role="list">
+                  <li>
+                    <span aria-hidden="true" data-icon="warning"></span>
+                    <b id="mathpix-draw-failure-title"></b>
+                  </li>
+                  <li>
+                    <span aria-hidden="true" data-icon="infoCircle"></span>
+                    <span id="mathpix-draw-failure-detail"></span>
+                  </li>
+                </ul>
+                <p id="mathpix-draw-failure-setup" hidden>
+                  <a
+                    href="#"
+                    onclick="
+                      showSetUp();
+                      return false;
+                    "
+                    >Add them in Set Up</a
+                  >
+                </p>
               </div>
 
               <!-- Cost notice: figures from MATHPIX_PRICING in mathpix-config.js -->
@@ -7193,6 +7240,7 @@ Science,91</pre
                     >
                       Skip preview content
                     </a>
+                    <p class="visually-hidden" data-equation-hint="convert-preview-rendered-content" hidden></p>
                     <div
                       id="convert-preview-rendered-content"
                       class="mathpix-rendered-content"
@@ -8225,16 +8273,16 @@ Science,91</pre
                   <div
                     class="mmd-view-toggle"
                     role="group"
-                    aria-label="Text view options"
+                    aria-label="Text tools"
                   >
-                    <!-- MS-8: the four views, one group named "Show". Side by side is hidden when there is no room for two panes. -->
+                    <!-- MS-8: the four views, one group named "View". Side by side is hidden when there is no room for two panes. -->
                     <div
                       class="mmd-view-choices"
                       role="group"
                       aria-labelledby="resume-mmd-view-label"
                     >
                       <span id="resume-mmd-view-label" class="mmd-view-label"
-                        >Show</span
+                        >View</span
                       >
                       <button
                         type="button"
@@ -8603,6 +8651,7 @@ Science,91</pre
                           Loading preview renderer...
                         </p>
                       </div>
+                      <p class="visually-hidden" data-equation-hint="resume-mmd-preview-content" hidden></p>
                       <div
                         id="resume-mmd-preview-content"
                         class="mmd-preview-content"
@@ -9826,65 +9875,137 @@ Science,91</pre
                   <form id="resume-ai-form" class="mathpix-context-form">
                     <h4 id="resume-ai-heading" class="ai-heading">
                       <span aria-hidden="true" data-icon="aiSparkle"></span>
-                      Do it all
+                      Improve with AI
                     </h4>
-                    <div class="ai-summary">
-                      <div class="ai-summary-chips">
-                        <p class="ai-summary-provider">
-                          Provider:
-                          <span class="ai-chip resume-session-badge"
-                            ><span aria-hidden="true" data-icon="robot"></span
-                            ><span
-                              id="resume-ai-provider-name"
-                              class="ai-chip-text"
-                            ></span
-                          ></span>
-                        </p>
-                        <p class="ai-summary-count">
-                          <span
-                            class="ai-chip resume-session-badge resume-session-badge-current"
-                            ><span aria-hidden="true" data-icon="check"></span
-                            ><span
-                              id="resume-ai-ticked-count"
-                              class="ai-chip-text"
-                            ></span
-                          ></span>
-                        </p>
-                      </div>
-                      <p id="resume-ai-estimate">
-                        Estimated cost: not calculated yet.
-                      </p>
-                      <!-- RP-3d: Run and Cancel share one cell of the summary grid. Cancel is hidden until a run starts. -->
-                      <div class="ai-run-actions">
-                        <button type="button" id="resume-ai-run" disabled>
-                          <span aria-hidden="true" data-icon="aiSparkle"></span>
-                          Run the ticked steps
-                        </button>
-                        <!-- RP-5 (RP-D9): dev-only. Hidden and inert unless the page is in dev mode (?dev=1); mathpix-ai-tab.js owns the gate. -->
-                        <button type="button" id="resume-ai-rehearse" hidden>
-                          <span aria-hidden="true" data-icon="aiSparkle"></span>
-                          Rehearse the ticked steps (no AI calls)
-                        </button>
-                        <button type="button" id="resume-ai-cancel" hidden>
-                          <span aria-hidden="true" data-icon="close"></span>
-                          Cancel
-                        </button>
-                      </div>
-                      <p id="resume-ai-status" tabindex="-1" hidden></p>
-                      <details id="resume-ai-correction-diff" hidden>
-                        <summary>What MMD correction changed</summary>
-                        <div id="resume-ai-correction-diff-body"></div>
-                      </details>
-                      <!-- NS-2: the correction's notes. Empty and hidden until a session has held notes; mathpix-ai-tab.js hands it to
-                           MathPixNotesStore.renderInto, which fills it from the one store with textContent. No live role: nothing here speaks. -->
-                      <details id="resume-ai-notes" class="notes-panel" hidden></details>
-                      <!-- AT-4 (AI-D5): dev-only. Hidden until a run has finished AND the page is in dev mode (?dev=1);
-                           mathpix-ai-tab.js owns the gate and never shows it to an ordinary user. -->
-                      <button type="button" id="resume-ai-save-log" hidden>
-                        <span aria-hidden="true" data-icon="download"></span>
-                        Save AI run log
+                    <!-- MS-13: the steps as a list, one a line, each with its cost. mathpix-ai-tab.js writes the
+                         names that carry a count, the costs and the reasons; the help lines are written here. -->
+                    <fieldset class="ai-steps-set">
+                      <legend>Steps</legend>
+                      <ul class="ai-steps" role="list">
+                        <li class="ai-step" id="ai-card-correction">
+                          <label for="resume-ai-step-correction">
+                            <input
+                              type="checkbox"
+                              id="resume-ai-step-correction"
+                              data-ai-step="correction"
+                              aria-describedby="resume-ai-step-correction-hint"
+                            />
+                            <span class="ai-step-words"
+                              ><span id="resume-ai-name-correction" class="ai-step-name"
+                                >Correct the text against the PDF</span
+                              >
+                              <b id="resume-ai-cost-correction" class="ai-step-cost"></b
+                            ></span>
+                          </label>
+                          <p id="resume-ai-step-correction-hint" class="field-hint">
+                            Checks the converted text against the PDF and suggests corrections.
+                          </p>
+                        </li>
+                        <li class="ai-step" id="ai-card-context">
+                          <label for="resume-ai-step-context">
+                            <input
+                              type="checkbox"
+                              id="resume-ai-step-context"
+                              data-ai-step="context"
+                              aria-describedby="resume-ai-step-context-hint"
+                            />
+                            <span class="ai-step-words"
+                              ><span id="resume-ai-name-context" class="ai-step-name"
+                                >Fill in the context</span
+                              >
+                              <b id="resume-ai-cost-context" class="ai-step-cost"></b
+                            ></span>
+                          </label>
+                          <p id="resume-ai-step-context-hint" class="field-hint">
+                            Fills the context fields from the PDF.
+                          </p>
+                        </li>
+                        <li class="ai-step" id="ai-card-pictures">
+                          <label for="resume-ai-step-pictures">
+                            <input
+                              type="checkbox"
+                              id="resume-ai-step-pictures"
+                              data-ai-step="pictures"
+                              aria-describedby="resume-ai-step-pictures-hint"
+                            />
+                            <span class="ai-step-words"
+                              ><span id="resume-ai-name-pictures" class="ai-step-name"
+                                >Describe pictures</span
+                              >
+                              <b id="resume-ai-cost-pictures" class="ai-step-cost"></b
+                            ></span>
+                          </label>
+                          <p id="resume-ai-step-pictures-hint" class="field-hint">
+                            Writes a caption, alt text and long description for each picture that has none.
+                          </p>
+                          <div class="ai-sub">
+                            <label for="resume-ai-redescribe">
+                              <input
+                                type="checkbox"
+                                id="resume-ai-redescribe"
+                                aria-describedby="resume-ai-redescribe-hint"
+                              />
+                              <span>Also describe again the pictures that already have a description</span>
+                            </label>
+                            <p id="resume-ai-redescribe-hint" class="field-hint">
+                              Pictures with a description you wrote, edited or reviewed are kept.
+                            </p>
+                          </div>
+                        </li>
+                        <!-- QZ-15: the practice quiz step. Hidden by mathpix-ai-tab.js when mathpix-ai-quiz-step.js is absent. -->
+                        <li class="ai-step" id="ai-card-quiz">
+                          <label for="resume-ai-step-quiz">
+                            <input
+                              type="checkbox"
+                              id="resume-ai-step-quiz"
+                              data-ai-step="quiz"
+                              aria-describedby="resume-ai-step-quiz-hint"
+                            />
+                            <span class="ai-step-words"
+                              ><span id="resume-ai-name-quiz" class="ai-step-name"
+                                >Write a practice quiz</span
+                              >
+                              <b id="resume-ai-cost-quiz" class="ai-step-cost"></b
+                            ></span>
+                          </label>
+                          <p id="resume-ai-step-quiz-hint" class="field-hint">
+                            Writes a practice quiz from the corrected text, using the choices on the Quiz tab.
+                          </p>
+                        </li>
+                      </ul>
+                    </fieldset>
+                    <ul class="ai-facts" role="list">
+                      <li>
+                        <span aria-hidden="true" data-icon="coins"></span>
+                        <span id="resume-ai-estimate">Total: not worked out yet.</span>
+                      </li>
+                      <li>
+                        <span aria-hidden="true" data-icon="infoCircle"></span>
+                        <span id="resume-ai-asks">It asks first. Nothing changes until you press Run in the question.</span>
+                      </li>
+                    </ul>
+                    <!-- RP-3d: Cancel is hidden until a run starts. -->
+                    <div class="ai-run-actions">
+                      <button
+                        type="button"
+                        id="resume-ai-run"
+                        aria-describedby="resume-ai-estimate resume-ai-asks"
+                        disabled
+                      >
+                        <span aria-hidden="true" data-icon="aiSparkle"></span>
+                        Run the ticked steps
+                      </button>
+                      <!-- RP-5 (RP-D9): dev-only. Hidden and inert unless the page is in dev mode (?dev=1); mathpix-ai-tab.js owns the gate. -->
+                      <button type="button" id="resume-ai-rehearse" hidden>
+                        <span aria-hidden="true" data-icon="aiSparkle"></span>
+                        Rehearse the ticked steps (no AI calls)
+                      </button>
+                      <button type="button" id="resume-ai-cancel" hidden>
+                        <span aria-hidden="true" data-icon="close"></span>
+                        Cancel
                       </button>
                     </div>
+                    <p id="resume-ai-status" tabindex="-1" hidden></p>
 
                     <!-- RP-3b (RP-D5): the run as a queue, like Convert's. Static text, NO live role anywhere in it; the spoken
                          lines stay in #resume-ai-announce. The running clocks (row and total) are aria-hidden and become status
@@ -9929,7 +10050,7 @@ Science,91</pre
                               data-icon="hourglass"
                             ></span>
                             <span class="mathpix-progress-label"
-                              >MMD correction</span
+                              >Text corrected</span
                             >
                             <span class="sr-only ai-queue-sep">, </span>
                             <span class="mathpix-progress-status"></span>
@@ -9952,7 +10073,7 @@ Science,91</pre
                               data-icon="hourglass"
                             ></span>
                             <span class="mathpix-progress-label"
-                              >Context auto-fill</span
+                              >Context</span
                             >
                             <span class="sr-only ai-queue-sep">, </span>
                             <span class="mathpix-progress-status"></span>
@@ -9975,7 +10096,7 @@ Science,91</pre
                               data-icon="hourglass"
                             ></span>
                             <span class="mathpix-progress-label"
-                              >Picture descriptions</span
+                              >Pictures</span
                             >
                             <span class="sr-only ai-queue-sep">, </span>
                             <span class="mathpix-progress-status"></span>
@@ -10016,139 +10137,39 @@ Science,91</pre
                       </ol>
                     </div>
 
-                    <ol class="ai-steps">
-                      <li class="ai-step" id="ai-card-correction">
-                        <div class="ai-step-head">
-                          <label for="resume-ai-step-correction">
-                            <input
-                              type="checkbox"
-                              id="resume-ai-step-correction"
-                              data-ai-step="correction"
-                              aria-describedby="resume-ai-step-correction-hint"
-                            />
-                            <span aria-hidden="true" data-icon="pencil"></span>
-                            MMD correction
-                          </label>
-                        </div>
-                        <p
-                          id="resume-ai-step-correction-hint"
-                          class="field-hint"
-                        >
-                          Checks the converted text against the PDF and suggests
-                          corrections.
-                        </p>
-                        <p id="resume-ai-model-correction" class="ai-model"></p>
-                        <details
-                          id="resume-ai-advanced-correction"
-                          class="mathpix-context-model-advanced ai-change"
-                        >
-                          <summary>Change the model for MMD correction</summary>
-                          <label for="resume-ai-select-correction"
-                            >Model for MMD correction</label
-                          >
-                          <select id="resume-ai-select-correction"></select>
-                        </details>
-                      </li>
-                      <li class="ai-step" id="ai-card-context">
-                        <div class="ai-step-head">
-                          <label for="resume-ai-step-context">
-                            <input
-                              type="checkbox"
-                              id="resume-ai-step-context"
-                              data-ai-step="context"
-                              aria-describedby="resume-ai-step-context-hint"
-                            />
-                            <span
-                              aria-hidden="true"
-                              data-icon="document"
-                            ></span>
-                            Context auto-fill
-                          </label>
-                        </div>
-                        <p id="resume-ai-step-context-hint" class="field-hint">
-                          Fills the context fields from the PDF.
-                        </p>
-                        <p id="resume-ai-model-context" class="ai-model"></p>
-                        <details
-                          id="resume-ai-advanced-context"
-                          class="mathpix-context-model-advanced ai-change"
-                        >
-                          <summary>
-                            Change the model for Context auto-fill
-                          </summary>
-                          <label for="resume-ai-select-context"
-                            >Model for Context auto-fill</label
-                          >
-                          <select id="resume-ai-select-context"></select>
-                        </details>
-                      </li>
-                      <li class="ai-step" id="ai-card-pictures">
-                        <div class="ai-step-head">
-                          <label for="resume-ai-step-pictures">
-                            <input
-                              type="checkbox"
-                              id="resume-ai-step-pictures"
-                              data-ai-step="pictures"
-                              aria-describedby="resume-ai-step-pictures-hint"
-                            />
-                            <span aria-hidden="true" data-icon="picture"></span>
-                            Picture descriptions
-                          </label>
-                        </div>
-                        <p id="resume-ai-step-pictures-hint" class="field-hint">
-                          Writes a caption, alt text and long description for
-                          each picture that has none.
-                        </p>
-                        <p id="resume-ai-model-pictures" class="ai-model"></p>
-                        <details
-                          id="resume-ai-advanced-pictures"
-                          class="mathpix-context-model-advanced ai-change"
-                        >
-                          <summary>
-                            Change the model for Picture descriptions
-                          </summary>
-                          <label for="resume-ai-select-pictures"
-                            >Model for Picture descriptions</label
-                          >
-                          <select id="resume-ai-select-pictures"></select>
-                        </details>
-                        <div class="ai-sub">
-                          <label for="resume-ai-redescribe">
-                            <input
-                              type="checkbox"
-                              id="resume-ai-redescribe"
-                              aria-describedby="resume-ai-redescribe-hint"
-                            />
-                            Also re-describe pictures that already have a
-                            description
-                          </label>
-                          <p id="resume-ai-redescribe-hint" class="field-hint">
-                            Pictures with a description you wrote, edited or
-                            reviewed are kept.
-                          </p>
-                        </div>
-                      </li>
-                      <!-- QZ-15: the practice quiz card. No "Change the model" disclosure: the writer takes the registry's model only. -->
-                      <li class="ai-step" id="ai-card-quiz">
-                        <div class="ai-step-head">
-                          <label for="resume-ai-step-quiz">
-                            <input
-                              type="checkbox"
-                              id="resume-ai-step-quiz"
-                              data-ai-step="quiz"
-                              aria-describedby="resume-ai-step-quiz-hint"
-                            />
-                            <span aria-hidden="true" data-icon="document"></span>
-                            Practice quiz
-                          </label>
-                        </div>
-                        <p id="resume-ai-step-quiz-hint" class="field-hint">
-                          Writes a practice quiz from the corrected text, using
-                          the choices on the Quiz tab.
-                        </p>
-                        <p id="resume-ai-model-quiz" class="ai-model"></p>
-                      </li>
-                    </ol>
+                    <details id="resume-ai-correction-diff" hidden>
+                      <summary>See what changed</summary>
+                      <div id="resume-ai-correction-diff-body"></div>
+                    </details>
+                    <!-- NS-2: the correction's notes. Empty and hidden until a session has held notes; mathpix-ai-tab.js hands it to
+                         MathPixNotesStore.renderInto, which fills it from the one store with textContent. No live role: nothing here speaks. -->
+                    <details id="resume-ai-notes" class="notes-panel" hidden></details>
+                    <!-- AT-4 (AI-D5): dev-only. Hidden until a run has finished AND the page is in dev mode (?dev=1);
+                         mathpix-ai-tab.js owns the gate and never shows it to an ordinary user. -->
+                    <button type="button" id="resume-ai-save-log" hidden>
+                      <span aria-hidden="true" data-icon="download"></span>
+                      Save AI run log
+                    </button>
+
+                    <!-- MS-13: one closed box for the three models. Its name says which are in use; mathpix-ai-tab.js writes it. -->
+                    <details
+                      id="resume-ai-models"
+                      class="mathpix-context-model-advanced ai-change"
+                    >
+                      <summary id="resume-ai-models-summary">Models</summary>
+                      <div class="ai-model-field">
+                        <label for="resume-ai-select-correction">Model to correct the text</label>
+                        <select id="resume-ai-select-correction"></select>
+                      </div>
+                      <div class="ai-model-field">
+                        <label for="resume-ai-select-context">Model to fill in the context</label>
+                        <select id="resume-ai-select-context"></select>
+                      </div>
+                      <div class="ai-model-field">
+                        <label for="resume-ai-select-pictures">Model to describe pictures</label>
+                        <select id="resume-ai-select-pictures"></select>
+                      </div>
+                    </details>
                     <div
                       id="resume-ai-announce"
                       class="sr-only"
@@ -11177,6 +11198,35 @@ Science,91</pre
               >
             </p>
 
+            <!-- MS-11: why the last read failed. Not a live region: it is said
+                 once through the shared announcer. -->
+            <div
+              id="mathpix-image-failure"
+              class="mathpix-pdf-failure"
+              hidden
+            >
+              <ul class="mathpix-fact-list" role="list">
+                <li>
+                  <span aria-hidden="true" data-icon="warning"></span>
+                  <b id="mathpix-image-failure-title"></b>
+                </li>
+                <li>
+                  <span aria-hidden="true" data-icon="infoCircle"></span>
+                  <span id="mathpix-image-failure-detail"></span>
+                </li>
+              </ul>
+              <p id="mathpix-image-failure-setup" hidden>
+                <a
+                  href="#"
+                  onclick="
+                    showSetUp();
+                    return false;
+                  "
+                  >Add them in Set Up</a
+                >
+              </p>
+            </div>
+
             <!-- Duplicate removed in Phase 1F.2 Step 1 -->
             <div class="mathpix-preview-actions">
               <button
@@ -11249,6 +11299,7 @@ Science,91</pre
               >
                 Processed Output
               </h3>
+              <p class="visually-hidden" data-equation-hint="mathpix-rendered-output" hidden></p>
               <div id="mathpix-rendered-output" class="mathpix-rendered-output">
                 <!-- MathJax rendered output will appear here -->
               </div>
@@ -13824,10 +13875,10 @@ Science,91</pre
                     <div
                       class="mmd-view-toggle"
                       role="group"
-                      aria-label="Text view options"
+                      aria-label="Text tools"
                     >
                       <!-- MS-6: the Text tab's names and order. display:contents, so the layout is unchanged. -->
-                      <div role="group" aria-label="Show" style="display: contents">
+                      <div role="group" aria-label="View" style="display: contents">
                       <button
                         type="button"
                         id="mmd-view-preview-btn"
@@ -14467,6 +14518,7 @@ Science,91</pre
                       </div>
 
                       <!-- Rendered Preview Content -->
+                      <p class="visually-hidden" data-equation-hint="mmd-preview-content" hidden></p>
                       <div
                         id="mmd-preview-content"
                         class="mmd-preview-content"
@@ -15716,7 +15768,7 @@ Science,91</pre
                   <h3 id="debug-summary-heading">Transaction Summary</h3>
                   <dl class="debug-stats">
                     <dt>Endpoint:</dt>
-                    <dd id="debug-endpoint" aria-live="polite">
+                    <dd id="debug-endpoint">
                       Not yet processed
                     </dd>
 
@@ -15957,6 +16009,13 @@ Science,91</pre
                   <button type="button" id="imgdesc-batch-button" class="imgdesc-batch-button" aria-describedby="imgdesc-batch-summary imgdesc-batch-context imgdesc-batch-cost imgdesc-batch-copies">Describe all</button>
                 </div>
                 <p id="imgdesc-batch-finish" class="imgdesc-batch-finish" tabindex="-1" hidden></p>
+                <!-- OA-53: alt text that came with the file and is not checked yet. Plain text, not a live region: the button's toast is the one voice. -->
+                <div id="imgdesc-alt-remarks" class="imgdesc-alt-remarks" hidden>
+                  <p class="imgdesc-alt-remarks-title"><span aria-hidden="true" data-icon="infoCircle"></span><b id="imgdesc-alt-remarks-head"></b></p>
+                  <ul id="imgdesc-alt-remarks-list" class="imgdesc-alt-remarks-list" role="list" hidden></ul>
+                  <p id="imgdesc-alt-remarks-check" hidden></p>
+                  <button type="button" id="imgdesc-alt-remarks-keep" aria-describedby="imgdesc-alt-remarks-head imgdesc-alt-remarks-list"><span aria-hidden="true" data-icon="check"></span><span data-role="label"></span></button>
+                </div>
                 <div
                   id="imgdesc-doc-filter"
                   class="imgdesc-doc-filter"
@@ -17018,6 +17077,7 @@ Science,91</pre
                      announcement carry the progress instead. See
                      image-describer-controller-generate.js
                      _announceStillGenerating(). -->
+                <p class="visually-hidden" data-equation-hint="imgdesc-output" hidden></p>
                 <div
                   id="imgdesc-output"
                   class="imgdesc-output"
@@ -20703,6 +20763,7 @@ Science,91</pre
           </section>
 
           <!-- Message list -->
+          <p class="visually-hidden" data-equation-hint="chat-messages" hidden></p>
           <div
             id="chat-messages"
             role="log"
@@ -25355,7 +25416,7 @@ Science,91</pre
     <script src="mathpix-scripts/ai-alt-text/alt-text-batch-runner.js?v=1.0"></script>
     <!-- S6-3a: the AI tab (window.MathPixAITab) — model lines and preconditions for the three steps. Reads the registry, the Context picker, the enhancer and the alt-text adapter at CALL time; placed after all of them. -->
     <script src="mathpix-scripts/ai-enhancement/mathpix-ai-quiz-step.js?v=1.0"></script>
-    <script src="mathpix-scripts/ai-enhancement/mathpix-ai-tab.js?v=1.2"></script>
+    <script src="mathpix-scripts/ai-enhancement/mathpix-ai-tab.js?v=1.3"></script>
     <!-- QZ-8: the in-place editor for one quiz question (window.MathPixQuizEditor). Builds and reads back the editor only; the Quiz tab below owns Save, Cancel, focus and the toasts. Placed before the tab. -->
     <script src="mathpix-scripts/ai-enhancement/mathpix-quiz-editor.js?v=1.1"></script>
     <!-- QZ-7: the Quiz tab (window.MathPixQuizTab) — the form, the write button, the read-only result. Reads the writer, the store, the registry and ProviderSwitcher at CALL time; placed after them. Sends nothing until the person presses Write. -->
@@ -26162,6 +26223,7 @@ Science,91</pre
     <script src="image-describer/image-describer-description-parts.js"></script>
     <!-- OA-7c: the words sent with a Word or PowerPoint picture's notes (pure functions, no page access). -->
     <script src="image-describer/image-describer-document-job.js"></script>
+    <script src="image-describer/image-describer-alt-remarks.js"></script>
     <!-- OA-2: document panel (Word and PowerPoint pictures). Loads office-files/ only when a document is chosen. -->
     <script src="image-describer/image-describer-controller-document.js"></script>
     <!-- OA-5c: save and reload, split from the file above. -->
@@ -26939,6 +27001,8 @@ Science,91</pre
     </script>
     <!-- The export's SI unit commands (\SI, \qty, \si ...) as window.SI_UNIT_MACROS; must load before the MathJax configuration below. -->
     <script src="scorm-builder/source/templates/js/si-macros.js"></script>
+    <!-- M4-4a: the "Explore equations" switch; the MathJax menu override below calls it. -->
+    <script src="js/explore-equations.js"></script>
     <script>
       // Simplified, robust MathJax configuration with interactive features
       window.MathJax = {
@@ -26990,7 +27054,11 @@ Science,91</pre
               zoom: "Click",
               zscale: "200%",
               assistiveMml: true, // ✅ ENABLED for screen reader accessibility
-              explorer: true, // ✅ Phase 2 - Keyboard navigation through expressions
+              // M4-4a: off by default, so everyone is offered the real maths. A person
+              // turns MathJax's own exploring on in Set Up ("Explore equations").
+              explorer: false,
+              speech: false,
+              braille: false,
             },
           },
         },
@@ -27709,6 +27777,15 @@ Science,91</pre
           return;
         }
 
+        // M4-4a: keep the equation's LaTeX on its box. It travels with copied HTML
+        // (Chat redraws from a string), so Read Aloud can still say the maths if its
+        // speech engine fails to load.
+        for (const item of window.MathJax?.startup?.document?.math || []) {
+          if (item.typesetRoot !== mathEl) continue;
+          mathEl.setAttribute("data-maths-source", item.math);
+          break;
+        }
+
         // Local Chat owns its own math a11y (see local-chat-messages.js
         // enhanceMathA11y). Skip so the global mathpix enhancement and its
         // MutationObserver do not stamp data-mathpix-enhanced on chat math.
@@ -27736,6 +27813,26 @@ Science,91</pre
 
         // Interactive styling
         mathEl.style.cursor = "pointer";
+
+        // M4-4a: where MathJax's hidden MathML is readable, the maths is already
+        // offered as maths, so write no role or name over it.
+        const hiddenMathml = mathEl.querySelector(":scope > mjx-assistive-mml");
+        if (hiddenMathml && hiddenMathml.getAttribute("aria-hidden") !== "true") {
+          // The MathPix library puts its own role and name on the same box.
+          if (mathEl.getAttribute("role") === "math") {
+            mathEl.removeAttribute("role");
+            mathEl.removeAttribute("aria-labelledby");
+          }
+          // A tab stop only for a scrolling equation, or where Shift+F10 opens
+          // the copy menu (TARGET_CONTAINER_IDS in mathpix-math-context-menu.js).
+          const tooWide =
+            mathEl.clientWidth > 0 && mathEl.scrollWidth > mathEl.clientWidth;
+          const hasCopyMenu = mathEl.closest(
+            "#mmd-preview-content, #resume-mmd-preview-content, #ai-preview-content, #convert-preview-rendered-content, #mathpix-rendered-output",
+          );
+          if (!tooWide && !hasCopyMenu) mathEl.removeAttribute("tabindex");
+          return;
+        }
 
         // ----------------------------------------------------------------
         // Screen reader browse mode fix (NVDA down-arrow traversal)
@@ -27957,6 +28054,27 @@ Science,91</pre
             // This allows mathJaxManager queue to bypass wrapper and use unwrapped version
             // which properly registers menu event handlers (contextmenu, click, keydown)
             window.originalTypesetPromise = window.MathJax.typesetPromise;
+
+            // M4-4a: the MathPix library keeps its MathML inside its own boxes. Page
+            // MathJax ignores skipHtmlTags for MathML, so a typeset over a library
+            // preview swallowed that MathML and left the equation with nothing to offer.
+            window.MathJax.startup?.document?.inputJax
+              ?.filter((jax) => jax.name === "MathML")
+              .forEach((jax) => {
+                const findMath = jax.findMath.bind(jax);
+                jax.findMath = (node) =>
+                  findMath(node).filter(
+                    (item) =>
+                      !item.start.node?.closest?.("mjx-assistive-mml, mathml"),
+                  );
+              });
+
+            // M4-4a: MathJax's own "Explore" menu item asks the same question as Set Up.
+            const mathMenu = window.MathJax.startup?.document?.menu;
+            if (mathMenu && window.ExploreEquations) {
+              mathMenu.setExplorer = (wanted) =>
+                window.ExploreEquations.askFromMenu(mathMenu, wanted);
+            }
 
             // Keep local reference for wrapper compatibility
             const originalTypesetPromise = window.originalTypesetPromise;

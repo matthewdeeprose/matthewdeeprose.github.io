@@ -72,7 +72,10 @@ window.MathJax = {
         zoom: "Click",
         zscale: "200%",
         assistiveMml: true, // ✅ ENABLED for screen reader accessibility
-        explorer: true, // ✅ Phase 2 - Keyboard navigation through expressions
+        // M4-4a: off, so the real maths is offered (the same as tools.html).
+        explorer: false,
+        speech: false,
+        braille: false,
       },
     },
   },

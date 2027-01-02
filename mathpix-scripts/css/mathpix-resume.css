@@ -3402,7 +3402,7 @@ body.resume-focus-mode .resume-image-save-warning {
 }
 
 /* ============================================================================
-   MS-8: the "Show" group, and one pane at a time when there is no room for two.
+   MS-8: the "View" group, and one pane at a time when there is no room for two.
    JS sets data-room="false" on the content area (measured from the space the panes
    have and the text size), so with room none of the pane rules below match.
    ============================================================================ */

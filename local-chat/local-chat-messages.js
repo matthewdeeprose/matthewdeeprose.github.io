@@ -286,6 +286,14 @@
         el.setAttribute("data-local-chat-enhanced", "duplicate");
         continue;
       }
+      // M4-4a: readable MathML is offered as maths; write no role or name over it.
+      var hiddenMathml = el.querySelector(":scope > mjx-assistive-mml");
+      if (hiddenMathml && hiddenMathml.getAttribute("aria-hidden") !== "true") {
+        if (el.clientWidth > 0 && el.scrollWidth > el.clientWidth) el.setAttribute("tabindex", "0");
+        else el.removeAttribute("tabindex");
+        el.setAttribute("data-local-chat-enhanced", "true");
+        continue;
+      }
       el.setAttribute("tabindex", "0");
       if (!el.hasAttribute("role")) {
         el.setAttribute("role", "math");

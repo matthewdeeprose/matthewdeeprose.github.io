@@ -1,10 +1,10 @@
 /**
- * @fileoverview MathPix AI tab - the "Practice quiz" step's own logic
+ * @fileoverview MathPix AI tab - the "Write a practice quiz" step's own logic
  * @module MathPixAIQuizStep
  * @version 1.0.0
  * @since QZ-15 (24 November 2026)
  *
- * The AI tab ("Do it all") runs this as its fourth step, last and not ticked by
+ * The AI tab ("Improve with AI") runs this as its fourth step, last and not ticked by
  * default. Everything that is specific to the quiz lives here: whether it may
  * run, what it costs, how it is started and how it is stopped. mathpix-ai-tab.js
  * keeps only the hooks (one per step-keyed table). If this file is absent the
@@ -65,8 +65,7 @@
   /** The step, in the shape of the AI tab's own STEPS entries. `purpose` is the registry's purpose key. */
   const STEP = Object.freeze({
     key: "quiz",
-    label: "Practice quiz",
-    short: "Practice quiz",
+    label: "Write a practice quiz",
     purpose: "practice-quiz",
   });
 

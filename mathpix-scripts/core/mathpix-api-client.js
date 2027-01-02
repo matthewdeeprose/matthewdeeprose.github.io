@@ -567,6 +567,9 @@ class MathPixAPIClient {
     // Validate file before processing
     this.validateFile(file);
 
+    // Declared here because the catch below records it.
+    let requestOptions = {};
+
     try {
       // Notify progress: Starting upload
       if (progressCallback && typeof progressCallback.nextStep === "function") {
@@ -619,7 +622,7 @@ class MathPixAPIClient {
         DELIMITER_CONFIG[userPrefs.delimiterFormat] || DELIMITER_CONFIG.latex;
 
       // Enhanced request options for multiple formats
-      const requestOptions = {
+      requestOptions = {
         formats: ["text", "data", "html"],
         data_options: {
           include_latex: true,
@@ -690,7 +693,10 @@ class MathPixAPIClient {
         );
       }
 
-      const result = await response.json();
+      // Named here so the screen can say so; browsers word a bad reply differently.
+      const result = await response.json().catch(() => {
+        throw new Error("MathPix reply could not be read");
+      });
 
       // Update progress with confidence information
       if (

@@ -25,12 +25,14 @@
  *   ImageDescriberChecksPanel.titleAnswer(root)   OA-48: the accepted title typed for a file with none, or ""
  *   ImageDescriberChecksPanel.languageAnswer(root)   OA-49: the language chosen for a file with none, or ""
  *   ImageDescriberChecksPanel.languageName(code)     OA-49: the name the list shows for a language code (the code itself when unnamed)
+ *   ImageDescriberChecksPanel.tableAnswers(root)   OA-54: the tables ticked as having a header row, [] when none
+ *   ImageDescriberChecksPanel.slideAnswers(root)   OA-55: the accepted titles typed for slides with none, {} when none
  *   ImageDescriberChecksPanel.clear(root)
  *
  * The section is plain text reachable by heading, and "Checking the file…" is
  * not a live region. Two things are spoken, both through
  * window.accessibilityHelpers: the sentence after "Fix all in Part 1", and
- * (OA-48) a refused title, once.
+ * (OA-48) a refused title, once, and (OA-55) the same for a slide's title.
  *
  * IIFE, window global, no ES module.
  *
@@ -466,13 +468,15 @@
    * words change only when this says so: straight away for a redraw, and after focus has left for a person's own reading.
    */
   function describeTitle(title, message, later) {
+    // OA-55: a slide's field has no hint, so until it is refused it is described by nothing.
     dropDescribeWait(title);
-    const ids = message ? `${title.described.id} ${title.hint.id}` : title.hint.id;
-    if (title.input.getAttribute("aria-describedby") === ids && title.described.textContent === message) return;
+    const ids = [message ? title.described.id : "", title.hint ? title.hint.id : ""].filter(Boolean).join(" ");
+    if ((title.input.getAttribute("aria-describedby") || "") === ids && title.described.textContent === message) return;
     const apply = () => {
       title.cancelDescribe = null;
       title.described.textContent = message;
-      title.input.setAttribute("aria-describedby", ids);
+      if (ids) title.input.setAttribute("aria-describedby", ids);
+      else title.input.removeAttribute("aria-describedby");
     };
     if (!later) return apply();
     title.cancelDescribe = afterLeaving(title.input, apply);
@@ -480,7 +484,8 @@
 
   /** Shows one reading of the field: the mark, the error and how the field describes itself. Announces nothing. */
   function showTitle(title, mark, message, { later = false } = {}) {
-    showMark(title.mark, mark);
+    if (mark) showMark(title.mark, mark);
+    else clearMark(title.mark);
     title.error.textContent = message;
     title.error.hidden = !message;
     if (message) title.input.setAttribute("aria-invalid", "true");
@@ -496,13 +501,41 @@
     if (!message) return;
     title.timer = setTimeout(() => {
       const announcer = window.accessibilityHelpers;
-      if (title.input.isConnected && announcer && typeof announcer.announce === "function") announcer.announce(`${TITLE_WORDS.SAID_LEAD}${message}`, "polite");
+      if (title.input.isConnected && announcer && typeof announcer.announce === "function") announcer.announce(`${title.lead || TITLE_WORDS.SAID_LEAD}${message}`, "polite");
     }, TITLE_SAY_DELAY_MS);
   }
 
-  /** How many questions the section asks, and how many have an accepted answer. */
+  /** Takes a mark away: an entry of a list that is not answered carries none. */
+  function clearMark(el) {
+    el.textContent = "";
+    el.removeAttribute("data-state");
+  }
+
+  /** OA-48, OA-55: Enter reads the answer and stays where it is. */
+  function readOnEnter(input, read) {
+    input.addEventListener("keydown", (event) => {
+      if (event.key !== "Enter") return;
+      event.preventDefault();
+      read();
+    });
+  }
+
+  /** OA-48, OA-55: a suggestion is words and a button, never words already in the field. */
+  function appendSuggestion(box, lead, words, buttonWords, use) {
+    const line = make("p", lead, TITLE_CLASS.SUGGESTION);
+    line.appendChild(make("q", words));
+    box.appendChild(line);
+    const button = make("button", buttonWords);
+    button.type = "button";
+    button.addEventListener("click", use);
+    const row = make("p");
+    row.appendChild(button);
+    box.appendChild(row);
+  }
+
+  /** How many questions the section asks, and how many have an accepted answer. OA-54: each table offered is one question. OA-55: and each slide. */
   function questionCounts(state) {
-    const asked = [state.title, state.language].filter(Boolean);
+    const asked = [state.title, state.language, ...(state.slides ? state.slides.items : []), ...(state.tables ? state.tables.items : [])].filter(Boolean);
     return { total: asked.length, answered: asked.filter((q) => q.accepted).length };
   }
 
@@ -572,19 +605,12 @@
     box.appendChild(mark);
     const suggestion = asked.plan.title.suggestion;
     if (suggestion) {
-      const line = make("p", asked.plan.title.from === "SLIDE_1" ? TITLE_WORDS.FROM_SLIDE_1 : TITLE_WORDS.FROM_HEADING, TITLE_CLASS.SUGGESTION);
-      line.appendChild(make("q", suggestion));
-      box.appendChild(line);
-      const use = make("button", TITLE_WORDS.USE);
-      use.type = "button";
-      use.addEventListener("click", () => {
+      const lead = asked.plan.title.from === "SLIDE_1" ? TITLE_WORDS.FROM_SLIDE_1 : TITLE_WORDS.FROM_HEADING;
+      appendSuggestion(box, lead, suggestion, TITLE_WORDS.USE, () => {
         input.value = suggestion;
         input.focus();
         readTitle(state, title);
       });
-      const row = make("p");
-      row.appendChild(use);
-      box.appendChild(row);
     }
     const field = make("p", null, TITLE_CLASS.FIELD);
     const label = make("label", TITLE_WORDS.LABEL);
@@ -598,12 +624,7 @@
 
     showTitle(title, QUESTION_MARK.NEEDS, "");
     input.addEventListener("change", () => readTitle(state, title));
-    // Enter reads the answer and stays where it is.
-    input.addEventListener("keydown", (event) => {
-      if (event.key !== "Enter") return;
-      event.preventDefault();
-      readTitle(state, title);
-    });
+    readOnEnter(input, () => readTitle(state, title));
 
     const typed = recalled(asked.pkg, "title");
     if (typed) {
@@ -673,9 +694,389 @@
       clearTimeout(state.title.timer);
       dropDescribeWait(state.title);
     }
+    for (const item of state.slides ? state.slides.items : []) {
+      clearTimeout(item.timer);
+      dropDescribeWait(item);
+    }
     state.title = null;
     state.language = null;
+    state.slides = null;
+    state.tables = null;
     state.questionLine = null;
+  }
+
+  // ============================================================================
+  // OA-54: A LIST OF PLACES, EACH WITH AN ANSWER (tables now; slide titles can use the same)
+  // ============================================================================
+
+  /** A list of more than this many is folded, closed. */
+  const FOLD_OVER = 5;
+
+  /**
+   * Splits places into those this page can answer and those it cannot. Pure.
+   * @param {Array} places
+   * @param {function(object): string} reasonFor the reason a place cannot be answered, or "" when it can
+   * @returns {{ offered: Array, left: Array<{ place: object, reason: string }> }}
+   */
+  function splitByOffer(places, reasonFor) {
+    const offered = [];
+    const left = [];
+    for (const place of places) {
+      const reason = reasonFor(place);
+      if (reason) left.push({ place, reason });
+      else offered.push(place);
+    }
+    return { offered, left };
+  }
+
+  /**
+   * The list of answerable places, folded when long, with "1 of 12 answered." over it. The count and the fold's words follow
+   * setAnswered(). Plain text, no live region.
+   * @param {HTMLElement[]} entries one node for each place, each becomes a list item
+   * @param {function(number, number): string} foldText words for the fold, given (how many, how many answered)
+   * @returns {{ count: HTMLElement, node: HTMLElement, setAnswered: function(number): void }}
+   */
+  function buildAnswerList(entries, foldText) {
+    const total = entries.length;
+    const count = make("p", "", "imgdesc-answer-count");
+    const list = make("ul", null, "imgdesc-answer-list");
+    list.setAttribute("role", "list");
+    entries.forEach((entry) => {
+      const item = make("li", null, "imgdesc-answer-item");
+      item.appendChild(entry);
+      list.appendChild(item);
+    });
+    let node = list;
+    let summary = null;
+    if (total > FOLD_OVER) {
+      node = make("details", null, CLASS.FOLD);
+      summary = make("summary");
+      node.appendChild(summary);
+      node.appendChild(list);
+    }
+    const setAnswered = (answered) => {
+      count.textContent = `${answered} of ${total} answered.`;
+      if (summary) summary.textContent = foldText(total, answered);
+    };
+    setAnswered(0);
+    return { count, node, setAnswered };
+  }
+
+  /** The places the page cannot answer, each with its reason. OA-55: more than five are folded, closed; `noun` names them on the fold. */
+  function buildLeftList(left, placeName, noun) {
+    const list = make("ul", null, "imgdesc-left-list");
+    left.forEach(({ place, reason }) => list.appendChild(make("li", `${placeName(place)}. ${reason}`)));
+    if (left.length <= FOLD_OVER) return list;
+    const closed = make("details", null, CLASS.FOLD);
+    closed.appendChild(make("summary", `Show the ${left.length} ${noun}`));
+    closed.appendChild(list);
+    return closed;
+  }
+
+  /**
+   * OA-54, OA-55: a problem with places the page can answer and places it cannot: the second block, of the same name, for the
+   * group the person fixes (`extra`), and what "Still to do" lists for it (`ownEntry`).
+   */
+  function buildLeftProblem(problem, left, { sentence, noun, placeName }) {
+    const extra = make("div", null, CLASS.PROBLEM);
+    extra.setAttribute("data-rule", problem.ruleId);
+    const label = typeLabel(problem.ruleId);
+    if (label) extra.appendChild(label);
+    extra.appendChild(make("h4", problem.title));
+    extra.appendChild(make("p", sentence));
+    extra.appendChild(buildLeftList(left, placeName, noun));
+    const how = HOW_TO_FIX[problem.ruleId];
+    if (how) extra.appendChild(make("p", WORDS.HOW + how));
+    const places = left.map((entry) => placeName(entry.place));
+    return { extra, ownEntry: { ruleId: problem.ruleId, whole: false, title: problem.title, count: left.length, places } };
+  }
+
+  // ============================================================================
+  // OA-55: SLIDES WITH NO TITLE. The page never writes a title nobody chose.
+  // ============================================================================
+
+  const SLIDE_TITLE_IDS = Object.freeze(["P03"]);
+  const SLIDE_REASONS = Object.freeze({
+    LAYOUT_NO_TITLE: "Its layout has no title box.",
+    NO_LAYOUT: "It has no layout.",
+    OVERLAPS: "Something is already where the title goes.",
+    NEEDS_LANGUAGE: "This page cannot tell what language its title is in.",
+  });
+  const SLIDE_WORDS = Object.freeze({
+    OTHER_REASON: "This page cannot add a title to it.",
+    ON_SLIDE: "On this slide: ",
+    NO_WORDS: "No words on this slide.",
+    SUGGESTION: "Suggestion, from the slide's first line: ",
+    NOTE: "Each title you type will show on its slide.",
+  });
+  const DUPLICATE_TITLE = "DUPLICATE_TITLE";
+  const duplicateWords = (other) => `Slide ${other} already has this title. Give this slide a different one, for example by adding "(continued)".`;
+
+  const slideName = (slide) => `Slide ${slide.slide}`;
+  const slideReason = (slide) => (slide.cannot ? SLIDE_REASONS[slide.cannot] || SLIDE_WORDS.OTHER_REASON : "");
+
+  function buildSlideNote() {
+    const note = make("div", null, "imgdesc-slide-note");
+    const icon = iconSpan("infoCircle");
+    if (icon) note.appendChild(icon);
+    note.appendChild(make("p", SLIDE_WORDS.NOTE));
+    return note;
+  }
+
+  /**
+   * Judges one slide's words against the titles in the deck and the other accepted answers. The module's check() blames the
+   * LATER of two slides; here the field the person has just left is the one refused, whichever comes first.
+   * @returns {{ code: string|null, other: number|null }|null} null when there is no answer
+   */
+  function judgeSlide(state, item) {
+    const { plan, items } = state.slides;
+    const answers = {};
+    for (const held of items) if (held !== item && held.accepted) answers[held.slide] = held.accepted;
+    answers[item.slide] = item.input.value;
+    const verdicts = window.OfficeFiles.answerFixes.check(plan, { slideTitles: answers }).slideTitles;
+    const own = verdicts[item.slide];
+    if (!own) return null;
+    if (own.code) return { code: own.code, other: own.otherSlide };
+    const blamed = Object.keys(verdicts).find((n) => verdicts[n].code === DUPLICATE_TITLE && verdicts[n].otherSlide === item.slide);
+    return blamed ? { code: DUPLICATE_TITLE, other: Number(blamed) } : { code: null, other: null };
+  }
+
+  const rememberSlides = (state) =>
+    remember(state.slides.pkg, "slides", Object.fromEntries(state.slides.items.filter((i) => i.input.value).map((i) => [i.slide, { words: i.input.value, accepted: !!i.accepted }])));
+
+  /**
+   * Reads one slide's field.
+   * @param {{ redrawn?: boolean, silent?: boolean }} options redrawn: the words are being put back after a render, which says
+   *   and changes nothing. silent: another field's change has altered this one's answer, which is shown but not said.
+   */
+  function readSlide(state, item, { redrawn = false, silent = false } = {}) {
+    const raw = item.input.value;
+    const verdict = judgeSlide(state, item);
+    const fault = verdict ? verdict.code : null;
+    const message = !fault ? "" : fault === DUPLICATE_TITLE ? duplicateWords(verdict.other) : TITLE_WORDS.BAD_CHARACTER;
+    const accepted = verdict && !fault ? raw.trim() : "";
+    const before = item.accepted;
+    const quiet = redrawn || silent;
+    showTitle(item, message ? QUESTION_MARK.REFUSED : accepted ? QUESTION_MARK.ANSWERED : null, message, { later: !quiet });
+    if (quiet) item.said = message ? raw : null;
+    else sayTitleRefusal(item, raw, message);
+    settleAnswer(state, item, accepted, redrawn);
+    const { items, list } = state.slides;
+    list.setAnswered(items.filter((i) => i.accepted).length);
+    rememberSlides(state);
+    // An accepted title changed or cleared: one refused because of it may now be fine. Lowest slide first.
+    if (!quiet && before && before !== accepted) {
+      for (const other of items) {
+        if (other !== item && other.input.getAttribute("aria-invalid") === "true") readSlide(state, other, { silent: true });
+      }
+    }
+  }
+
+  /** One slide: its number and mark, its words, the suggestion if there is one, the field and (when refused) why. */
+  function buildSlideItem(root, state, slide) {
+    const id = `${root.id || "imgdesc-checks"}-slide-${slide.slide}`;
+    const node = make("div", null, "imgdesc-slide");
+    const head = make("div", null, "imgdesc-slide-head");
+    head.appendChild(make("p")).appendChild(make("strong", slideName(slide)));
+    const mark = make("p", null, "imgdesc-question-mark");
+    head.appendChild(mark);
+    node.appendChild(head);
+    const words = node.appendChild(make("p", slide.firstWords ? SLIDE_WORDS.ON_SLIDE : SLIDE_WORDS.NO_WORDS, "imgdesc-slide-words"));
+    if (slide.firstWords) words.appendChild(make("q", slide.firstWords));
+
+    const input = document.createElement("input");
+    input.type = "text";
+    input.id = id;
+    input.className = "imgdesc-slide-input";
+    input.autocomplete = "off";
+    const error = make("p", "", "imgdesc-slide-error");
+    error.id = `${id}-error`;
+    error.hidden = true;
+    const described = make("p", "", TITLE_CLASS.DESCRIBED);
+    described.id = `${id}-described`;
+    described.hidden = true;
+    const item = { slide: slide.slide, input, mark, error, described, hint: null, lead: `${slideName(slide)} title not accepted. `, accepted: "", said: null, timer: null, cancelDescribe: null, onChange: state.slides.onChange };
+    state.slides.items.push(item);
+
+    if (slide.suggestion) {
+      appendSuggestion(node, SLIDE_WORDS.SUGGESTION, slide.suggestion, `Use this suggestion for slide ${slide.slide}`, () => {
+        input.value = slide.suggestion;
+        input.focus();
+        readSlide(state, item);
+      });
+    }
+    const field = make("p", null, "imgdesc-question-field imgdesc-slide-field");
+    const label = make("label", `Slide title for slide ${slide.slide}`);
+    label.htmlFor = id;
+    field.appendChild(label);
+    field.appendChild(input);
+    node.appendChild(field);
+    node.appendChild(error);
+    node.appendChild(described);
+    input.addEventListener("change", () => readSlide(state, item));
+    readOnEnter(input, () => readSlide(state, item));
+    return node;
+  }
+
+  /** Puts back what was typed before a redraw: the accepted titles first, so that the same field is refused as before. */
+  function restoreSlides(state) {
+    const typed = recalled(state.slides.pkg, "slides") || {};
+    const held = state.slides.items.filter((i) => typed[i.slide]);
+    held.forEach((item) => (item.input.value = typed[item.slide].words));
+    const first = held.filter((i) => typed[i.slide].accepted);
+    for (const item of first.concat(held.filter((i) => !typed[i.slide].accepted))) readSlide(state, item, { redrawn: true });
+  }
+
+  /** The slides this page can title: the count, the boxed line and the list, each slide with its field. */
+  function buildSlideAnswers(root, state, block, offered, asked) {
+    state.slides = { items: [], plan: asked.plan, pkg: asked.pkg, list: null, onChange: asked.onChange };
+    const nodes = offered.map((slide) => buildSlideItem(root, state, slide));
+    const list = buildAnswerList(nodes, (total, answered) => `Show the ${total} slides (${answered} answered)`);
+    state.slides.list = list;
+    block.appendChild(list.count);
+    block.appendChild(buildSlideNote());
+    block.appendChild(list.node);
+    restoreSlides(state);
+  }
+
+  /** A slide-title problem with at least one slide the page can title; the block goes in "This page can fix". */
+  function buildSlideProblem(root, state, problem, asked, block, foundLine, { offered, left }) {
+    if (left.length) foundLine.textContent += ` This page can add a title to ${offered.length} of them.`;
+    buildSlideAnswers(root, state, block, offered, asked);
+    const built = { block, fixOffered: false, fixable: offered.length, unsure: false };
+    if (!left.length) return built;
+    const sentence = `${plural(left.length, "slide", "slides")} this page cannot give a title.`;
+    return { ...built, ...buildLeftProblem(problem, left, { sentence, noun: "slides", placeName: slideName }) };
+  }
+
+  // ============================================================================
+  // OA-54: TABLES WITH NO HEADER ROW. The page never decides which row is a header row.
+  // ============================================================================
+
+  const TABLE_IDS = Object.freeze(["W09", "P10"]);
+  /** More cells than this in a first row are counted, not shown. */
+  const MAX_CELLS = 10;
+  const TABLE_REASONS = Object.freeze({
+    NESTED: "It is inside another table.",
+    DOWNWARD_MERGE: "Its first row is joined to the row below.",
+    TRACKED: "Its first row has a tracked change.",
+    FIRST_ROW_WRAPPED: "Its first row is inside a content control.",
+  });
+  const TABLE_WORDS = Object.freeze({
+    OTHER_REASON: "This page cannot read its first row.",
+    EMPTY_ROW: "Its first row is empty.",
+    FIRST_ROW: "First row:",
+    EMPTY_CELL: "(empty)",
+    WORD_NOTE: "A header row also repeats at the top of each page the table crosses.",
+    DECK_NOTE_LEAD: "This can change how a table looks on its slide.",
+    DECK_NOTE_ITEMS: Object.freeze([
+      "In PowerPoint's default table style, the first row turns dark with bold white text, and the stripes move down a row.",
+      "Look at each table in PowerPoint after you save.",
+    ]),
+  });
+
+  const tableName = (place) => (place.slide ? `Slide ${place.slide}, table ${place.table}` : `Table ${place.table}`);
+  const tableKey = (place) => (place.slide ? `${place.slide}-${place.table}` : `${place.table}`);
+
+  /** "" when the page offers the table, otherwise why not. The module would mark an empty first row, which tells nobody anything. */
+  function tableReason(table) {
+    if (table.cannot) return TABLE_REASONS[table.cannot] || TABLE_WORDS.OTHER_REASON;
+    return table.cells.some((cell) => cell.trim() !== "") ? "" : TABLE_WORDS.EMPTY_ROW;
+  }
+
+  function buildTableNote(kind) {
+    const note = make("div", null, "imgdesc-table-note");
+    const icon = iconSpan("infoCircle");
+    if (icon) note.appendChild(icon);
+    const words = make("div");
+    if (kind === KIND.PPTX) {
+      words.appendChild(make("p")).appendChild(make("strong", TABLE_WORDS.DECK_NOTE_LEAD));
+      const list = make("ul");
+      TABLE_WORDS.DECK_NOTE_ITEMS.forEach((item) => list.appendChild(make("li", item)));
+      words.appendChild(list);
+    } else words.appendChild(make("p", TABLE_WORDS.WORD_NOTE));
+    note.appendChild(words);
+    return note;
+  }
+
+  /** The first row as a real list of boxed cells, in order. */
+  function buildCells(id, cells) {
+    const list = make("ul", null, "imgdesc-table-cells");
+    list.id = id;
+    list.setAttribute("role", "list");
+    cells.slice(0, MAX_CELLS).forEach((cell) => {
+      const empty = cell.trim() === "";
+      list.appendChild(make("li", empty ? TABLE_WORDS.EMPTY_CELL : cell, empty ? "imgdesc-table-cell imgdesc-table-cell-empty" : "imgdesc-table-cell"));
+    });
+    const more = cells.length - MAX_CELLS;
+    if (more > 0) list.appendChild(make("li", `and ${plural(more, "more cell", "more cells")}`, "imgdesc-table-more"));
+    return list;
+  }
+
+  /** One table: its place, its first row and one tick box. Nothing is announced: a tick box speaks for itself. */
+  function buildTableItem(root, state, table, ticked) {
+    const id = `${root.id || "imgdesc-checks"}-table-${tableKey(table.place)}`;
+    const node = make("div", null, "imgdesc-table");
+    const head = make("div", null, "imgdesc-table-head");
+    head.appendChild(make("p")).appendChild(make("strong", tableName(table.place)));
+    const mark = make("p", null, "imgdesc-question-mark");
+    head.appendChild(mark);
+    node.appendChild(head);
+    node.appendChild(make("p", TABLE_WORDS.FIRST_ROW));
+    const cells = buildCells(`${id}-cells`, table.cells);
+    node.appendChild(cells);
+
+    const row = make("p", null, CLASS.FIX);
+    const box = document.createElement("input");
+    box.type = "checkbox";
+    box.id = id;
+    // Chrome reads the list's cells with only a space between them, so where one ends is lost: a hidden line has commas.
+    const spoken = make("p", Array.from(cells.children, (cell) => cell.textContent).join(", "), "imgdesc-table-spoken");
+    spoken.id = `${id}-spoken`;
+    spoken.hidden = true;
+    node.appendChild(spoken);
+    box.setAttribute("aria-describedby", spoken.id);
+    const label = make("label", `${tableName(table.place)}: the first row is a header row`);
+    label.htmlFor = id;
+    row.appendChild(box);
+    row.appendChild(label);
+    node.appendChild(row);
+
+    const item = { place: table.place, key: tableKey(table.place), box, mark, accepted: "", onChange: state.tables.onChange };
+    box.checked = ticked.includes(item.key);
+    box.addEventListener("change", () => readTable(state, item));
+    state.tables.items.push(item);
+    return { node, item };
+  }
+
+  /** Reads one tick box: its mark, the list's count, the remembered ticks and the counts. */
+  function readTable(state, item, { redrawn = false } = {}) {
+    const ticked = item.box.checked;
+    if (ticked) showMark(item.mark, QUESTION_MARK.ANSWERED);
+    else {
+      item.mark.textContent = "";
+      item.mark.removeAttribute("data-state");
+    }
+    const { items, pkg, list } = state.tables;
+    const keys = items.filter((i) => i.box.checked).map((i) => i.key);
+    remember(pkg, "tables", keys);
+    list.setAnswered(keys.length);
+    settleAnswer(state, item, ticked ? "yes" : "", redrawn);
+  }
+
+  /** The tables this page offers: the count, the boxed line and the list, each table with its tick box. */
+  function buildTableAnswers(root, state, block, offered, asked, kind) {
+    state.tables = { items: [], pkg: asked.pkg, list: null, onChange: asked.onChange };
+    const ticked = recalled(asked.pkg, "tables") || [];
+    const built = offered.map((table) => buildTableItem(root, state, table, ticked));
+    const list = buildAnswerList(built.map((b) => b.node), (total, answered) => `Show the ${total} tables (${answered} answered)`);
+    state.tables.list = list;
+    block.appendChild(list.count);
+    block.appendChild(buildTableNote(kind));
+    block.appendChild(list.node);
+    built.forEach(({ item }) => {
+      if (item.box.checked) readTable(state, item, { redrawn: true });
+    });
   }
 
   // ============================================================================
@@ -1310,9 +1711,9 @@
    * OA-15: the list of nearby words, one item per place, each with its three-line preview. Text only.
    * OA-18: `keptBy` (paragraph number -> reason) adds the "The fix leaves this one" line to the places the fix keeps.
    */
-  function buildPlaces(places, keptBy) {
+  function buildPlaces(places, keptBy, reasons) {
     const list = make("ul", null, CLASS.PLACES);
-    for (const place of places) {
+    for (const [index, place] of places.entries()) {
       const item = make("li", null, CLASS.PLACE);
       const nearLine = NEAR_LINES[place.nearRole] || NEAR_LINES.none;
       item.appendChild(make("p", nearLine(place.near)));
@@ -1324,6 +1725,8 @@
       }
       const reason = keptBy ? keptBy.get(paragraphNumber(place.where)) : undefined;
       if (reason !== undefined) item.appendChild(make("p", keptPlaceLine(reason)));
+      // OA-54: with no table the page can mark, each place says why. The places and the plan's tables are in the same order.
+      if (reasons && reasons[index]) item.appendChild(make("p", reasons[index]));
       list.appendChild(item);
     }
     return list;
@@ -1379,20 +1782,32 @@
     const isContrastProblem = problem.ruleId === CONTRAST_WORD_ID || problem.ruleId === CONTRAST_DECK_ID;
     const boxesShown = isContrastProblem && !!colourAsked && colourAsked.ok && colourAsked.pairs.length > 0;
     const found = boxesShown ? `${problem.found.replace(/\.$/, "")}, in ${plural(colourAsked.pairs.length, "pair", "pairs")} of colours.` : problem.found;
-    block.appendChild(make("p", found));
+    const foundLine = block.appendChild(make("p", found));
+    // OA-54: tables with no header row. null when the module is not there, fails or finds none, and the problem is drawn as before.
+    const tables = TABLE_IDS.includes(problem.ruleId) && planAsked && Array.isArray(planAsked.plan.tables) && planAsked.plan.tables.length ? splitByOffer(planAsked.plan.tables, tableReason) : null;
+    if (tables && tables.offered.length) return buildTableProblem(root, state, problem, kind, planAsked, block, foundLine, tables);
+    // OA-55: slides with no title, the same way.
+    const planned = SLIDE_TITLE_IDS.includes(problem.ruleId) && planAsked ? planAsked.plan.slideTitles : null;
+    const slides = planned && planned.slides.length ? splitByOffer(planned.slides, slideReason) : null;
+    if (slides && slides.offered.length) return buildSlideProblem(root, state, problem, planAsked, block, foundLine, slides);
     const where = Array.isArray(problem.where) ? problem.where : [];
     const listed = where.length > 0 && !WHOLE_FILE_IDS.includes(problem.ruleId);
+    const reasons = tables ? planAsked.plan.tables.map(tableReason) : null;
     // OA-44: a list of places folds away, closed, straight after the result line. A "Where:" line stays in view.
     if (listed && hasPlaces(problem, where)) {
       const fold = make("details", null, CLASS.FOLD);
       fold.appendChild(make("summary", foldWords(problem.places.length, problem.count)));
-      fold.appendChild(buildPlaces(problem.places, keptByParagraph(problem, kind, asked)));
+      fold.appendChild(buildPlaces(problem.places, keptByParagraph(problem, kind, asked), reasons));
       block.appendChild(fold);
     }
     if (CONTRAST_IDS.includes(problem.ruleId) && Array.isArray(problem.pairs) && !boxesShown) {
       problem.pairs.slice(0, MAX_PAIRS_SHOWN).forEach((pair) => block.appendChild(colourLine(pair)));
     }
-    if (listed && !hasPlaces(problem, where)) block.appendChild(make("p", WORDS.WHERE + where.join(", ")));
+    if (listed && !hasPlaces(problem, where)) {
+      // OA-54: where a table problem has no places of its own, the list with its reasons stands for the "Where:" line.
+      const leftList = tables ? buildLeftList(tables.left, (t) => tableName(t.place), "tables") : slides ? buildLeftList(slides.left, slideName, "slides") : null;
+      block.appendChild(leftList || make("p", WORDS.WHERE + where.join(", ")));
+    }
 
     // OA-48: a missing title the page can write is a question here, with no "How to fix" line.
     if (TITLE_IDS.includes(problem.ruleId) && planAsked && planAsked.plan.title) {
@@ -1466,6 +1881,20 @@
       if (unjudged) block.appendChild(make("p", unjudged));
     }
     return { block, fixOffered: false, fixable, unsure };
+  }
+
+  /**
+   * OA-54: a table problem with at least one table the page can mark. The block goes in "This page can fix"; the tables it cannot
+   * mark are a second block of the same name for the other group (`extra`), and `ownEntry` is what "Still to do" lists.
+   */
+  function buildTableProblem(root, state, problem, kind, asked, block, foundLine, { offered, left }) {
+    if (left.length) foundLine.textContent += ` This page can mark ${offered.length} of them.`;
+    buildTableAnswers(root, state, block, offered, asked, kind);
+    const built = { block, fixOffered: false, fixable: offered.length, unsure: false };
+    if (!left.length) return built;
+
+    const sentence = `${plural(left.length, "table", "tables")} this page cannot mark.`;
+    return { ...built, ...buildLeftProblem(problem, left, { sentence, noun: "tables", placeName: (t) => tableName(t.place) }) };
   }
 
   /** OA-44: one group of problems: an h3 with its icon, then the problems' blocks. */
@@ -1571,9 +2000,11 @@
       colourAsked = await askTheColourFix(pkg);
       if (state.seq !== seq) return shown;
     }
-    // OA-48, OA-49: for a file with no title or no language, ask whether this page can write one.
+    // OA-48, OA-49, OA-54, OA-55: for a file with no title, no language, a table with no header row or a slide with no title, ask
+    // what this page can write.
     let planAsked = null;
-    if (result.problems.some((p) => TITLE_IDS.includes(p.ruleId) || LANGUAGE_IDS.includes(p.ruleId))) {
+    const planIds = [TITLE_IDS, LANGUAGE_IDS, TABLE_IDS, SLIDE_TITLE_IDS].flat();
+    if (result.problems.some((p) => planIds.includes(p.ruleId))) {
       const plan = await askThePlan(pkg);
       if (state.seq !== seq) return shown;
       if (plan) planAsked = { plan, pkg, onChange: opts.onAnswerChange };
@@ -1605,7 +2036,9 @@
       for (const problem of problems) {
         const built = buildProblem(root, state, problem, kind, opts.onFixChange, asked, result.headings, result.contrast, colourAsked, onColourChange, planAsked);
         (built.fixable > 0 ? canFix : own).push(built.block);
-        if (!(built.fixable > 0)) state.own.push(ownEntry(problem));
+        if (built.extra) own.push(built.extra); // OA-54: the tables of this problem the page cannot mark
+        if (built.ownEntry) state.own.push(built.ownEntry);
+        else if (!(built.fixable > 0)) state.own.push(ownEntry(problem));
         tally.places += problem.count;
         tally.fixable += built.fixable;
         tally.unsure = tally.unsure || built.unsure;
@@ -1712,6 +2145,19 @@
     return state && state.phase === PHASE.DONE && state.language ? state.language.accepted : "";
   }
 
+  /** OA-54: the ticked tables, as OfficeFiles.answerFixes.apply names them ([] when none). The save writes them; this file writes nothing. */
+  function tableAnswers(root) {
+    const state = root ? states.get(root) : null;
+    return state && state.phase === PHASE.DONE && state.tables ? state.tables.items.filter((i) => i.accepted).map((i) => ({ ...i.place })) : [];
+  }
+
+  /** OA-55: the accepted slide titles, as OfficeFiles.answerFixes.apply names them ({} when none). The save writes them; this file writes nothing. */
+  function slideAnswers(root) {
+    const state = root ? states.get(root) : null;
+    const items = state && state.phase === PHASE.DONE && state.slides ? state.slides.items : [];
+    return Object.fromEntries(items.filter((i) => i.accepted).map((i) => [i.slide, i.accepted]));
+  }
+
   /** OA-47: a problem this page cannot fix, as the save list and the copied text give it: the panel's own name and places. */
   function ownEntry(problem) {
     const where = Array.isArray(problem.where) ? problem.where : [];
@@ -1761,7 +2207,7 @@
       const state = states.get(root);
       return state && state.colour && state.colour.aligner ? state.colour.aligner.runs() : 0;
     };
-    window.ImageDescriberChecksPanel = Object.freeze({ render, fixWanted, fixCount, clear, keptLine, notJudgedLine, colourChoices, colourCount, colourSentence, colourAlignRuns, fixAllSentence, summary, fixPlan, fixAll, ownProblems, titleAnswer, languageAnswer, languageName, afterLeaving, types: TYPES });
+    window.ImageDescriberChecksPanel = Object.freeze({ render, fixWanted, fixCount, clear, keptLine, notJudgedLine, colourChoices, colourCount, colourSentence, colourAlignRuns, fixAllSentence, summary, fixPlan, fixAll, ownProblems, titleAnswer, languageAnswer, languageName, tableAnswers, slideAnswers, afterLeaving, types: TYPES });
     logDebug("Checks panel loaded");
   }
 })();

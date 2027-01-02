@@ -868,6 +868,9 @@
   const RATIO_REFUSE_FLOOR = 0.8;
   const RATIO_WARN_BELOW = 0.94;
 
+  /** MS-16: said instead of "applied" when the reply is the text that was sent. */
+  const NO_CHANGE_LINE = "The AI suggested no changes.";
+
   /** Added to the applied line when the reply sat in the warn band. */
   const SHORTER_REPLY_CLAUSE =
     "The correction is shorter than the original; check it in the diff.";
@@ -5645,24 +5648,40 @@ Native is recommended for mathematics documents. Mistral OCR suits scanned docum
      *
      * @param {HTMLElement} container - Target container element
      * @param {'original' | 'enhanced'} mode - Which side to render
+     * @param {{before: string, after: string}} [texts] MS-16: the caller's own
+     *   copy of the two texts, so a later run cannot change what is drawn
      */
-    renderDiffHighlighted(container, mode) {
+    renderDiffHighlighted(container, mode, texts) {
       if (!container) {
         logWarn("renderDiffHighlighted: no container provided");
         return;
       }
 
-      // Ensure diff is calculated
-      if (!this.diffStats?.lineDiff) {
-        this.calculateDiff();
+      // a caller with no texts of its own gets the enhancer's
+      const own = typeof texts?.before === "string" && typeof texts?.after === "string";
+      let lineDiff = null;
+      if (own) {
+        lineDiff =
+          typeof Diff === "undefined"
+            ? null
+            : Diff.diffLines(texts.before, texts.after);
+      } else {
+        // Ensure diff is calculated
+        if (!this.diffStats?.lineDiff) {
+          this.calculateDiff();
+        }
+        lineDiff = this.diffStats?.lineDiff || null;
       }
 
       // If diff calculation failed, fall back to plain text
-      if (!this.diffStats?.lineDiff) {
+      if (!lineDiff) {
         logWarn("Diff not available, falling back to plain content");
-        const content =
-          mode === "original" ? this.originalMMD : this.enhancedMMD;
-        this.renderPlainContent(container, content);
+        const original = own ? texts.before : this.originalMMD;
+        const enhanced = own ? texts.after : this.enhancedMMD;
+        this.renderPlainContent(
+          container,
+          mode === "original" ? original : enhanced,
+        );
         return;
       }
 
@@ -5679,7 +5698,7 @@ Native is recommended for mathematics documents. Mistral OCR suits scanned docum
           : "Enhanced content with added lines highlighted",
       );
 
-      this.diffStats.lineDiff.forEach((part) => {
+      lineDiff.forEach((part) => {
         // Skip parts not relevant to this mode
         // Original: show removed lines (skip added)
         // Enhanced: show added lines (skip removed)
@@ -9961,8 +9980,14 @@ Native is recommended for mathematics documents. Mistral OCR suits scanned docum
             : 0,
         };
 
+        // MS-16: a reply that changes nothing writes nothing: no undo step and no
+        // mark. Its notes, slips and line ties are still recorded below.
+        const unchanged = this.enhancedMMD === this.originalMMD;
+
         // Delegate write-back to provider
-        await provider.applyEnhancedMMD(this.enhancedMMD, aiMetadata);
+        if (!unchanged) {
+          await provider.applyEnhancedMMD(this.enhancedMMD, aiMetadata);
+        }
 
         // NS-1: the applied correction's notes go into the notes store, beside
         // (not instead of) aiMetadata.uncertaintyAnnotations above.
@@ -9975,8 +10000,9 @@ Native is recommended for mathematics documents. Mistral OCR suits scanned docum
         this.closeModal();
 
         // Notify success — message varies by provider mode
-        const appliedBase =
-          provider.mode === "resume"
+        const appliedBase = unchanged
+          ? NO_CHANGE_LINE
+          : provider.mode === "resume"
             ? "AI enhancement applied."
             : "AI enhancement applied! Use the toggle to compare versions.";
         // EN-2: one line, one raise; the clause rides inside it.
@@ -9988,7 +10014,8 @@ Native is recommended for mathematics documents. Mistral OCR suits scanned docum
         const slipSentence = run ? "" : this.slipSentence(recordedSlips);
         const appliedLine = slipSentence ? shorterLine + " " + slipSentence : shorterLine;
         if (run) {
-          run.applied = true;
+          run.applied = !unchanged;
+          run.unchanged = unchanged;
           run.line = appliedLine;
         } else if (window.notifySuccess) {
           window.notifySuccess(appliedLine);
@@ -10039,6 +10066,8 @@ Native is recommended for mathematics documents. Mistral OCR suits scanned docum
       const finish = () => ({
         ran: outcome.ran,
         applied: outcome.applied,
+        // MS-16: the reply was accepted and changed nothing
+        unchanged: outcome.unchanged === true,
         cancelled: outcome.cancelled === true,
         refused: outcome.refused,
         notStarted: outcome.notStarted === true,
@@ -10700,6 +10729,7 @@ Native is recommended for mathematics documents. Mistral OCR suits scanned docum
   MathPixAIEnhancer.RATIO_REFUSE_FLOOR = RATIO_REFUSE_FLOOR;
   MathPixAIEnhancer.RATIO_WARN_BELOW = RATIO_WARN_BELOW;
   MathPixAIEnhancer.SHORTER_REPLY_CLAUSE = SHORTER_REPLY_CLAUSE;
+  MathPixAIEnhancer.NO_CHANGE_LINE = NO_CHANGE_LINE;
   MathPixAIEnhancer.SLIP_CHECK = SLIP_CHECK; // NS-3: the slip check's words and settings, for the tab and for rows
 
   // ==========================================================================

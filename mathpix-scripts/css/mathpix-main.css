@@ -3182,7 +3182,7 @@ input#custom-height {
 /* Mode switcher takes available space */
 .mathpix-header-row .mathpix-mode-switcher {
   flex: 1 1 auto;
-  min-width: 280px; /* Ensure it doesn't get too narrow */
+  min-width: min(280px, 100%); /* Not too narrow, and never wider than a 320px window at 200% text (SC 1.4.10) */
   margin: 0; /* Remove default margin since container handles spacing */
 }
 
@@ -3802,7 +3802,7 @@ input#custom-height {
 }
 .mathpix-header-row .mathpix-mode-switcher {
   flex: 1 1 auto;
-  min-width: 280px;
+  min-width: min(280px, 100%);
   margin: 0;
   display: flex;
   flex-direction: column;
@@ -5977,6 +5977,33 @@ mjx-container[data-mathpix-enhanced]:focus-visible {
   font-weight: 600;
 }
 
+/* MS-11: the picture and Draw screens centre what they hold, which squeezes or pushes aside a box of words. */
+#mathpix-image-failure,
+#mathpix-draw-failure {
+  align-self: stretch;
+  box-sizing: border-box;
+  min-width: 0;
+  overflow-wrap: break-word;
+}
+
+@media (max-width: 400px) {
+  #mathpix-image-preview-container,
+  #mathpix-draw-container {
+    padding-inline: 0.25rem;
+  }
+
+  #mathpix-image-failure,
+  #mathpix-draw-failure {
+    padding-inline: 0.25rem;
+  }
+
+  /* The icons repeat what the words say, and the words need the room. */
+  #mathpix-image-failure [data-icon],
+  #mathpix-draw-failure [data-icon] {
+    display: none;
+  }
+}
+
 /* MS-6: two doors first, each with its line of help, then the other three ways to start. */
 .mathpix-mode-switcher .mathpix-mode-options {
   align-items: stretch;
@@ -6043,6 +6070,11 @@ mjx-container[data-mathpix-enhanced]:focus-visible {
   justify-content: flex-start;
 }
 
+/* MS-11: the gap after the folder icon is not a text space, which would start the area's name. */
+#upload-instructions > [data-icon] {
+  margin-inline-end: 0.425rem;
+}
+
 /* MS-6: the one settings box. */
 .mathpix-settings > section {
   margin-top: 1.5rem;
@@ -6050,6 +6082,30 @@ mjx-container[data-mathpix-enhanced]:focus-visible {
 
 .mathpix-settings .mathpix-debug-panel {
   padding: 1rem;
+}
+
+/* MS-11: where the chooser is only a few letters wide (320px at 200% text), the words get the whole width. */
+.mathpix-header-row {
+  container: mathpix-chooser / inline-size;
+}
+
+@container mathpix-chooser (max-width: 7em) {
+  .mathpix-header-row .mathpix-mode-switcher {
+    padding-inline: 0;
+  }
+
+  .mathpix-header-row .mathpix-mode-option {
+    padding-inline: 0.15rem;
+  }
+
+  .mathpix-header-row .mathpix-mode-option.mathpix-door {
+    grid-template-columns: minmax(0, 1fr);
+    justify-items: start;
+  }
+
+  .mathpix-header-row .mathpix-door .mode-help {
+    grid-column: 1;
+  }
 }
 
 /* MS-6: at phone width with large text, headings break rather than run off the screen. */

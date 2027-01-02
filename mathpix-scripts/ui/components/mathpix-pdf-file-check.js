@@ -6,7 +6,9 @@
  * nothing here is a live region.
  */
 
-const HEADING_ID = "mathpix-document-processing-results";
+import { showFailurePanel } from "./mathpix-pdf-failure.js";
+
+const HEADING_ID ="mathpix-document-processing-results";
 const HEADING_CHECK = "Check your file";
 const HEADING_WORKING = "Document Processing";
 const BUTTON_ID = "mathpix-pdf-process-btn";
@@ -109,18 +111,9 @@ export function showChangedCount(count) {
  * @returns {string} What to say aloud, once
  */
 export function showFailure(failure) {
-  setText(byId("mathpix-pdf-failure-title"), failure.title);
-  setText(byId("mathpix-pdf-failure-detail"), failure.detail);
-  const setUp = byId("mathpix-pdf-failure-setup");
-  if (setUp) setUp.hidden = failure.kind !== "account";
-  const panel = byId("mathpix-pdf-failure");
-  if (panel) {
-    panel.hidden = false;
-    panel.dataset.kind = failure.kind;
-  }
+  const words = showFailurePanel("mathpix-pdf", failure);
   setReadButton(TRY_AGAIN);
-  const setUpWords = failure.kind === "account" ? " Add them in Set Up." : "";
-  return `${failure.title} ${failure.detail}${setUpWords}`;
+  return words;
 }
 
 export function clearFailure(file) {

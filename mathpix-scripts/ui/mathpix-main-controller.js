@@ -120,7 +120,13 @@ window.MATHPIX_CONFIG = MATHPIX_CONFIG;
 import MathPixFileHandler from "./components/mathpix-file-handler.js";
 import MathPixResultRenderer from "./components/mathpix-result-renderer.js";
 import MathPixUIManager from "./components/mathpix-ui-manager.js";
-import { reportMissingAccount } from "./components/mathpix-pdf-failure.js";
+import {
+  reportMissingAccount,
+  reportReadFailure,
+  emptyReplyError,
+  clearReadFailure,
+  resetReadTries,
+} from "./components/mathpix-pdf-failure.js";
 
 // PDF processing components (Phase 2.1)
 import MathPixPDFHandler from "./components/mathpix-pdf-handler.js";
@@ -1351,9 +1357,9 @@ class MathPixController {
    * occur simultaneously (hide preview, show comparison, relocate buttons). Smooth
    * scroll during these changes appears janky, so instant scroll provides better UX.
    *
-   * After scrolling, sets focus to the comparison title for screen reader users
-   * and announces processing completion. This ensures keyboard/screen reader focus
-   * moves to the most relevant content area.
+   * After scrolling, sets focus to the comparison title. This ensures
+   * keyboard/screen reader focus moves to the most relevant content area.
+   * It announces nothing (MS-14).
    *
    * Includes 150ms timeout to ensure all DOM updates complete before scrolling and focusing.
    *
@@ -1366,7 +1372,6 @@ class MathPixController {
    *
    * @accessibility
    * - Sets focus to comparison title for keyboard navigation
-   * - Announces completion to screen readers via global live region
    * - Makes title focusable with tabindex="-1" for programmatic focus
    */
   scrollToComparisonView() {
@@ -1386,29 +1391,15 @@ class MathPixController {
           block: "start",
         });
 
-        // Set focus to comparison title for screen readers and keyboard users
+        // Set focus to comparison title for screen readers and keyboard users.
+        // The finished read is said once, by the progress display's message.
         comparisonTitle.focus();
-
-        // Announce processing completion to screen readers
-        // Get format count from visible format panels
-        const formatPanels = document.querySelectorAll(
-          '.mathpix-format-panel:not([style*="display: none"])',
-        );
-        const formatCount = formatPanels.length;
-
-        this.announceToScreenReader(
-          `Processing complete. ${formatCount} format${
-            formatCount !== 1 ? "s" : ""
-          } available. Viewing results comparison.`,
-        );
 
         logDebug("Scrolled to comparison view and set focus", {
           scrollBehavior: "instant",
           focusSet: true,
           reason: "Multiple layout changes require instant scroll",
           targetElement: ".mathpix-comparison-title",
-          formatCount: formatCount,
-          screenReaderAnnouncement: true,
         });
       } else {
         logWarn("Comparison title not found for scroll and focus", {
@@ -2057,6 +2048,10 @@ class MathPixController {
       return;
     }
 
+    // MS-11: the last run's message goes, and the stage decides the words if this fails.
+    clearReadFailure("mathpix-image");
+    let stage = "before";
+
     try {
       // Step 4C: Get file with transforms applied (if any)
       // This ensures WYSIWYG - what user sees in preview is what gets processed
@@ -2108,12 +2103,24 @@ class MathPixController {
         type: fileToProcess.type,
       });
 
+      // MS-14: the last result belongs to another send, so it goes now.
+      this.clearShownResult();
+
       // Step 3: Process file with progress callbacks (using transformed file if applicable)
+      stage = "sending";
       const result = await this.apiClient.processImage(
         fileToProcess,
         {},
-        this.progressDisplay,
+        this.progressSteps(),
       );
+
+      const emptyError = emptyReplyError(result.rawResponse);
+      if (emptyError) {
+        stage = "empty";
+        throw new Error(emptyError);
+      }
+      stage = "after";
+      resetReadTries("mathpix-image");
 
       // Step 4: Display result with cleanup (pass processed file for comparison view)
       this.displayResult(result, fileToProcess);
@@ -2126,7 +2133,7 @@ class MathPixController {
       this.updateDebugPanel();
 
       // Step 6: Complete progress display with success
-      this.progressDisplay.complete(true, result);
+      this.progressDisplay.complete(true, result, "picture");
 
       logInfo("Confirmed file processing completed successfully", {
         fileName: fileToProcess.name,
@@ -2143,16 +2150,37 @@ class MathPixController {
 
       // Update debug panel with error state
       this.updateDebugPanel();
+      this.progressDisplay.stop();
 
-      // Complete progress display with error
-      this.progressDisplay.complete(false, { error: error.message });
-
-      // Fallback notification for critical errors
-      this.showNotification(
-        `${MATHPIX_CONFIG.MESSAGES.UPLOAD_ERROR}: ${error.message}`,
-        "error",
-      );
+      // The button was hidden for the run; bring it back so the person can try again.
+      const button = document.querySelector(".mathpix-process-confirm-btn");
+      if (button) button.style.display = "inline-flex";
+      reportReadFailure({
+        prefix: "mathpix-image",
+        message: error.message,
+        noun: "picture",
+        stage,
+        key: `${file?.name}|${file?.size}|${file?.lastModified}`,
+        button,
+      });
     }
+  }
+
+  /** MS-14: take the last picture's or drawing's result off the screen. */
+  clearShownResult() {
+    this.resultRenderer?.clearShownResult();
+    this.downloadManager?.hideDownloadButton();
+  }
+
+  /**
+   * The progress steps without its error handler, which would add a second
+   * message about a failure that reportReadFailure() already says.
+   */
+  progressSteps() {
+    return {
+      nextStep: () => this.progressDisplay.nextStep(),
+      updateTiming: (words) => this.progressDisplay.updateTiming(words),
+    };
   }
 
   // =============================================================================
@@ -2474,6 +2502,9 @@ class MathPixController {
 
     logDebug("Session data cleared, ready for strokes processing");
 
+    clearReadFailure("mathpix-draw");
+    let stage = "before";
+
     try {
       // CRITICAL: Capture canvas as image BEFORE any clearing or processing
       logDebug("Capturing canvas image for comparison view");
@@ -2516,11 +2547,21 @@ class MathPixController {
         formats: selectedFormats,
         strokeCount: this.strokesCanvas.getStrokeCount(),
       });
+      // Empty the last read's boxes, so a failure cannot leave them behind
+      this.clearShownResult();
+      stage = "sending";
       const result = await this.strokesAPIClient.processStrokes(
         strokesData,
         apiOptions,
-        this.progressDisplay,
+        this.progressSteps(),
       );
+      const emptyError = emptyReplyError(result.rawResponse);
+      if (emptyError) {
+        stage = "empty";
+        throw new Error(emptyError);
+      }
+      stage = "after";
+      resetReadTries("mathpix-draw");
 
       // CRITICAL: Normalize strokes API response to match image API format
       // Strokes API returns 'latex_styled' and 'text', but result renderer expects 'latex'
@@ -2583,9 +2624,8 @@ class MathPixController {
         logWarn("Skipping comparison view - canvas image not captured");
       }
 
-      // Complete progress display
-      this.progressDisplay.complete(true, result);
-      this.showNotification("Handwriting converted successfully!", "success");
+      // Complete progress display; its one message is the only one said
+      this.progressDisplay.complete(true, result, "drawing");
 
       logInfo("Strokes processing completed successfully", {
         strokeCount: this.strokesCanvas.getStrokeCount(),
@@ -2603,10 +2643,16 @@ class MathPixController {
       // Update debug panel with error state
       this.updateDebugPanel();
 
-      // Complete progress with error
-      this.progressDisplay.complete(false, { error: error.message });
+      this.progressDisplay.stop();
 
-      this.showNotification(`Processing failed: ${error.message}`, "error");
+      reportReadFailure({
+        prefix: "mathpix-draw",
+        message: error.message,
+        noun: "drawing",
+        stage,
+        key: "drawing",
+        button: document.getElementById("mathpix-submit-strokes-btn"),
+      });
     }
   }
 

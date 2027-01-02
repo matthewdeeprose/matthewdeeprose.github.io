@@ -1155,6 +1155,13 @@
     // rich accessible body first (replacing the streamed plain render), then the
     // badge (inserted before the bubble's first child) and the parity controls
     // (copy, formatted copy, timestamp), then the data-icon glyph population.
+    //
+    // M4-4b: a reply with maths is announced with each equation's words. The
+    // speech engine is readied HERE, before the reply is drawn, because anything
+    // awaited after the draw lets the reply land while the log is "off".
+    const equations = window.ExploreEquations;
+    const arrivalWords = await equations?.prepareArrivalWords?.(response.text);
+
     await window.ChatMessages.renderAssistantTurn(
       assistantBubble,
       response.text,
@@ -1162,6 +1169,19 @@
       providerId,
       assistantIndex,
     );
+
+    // NO await, timer or promise from here down to setMessageListLive("polite"):
+    // the drawn reply, its words and the log going live must be one task, or the
+    // reply is not announced as words (or not announced at all).
+    try {
+      equations?.putArrivalWords?.(assistantBubble, arrivalWords, {
+        list: S.els.messageList,
+        setListLive: (value) => S.setMessageListLive(value),
+        isBusy: () => S.isGenerating,
+      });
+    } catch (error) {
+      logWarn("Could not put the reply's equations into words", error);
+    }
 
     // A reply the provider cut off at the length limit has text in it, so it is
     // kept — but it is not called a success (parcel H-20, H-16's treatment). The

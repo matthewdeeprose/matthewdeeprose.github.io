@@ -6,19 +6,17 @@
  *
  * WHAT IT DOES. Reads live state and writes the tab's own markup, in
  * tools.html (#resume-panel-ai):
- *   (a) the three "Model for <step>" lines, from the shared registry's
- *       recommendation for the active provider, overridden by each step's own
- *       picker when the person has chosen a model there;
+ *   (a) MS-13: the steps as a list, each with its cost, the total under it,
+ *       and the "Models" box's name, from the shared registry's recommendation
+ *       for the active provider, overridden by each step's own picker;
  *   (b) the three preconditions (a PDF is loaded, pictures with empty fields
  *       exist, a key is set for the provider), ticking or unticking each step
  *       and writing the reason into its hint when it cannot run;
- *   (c) AV-1, 26 October 2026 (decision AV-D1): under each model line, a
- *       disclosure "Change the model for <step>" holding a native select bound
- *       to the same stored setting as that step's own workflow picker. It
- *       replaces the three "Change the model" buttons, which left the tab or
- *       opened a dialog. See the section marked AV-1.
+ *   (c) AV-1, 26 October 2026 (decision AV-D1), MS-13: one closed "Models"
+ *       box holding a native select for each step, bound to the same stored
+ *       setting as that step's own workflow picker. See the section marked AV-1.
  *
- *   (d) S6-3c, 14 October 2026: the estimate line, and "Run the ticked steps".
+ *   (d) S6-3c, 14 October 2026: the total line, and "Run the ticked steps".
  *       Run opens ONE safeConfirm naming the estimate and the ticked steps,
  *       then runs them in AI-D1a order (correction, context, pictures), each
  *       awaited, through the three quiet entry points of S6-3b. After each step
@@ -108,34 +106,26 @@
     NO_QUIZ_TOOLS: "The quiz tools have not finished loading.",
   });
 
-  /** How a model line says where its model came from. */
-  const BASIS = Object.freeze({
-    RECOMMENDED: "recommended",
-    CHOSEN: "chosen",
-  });
-
   /**
    * The three steps, in AI-D1a order. `purpose` is the registry's purpose key
-   * (MathPixModelRegistry.PURPOSES); `label` is the person-facing name used in
-   * the model line and the "Change the model" button.
+   * (MathPixModelRegistry.PURPOSES); `label` is the person-facing name used on
+   * the tick, in the Run question and in the spoken lines. The pictures step's
+   * name carries the document's count, from stepName().
    */
   const STEPS = Object.freeze([
     Object.freeze({
       key: "correction",
-      label: "MMD correction",
-      short: "MMD correction",
+      label: "Correct the text against the PDF",
       purpose: "mmd-correction",
     }),
     Object.freeze({
       key: "context",
-      label: "Context auto-fill",
-      short: "Context",
+      label: "Fill in the context",
       purpose: "context",
     }),
     Object.freeze({
       key: "pictures",
-      label: "Picture descriptions",
-      short: "Picture descriptions",
+      label: "Describe pictures",
       purpose: "alt-text",
     }),
     // QZ-15: a fourth step, run last and never ticked for the person. Its logic is in mathpix-ai-quiz-step.js
@@ -251,20 +241,17 @@
     return typeof base === "number" ? base * priceRatio : undefined;
   }
 
-  /** AV-3 (AV-D3 E2): the two cost words on a model line (QZ-15: and a range that is only an estimate). */
-  const COST_WORDS = Object.freeze({
-    MEASURED: "cost measured",
-    NOT_MEASURED: "cost not measured",
-    ESTIMATED: "cost estimated",
-  });
-
-  /** The catalogue tags Foundry names "GPT-6.1 Sol (Foundry)"; the provider is said once, in the bar (AV-D3 E3). */
+  /** The catalogue tags Foundry names "GPT-6.1 Sol (Foundry)"; the provider is said once, in the total (AV-D3 E3). */
   const PROVIDER_NAME_SUFFIX = /\s*\(Foundry\)$/;
 
-  const ESTIMATE_PREFIX = "Estimated cost:";
-  const ESTIMATE_LABEL = "Estimated cost";
-  const COST_NOT_FULLY_MEASURED_WORDS = "not fully measured";
+  /** MS-13: the words for a step whose cost cannot be worked out, and the total line's start. */
+  const COST_UNKNOWN_TEXT = "cost not known for this model";
+  const TOTAL_PREFIX = "Total: ";
   const TOTAL_COST_DECIMALS = 2;
+  const CENTS_PER_USD = 100;
+  /** MS-13: how often, and how many times, the tab looks again while the correction's estimator is still loading. */
+  const ESTIMATOR_RETRY_MS = 100;
+  const ESTIMATOR_MAX_RETRIES = 50;
 
   const RUN_TITLE = "Run the ticked steps";
   const CONFIRM_RUN_TEXT = "Run";
@@ -410,11 +397,14 @@
     announce: "resume-ai-announce",
     status: "resume-ai-status",
     estimate: "resume-ai-estimate",
-    provider: "resume-ai-provider-name",
-    ticked: "resume-ai-ticked-count",
     redescribe: "resume-ai-redescribe",
+    models: "resume-ai-models",
+    modelsSummary: "resume-ai-models-summary",
     diff: "resume-ai-correction-diff",
     diffBody: "resume-ai-correction-diff-body",
+    // MS-16: made by this file, inside the correction's queue row
+    undo: "resume-ai-undo-correction",
+    undoWords: "resume-ai-undo-words",
     // NS-2: the notes panel, filled by MathPixNotesStore.renderInto
     notes: "resume-ai-notes",
     saveLog: "resume-ai-save-log",
@@ -445,11 +435,25 @@
     Object.freeze({ mode: "enhanced", caption: "After the correction (added lines highlighted)" }),
   ]);
 
+  /** MS-16: the words of "Undo the correction" and of why it is not offered. */
+  const UNDO_WORDS = Object.freeze({
+    BUTTON: "Undo the correction",
+    UNDONE: "Undone.",
+    UNDONE_MORE:
+      "The text is as it was before the correction. To bring it back, use Redo in the editor on the Text tab.",
+    REDO: "To bring the correction back, use Redo in the editor on the Text tab.",
+    CHANGED: "You have changed the text since.",
+    PICTURES: "Pictures were described after the correction.",
+    STEP_BACK: "To step back, use Undo in the editor on the Text tab.",
+    GONE: "It can no longer be undone.",
+  });
+
   const stepId = (step) => `resume-ai-step-${step.key}`;
   const hintId = (step) => `resume-ai-step-${step.key}-hint`;
-  const modelLineId = (step) => `resume-ai-model-${step.key}`;
-  /** AV-1: the disclosure and the native select that change one step's model. */
-  const advancedId = (step) => `resume-ai-advanced-${step.key}`;
+  const nameId = (step) => `resume-ai-name-${step.key}`;
+  const costId = (step) => `resume-ai-cost-${step.key}`;
+  /** AV-1, MS-13: the one closed box, and the native select that changes one step's model. */
+  const advancedId = () => ELEMENT_IDS.models;
   const selectId = (step) => `resume-ai-select-${step.key}`;
   /** AV-D4: the two option groups of a model select. The default sits alone in the first. */
   const SELECT_GROUP_LABELS = Object.freeze({
@@ -488,6 +492,12 @@
     cancelRequested: false,
     // RP-5: this run is a rehearsal (stand-ins, nothing written); the stand-ins read the Cancel flag.
     rehearsal: false,
+    // MS-13: the steps' names as this run began (the pictures' count moves during it), and the last correction range.
+    stepNames: new Map(),
+    correctionRange: null,
+    estimatorRetries: 0,
+    // MS-16: the last applied correction, for its undo button and its lists
+    correction: null,
   };
 
   const byId = (id) => document.getElementById(id);
@@ -615,105 +625,32 @@
     }
   }
 
+  /** A model id as people read it: the catalogue's name without the Foundry suffix. */
+  function modelName(modelId, providerId) {
+    return (displayNameFor(modelId, providerId) || modelId).replace(PROVIDER_NAME_SUFFIX, "");
+  }
+
   /**
-   * AV-3 (AV-D3 E1, E2): the parts of one step's model line. The provider is
-   * said once, in the summary bar, so the line carries the model's name, how
-   * it was picked and whether its cost has been measured. `name` is null when
-   * no model is recommended for the provider.
+   * MS-13: the "Models" box's name, naming the models its three selects hold,
+   * each once: "Models (A and B, recommended)". "recommended" is said only when
+   * every one of them is the registry's recommendation.
    */
-  function modelPartsFor(step) {
+  function modelsSummaryText() {
     const providerId = activeProviderId();
-    const lead = `Model for ${step.label}:`;
-    const recommendedId = recommendedIdFor(step.purpose, providerId);
-    const chosenId = chosenIdFor(step, recommendedId);
-    const modelId = chosenId || recommendedId;
-
-    if (!modelId) {
-      return { lead, name: null, plain: `none recommended for ${providerLabel(providerId)}` };
-    }
-    const measured = typeof measuredCostFor(step.key, modelId) === "number";
-    const estimated =
-      step.key === QUIZ_KEY ? quizRange() !== null : !measured && typeof costFor(step.key, modelId) === "number";
-    return {
-      lead,
-      name: (displayNameFor(modelId, providerId) || modelId).replace(PROVIDER_NAME_SUFFIX, ""),
-      basis: chosenId ? BASIS.CHOSEN : BASIS.RECOMMENDED,
-      cost: estimated ? COST_WORDS.ESTIMATED : measured ? COST_WORDS.MEASURED : COST_WORDS.NOT_MEASURED,
-    };
-  }
-
-  /** The model line text for one step: "Model for X: Name, recommended, cost not measured." */
-  function modelLineFor(step) {
-    const parts = modelPartsFor(step);
-    if (parts.name === null) return `${parts.lead} ${parts.plain}`;
-    return `${parts.lead} ${parts.name}, ${parts.basis}, ${parts.cost}.`;
-  }
-
-  /** One chip: a decorative icon beside visible words (the words carry the meaning). */
-  function buildChip(iconName, text, isCurrent) {
-    const chip = document.createElement("span");
-    chip.className = isCurrent
-      ? "ai-chip resume-session-badge resume-session-badge-current"
-      : "ai-chip resume-session-badge";
-    const icon = document.createElement("span");
-    icon.setAttribute("aria-hidden", "true");
-    icon.setAttribute("data-icon", iconName);
-    const words = document.createElement("span");
-    words.className = "ai-chip-text";
-    words.textContent = text;
-    chip.append(icon, words);
-    return chip;
-  }
-
-  /**
-   * A comma and its space, or a full stop, that is read but not drawn. The space
-   * lives INSIDE the span and the span keeps it (white-space: pre in
-   * mathpix-context.css): a trailing space in a nowrap hidden box collapses, and
-   * the accessibility tree and a braille display then ran the words together.
-   */
-  function buildSeparator(text) {
-    const sep = document.createElement("span");
-    sep.className = "sr-only ai-sep";
-    sep.textContent = text;
-    return sep;
-  }
-
-  /**
-   * Write one step's model line as a name and two chips, with hidden commas so
-   * the accessible text reads as one phrase. Rebuilt only when it changes, so a
-   * refresh never disturbs the line, and the textContent equals modelLineFor.
-   */
-  function writeModelLine(step) {
-    const line = byId(modelLineId(step));
-    if (!line) return;
-    const parts = modelPartsFor(step);
-    const signature = modelLineFor(step);
-    if (line.dataset.aiLine === signature) return;
-
-    const lead = document.createElement("span");
-    lead.className = "ai-model-lead";
-    lead.textContent = parts.lead;
-    if (parts.name === null) {
-      line.replaceChildren(lead, ` ${parts.plain}`);
-    } else {
-      const name = document.createElement("span");
-      name.className = "ai-model-name";
-      name.textContent = parts.name;
-      line.replaceChildren(
-        lead,
-        " ",
-        name,
-        buildSeparator(", "),
-        buildChip("check", parts.basis, parts.basis === BASIS.RECOMMENDED),
-        buildSeparator(", "),
-        buildChip("coins", parts.cost, parts.cost === COST_WORDS.MEASURED),
-        buildSeparator("."),
-      );
-      if (window.IconLibrary && typeof window.IconLibrary.populateIcons === "function") {
-        window.IconLibrary.populateIcons(line);
-      }
-    }
-    line.dataset.aiLine = signature;
+    const names = [];
+    let allRecommended = true;
+    STEPS.filter((step) => step.key !== QUIZ_KEY).forEach((step) => {
+      const recommendedId = recommendedIdFor(step.purpose, providerId);
+      const chosenId = chosenIdFor(step, recommendedId);
+      const modelId = chosenId || recommendedId;
+      if (chosenId) allRecommended = false;
+      if (!modelId) return;
+      const name = modelName(modelId, providerId);
+      if (!names.includes(name)) names.push(name);
+    });
+    if (names.length === 0) return "Models";
+    const list = names.length === 1 ? names[0] : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
+    return `Models (${list}${allRecommended ? ", recommended" : ""})`;
   }
 
   function hasProviderKey() {
@@ -859,15 +796,21 @@
     // QZ-15: the quiz costs money and is never ticked for the person; the other steps still are.
     if (!wasEligible && step.key !== QUIZ_KEY) box.checked = true;
     box.dataset.aiEligible = "true";
-    if (!hint) return;
-    if (step.key === "pictures") {
-      // AT-2: the hint says how many pictures the run will describe.
-      const count = uncoveredPictures().length;
-      const noun = count === 1 ? "picture" : "pictures";
-      setText(hint, `${hint.dataset.defaultText} ${count} ${noun}.`);
-      return;
-    }
-    setText(hint, hint.dataset.defaultText);
+    // MS-13: the count the run will describe is in the step's name (stepName), not in the help line
+    if (hint) setText(hint, hint.dataset.defaultText);
+  }
+
+  /** MS-13: a step's name as it stands now. The pictures step carries the count the run will describe. */
+  function stepName(step) {
+    if (step.key !== "pictures") return step.label;
+    const count = uncoveredPictures().length;
+    if (count === 0) return step.label;
+    return `Describe ${count} ${count === 1 ? "picture" : "pictures"}`;
+  }
+
+  /** MS-13: the name a run says and shows: the one taken as it began (the count falls as pictures are described). */
+  function runName(step) {
+    return state.stepNames.get(step.key) || step.label;
   }
 
   /** AT-2: the re-describe box is usable when there is a key, a picture and no run in flight. */
@@ -879,13 +822,14 @@
 
   function refresh() {
     if (!byId(ELEMENT_IDS.panel)) return false;
+    state.estimatorRetries = 0;
     applyRedescribeBox();
     STEPS.forEach((step) => applyStep(step));
     refreshModels();
     watchRestore();
-    updateEstimate();
     updateRunButton();
     updateSaveLogButton();
+    renderUndoRow();
     logDebug("refresh done");
     return true;
   }
@@ -909,164 +853,197 @@
     return chosenIdFor(step, recommendedId) || recommendedId;
   }
 
-  const usd = (value, decimals) => `$${value.toFixed(decimals)}`;
+  const usd = (value) => `$${value.toFixed(TOTAL_COST_DECIMALS)}`;
 
   /**
-   * One line: the summed cost of the ticked steps that have a MEASURED figure,
-   * with a step that has none named as "not measured for this model" and
-   * never counted as zero. Foundry models are unpriced in the records, so they
-   * read as not measured.
+   * MS-13: the correction's cost for THIS document, { low, high } in US dollars, from the enhancer's own
+   * estimate (it builds the real prompts and sends nothing), or null when there is no figure. The enhancer is
+   * asked with the settings a run would load (second check, thinking, what reads the PDF). While it is busy
+   * with its own work the last answer stands; while it is still loading the tab looks again shortly.
    */
-  function estimateLine(steps) {
-    const ticked = steps || tickedSteps();
-    if (ticked.length === 0) return `${ESTIMATE_PREFIX} no steps are ticked.`;
-
-    // 133a: one short sentence that fits one line. The per-step parts are in the
-    // model lines and the run confirm, and a long sentence wrapped into two
-    // lines for the reader (OS-2 Key 2).
-    // QZ-16/QZ-22: the same arithmetic as the Run question, each item rounded to whole cents and then summed
-    let totalCents = 0;
-    let unmeasured = 0;
-    let quizLowCents = null;
-    let quizHighCents = null;
-    ticked.forEach((step) => {
-      // QZ-15: the quiz is a range, never a point figure
-      if (step.key === QUIZ_KEY) {
-        const range = quizRange();
-        if (!range) unmeasured += 1;
-        else {
-          quizLowCents = Math.round(range.low * CENTS_PER_USD);
-          quizHighCents = Math.round(range.high * CENTS_PER_USD);
-        }
-        return;
-      }
-      const figure = costFor(step.key, resolvedModelId(step));
-      if (typeof figure !== "number") {
-        unmeasured += 1;
-        return;
-      }
-      const isPictures = step.key === "pictures";
-      totalCents += Math.round(figure * (isPictures ? uncoveredPictures().length : 1) * CENTS_PER_USD);
-    });
-
-    const stepsWords = countWords(ticked.length, "step", "steps", { words: true });
-    if (unmeasured > 0) return `${ESTIMATE_LABEL} ${COST_NOT_FULLY_MEASURED_WORDS} for ${stepsWords}.`;
-    // QZ-15: with the quiz ticked the line is a range; with it unticked it is a single figure.
-    // QZ-16/QZ-22: both use the Run question's whole-cent sums so the line and the question never differ by a cent.
-    if (quizLowCents !== null) {
-      return `${ESTIMATE_LABEL} about ${usd((totalCents + quizLowCents) / CENTS_PER_USD, TOTAL_COST_DECIMALS)} to ${usd((totalCents + quizHighCents) / CENTS_PER_USD, TOTAL_COST_DECIMALS)} for ${stepsWords}.`;
+  function correctionRange(modelId) {
+    const enhancer = window.getMathPixAIEnhancer?.();
+    if (!enhancer || !modelId || typeof enhancer.estimateCostRange !== "function") return null;
+    if (!enhancer.isInitialised) {
+      retryEstimate();
+      return null;
     }
-    return `${ESTIMATE_LABEL} about ${usd(totalCents / CENTS_PER_USD, TOTAL_COST_DECIMALS)} for ${stepsWords}.`;
+    if (enhancer.isProcessing || enhancer._quietRun || enhancer.currentModal?.isOpen) return state.correctionRange;
+    // Loading the settings ticks the box's own controls. Working a cost out never touches a box that is in the page.
+    if (document.getElementById("ai-reasoning-checkbox")) return state.correctionRange;
+    const keptMMD = enhancer.originalMMD;
+    try {
+      enhancer.returnToOpenSession?.();
+      enhancer.loadEnhancerPreferences?.();
+      enhancer.originalMMD = enhancer.getCurrentMMD();
+      enhancer.selectedModel = modelId;
+      const range = enhancer.originalMMD ? enhancer.estimateCostRange() : null;
+      state.correctionRange = range ? { low: range.low, high: range.high } : null;
+      return state.correctionRange;
+    } catch (error) {
+      logWarn("correctionRange: no estimate", error);
+      return null;
+    } finally {
+      // a finished run's before-and-after are read off originalMMD, so it is put back
+      enhancer.originalMMD = keptMMD;
+    }
+  }
+
+  let estimatorTimer = null;
+  function retryEstimate() {
+    if (estimatorTimer !== null || state.estimatorRetries >= ESTIMATOR_MAX_RETRIES) return;
+    state.estimatorRetries += 1;
+    estimatorTimer = setTimeout(() => {
+      estimatorTimer = null;
+      updateEstimate();
+    }, ESTIMATOR_RETRY_MS);
+  }
+
+  /**
+   * MS-13: one step's cost in whole cents, { low, high }, or null when it cannot be worked out. The tick's
+   * cost, the total and the Run question all read this, so they agree to the cent.
+   */
+  function stepCents(step) {
+    let range = null;
+    if (step.key === QUIZ_KEY) {
+      range = quizRange();
+    } else if (step.key === "correction") {
+      range = correctionRange(resolvedModelId(step));
+    } else {
+      const modelId = resolvedModelId(step);
+      const figure = modelId ? costFor(step.key, modelId) : undefined;
+      if (typeof figure === "number") {
+        const total = figure * (step.key === "pictures" ? uncoveredPictures().length : 1);
+        range = { low: total, high: total };
+      }
+    }
+    return range
+      ? { low: Math.round(range.low * CENTS_PER_USD), high: Math.round(range.high * CENTS_PER_USD) }
+      : null;
+  }
+
+  /** "about $0.20", or "about $0.71 to $1.23" when the two ends differ. */
+  function centsWords({ low, high }) {
+    const from = usd(low / CENTS_PER_USD);
+    return low === high ? `about ${from}` : `about ${from} to ${usd(high / CENTS_PER_USD)}`;
+  }
+
+  const sumCents = (ranges) =>
+    ranges.reduce((sum, range) => ({ low: sum.low + range.low, high: sum.high + range.high }), { low: 0, high: 0 });
+
+  /** "A", "A and B", "A, B and C". */
+  const joinNames = (names) =>
+    names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
+
+  const stepsCount = (count) => countWords(count, "step", "steps", { words: true });
+
+  /** The ticked steps' costs, split into those with a figure and the names of those without. */
+  function priceSteps(steps) {
+    const rows = steps.map((step) => ({ step, cents: stepCents(step) }));
+    const priced = rows.filter((row) => row.cents);
+    return {
+      rows,
+      total: priced.length > 0 ? sumCents(priced.map((row) => row.cents)) : null,
+      pricedCount: priced.length,
+      unpriced: rows.filter((row) => !row.cents).map((row) => stepName(row.step)),
+    };
+  }
+
+  /** MS-13: the total line in three parts, { before, value, after }; the value is drawn bold. */
+  function totalParts(steps) {
+    const ticked = steps || tickedSteps();
+    if (ticked.length === 0) return { before: TOTAL_PREFIX, value: "no steps are ticked", after: "." };
+    const { total, pricedCount, unpriced } = priceSteps(ticked);
+    const left = unpriced.length
+      ? ` It leaves out ${joinNames(unpriced)}, whose cost is not known.`
+      : "";
+    if (!total) return { before: TOTAL_PREFIX, value: "not known", after: `.${left}` };
+    return {
+      before: TOTAL_PREFIX,
+      value: centsWords(total),
+      after: ` for ${stepsCount(pricedCount)}, with ${providerLabel(activeProviderId())}.${left}`,
+    };
+  }
+
+  function estimateLine(steps) {
+    const { before, value, after } = totalParts(steps);
+    return `${before}${value}${after}`;
   }
 
   /**
    * RP-6b (RP-D10): the run confirm as a lead and a list, from one composer for the real run and the
-   * rehearsal. The lead is the dialog's spoken description; the items go in an ordered list after it.
-   * Each step's figure is rounded to whole cents first and the lead states the SUM of those rounded
-   * figures, so the box agrees with itself. QZ-16/QZ-22: the tab's estimate line uses the same whole-cent sums in every state, quiz ticked or not, so the line and this question agree to the cent.
-   * A step with no measured figure reads "cost not measured" and the lead drops the total.
+   * rehearsal. The lead is the dialog's spoken description; the items go in an ordered list after it,
+   * "<step>, <model>: <cost>". The figures are the tab's own (priceSteps).
    */
-  const CENTS_PER_USD = 100;
-  const COST_NOT_FULLY_MEASURED_TEXT = "Cost not fully measured.";
-
   function confirmParts(steps, rehearsal) {
-    const pictureCount = uncoveredPictures().length;
-    const pictureWords = countWords(pictureCount, "picture", "pictures", { words: true });
-
     if (rehearsal) {
-      return {
-        lead: REHEARSAL_CONFIRM_TEXT,
-        items: steps.map((step) =>
-          step.key === "pictures" ? `${step.label}, ${pictureWords}` : step.label,
-        ),
-      };
+      return { lead: REHEARSAL_CONFIRM_TEXT, items: steps.map(stepName) };
     }
 
     const providerId = activeProviderId();
-    let totalCents = 0;
-    let unmeasured = 0;
-    let quizLowCents = null;
-    let quizHighCents = null;
-    const items = steps.map((step) => {
+    const { rows, total, unpriced } = priceSteps(steps);
+    const items = rows.map(({ step, cents }) => {
       const modelId = resolvedModelId(step);
-      const name = modelId
-        ? (displayNameFor(modelId, providerId) || modelId).replace(PROVIDER_NAME_SUFFIX, "")
-        : null;
-      // QZ-15: the quiz item carries the writer's range, each end rounded to whole cents like the others
-      if (step.key === QUIZ_KEY) {
-        const range = quizRange();
-        const quizParts = [step.label];
-        if (name) quizParts.push(name);
-        if (!range) {
-          unmeasured += 1;
-          quizParts.push(COST_WORDS.NOT_MEASURED);
-          return quizParts.join(", ");
-        }
-        quizLowCents = Math.round(range.low * CENTS_PER_USD);
-        quizHighCents = Math.round(range.high * CENTS_PER_USD);
-        quizParts.push(
-          `about ${usd(quizLowCents / CENTS_PER_USD, TOTAL_COST_DECIMALS)} to ${usd(quizHighCents / CENTS_PER_USD, TOTAL_COST_DECIMALS)}`,
-        );
-        return quizParts.join(", ");
-      }
-      const figure = modelId ? costFor(step.key, modelId) : undefined;
-      const isPictures = step.key === "pictures";
-      const parts = [step.label];
-      if (name) parts.push(name);
-      if (isPictures) parts.push(pictureWords);
-      if (typeof figure !== "number") {
-        unmeasured += 1;
-        parts.push(COST_WORDS.NOT_MEASURED);
-        return parts.join(", ");
-      }
-      const cents = Math.round(figure * (isPictures ? pictureCount : 1) * CENTS_PER_USD);
-      totalCents += cents;
-      parts.push(`about ${usd(cents / CENTS_PER_USD, TOTAL_COST_DECIMALS)}`);
-      return parts.join(", ");
+      const head = modelId ? `${stepName(step)}, ${modelName(modelId, providerId)}` : stepName(step);
+      return `${head}: ${cents ? centsWords(cents) : COST_UNKNOWN_TEXT}`;
     });
 
-    const stepsWords = countWords(steps.length, "step", "steps", { words: true });
-    const priced =
-      quizLowCents === null
-        ? `about ${usd(totalCents / CENTS_PER_USD, TOTAL_COST_DECIMALS)}`
-        : `about ${usd((totalCents + quizLowCents) / CENTS_PER_USD, TOTAL_COST_DECIMALS)} to ${usd((totalCents + quizHighCents) / CENTS_PER_USD, TOTAL_COST_DECIMALS)}`;
-    const lead =
-      unmeasured === 0
-        ? `Run ${stepsWords} for ${priced}?`
-        : `Run ${stepsWords}? ${COST_NOT_FULLY_MEASURED_TEXT}`;
+    const count = stepsCount(steps.length);
+    let lead = `Run ${count} for ${total ? centsWords(total) : ""}?`;
+    if (unpriced.length > 0) {
+      lead = total
+        ? `Run ${count}? ${upperFirst(centsWords(total))}, not counting ${joinNames(unpriced)}, whose cost is not known.`
+        : `Run ${count}? The cost is not known.`;
+    }
     return { lead, items };
   }
 
-  /** The ordered list of items, in run order, handed to the confirm as its details option. */
+  /** The ordered list of items, in run order, handed to the confirm as its details option; each cost is bold. */
   function buildConfirmDetails(items) {
     const list = document.createElement("ol");
     list.className = "mathpix-ai-confirm-steps";
     items.forEach((text) => {
       const item = document.createElement("li");
-      item.textContent = text;
+      const cut = text.lastIndexOf(": ");
+      if (cut < 0) {
+        item.textContent = text;
+      } else {
+        const value = document.createElement("b");
+        value.textContent = text.slice(cut + 2);
+        item.append(text.slice(0, cut + 2), value);
+      }
       list.appendChild(item);
     });
     return list;
   }
 
-  function updateEstimate() {
-    if (state.running) return;
-    setText(byId(ELEMENT_IDS.estimate), estimateLine());
+  /** MS-13: each step's name and cost. A step with nothing to do shows no cost; with no key the cost still shows. */
+  function writeStepCosts() {
+    STEPS.forEach((step) => {
+      const reason = reasonFor(step);
+      const nothingToDo = reason && reason !== REASONS.NO_KEY;
+      const cents = nothingToDo ? null : stepCents(step);
+      const cost = nothingToDo ? "" : cents ? centsWords(cents) : COST_UNKNOWN_TEXT;
+      setText(byId(nameId(step)), cost ? `${stepName(step)}:` : stepName(step));
+      setText(byId(costId(step)), cost);
+    });
   }
 
-  /**
-   * AV-3 (AV-D3 E3, E4): the provider's name and "N of 3 steps ticked" in the
-   * summary bar. Both are plain text inside a paragraph with no live role, so a
-   * tick or a provider switch changes them silently. Not touched mid-run, when
-   * the boxes are disabled and would read as unticked.
-   */
-  function updateSummary() {
+  function writeTotal() {
+    const line = byId(ELEMENT_IDS.estimate);
+    if (!line) return;
+    const { before, value, after } = totalParts();
+    if (line.textContent === `${before}${value}${after}`) return;
+    const bold = document.createElement("b");
+    bold.textContent = value;
+    line.replaceChildren(before, bold, after);
+  }
+
+  /** Every cost on the tab, from the stored values. Not touched mid-run. Nothing here speaks. */
+  function updateEstimate() {
     if (state.running) return;
-    setText(byId(ELEMENT_IDS.provider), providerLabel(activeProviderId()));
-    setText(
-      byId(ELEMENT_IDS.ticked),
-      `${tickedSteps().length} of ${STEPS.length} steps ticked`,
-    );
+    writeStepCosts();
+    writeTotal();
   }
 
   // ==========================================================================
@@ -1143,6 +1120,154 @@
     await sleep(ANNOUNCE_SETTLE_MS);
   }
 
+  // ==========================================================================
+  // MS-16: "UNDO THE CORRECTION" in the correction's row
+  // ==========================================================================
+  // state.correction holds the tab's own copy of one applied correction:
+  //   session    the restored session it belongs to
+  //   before     the text the correction replaced (the editor's undo level)
+  //   after      the text it left
+  //   pictures   the picture descriptions as they stood then
+  // The button is offered only while the text is `after` AND the editor's next
+  // undo level is `before`, so one press takes back the correction and nothing
+  // else. Nothing here writes a live region: the editor's undo raises its line.
+
+  const restorerNow = () =>
+    typeof window.getMathPixSessionRestorer === "function"
+      ? window.getMathPixSessionRestorer()
+      : null;
+
+  /** The same text, compared in the form it is stored in. */
+  function sameText(restorer, a, b) {
+    if (typeof a !== "string" || typeof b !== "string") return false;
+    return a === b || restorer._aiTextKey?.(a) === restorer._aiTextKey?.(b);
+  }
+
+  /** Every picture's description fields as one string: it changes when a picture is described. */
+  function pictureDescriptions(restorer) {
+    try {
+      const images = restorer.imageRegistry?.getAllImages?.() || [];
+      return JSON.stringify(
+        images.map((image) => `${image.altText || ""}\u0000${image.longDescription || ""}`).sort(),
+      );
+    } catch (error) {
+      logWarn("pictureDescriptions: the registry could not be read", error);
+      return "";
+    }
+  }
+
+  /** Read straight after an applied correction: what it replaced, what it left, and its two texts for the diff. */
+  function rememberCorrection(result) {
+    const restorer = restorerNow();
+    state.correction = null;
+    if (!restorer?.restoredSession || !Array.isArray(restorer.undoStack)) return;
+    state.correction = {
+      session: restorer.restoredSession,
+      before: restorer.undoStack[restorer.undoStack.length - 1],
+      after: restorer.getCurrentMMDContent(),
+      pictures: pictureDescriptions(restorer),
+      diff: { before: result.before, after: result.after },
+    };
+  }
+
+  /** "none", "offer", "undone" or "moved", with the words for the last two. */
+  function undoState() {
+    const held = state.correction;
+    const restorer = restorerNow();
+    if (!held || !restorer || restorer.restoredSession !== held.session) return { kind: "none" };
+    const now = restorer.getCurrentMMDContent();
+    const top = restorer.undoStack[restorer.undoStack.length - 1];
+    if (sameText(restorer, now, held.after) && sameText(restorer, top, held.before)) {
+      return { kind: "offer" };
+    }
+    const redo = restorer.redoStack[restorer.redoStack.length - 1];
+    if (sameText(restorer, now, held.before) && sameText(restorer, redo, held.after)) {
+      return { kind: "undone", words: `${UNDO_WORDS.UNDONE} ${UNDO_WORDS.UNDONE_MORE}` };
+    }
+    // Undone further than this correction (a second Undo): nothing was typed, so do not say it was
+    if (restorer.redoStack.some((entry) => sameText(restorer, entry, held.after))) {
+      return { kind: "undone", words: `${UNDO_WORDS.UNDONE} ${UNDO_WORDS.REDO}` };
+    }
+    if (pictureDescriptions(restorer) !== held.pictures) {
+      const reachable = restorer.undoStack.some((entry) => sameText(restorer, entry, held.before));
+      return {
+        kind: "moved",
+        words: `${UNDO_WORDS.PICTURES} ${reachable ? UNDO_WORDS.STEP_BACK : UNDO_WORDS.GONE}`,
+      };
+    }
+    return { kind: "moved", words: `${UNDO_WORDS.CHANGED} ${UNDO_WORDS.STEP_BACK}` };
+  }
+
+  /** The row's undo area, made once: the words (focus can be sent to them) and the button. */
+  function undoArea() {
+    const row = queueRow(STEPS[0]);
+    if (!row) return null;
+    let area = row.querySelector(".ai-undo");
+    if (area) return area;
+    area = document.createElement("div");
+    area.className = "ai-undo";
+    area.hidden = true;
+    const words = document.createElement("p");
+    words.id = ELEMENT_IDS.undoWords;
+    words.className = "ai-undo-words";
+    words.tabIndex = -1;
+    words.hidden = true;
+    const button = document.createElement("button");
+    button.type = "button";
+    button.id = ELEMENT_IDS.undo;
+    button.hidden = true;
+    button.innerHTML = `<span aria-hidden="true" data-icon="undo"></span> ${UNDO_WORDS.BUTTON}`;
+    button.addEventListener("click", undoCorrection);
+    area.append(words, button);
+    row.append(area);
+    window.IconLibrary?.populateIcons?.(button);
+    return area;
+  }
+
+  /** "See what changed" is there while its correction is; it leaves when that has been undone. */
+  function showDiffFor(kind) {
+    const details = byId(ELEMENT_IDS.diff);
+    const body = byId(ELEMENT_IDS.diffBody);
+    if (!details || !body || body.childElementCount === 0) return;
+    const hide = kind === "undone" || kind === "none";
+    if (hide && details.contains(document.activeElement)) byId(ELEMENT_IDS.undoWords)?.focus();
+    details.hidden = hide;
+  }
+
+  /** Make the row agree with the document as it is now. Silent. */
+  function renderUndoRow() {
+    // A different document: this correction, its row and its lists belong to the last one
+    if (state.correction && restorerNow()?.restoredSession !== state.correction.session) {
+      state.correction = null;
+      clearCorrectionDiff();
+    }
+    const area = undoArea();
+    if (!area) return;
+    const words = area.querySelector(".ai-undo-words");
+    const button = area.querySelector("button");
+    const { kind, words: text } = state.rehearsal || state.running ? { kind: "busy" } : undoState();
+    area.hidden = kind === "busy" || kind === "none";
+    if (kind === "busy") return;
+
+    setText(words, text || "");
+    words.hidden = !text;
+    // Focus is moved to the words before a focused button goes, never left to fall to the page
+    if (kind !== "offer" && document.activeElement === button && text) words.focus();
+    button.hidden = kind !== "offer";
+    showDiffFor(kind);
+  }
+
+  /** The button: one press of the editor's own Undo, then focus on the row's words. */
+  function undoCorrection() {
+    if (undoState().kind !== "offer") {
+      renderUndoRow();
+      return;
+    }
+    restorerNow().undoEdit();
+    renderUndoRow();
+    byId(ELEMENT_IDS.undoWords)?.focus();
+  }
+
   /** AT-2: empty the correction diff and hide it, at the start of a run. */
   function clearCorrectionDiff() {
     const details = byId(ELEMENT_IDS.diff);
@@ -1157,22 +1282,35 @@
   /**
    * AT-2 (AI-D3): show what an APPLIED correction changed, read-only, in the
    * enhancer's own diff markup (one list for each side). The details stays
-   * collapsed. A refused or skipped correction never reaches this.
+   * collapsed. A refused or skipped correction never reaches this. MS-16: drawn
+   * from the tab's own copy of the two texts, the sides beside each other where
+   * there is room, each scrolling in its own named, focusable box.
    */
-  function showCorrectionDiff(enhancer) {
+  function showCorrectionDiff(enhancer, texts) {
     const details = byId(ELEMENT_IDS.diff);
     const body = byId(ELEMENT_IDS.diffBody);
     if (!details || !body || !enhancer || typeof enhancer.renderDiffHighlighted !== "function") {
       return;
     }
     body.replaceChildren();
+    const sides = document.createElement("div");
+    sides.className = "ai-diff-sides";
     DIFF_SIDES.forEach((side) => {
+      const column = document.createElement("div");
+      column.className = "ai-diff-side";
       const caption = document.createElement("p");
+      caption.id = `${ELEMENT_IDS.diffBody}-${side.mode}`;
       caption.textContent = side.caption;
       const holder = document.createElement("div");
-      body.append(caption, holder);
-      enhancer.renderDiffHighlighted(holder, side.mode);
+      holder.className = "ai-diff-scroll";
+      holder.tabIndex = 0;
+      holder.setAttribute("role", "group");
+      holder.setAttribute("aria-labelledby", caption.id);
+      column.append(caption, holder);
+      sides.append(column);
+      enhancer.renderDiffHighlighted(holder, side.mode, texts);
     });
+    body.append(sides);
     details.open = false;
     details.hidden = false;
   }
@@ -1640,6 +1778,9 @@
       const row = queueRow(step);
       if (!row) return;
       const ticked = steps.includes(step);
+      // MS-16: a later run without the correction leaves the last correction's row as it was,
+      // so the row can still say whether it can be undone
+      if (!ticked && step.key === "correction" && state.correction && !state.rehearsal) return;
       row.hidden = !ticked;
       setQueueRow(step, "waiting", ticked ? STATUS_WORDS.WAITING : "");
       setRowClock(step, "");
@@ -1717,16 +1858,23 @@
 
   const upperFirst = (text) => text.charAt(0).toUpperCase() + text.slice(1);
 
+  /** MS-16: a line that another is joined to ends in exactly one full stop (or its own ! or ?). */
+  function oneStop(text) {
+    const line = String(text).trim();
+    if (/[!?]$/.test(line)) return line;
+    return `${line.replace(/\.+$/, "")}.`;
+  }
+
   /**
    * RP-D2: the spoken line for one step end, "MMD correction finished in
    * twelve seconds." and then the step's own outcome sentence. A step that
    * never ran keeps today's "<step>: skipped, <reason>." (it has no duration).
    */
   function stepEndLine(step, outcome, elapsedMs) {
-    if (outcome.skipped || outcome.notStarted) return `${step.label}: ${outcome.line}`;
+    if (outcome.skipped || outcome.notStarted) return oneStop(`${runName(step)}: ${outcome.line}`);
     // M-5y: a step whose request got no reply has no duration worth saying (a cut says "four minutes" for a failure)
-    if (outcome.noReply) return `${step.label} did not finish. ${upperFirst(outcome.line)}`;
-    const base = `${step.label} finished in ${durationWords(elapsedMs)}. ${upperFirst(outcome.line)}`;
+    if (outcome.noReply) return oneStop(`${runName(step)} did not finish. ${upperFirst(outcome.line)}`);
+    const base = oneStop(`${runName(step)} finished in ${durationWords(elapsedMs)}. ${upperFirst(outcome.line)}`);
     // 159-D3 (C1, C10): the checks ride in the same line, as a clause in place of its last full stop
     // NS-2: the note count rides in the same clause run, before the checks, and says nothing at 0 notes
     // NS-3: the possible-slip count sits between the notes and the checks; and a check that did not run says so after the line, once
@@ -2154,8 +2302,13 @@
         onSlipCheck: () => setQueueRow(STEPS[0], "started", SLIP_CHECKING_TEXT),
       });
       if (result && result.cancelled) return cancelledOutcome();
-      if (result && result.applied) showCorrectionDiff(enhancer);
-      const outcome = outcomeOf(Boolean(result && result.applied), result && result.line);
+      if (result && result.applied) {
+        rememberCorrection(result);
+        showCorrectionDiff(enhancer, state.correction?.diff);
+      }
+      // MS-16: a correction that changed nothing ran; it has notes and checks, no diff and no button
+      const ran = Boolean(result && (result.applied || result.unchanged));
+      const outcome = outcomeOf(ran, result && result.line);
       // M-5y: the outcome carries no marker for "the request got no reply", so it is read off the line: the enhancer
       // publishes the two sentences it gives a bare fetch failure, and a refusal that did get a reply never equals them
       const noReply = !outcome.ok && isNoReplyLine(result && result.line);
@@ -2305,11 +2458,11 @@
       // M-5y: the spoken line already carried a no-reply step's sentence at that step's end, so it is not said again
       const details = toTell
         .filter((entry) => !(spoken && (entry.outcome.noReply || entry.outcome.saidAtStepEnd)))
-        .map((entry) => entry.outcome.detail);
+        .map((entry) => oneStop(entry.outcome.detail));
       return details.length > 0 ? `${count} ${details.join(" ")}` : count;
     }
     const named = toTell.map((entry) => {
-      const what = `${entry.step.label} was ${entry.outcome.skipped ? "skipped" : "not applied"}`;
+      const what = `${runName(entry.step)} was ${entry.outcome.skipped ? "skipped" : "not applied"}`;
       return entry === heard ? what : `${what}: ${entry.outcome.detail.replace(/\.$/, "")}`;
     });
     return `Done: ${ran} of ${results.length}; ${named.join("; ")}.`;
@@ -2326,7 +2479,7 @@
       .filter((entry) => entry.outcome.ok || (entry.outcome.cancelled && entry.step.key === "pictures" && state.picturesDone > 0))
       .map((entry) =>
         entry.outcome.cancelled
-          ? `${entry.step.label}: ${upperFirst(entry.outcome.line)}`
+          ? oneStop(`${runName(entry.step)}: ${upperFirst(entry.outcome.line)}`)
           : stepEndLine(entry.step, entry.outcome, entry.elapsedMs),
       );
     return [`Cancelled. ${ran} of ${total} steps ran.`, ...kept].join(" ");
@@ -2399,9 +2552,11 @@
     let recorder = null;
     let releaseLock = null;
     try {
-      if (rehearsal) setText(byId(ELEMENT_IDS.estimate), REHEARSAL_ESTIMATE_TEXT);
+      // MS-13: the names are taken now, before the run changes the pictures' count
+      state.stepNames = new Map(steps.map((step) => [step.key, stepName(step)]));
       // RP-6b (RP-D10): the lead is the spoken description; the ordered list follows it
       const confirmView = confirmParts(steps, rehearsal);
+      if (rehearsal) setText(byId(ELEMENT_IDS.estimate), REHEARSAL_ESTIMATE_TEXT);
       const confirmed = await window.safeConfirm(
         confirmView.lead,
         rehearsal ? REHEARSAL_TITLE : RUN_TITLE,
@@ -2428,7 +2583,11 @@
       }
       recorder = !rehearsal && devLogGate.enabled() ? createRunRecorder(steps) : null;
       updateSaveLogButton();
-      if (!rehearsal) clearCorrectionDiff();
+      // MS-16: only a new correction replaces the last one's lists and button
+      if (!rehearsal && steps.some((step) => step.key === "correction")) {
+        state.correction = null;
+        clearCorrectionDiff();
+      }
       resetQueue(steps);
       // RP-5: the badge is on for a rehearsal and cleared by the next real run
       const badge = byId(ELEMENT_IDS.badge);
@@ -2486,6 +2645,7 @@
       finishRunLog(recorder);
       state.running = false;
       state.rehearsal = false;
+      state.stepNames = new Map();
       setRunning(false);
       refresh();
     }
@@ -2703,14 +2863,11 @@
     if (stored && select.value !== stored) select.value = stored;
   }
 
-  /** Lines, selects and the estimate, from the stored values. No tick state, no focus. */
+  /** The Models box's name, the selects and the costs, from the stored values. No tick state, no focus. */
   function refreshModels() {
-    STEPS.forEach((step) => {
-      writeModelLine(step);
-      applyModelSelect(step);
-    });
+    STEPS.forEach((step) => applyModelSelect(step));
+    setText(byId(ELEMENT_IDS.modelsSummary), modelsSummaryText());
     updateEstimate();
-    updateSummary();
   }
 
   /** The select changed: store it through the step's own setter, then re-read. */
@@ -2735,7 +2892,11 @@
     let wasOpen = Boolean(document.querySelector("dialog[open]"));
     const check = () => {
       const isOpen = Boolean(document.querySelector("dialog[open]"));
-      if (wasOpen && !isOpen) refreshModels();
+      if (wasOpen && !isOpen) {
+        refreshModels();
+        // MS-16: the picture manager can describe a picture, which changes the text
+        renderUndoRow();
+      }
       wasOpen = isOpen;
     };
     // A second observe() on one observer would replace the first's options.
@@ -2770,21 +2931,21 @@
         select.dataset.aiBound = "true";
         select.addEventListener("change", () => handleModelSelect(step));
       }
-      const details = byId(advancedId(step));
-      if (details && details.dataset.aiBound !== "true") {
-        details.dataset.aiBound = "true";
-        details.addEventListener("toggle", () => applyModelSelect(step));
-      }
       const box = byId(stepId(step));
       if (box && box.dataset.aiChangeBound !== "true") {
         box.dataset.aiChangeBound = "true";
         box.addEventListener("change", () => {
           updateEstimate();
-          updateSummary();
           updateRunButton();
         });
       }
     });
+
+    const models = byId(ELEMENT_IDS.models);
+    if (models && models.dataset.aiBound !== "true") {
+      models.dataset.aiBound = "true";
+      models.addEventListener("toggle", () => STEPS.forEach((step) => applyModelSelect(step)));
+    }
 
     watchPickerClose();
     hideQuizWithoutItsModule();
@@ -2863,11 +3024,12 @@
   window.MathPixAITab = {
     STEPS,
     REASONS,
-    BASIS,
     ELEMENT_IDS,
     init,
     refresh,
-    modelLineFor,
+    stepName,
+    modelsSummaryText,
+    stepCents,
     reasonFor,
     refreshModels,
     modelChoicesFor,
@@ -2921,6 +3083,13 @@
     confirmParts,
     tickedSteps,
     restoreSettled,
+    // MS-16: the words of the correction's undo, and a way for rows to leave the tab as they found it
+    UNDO_WORDS,
+    forgetCorrection: () => {
+      state.correction = null;
+      clearCorrectionDiff();
+      renderUndoRow();
+    },
     MEASURED_COST_USD,
     devLogGate,
     saveRunLog,
@@ -2933,7 +3102,8 @@
     RUN_LOG_SCHEMA,
     stepId,
     hintId,
-    modelLineId,
+    nameId,
+    costId,
     advancedId,
     selectId,
   };

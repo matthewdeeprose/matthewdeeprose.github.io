@@ -703,6 +703,12 @@ const TTSRewriters = (function () {
   // PANEL PREPARE ORCHESTRATOR (Stage 3 promotion)
   // ==========================================================================
 
+  // M4-4a: the LaTeX tools.html recorded on a drawn equation, as speech.
+  function speechFromSource(mjx) {
+    const latex = mjx.getAttribute("data-maths-source");
+    return latex ? window.latexToSpeech?.(latex) || null : null;
+  }
+
   /**
    * Clone `rootEl`, await SRE, run the math pass (both `[role="math"]` CDN
    * wrappers and bare `<mjx-container>` elements) followed by the table pass,
@@ -757,11 +763,17 @@ const TTSRewriters = (function () {
         // hidden source-format tags plus a rendered <mjx-container>. Replace
         // each wrapper with a synthetic mjx-container so the lineariser
         // treats it atomically with our Clearspeak label.
-        const cdnWrappers = clone.querySelectorAll('[role="math"][aria-label]');
+        // M4-4a: a wrapper whose MathML is readable carries no role or label now,
+        // so find it by class too, or its hidden source tags would be read.
+        const cdnWrappers = clone.querySelectorAll(
+          '[role="math"][aria-label], .math-inline, .math-block',
+        );
         cdnWrappers.forEach(function (wrapper) {
+          const latex = wrapper.querySelector("latex")?.textContent?.trim();
           const speech =
             sreSpeechFor(wrapper, sre, domain) ||
-            wrapper.getAttribute("aria-label");
+            wrapper.getAttribute("aria-label") ||
+            (latex && window.latexToSpeech?.(latex));
           if (!speech || !speech.trim()) return;
           const placeholder = document.createElement("mjx-container");
           placeholder.setAttribute("aria-label", markMathsLetters(speech));
@@ -774,7 +786,11 @@ const TTSRewriters = (function () {
         const mjxContainers = clone.querySelectorAll("mjx-container");
         mjxContainers.forEach(function (mjx) {
           if (mjx.getAttribute("data-mathpix-enhanced") === "duplicate") return;
-          const speech = sreSpeechFor(mjx, sre, domain);
+          // M4-4a: page-drawn maths has no label of its own now, so if the speech
+          // engine gives nothing, say it from its LaTeX rather than from nothing.
+          const speech =
+            sreSpeechFor(mjx, sre, domain) ||
+            (mjx.hasAttribute("aria-label") ? null : speechFromSource(mjx));
           if (!speech || !speech.trim()) return;
           mjx.setAttribute("aria-label", markMathsLetters(speech));
         });

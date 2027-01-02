@@ -394,6 +394,99 @@
   };
 
   /**
+   * MS-16: a short key for a document text, in the form it is stored in (so a
+   * text matches itself after a reload, when pictures have new blob addresses).
+   * @private
+   */
+  proto._aiTextKey = function (text) {
+    const stored =
+      typeof this.getMMDForStorage === "function"
+        ? this.getMMDForStorage(text)
+        : text;
+    let hash = 5381;
+    for (let i = 0; i < stored.length; i += 1) {
+      hash = ((hash << 5) + hash + stored.charCodeAt(i)) | 0;
+    }
+    return `${stored.length}:${(hash >>> 0).toString(16)}`;
+  };
+
+  /**
+   * MS-16: put the "corrected by AI" mark (or null) on the session and on the
+   * persistence session, which the ZIP is named from.
+   * @private
+   */
+  proto._setAIMark = function (mark) {
+    if (this.restoredSession) this.restoredSession.aiEnhanced = mark;
+    const persistence = window.getMathPixMMDPersistence?.();
+    if (persistence?.session) persistence.session.aiEnhanced = mark;
+  };
+
+  /**
+   * MS-16: note one applied correction as a step from one text to another, with
+   * the mark on each side of it. Texts are kept as keys, never whole.
+   * @param {string} before - the text the correction replaced
+   * @param {string} after - the text it left
+   * @param {Object} metadata - the correction's own mark, without its content
+   * @param {Object|null} previousMark - the mark before this correction
+   */
+  proto.recordAIMarkStep = function (before, after, metadata, previousMark) {
+    if (!this.restoredSession || !metadata) return;
+
+    // `content` is the whole text: it is rebuilt from the text when a step is taken
+    const strip = (mark) => {
+      if (!mark) return null;
+      const { content, ...rest } = mark;
+      return { ...rest, direct: content === before };
+    };
+    const steps = this.restoredSession.aiMarkSteps || [];
+    steps.push({
+      from: this._aiTextKey(before),
+      to: this._aiTextKey(after),
+      before: strip(previousMark),
+      after: { ...metadata },
+    });
+    // No more than the undo history can reach, in either direction
+    this.restoredSession.aiMarkSteps = steps.slice(-this.maxUndoLevels);
+  };
+
+  /**
+   * MS-16: after an undo or redo from one text to another, set the mark to what
+   * it was at the text now shown. A step that was not a correction changes
+   * nothing.
+   * @param {string} from - the text before the history step
+   * @param {string} to - the text after it
+   * @param {"undo"|"redo"} direction
+   */
+  proto.followAIMark = function (from, to, direction) {
+    const steps = this.restoredSession?.aiMarkSteps;
+    if (!steps?.length || typeof from !== "string" || typeof to !== "string") {
+      return;
+    }
+
+    const fromKey = this._aiTextKey(from);
+    const toKey = this._aiTextKey(to);
+    const undoing = direction === "undo";
+    const step = [...steps]
+      .reverse()
+      .find((entry) =>
+        undoing
+          ? entry.to === fromKey && entry.from === toKey
+          : entry.from === fromKey && entry.to === toKey,
+      );
+    if (!step) return;
+
+    const saved = undoing ? step.before : step.after;
+    if (!saved) {
+      this._setAIMark(null);
+      return;
+    }
+    // "content" names the text the correction left: it equals this text only if
+    // no hand edit came between them
+    const { direct, ...rest } = saved;
+    this._setAIMark({ ...rest, content: undoing && !direct ? "" : to });
+  };
+
+  /**
    * Register an externally loaded MMD file for integration with session
    * Called by handleResumeMMDFileUpload() when user loads a file via "Load File"
    *

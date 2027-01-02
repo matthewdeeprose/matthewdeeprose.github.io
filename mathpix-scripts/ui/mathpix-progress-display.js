@@ -335,8 +335,9 @@ class MathPixProgressDisplay {
    * Complete the progress display with final notification
    * @param {boolean} success - Whether the processing was successful
    * @param {Object} result - The processing result
+   * @param {"picture"|"drawing"} [noun] - What was read
    */
-  complete(success, result = {}) {
+  complete(success, result = {}, noun = "picture") {
     if (!this.isActive) return;
 
     this.isActive = false;
@@ -355,14 +356,17 @@ class MathPixProgressDisplay {
       // Hide progress bar after brief display
       setTimeout(() => this.hideVisualProgressBar(), 1500);
 
-      // Minimal success notification (reduced notification spam)
-      const availableFormats = this.extractAvailableFormats(result);
-      const formatCount = availableFormats.length;
-      const successMessage = `Mathematics converted successfully! ${formatCount} formats available (${totalTime})`;
-      this.notifications.success(successMessage, { allowHtml: true });
+      // MS-14: the one message for a finished read. The count is the tabs the
+      // person has, so it is taken after the result is on the page.
+      const formatCount = this.countFormatTabs();
+      const ready = formatCount
+        ? ` ${formatCount} format${formatCount === 1 ? "" : "s"} ready.`
+        : "";
+      const table = result.containsTable ? " It has a table." : "";
+      const name = noun === "drawing" ? "Drawing" : "Picture";
+      this.notifications.success(`${name} read.${table}${ready}`);
 
       logInfo("Processing completed successfully with visual indication", {
-        formats: availableFormats,
         duration: totalTime,
         formatCount: formatCount,
       });
@@ -379,6 +383,15 @@ class MathPixProgressDisplay {
         error: result.error || "Unknown error",
       });
     }
+  }
+
+  /**
+   * End a failed run and say nothing: the caller shows and announces why.
+   */
+  stop() {
+    if (!this.isActive) return;
+    this.isActive = false;
+    this.hideVisualProgressBar();
   }
 
   /**
@@ -559,6 +572,17 @@ class MathPixProgressDisplay {
       logWarn("No timing detail element available", { text: text });
     }
   }
+  /** How many format tabs the upload result is showing. */
+  countFormatTabs() {
+    return [
+      ...document.querySelectorAll('#mathpix-output-container [role="tab"]'),
+    ].filter(
+      (tab) =>
+        tab.style.display !== "none" &&
+        tab.getAttribute("aria-disabled") !== "true",
+    ).length;
+  }
+
   /**
    * Extract available formats from processing result
    * @param {Object} result - The processing result

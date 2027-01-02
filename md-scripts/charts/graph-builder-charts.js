@@ -90,6 +90,77 @@ const GraphBuilderCharts = (function () {
     },
   };
 
+  // Chart types with no x/y axes. Polar area and radar keep Chart.js's own r scale.
+  const SCALE_FREE_TYPES = ["pie", "doughnut", "polarArea", "radar"];
+
+  // Chart types drawn round an r scale, whose numbers sit on a light box Chart.js draws
+  const RADIAL_TYPES = ["radar", "polarArea"];
+
+  /**
+   * The channels of a computed rgb() or rgba() colour
+   * @param {string} colour - Computed CSS colour
+   * @returns {number[]|null} Red, green and blue, or null if unreadable or fully transparent
+   */
+  function paintedChannels(colour) {
+    const parts = /^rgba?\(([^)]+)\)$/
+      .exec(colour || "")?.[1]
+      .split(/[\s,/]+/)
+      .map(Number);
+
+    if (!parts || parts.length < 3 || parts.some(Number.isNaN)) return null;
+    if (parts[3] === 0) return null;
+    return parts.slice(0, 3);
+  }
+
+  // How light a colour looks, enough to tell which of two is darker
+  function brightness([red, green, blue]) {
+    return 0.2126 * red + 0.7152 * green + 0.0722 * blue;
+  }
+
+  // The page's theme button, and the two style sheet links its handler re-points
+  const THEME_BUTTON_ID = "modeToggle";
+  // The computer's own colour scheme, which the page follows until a person chooses
+  const SYSTEM_DARK_QUERY = "(prefers-color-scheme: dark)";
+  const THEME_LINK_IDS = ["lightCSS", "darkCSS"];
+  const THEME_SHEET_WAIT_MS = 2000;
+  const THEME_SHEET_POLL_MS = 10;
+
+  /**
+   * Resolve once each theme link has loaded the sheet its href now names, or
+   * the wait runs out. Colours computed any earlier are the old theme's. The
+   * link's load event is no use here (see mermaid-theme.js).
+   * @returns {Promise<void>}
+   */
+  function waitForThemeStylesheets() {
+    const links = THEME_LINK_IDS.map((id) =>
+      document.getElementById(id)
+    ).filter(Boolean);
+    // A link pointed back at the sheet it just left reports that href while
+    // the page has no theme sheet at all, so the sheet must be attached too
+    const attached = (sheet) => Array.from(document.styleSheets).includes(sheet);
+    const loaded = () =>
+      links.every(
+        (link) => link.sheet?.href === link.href && attached(link.sheet)
+      );
+
+    return new Promise((resolve) => {
+      const started = Date.now();
+      const check = () => {
+        if (loaded()) {
+          resolve();
+          return;
+        }
+        if (Date.now() - started >= THEME_SHEET_WAIT_MS) {
+          logWarn("Theme style sheets slow to load, redrawing anyway");
+          resolve();
+          return;
+        }
+        setTimeout(check, THEME_SHEET_POLL_MS);
+      };
+      check();
+    });
+  }
+
   // Chart instances registry
   const chartRegistry = {
     preview: null,
@@ -177,7 +248,7 @@ const GraphBuilderCharts = (function () {
       };
 
       // Add scales for appropriate chart types
-      if (!["pie", "doughnut", "polarArea", "radar"].includes(chartType)) {
+      if (!SCALE_FREE_TYPES.includes(chartType)) {
         config.options.scales = {
           x: {
             title: { display: true, text: xAxisTitle },
@@ -280,6 +351,8 @@ const GraphBuilderCharts = (function () {
       logDebug("Initialising ChartPreviewManager");
       this.container = document.getElementById("gb-chart-preview");
       this.configBuilder = new ChartConfigBuilder();
+      this.lastUpdate = null; // arguments of the preview now on screen
+      this.themePresses = 0;
 
       if (this.container) {
         logInfo("Chart preview container found and initialised");
@@ -340,8 +413,11 @@ const GraphBuilderCharts = (function () {
           },
         };
 
+        this.applyPanelTextColours(config);
+
         // Create preview chart
         chartRegistry.preview = new Chart(canvas, config);
+        this.lastUpdate = [data, chartType, options];
         logInfo("Preview chart created successfully", { id: previewId });
       } catch (error) {
         logError("Preview creation failed:", error);
@@ -351,6 +427,80 @@ const GraphBuilderCharts = (function () {
               <small>${error.message}</small>
             </div>
           `;
+      }
+    }
+
+    /**
+     * Redraw an open preview in the new theme's colours, once that theme's
+     * style sheet has loaded. A later press of the theme button wins.
+     * @returns {Promise<void>}
+     */
+    async redrawForTheme() {
+      const press = ++this.themePresses;
+      if (!chartRegistry.preview) return;
+
+      await waitForThemeStylesheets();
+      if (press !== this.themePresses || !chartRegistry.preview) return;
+
+      this.update(...this.lastUpdate);
+    }
+
+    /**
+     * Draw the preview's text in the panel's own colours, so it reads in every
+     * theme. Chart.js would otherwise use one fixed grey, faint on a dark panel.
+     * @param {Object} config - Chart.js configuration, changed in place
+     */
+    applyPanelTextColours(config) {
+      const style = window.getComputedStyle(this.container);
+      const textColour = style.color;
+      const textChannels = paintedChannels(textColour);
+
+      if (!textChannels) {
+        logWarn("Preview text colour unreadable, keeping Chart.js's own", {
+          textColour,
+        });
+        return;
+      }
+
+      const options = config.options;
+      options.color = textColour; // legend entries
+      options.plugins = {
+        ...options.plugins,
+        title: { ...options.plugins?.title, color: textColour },
+      };
+
+      if (RADIAL_TYPES.includes(config.type)) {
+        // The box behind the r scale's numbers is light in both themes, so
+        // they take whichever of the panel's two colours is the darker
+        const backColour = style.backgroundColor;
+        const backChannels = paintedChannels(backColour);
+        const r = options.scales?.r;
+        const ticks = { ...r?.ticks };
+        if (backChannels) {
+          ticks.color =
+            brightness(backChannels) < brightness(textChannels)
+              ? backColour
+              : textColour;
+        }
+
+        options.scales = {
+          ...options.scales,
+          r: {
+            ...r,
+            ticks,
+            pointLabels: { ...r?.pointLabels, color: textColour },
+          },
+        };
+        return;
+      }
+
+      // Axis numbers, names and titles. Pie and doughnut have no scales.
+      for (const [id, scale] of Object.entries(options.scales || {})) {
+        options.scales[id] = {
+          ...scale,
+          ticks: { ...scale.ticks, color: textColour },
+          title: { ...scale.title, color: textColour },
+        };
       }
     }
 
@@ -551,6 +701,9 @@ const GraphBuilderCharts = (function () {
         logWarn("Standard updateChartConfig failed:", error);
       }
 
+      // Only charts with axes are given x and y scales, here and after generation
+      const hasAxes = !SCALE_FREE_TYPES.includes(chartType);
+
       // Strategy B: Enhanced internal state manipulation (if accessible)
       try {
         if (
@@ -574,7 +727,10 @@ const GraphBuilderCharts = (function () {
                 display: options.showLegend !== false,
               },
             },
-            scales: {
+          });
+
+          if (hasAxes) {
+            ChartBuilderState._state.chartConfig.scales = {
               ...ChartBuilderState._state.chartConfig.scales,
               x: {
                 ...ChartBuilderState._state.chartConfig.scales?.x,
@@ -596,8 +752,8 @@ const GraphBuilderCharts = (function () {
                   display: options.showGrid !== false,
                 },
               },
-            },
-          });
+            };
+          }
 
           logDebug("Enhanced internal state manipulation completed");
         }
@@ -641,24 +797,30 @@ const GraphBuilderCharts = (function () {
         if (!chartOptions.plugins.legend) chartOptions.plugins.legend = {};
         chartOptions.plugins.legend.display = options.showLegend !== false;
 
-        // Ensure scales object exists
-        if (!chartOptions.scales) chartOptions.scales = {};
+        if (hasAxes) {
+          // Ensure scales object exists
+          if (!chartOptions.scales) chartOptions.scales = {};
 
-        // Fix X-axis
-        if (!chartOptions.scales.x) chartOptions.scales.x = {};
-        if (!chartOptions.scales.x.title) chartOptions.scales.x.title = {};
-        chartOptions.scales.x.title.display = true;
-        chartOptions.scales.x.title.text = options.xAxisTitle || "X Axis";
-        if (!chartOptions.scales.x.grid) chartOptions.scales.x.grid = {};
-        chartOptions.scales.x.grid.display = options.showGrid !== false;
+          // Fix X-axis
+          if (!chartOptions.scales.x) chartOptions.scales.x = {};
+          if (!chartOptions.scales.x.title) chartOptions.scales.x.title = {};
+          chartOptions.scales.x.title.display = true;
+          chartOptions.scales.x.title.text = options.xAxisTitle || "X Axis";
+          if (!chartOptions.scales.x.grid) chartOptions.scales.x.grid = {};
+          chartOptions.scales.x.grid.display = options.showGrid !== false;
 
-        // Fix Y-axis
-        if (!chartOptions.scales.y) chartOptions.scales.y = {};
-        if (!chartOptions.scales.y.title) chartOptions.scales.y.title = {};
-        chartOptions.scales.y.title.display = true;
-        chartOptions.scales.y.title.text = options.yAxisTitle || "Y Axis";
-        if (!chartOptions.scales.y.grid) chartOptions.scales.y.grid = {};
-        chartOptions.scales.y.grid.display = options.showGrid !== false;
+          // Fix Y-axis
+          if (!chartOptions.scales.y) chartOptions.scales.y = {};
+          if (!chartOptions.scales.y.title) chartOptions.scales.y.title = {};
+          chartOptions.scales.y.title.display = true;
+          chartOptions.scales.y.title.text = options.yAxisTitle || "Y Axis";
+          if (!chartOptions.scales.y.grid) chartOptions.scales.y.grid = {};
+          chartOptions.scales.y.grid.display = options.showGrid !== false;
+        } else if (chartOptions.scales) {
+          // ChartDataManager gives polar area x and y scales of its own; remove them
+          delete chartOptions.scales.x;
+          delete chartOptions.scales.y;
+        }
 
         // Re-apply enhanced overrides (currency/percentage/date tick
         // formatters, tooltip callbacks, multi-series y-axis title) which
@@ -677,10 +839,10 @@ const GraphBuilderCharts = (function () {
         logDebug("Post-generation configuration fixes applied successfully");
         logInfo("Final chart configuration applied:", {
           title: chartOptions.plugins.title.text,
-          xAxis: chartOptions.scales.x.title.text,
-          yAxis: chartOptions.scales.y.title.text,
+          xAxis: hasAxes ? chartOptions.scales.x.title.text : null,
+          yAxis: hasAxes ? chartOptions.scales.y.title.text : null,
           legend: chartOptions.plugins.legend.display,
-          grid: chartOptions.scales.x.grid.display,
+          grid: hasAxes ? chartOptions.scales.x.grid.display : null,
         });
       } catch (error) {
         logWarn("Post-generation configuration fixes failed:", error);
@@ -1136,6 +1298,16 @@ const GraphBuilderCharts = (function () {
   const previewManager = new ChartPreviewManager();
   const finalChartCreator = new FinalChartCreator();
   const validator = new ChartValidator();
+
+  // The button's own onclick runs first, so the links already name the new theme
+  document
+    .getElementById(THEME_BUTTON_ID)
+    ?.addEventListener("click", () => previewManager.redrawForTheme());
+
+  // The same redraw when the computer changes between light and dark
+  window
+    .matchMedia(SYSTEM_DARK_QUERY)
+    .addEventListener("change", () => previewManager.redrawForTheme());
 
   // Scatter takes the x/y route only for exactly two value columns (x and y). With three or more,
   // the x-against-y route would silently drop every series after the second, so Enter Data's

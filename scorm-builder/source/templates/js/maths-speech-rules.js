@@ -166,6 +166,10 @@ window.MathsSpeechRules = (function () {
         /\bto the negative \S+ power\b/g,
         /\braised to the \d+ divided by \d+ power\b/g,
         /\bthe the fraction with\b/g,
+        // RA-192: the brace and underline words below.
+        /\b(?:over bottom brace(?: over)?|top brace(?: under)?|over horizontal bar)\b/g,
+        // RA-192: a note's first word, which may follow a limit, where the engine's own "of" or "times" is dropped.
+        /(?<=^\s*)(?:of|times)\b/g,
     ]);
     const BOX_TAIL = /\s*(white medium square|black medium square|backslash qed)\s*$/;
     const BOX_AFTER_OPERATOR = /(plus|minus|times|divided by|equals|over|is|of|to|and|or|less than|greater than)$/;
@@ -217,6 +221,13 @@ window.MathsSpeechRules = (function () {
         Object.freeze({ from: /\b(integral(?: over \S+)? of \S+) of d (\S+)/g, to: "$1 d $2" }),
         // The engine's "raised to the" and the long fraction form's own "the fraction" meet as "the the fraction" (RA-182, nest 1 and 5).
         Object.freeze({ from: /\bthe the fraction with\b/g, to: "the fraction with" }),
+    ]);
+    const BRACE_AND_LINE_WORDS = Object.freeze([
+        [/\bover bottom brace over\b/g, "with a brace below labelled"],
+        [/\bover bottom brace\b/g, "with a brace below"],
+        [/\btop brace under\b/g, "with a brace above labelled"],
+        [/\btop brace\b/g, "with a brace above"],
+        [/\bover horizontal bar\b/g, "underlined"],
     ]);
     const MATRIX_ROW_WORDS = Object.freeze(["first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth", "tenth"]);
     const PROBABILITY_NAMES = Object.freeze(["P", "p", "Pr"]);
@@ -292,7 +303,20 @@ window.MathsSpeechRules = (function () {
     // the author's own words (\text{if }, \text{otherwise}) gets no "if" of ours. A matrix needs at least two rows of at least two
     // cells (SRE says "column matrix" and "row matrix" otherwise, and the wording would not fit), no empty cell (it would read
     // "a,;"), the matching closing bracket, and to be the only matrix in the equation (a product of two lost its "times").
+    // The tools page's MathJax puts a cases block's brace and table one row deeper than an export does. Lift
+    // them, so that the rule below finds the brace, the table and the closer side by side (RA-192).
+    function liftNestedCases(root) {
+        Array.from(root.querySelectorAll("mrow")).forEach((outer) => {
+            const [inner, closer] = Array.from(outer.children);
+            if (outer.children.length !== 2 || inner.localName !== "mrow" || inner.children.length !== 2) return;
+            if (closer.localName !== "mo" || closer.textContent.trim() !== "") return;
+            if (inner.children[0].textContent.trim() !== CASES_BRACE || inner.children[1].localName !== "mtable") return;
+            inner.replaceWith(...Array.from(inner.children));
+        });
+    }
+
     function speakTableWords(root, labels) {
+        liftNestedCases(root);
         const fences = Array.from(root.querySelectorAll("mrow")).filter((fence) => {
             const [open, table, close] = Array.from(fence.children);
             return fence.children.length === 3 && table.localName === "mtable" && !!open && !!close;
@@ -306,7 +330,10 @@ window.MathsSpeechRules = (function () {
                 if (close.textContent.trim() !== "" || rows.some((row) => row.children.length !== 2)) return;
                 rows.forEach((row) => {
                     const cells = Array.from(row.children);
-                    const ownWords = cells[1].children.length > 0 && cells[1].children[0].localName === "mtext";
+                    // RA-192: the tools page's MathJax wraps a condition in an mrow of its own, so look through it for a typed "if".
+                    let first = cells[1].children[0];
+                    while (first && first.localName === "mrow") first = first.children[0];
+                    const ownWords = !!first && first.localName === "mtext";
                     cells[0].append(addToken(labels, "casepausewords", ",", true));
                     if (!ownWords) cells[1].prepend(addToken(labels, "caseifwords", "if"));
                     cells[1].append(addToken(labels, "casestopwords", ".", true));
@@ -346,6 +373,10 @@ window.MathsSpeechRules = (function () {
         });
         // W7: SRE reads the "mod" of (mod n) as a function, "of mod" or "times mod".
         speech = speech.replace(/ (?:of|times) mod\b/g, " mod");
+        // RA-192 (register 63): our "of" after a limit is followed by the engine's own "of" (the tools page's
+        // MathML) or "times" (an export's), when a bracket comes next. Braces and a line below: owner, 31 Dec 2026.
+        speech = speech.replace(/\b(ofwords[a-p]*q) (?:of|times)\b/g, "$1");
+        BRACE_AND_LINE_WORDS.forEach(([said, clearer]) => { speech = speech.replace(said, clearer); });
         // W5: a full stop after "cases" so the first case starts a new sentence.
         speech = speech.replace(/\b(\d+ cases) (?=Case 1:)/g, "$1. ");
         // W6: name the brackets, drop "Column n," labels, and end the matrix.
@@ -786,7 +817,8 @@ window.MathsSpeechRules = (function () {
     // A lone letter is a standalone word, a trailing comma, full stop or similar kept: "2 a, plus b" gives "2 ay, plus b".
     const LETTER_MARK = "";
     const LETTER_MARK_PATTERN = new RegExp(LETTER_MARK, "g");
-    const LONE_LETTER_PATTERN = /(^|[\s(])([aA])(?=[\s,.;:]|$)/g;
+    // RA-200: the "a" of our own "with a brace above" and "with a brace below" (RA-192) is a word, not a letter.
+    const LONE_LETTER_PATTERN = /(^|[\s(])([aA])(?=[\s,.;:]|$)(?! brace (?:above|below)\b)/g;
     const LETTER_AY = "ay";
     const GOOGLE_VOICE_NAME = /^Google(\s|$)/;
     const ENGLISH_LANGUAGE = /^en([-_]|$)/i;
